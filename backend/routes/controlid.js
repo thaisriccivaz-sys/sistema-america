@@ -526,14 +526,24 @@ router.get('/ponto-colaborador', async (req, res) => {
                 const dt = new Date(idx * 86400000);
                 return dt.toISOString().substring(0, 10);
             };
+            const _ehMarcacaoBatidaReal = (m) => {
+                if (!m) return false;
+                if (m._typeClassification === 'F' || m._typeEntradaSaida === 'D') return false;
+                if (m._typeRegister === 'P' || m.isPreAssigned || m.preAssigned) return false;
+                if (m.oculto === true) return false;
+                const rs = String(m.reason || '').trim().toLowerCase();
+                if (rs.startsWith('falta')) return false;
+                return (parseInt(m.hora, 10) || 0) > 0;
+            };
             const _temBatidaRealDia = (d) => {
-                if ((parseInt(d.diasTrabalhados) || 0) > 0) return true;
-                if ((parseInt(d.totalHorasTrabalhadas) || 0) > 0) return true;
-                if ((parseInt(d.horasTotalNoturno) || 0) > 0) return true;
-                if ((parseInt(d.horasTotalNaoExtra) || 0) > 0) return true;
-                if (Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(m => (parseInt(m && m.hora) || 0) > 0)) return true;
+                if ((parseInt(d.totalHorasTrabalhadas, 10) || 0) > 0) return true;
+                if ((parseInt(d.horasTotalNoturno, 10) || 0) > 0) return true;
+                if ((parseInt(d.horasTotalNaoExtra, 10) || 0) > 0) return true;
+                if (Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(_ehMarcacaoBatidaReal)) return true;
                 if (Array.isArray(d.marcacoes) && d.marcacoes.some(m => {
+                    if (m && typeof m === 'object' && (m._typeClassification === 'F' || m._typeEntradaSaida === 'D')) return false;
                     const h = typeof m === 'object' ? (m.hora || m.time) : m;
+                    if (typeof h === 'string' && h.toLowerCase().includes('falta')) return false;
                     const dig = String(h || '').replace(/\D/g, '');
                     return dig !== '' && parseInt(dig, 10) > 0;
                 })) return true;
@@ -666,11 +676,14 @@ router.get('/ponto-colaborador', async (req, res) => {
                 }
 
                 // 4d. Falta sem justificativa: APENAS dia inteiro sem horas trabalhadas (nunca algumas horas)
-                if ((parseInt(d.faltasDiasInteiro) || parseInt(d.faltaDiaInteiro) || 0) > 0) {
+                const temFlagFaltaInt = d.faltaDiaInteiro === true || (parseInt(d.faltasDiasInteiro, 10) || 0) > 0 || (parseInt(d.faltaDiaInteiro, 10) || 0) > 0;
+                if (temFlagFaltaInt) {
                     if (temPresenca || d.isFerias || d.isHoliday || d.folga || d.idJustification || d.isAtestadoProntuario
                         || (dtIso && dtIso > hojeIso) || (admIso && dtIso && dtIso < admIso)) {
                         d.faltasDiasInteiro = 0;
-                        d.faltaDiaInteiro = 0;
+                        d.faltaDiaInteiro = false;
+                    } else if ((parseInt(d.faltasDiasInteiro, 10) || 0) <= 0) {
+                        d.faltasDiasInteiro = 1;
                     }
                 }
             });
@@ -862,16 +875,24 @@ function processarApuracao(data, mes, ano, idPerson, nomeRHID) {
 
     // ── Caso seja um array de registros diários ──────────────────────────────
     if (Array.isArray(data)) {
+        const _ehMarcacaoBatidaApur = (m) => {
+            if (!m) return false;
+            if (m._typeClassification === 'F' || m._typeEntradaSaida === 'D') return false;
+            if (m._typeRegister === 'P' || m.isPreAssigned || m.preAssigned) return false;
+            if (m.oculto === true) return false;
+            const rs = String(m.reason || '').trim().toLowerCase();
+            if (rs.startsWith('falta')) return false;
+            return (parseInt(m.hora, 10) || 0) > 0;
+        };
         const _temBatidaRealApur = (d) => {
-            if ((parseInt(d.diasTrabalhados) || 0) > 0) return true;
-            if ((parseInt(d.totalHorasTrabalhadas) || 0) > 0) return true;
-            if ((parseInt(d.horasTotalNoturno) || 0) > 0) return true;
-            if ((parseInt(d.horasTotalNaoExtra) || 0) > 0) return true;
-            if (Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(m => (parseInt(m && m.hora) || 0) > 0)) return true;
+            if ((parseInt(d.totalHorasTrabalhadas, 10) || 0) > 0) return true;
+            if ((parseInt(d.horasTotalNoturno, 10) || 0) > 0) return true;
+            if ((parseInt(d.horasTotalNaoExtra, 10) || 0) > 0) return true;
+            if (Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(_ehMarcacaoBatidaApur)) return true;
             return false;
         };
         const _ehFaltaDiaInteiroSemJust = (d) => {
-            const fi = (parseInt(d.faltasDiasInteiro) || parseInt(d.faltaDiaInteiro) || 0);
+            const fi = d.faltaDiaInteiro === true ? 1 : (parseInt(d.faltasDiasInteiro, 10) || parseInt(d.faltaDiaInteiro, 10) || 0);
             if (fi <= 0) return false;
             if (d.isFerias || d.isHoliday || d.folga || d.idJustification || d.isAtestadoProntuario) return false;
             if (_temBatidaRealApur(d)) return false;

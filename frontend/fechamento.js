@@ -314,7 +314,7 @@ window._fechamento = (function () {
                 var _isDSRMin   = !_isRow12x36 && ((dia.dsrConsideradoMinutos || 0) > 0);
                 var _semHorario  = ((dia.idHorarioContratual || 0) === 0 && (dia.strHorarioContratualSimples || '').trim() === '');
                 var _horasTrab3  = (dia.totalHorasTrabalhadas || 0) + (dia.horasTotalNoturno || 0);
-                var _trabalhou3  = (dia.diasTrabalhados || 0) > 0 || _horasTrab3 > 0;
+                var _trabalhou3  = _horasTrab3 > 0 || ((dia.diasTrabalhados || 0) > 0 && dia.faltaDiaInteiro !== true && !(parseInt(dia.faltasDiasInteiro, 10) > 0));
                 var _tipLow     = (dia.toolTipAlert || dia.nomeJustificativa || '').toLowerCase();
                 var _isFerias3  = dia.isFerias === true || _tipLow.includes('férias') || _tipLow.includes('ferias') || _tipLow.includes('vacation');
                 
@@ -326,9 +326,10 @@ window._fechamento = (function () {
                     }
                 }
                 
+                var _rawFaltaDiaInt = (dia.faltaDiaInteiro === true ? 1 : 0) || parseInt(dia.faltasDiasInteiro, 10) || parseInt(dia.faltaDiaInteiro, 10) || 0;
                 var diaFalta = (_isFolgaFlag || _trabalhou3 || dia.isAtestadoProntuario || dia.idJustification || _isFerias3 || dia.isHoliday)
                     ? 0
-                    : (parseInt(dia.faltaDiaInteiro) || parseInt(dia.faltasDiasInteiro) || 0);
+                    : _rawFaltaDiaInt;
 
                 // Definir Status Baseado nas regras
                 var _tipo = '';
@@ -348,10 +349,13 @@ window._fechamento = (function () {
                 var _prevStr = (dia.strHorarioContratualSimples || '').trim().replace(/[\r\n]+/g, ' ');
                 var _prevTexto = _prevStr;
                 
-                // Marcações — hora no formato HHMM (832 = 08:32)
+                // Marcações — hora no formato HHMM (832 = 08:32); marcador _typeClassification==='F' = 'Falta'
                 let marcacoes = [];
                 if (dia.listAfdtManutencao && dia.listAfdtManutencao.length > 0) {
                     marcacoes = dia.listAfdtManutencao.map(function(m) {
+                        if (m && (m._typeClassification === 'F' || m._typeEntradaSaida === 'D' || /^falta\b/i.test(String(m.reason || '').trim()))) {
+                            return 'Falta';
+                        }
                         let suf = '';
                         if (m.isManual || m._typeRegister === 'I') suf += ' (I)';
                         else if (m.isPreAssigned || m.preAssigned || m._typeRegister === 'P') suf += ' (P)';
@@ -368,7 +372,7 @@ window._fechamento = (function () {
                 var e2 = marcacoes[2] || '';
                 var s2 = marcacoes[3] || '';
 
-                var hasPunches = (e1 !== '' || s1 !== '' || e2 !== '' || s2 !== '');
+                var hasPunches = [e1, s1, e2, s2].some(function(x) { return x !== '' && x !== 'Falta'; });
 
                 // Textos Especiais
                 var txtEspecial = '';
@@ -3840,9 +3844,17 @@ function abrirLegenda() {
     }
     function _diaTemApontamentoPonto(d) {
         if (!d || d.isFerias === true) return false;
-        var temMarcReal = Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(function(m) { return (parseInt(m && m.hora, 10) || 0) > 0; });
+        var temMarcReal = Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(function(m) {
+            if (!m) return false;
+            if (m._typeClassification === 'F' || m._typeEntradaSaida === 'D') return false;
+            if (m._typeRegister === 'P' || m.isPreAssigned || m.preAssigned || m.oculto === true) return false;
+            if (/^falta\b/i.test(String(m.reason || '').trim())) return false;
+            return (parseInt(m.hora, 10) || 0) > 0;
+        });
         var temMarcAlt = Array.isArray(d.marcacoes) && d.marcacoes.some(function(m) {
+            if (m && typeof m === 'object' && (m._typeClassification === 'F' || m._typeEntradaSaida === 'D')) return false;
             var h = typeof m === 'object' ? (m && (m.hora || m.time)) : m;
+            if (typeof h === 'string' && h.toLowerCase().indexOf('falta') !== -1) return false;
             var dig = String(h || '').replace(/\D/g, '');
             return dig !== '' && parseInt(dig, 10) > 0;
         });
@@ -3865,7 +3877,7 @@ function abrirLegenda() {
         var faltasDias = [], faltas = 0, ajusteAtraso = 0;
         arr.forEach(function(d) {
             var n = _diaDoMesPonto(d.date || d.dateTimeStr);
-            var fi = parseInt(d.faltasDiasInteiro) || 0;
+            var fi = (d.faltaDiaInteiro === true ? 1 : 0) || parseInt(d.faltasDiasInteiro, 10) || parseInt(d.faltaDiaInteiro, 10) || 0;
             var fa = parseInt(d.horasFaltaAtraso) || 0;
             if (n && n <= ultimo) {
                 if (fi > 0) { faltas += fi; faltasDias.push(n); }
