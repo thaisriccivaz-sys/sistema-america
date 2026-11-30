@@ -2355,7 +2355,8 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                                 <div class="input-group">
                                                     <label>Entrada (Seg-Sex)</label>
                                                     <input type="time" id="colab-entrada"
-                                                        onchange="calcularHorarioSaida()">
+                                                        oninput="calcularHorarioSaida(true)"
+                                                        onchange="calcularHorarioSaida(false)">
                                                 </div>
                                                 <div class="input-group">
                                                     <label>Saída (Seg-Sex) <small>(Automático)</small></label>
@@ -2365,12 +2366,14 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                                 <div class="input-group">
                                                     <label>Início Intervalo</label>
                                                     <input type="time" id="colab-intervalo-entrada"
-                                                        onchange="calcularHorarioSaida()">
+                                                        oninput="calcularHorarioSaida(true)"
+                                                        onchange="calcularHorarioSaida(false)">
                                                 </div>
                                                 <div class="input-group">
                                                     <label>Fim Intervalo</label>
                                                     <input type="time" id="colab-intervalo-saida"
-                                                        onchange="calcularHorarioSaida()">
+                                                        oninput="calcularHorarioSaida(true)"
+                                                        onchange="calcularHorarioSaida(false)">
                                                 </div>
 
                                                 <div class="input-group span-2" id="colab-box-sabado"
@@ -2383,7 +2386,8 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                                         <div class="input-group">
                                                             <label>Entrada Sábado</label>
                                                             <input type="time" id="colab-sabado-entrada"
-                                                                onchange="calcularHorarioSaida()">
+                                                                oninput="calcularHorarioSaida(true)"
+                                                                onchange="calcularHorarioSaida(false)">
                                                         </div>
                                                         <div class="input-group">
                                                             <label>Saída Sábado (Automático)</label>
@@ -7048,7 +7052,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="rota_redonda.js?v=20261119v1"></script>
-    <script src="app.js?v=20261130v2"></script>
+    <script src="app.js?v=20261130v3"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
     <script src="testes_candidatos.js?v=1787088722966"></script>
     <!-- Global Scroll-to-Top Button -->

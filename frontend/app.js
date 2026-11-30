@@ -2870,7 +2870,7 @@ document.getElementById('form-chaves')?.addEventListener('submit', async (e) => 
 
 
 // --- HELPER PARA ESCALAS NO FORMULÁRIO ---
-window.toggleFormEscalaTipo = function () {
+window.toggleFormEscalaTipo = function (preservarSaida = false) {
     const tipo = document.getElementById('colab-escala-padrao').value;
     const boxFolgas = document.getElementById('colab-box-folgas');
     const boxSabado = document.getElementById('colab-box-sabado');
@@ -2934,7 +2934,9 @@ window.toggleFormEscalaTipo = function () {
         }
     }
 
-    calcularHorarioSaida();
+    if (!preservarSaida) {
+        calcularHorarioSaida(false);
+    }
 }
 
 // Atualiza o título e descrição do bloco de ciclo conforme o tipo de escala
@@ -3244,7 +3246,7 @@ window.atualizarVTSeSelecionado = function () {
     inputT.value = 'R$ 6,20';
 };
 
-window.calcularHorarioSaida = function () {
+window.calcularHorarioSaida = function (apenasPreview = false) {
     const tipo = document.getElementById('colab-escala-padrao').value;
     const entrada = document.getElementById('colab-entrada').value;
     const intEntrada = document.getElementById('colab-intervalo-entrada').value;
@@ -3264,7 +3266,7 @@ window.calcularHorarioSaida = function () {
             if (outSaida) outSaida.value = `${String(hSaida).padStart(2, '0')}:${String(mSaida).padStart(2, '0')}`;
 
             // Pausa = 1h a partir de 6h após entrada (editável — só preenche se estiver vazio)
-            if (!intEntrada && !intSaida) {
+            if (!apenasPreview && !intEntrada && !intSaida) {
                 const pausaInicioMins = entradaMins + 6 * 60;
                 const pausaFimMins = pausaInicioMins + 60;
                 const hPI = Math.floor(pausaInicioMins / 60) % 24;
@@ -3279,7 +3281,7 @@ window.calcularHorarioSaida = function () {
         }
         return; // Encerra: 12x36 não tem cálculo de sábado
     }
-    // ── Demais escalas ──────────────────────────────────────────────────────────
+    // ── Demais escalas (42h semanais) ───────────────────────────────────────────
 
     if (tipo && entrada) {
         // Calcula duração do intervalo em minutos
@@ -3291,14 +3293,16 @@ window.calcularHorarioSaida = function () {
             if (intervaloMins < 0) intervaloMins += 24 * 60;
         }
 
-        // Tempo líquido de trabalho diário
+        // Tempo líquido de trabalho diário (42h semanais)
         let workMins = 0;
         if (tipo === 'padrao_seis_dias' || tipo === 'escala_uma_folga') {
-            workMins = 7 * 60 + 20; // 7h 20m
-        } else if (tipo === 'padrao_sab_4h' || tipo === 'padrao_sab_alternado') {
+            workMins = 7 * 60; // 7h 00m (42h / 6)
+        } else if (tipo === 'padrao_sab_4h') {
+            workMins = 7 * 60 + 36; // 7h 36m ((42h - 4h) / 5)
+        } else if (tipo === 'padrao_sab_alternado') {
             workMins = 8 * 60; // 8h
         } else if (tipo === 'escala_duas_folgas' || tipo === 'padrao_seg_sexta') {
-            workMins = 8 * 60 + 48; // 8h 48m
+            workMins = 8 * 60 + 24; // 8h 24m (42h / 5 -> + 1h intervalo = 9h 24m por dia)
         }
 
         // Definir e preencher intervalo automaticamente se o turno for >= 6 horas (regras da CLT)
@@ -3306,20 +3310,24 @@ window.calcularHorarioSaida = function () {
         if (workMins >= (6 * 60)) {
             almoçoPadraoMin = 60; // 1 hora de almoço
 
-            // Se os campos de intervalo estiverem em branco, preenchemos com um padrão inteligente
+            // Se os campos de intervalo estiverem em branco, considera 1h no cálculo responsivo e preenche ao confirmar
             if (!intEntrada && !intSaida) {
-                const [he, me] = entrada.split(':').map(Number);
-                // Sugere almoço 4 horas após a entrada
-                let tempEntradaAlmoco = (he * 60 + me) + (4 * 60);
-                const hEntAlmoco = Math.floor(tempEntradaAlmoco / 60) % 24;
-                const mEntAlmoco = tempEntradaAlmoco % 60;
+                intervaloMins = almoçoPadraoMin;
+                if (!apenasPreview) {
+                    const [he, me] = entrada.split(':').map(Number);
+                    // Sugere almoço 4 horas após a entrada
+                    let tempEntradaAlmoco = (he * 60 + me) + (4 * 60);
+                    const hEntAlmoco = Math.floor(tempEntradaAlmoco / 60) % 24;
+                    const mEntAlmoco = tempEntradaAlmoco % 60;
 
-                let tempSaidaAlmoco = tempEntradaAlmoco + almoçoPadraoMin;
-                const hSaiAlmoco = Math.floor(tempSaidaAlmoco / 60) % 24;
-                const mSaiAlmoco = tempSaidaAlmoco % 60;
+                    let tempSaidaAlmoco = tempEntradaAlmoco + almoçoPadraoMin;
+                    const hSaiAlmoco = Math.floor(tempSaidaAlmoco / 60) % 24;
+                    const mSaiAlmoco = tempSaidaAlmoco % 60;
 
-                document.getElementById('colab-intervalo-entrada').value = `${String(hEntAlmoco).padStart(2, '0')}:${String(mEntAlmoco).padStart(2, '0')}`;
-                document.getElementById('colab-intervalo-saida').value = `${String(hSaiAlmoco).padStart(2, '0')}:${String(mSaiAlmoco).padStart(2, '0')}`;
+                    document.getElementById('colab-intervalo-entrada').value = `${String(hEntAlmoco).padStart(2, '0')}:${String(mEntAlmoco).padStart(2, '0')}`;
+                    document.getElementById('colab-intervalo-saida').value = `${String(hSaiAlmoco).padStart(2, '0')}:${String(mSaiAlmoco).padStart(2, '0')}`;
+                }
+            } else if (apenasPreview && (!intEntrada || !intSaida)) {
                 intervaloMins = almoçoPadraoMin;
             }
         }
@@ -5551,7 +5559,7 @@ window.editColaborador = async function (id) {
             if (document.getElementById('colab-sabado-entrada')) document.getElementById('colab-sabado-entrada').value = c.sabado_entrada || '';
             if (document.getElementById('colab-sabado-saida')) document.getElementById('colab-sabado-saida').value = c.sabado_saida || '';
 
-            toggleFormEscalaTipo();
+            toggleFormEscalaTipo(Boolean(c.horario_saida));
 
             if (c.escala_folgas) {
                 try {
@@ -25437,7 +25445,7 @@ window._abrirModalRetornoFeriasEscala = function () {
                     <!-- Horários Seg-Sex -->
                     <div>
                         <label style="display:block;font-size:0.82rem;font-weight:700;color:#334155;margin-bottom:5px;">Entrada (Seg-Sex)</label>
-                        <input type="time" id="ret-ferias-entrada" value="${item.horario_entrada || ''}" onchange="window._retFeriasCalcularSaida()" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;box-sizing:border-box;">
+                        <input type="time" id="ret-ferias-entrada" value="${item.horario_entrada || ''}" oninput="window._retFeriasCalcularSaida(true)" onchange="window._retFeriasCalcularSaida(false)" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;box-sizing:border-box;">
                     </div>
                     <div>
                         <label style="display:block;font-size:0.82rem;font-weight:700;color:#334155;margin-bottom:5px;">Saída (Seg-Sex) <small style="color:#64748b;">(Automático)</small></label>
@@ -25445,11 +25453,11 @@ window._abrirModalRetornoFeriasEscala = function () {
                     </div>
                     <div>
                         <label style="display:block;font-size:0.82rem;font-weight:700;color:#334155;margin-bottom:5px;">Início Intervalo</label>
-                        <input type="time" id="ret-ferias-int-entrada" value="${item.intervalo_entrada || ''}" onchange="window._retFeriasCalcularSaida()" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;box-sizing:border-box;">
+                        <input type="time" id="ret-ferias-int-entrada" value="${item.intervalo_entrada || ''}" oninput="window._retFeriasCalcularSaida(true)" onchange="window._retFeriasCalcularSaida(false)" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;box-sizing:border-box;">
                     </div>
                     <div>
                         <label style="display:block;font-size:0.82rem;font-weight:700;color:#334155;margin-bottom:5px;">Fim Intervalo</label>
-                        <input type="time" id="ret-ferias-int-saida" value="${item.intervalo_saida || ''}" onchange="window._retFeriasCalcularSaida()" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;box-sizing:border-box;">
+                        <input type="time" id="ret-ferias-int-saida" value="${item.intervalo_saida || ''}" oninput="window._retFeriasCalcularSaida(true)" onchange="window._retFeriasCalcularSaida(false)" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;box-sizing:border-box;">
                     </div>
 
                     <!-- Horário de Sábado -->
@@ -25460,7 +25468,7 @@ window._abrirModalRetornoFeriasEscala = function () {
                         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
                             <div>
                                 <label style="display:block;font-size:0.8rem;font-weight:600;color:#334155;margin-bottom:4px;">Entrada Sábado</label>
-                                <input type="time" id="ret-ferias-sab-entrada" value="${item.sabado_entrada || ''}" onchange="window._retFeriasCalcularSaida()" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;background:#fff;box-sizing:border-box;">
+                                <input type="time" id="ret-ferias-sab-entrada" value="${item.sabado_entrada || ''}" oninput="window._retFeriasCalcularSaida(true)" onchange="window._retFeriasCalcularSaida(false)" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;background:#fff;box-sizing:border-box;">
                             </div>
                             <div>
                                 <label style="display:block;font-size:0.8rem;font-weight:600;color:#334155;margin-bottom:4px;">Saída Sábado (Automático)</label>
@@ -25533,10 +25541,13 @@ window._retFeriasToggleEscalaTipo = function (preservarChecks) {
         }
     }
 
-    window._retFeriasCalcularSaida();
+    const outSaidaAtual = document.getElementById('ret-ferias-saida');
+    if (!preservarChecks || !outSaidaAtual || !outSaidaAtual.value) {
+        window._retFeriasCalcularSaida(false);
+    }
 };
 
-window._retFeriasCalcularSaida = function () {
+window._retFeriasCalcularSaida = function (apenasPreview = false) {
     const sel = document.getElementById('ret-ferias-escala-padrao');
     if (!sel) return;
     const tipo = sel.value;
@@ -25555,7 +25566,7 @@ window._retFeriasCalcularSaida = function () {
             const hSaida = Math.floor(saidaMins / 60) % 24;
             const mSaida = saidaMins % 60;
             if (outSaida) outSaida.value = `${String(hSaida).padStart(2, '0')}:${String(mSaida).padStart(2, '0')}`;
-            if (!intEntrada && !intSaida && intEntEl && intSaiEl) {
+            if (!apenasPreview && !intEntrada && !intSaida && intEntEl && intSaiEl) {
                 const pIni = entradaMins + 6 * 60;
                 const pFim = pIni + 60;
                 intEntEl.value = `${String(Math.floor(pIni / 60) % 24).padStart(2, '0')}:${String(pIni % 60).padStart(2, '0')}`;
@@ -25576,17 +25587,24 @@ window._retFeriasCalcularSaida = function () {
             if (intervaloMins < 0) intervaloMins += 24 * 60;
         }
         let workMins = 0;
-        if (tipo === 'padrao_seis_dias' || tipo === 'escala_uma_folga') workMins = 7 * 60 + 20;
-        else if (tipo === 'padrao_sab_4h' || tipo === 'padrao_sab_alternado') workMins = 8 * 60;
-        else if (tipo === 'escala_duas_folgas' || tipo === 'padrao_seg_sexta') workMins = 8 * 60 + 48;
+        if (tipo === 'padrao_seis_dias' || tipo === 'escala_uma_folga') workMins = 7 * 60;
+        else if (tipo === 'padrao_sab_4h') workMins = 7 * 60 + 36;
+        else if (tipo === 'padrao_sab_alternado') workMins = 8 * 60;
+        else if (tipo === 'escala_duas_folgas' || tipo === 'padrao_seg_sexta') workMins = 8 * 60 + 24;
 
-        if (workMins >= 360 && !intEntrada && !intSaida && intEntEl && intSaiEl) {
-            const [he, me] = entrada.split(':').map(Number);
-            const tEnt = (he * 60 + me) + 240;
-            const tSai = tEnt + 60;
-            intEntEl.value = `${String(Math.floor(tEnt / 60) % 24).padStart(2, '0')}:${String(tEnt % 60).padStart(2, '0')}`;
-            intSaiEl.value = `${String(Math.floor(tSai / 60) % 24).padStart(2, '0')}:${String(tSai % 60).padStart(2, '0')}`;
-            intervaloMins = 60;
+        if (workMins >= 360) {
+            if (!intEntrada && !intSaida) {
+                intervaloMins = 60;
+                if (!apenasPreview && intEntEl && intSaiEl) {
+                    const [he, me] = entrada.split(':').map(Number);
+                    const tEnt = (he * 60 + me) + 240;
+                    const tSai = tEnt + 60;
+                    intEntEl.value = `${String(Math.floor(tEnt / 60) % 24).padStart(2, '0')}:${String(tEnt % 60).padStart(2, '0')}`;
+                    intSaiEl.value = `${String(Math.floor(tSai / 60) % 24).padStart(2, '0')}:${String(tSai % 60).padStart(2, '0')}`;
+                }
+            } else if (apenasPreview && (!intEntrada || !intSaida)) {
+                intervaloMins = 60;
+            }
         }
 
         if (workMins > 0 && outSaida) {

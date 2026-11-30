@@ -5753,7 +5753,7 @@ app.post('/api/colaboradores/atualizar-escalas-seg-sexta', authenticateToken, (r
                             novoIntSaida = `${String(Math.floor(tempSaiAlmoco / 60) % 24).padStart(2, '0')}:${String(tempSaiAlmoco % 60).padStart(2, '0')}`;
                             intervaloMins = 60;
                         }
-                        const workMins = 8 * 60 + 48; // 8h48m (Seg à Sexta)
+                        const workMins = 8 * 60 + 24; // 8h24m (42h / 5 - Seg à Sexta)
                         const totalMins = (he * 60 + me) + workMins + intervaloMins;
                         novoHorSaida = `${String(Math.floor(totalMins / 60) % 24).padStart(2, '0')}:${String(totalMins % 60).padStart(2, '0')}`;
                     }
