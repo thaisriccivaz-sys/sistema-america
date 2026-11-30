@@ -6,14 +6,31 @@
     let _gsSpinning = false;
     let _gsAudioCtx = null;
     let _gsConfettiId = null;
+    let _gsConfettiAtivo = false;
     let _gsEstado = {
         nomes_texto: '',
         participantes: [],
         quantidade_ganhadores: 1,
         nao_repetir: true,
         sorteados: [],
-        bg_url: '/assets/sorteio-bg-4k.jpg'
+        premio_atual_ordem: 0,
+        proximo_premio_ordem: 1,
+        premios_catalogo: [],
+        bg_url: '/assets/sorteio-bg-main-hd.jpg'
     };
+
+    const _CATALOGO_PADRAO = [
+        { ordem: 1, nome: 'Máquina Lava e Seca', img_url: '/assets/sorteio-premio-1.jpg' },
+        { ordem: 2, nome: 'iPhone', img_url: '/assets/sorteio-premio-2.jpg' },
+        { ordem: 3, nome: 'Air Fryer', img_url: '/assets/sorteio-premio-3.jpg' },
+        { ordem: 4, nome: 'Liquidificador', img_url: '/assets/sorteio-premio-4.jpg' },
+        { ordem: 5, nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-5.jpg' },
+        { ordem: 6, nome: 'Fogão 4 Bocas', img_url: '/assets/sorteio-premio-6.jpg' },
+        { ordem: 7, nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-7.jpg' },
+        { ordem: 8, nome: 'Caixa de Som JBL', img_url: '/assets/sorteio-premio-8.jpg' },
+        { ordem: 9, nome: 'Geladeira', img_url: '/assets/sorteio-premio-9.jpg' },
+        { ordem: 10, nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-10.jpg' }
+    ];
 
     function _gsEhThaisRicci() {
         let usr = '';
@@ -57,17 +74,16 @@
     }
 
     function _gsInjetarEstilos() {
-        if (document.getElementById('gs-sorteio-styles-v2')) return;
-        // Garantir fontes display para nitidez máxima
+        if (document.getElementById('gs-sorteio-styles-v3')) return;
         if (!document.getElementById('gs-sorteio-fonts')) {
             const lk = document.createElement('link');
             lk.id = 'gs-sorteio-fonts';
             lk.rel = 'stylesheet';
-            lk.href = 'https://fonts.googleapis.com/css2?family=Caveat+Brush&family=Fredoka:wght@700&family=Montserrat:ital,wght@0,700;0,800;0,900;1,800;1,900&display=swap';
+            lk.href = 'https://fonts.googleapis.com/css2?family=Fredoka:wght@700&family=Montserrat:ital,wght@0,700;0,800;0,900;1,800;1,900&display=swap';
             document.head.appendChild(lk);
         }
         const st = document.createElement('style');
-        st.id = 'gs-sorteio-styles-v2';
+        st.id = 'gs-sorteio-styles-v3';
         st.textContent = `
             .gs-top-bar {
                 display: flex;
@@ -90,9 +106,21 @@
                 border: 1px solid #cbd5e1;
                 border-radius: 8px;
                 padding: 6px 12px;
-                font-size: 0.85rem;
+                font-size: 0.84rem;
                 color: #0f172a;
                 font-weight: 600;
+            }
+            .gs-premio-badge {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                background: #fef3c7;
+                border: 1px solid #fcd34d;
+                color: #92400e;
+                border-radius: 8px;
+                padding: 6px 12px;
+                font-size: 0.83rem;
+                font-weight: 700;
             }
             .gs-btn-open-link {
                 display: inline-flex;
@@ -103,7 +131,7 @@
                 border: none;
                 border-radius: 8px;
                 padding: 8px 14px;
-                font-size: 0.85rem;
+                font-size: 0.84rem;
                 font-weight: 700;
                 cursor: pointer;
                 text-decoration: none;
@@ -131,13 +159,13 @@
                 background: #e2e8f0;
             }
 
-            /* Palco 4K Responsivo 100% largura disponível */
+            /* Palco HD Responsivo */
             .gs-stage {
                 position: relative;
                 width: 100%;
                 min-height: calc(100vh - 185px);
-                background-color: #053b6e;
-                background-image: url('/assets/sorteio-bg-4k.jpg');
+                background-color: #032d58;
+                background-image: url('/assets/sorteio-bg-main-hd.jpg');
                 background-size: cover;
                 background-position: center center;
                 background-repeat: no-repeat;
@@ -150,19 +178,6 @@
                 justify-content: space-between;
                 padding: 0 clamp(24px, 7.5%, 120px) 16px;
                 container-type: inline-size;
-            }
-            .gs-corner-slogan {
-                position: absolute;
-                top: 14px;
-                left: 20px;
-                z-index: 6;
-                font-family: 'Caveat Brush', cursive;
-                color: #ffffff;
-                font-size: clamp(0.95rem, 1.9cqw, 1.85rem);
-                line-height: 0.92;
-                transform: rotate(-13deg);
-                text-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
-                pointer-events: none;
             }
             .gs-top-brand-zone {
                 display: flex;
@@ -215,11 +230,11 @@
 
             .gs-middle-grid {
                 width: 100%;
-                max-width: 1360px;
+                max-width: 1380px;
                 display: grid;
-                grid-template-columns: minmax(215px, 1fr) minmax(240px, 1.2fr) minmax(215px, 1fr);
+                grid-template-columns: minmax(215px, 1fr) minmax(260px, 1.3fr) minmax(215px, 1fr);
                 align-items: center;
-                gap: clamp(14px, 2.2cqw, 36px);
+                gap: clamp(14px, 2.0cqw, 32px);
                 z-index: 14;
                 margin: 10px 0;
             }
@@ -233,7 +248,7 @@
                 background: linear-gradient(180deg, #fdf5e6 0%, #faecd4 100%);
                 border-radius: 18px;
                 padding: 16px 18px;
-                height: clamp(235px, 26cqw, 310px);
+                height: clamp(245px, 27cqw, 320px);
                 box-shadow: 0 12px 30px rgba(2, 22, 46, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.85);
                 display: flex;
                 flex-direction: column;
@@ -246,7 +261,7 @@
                 color: #06396b;
                 font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 800;
-                font-size: clamp(0.98rem, 1.35cqw, 1.25rem);
+                font-size: clamp(0.98rem, 1.35cqw, 1.22rem);
                 margin-bottom: 6px;
             }
             .gs-textarea {
@@ -310,7 +325,7 @@
                 background: #fdf2f8;
             }
 
-            /* Coluna central: Urna + Botão */
+            /* Coluna central: Urna + Botões lado a lado */
             .gs-center-col {
                 display: flex;
                 flex-direction: column;
@@ -319,7 +334,7 @@
             }
             .gs-urna-wrap {
                 position: relative;
-                width: clamp(195px, 23cqw, 330px);
+                width: clamp(190px, 22cqw, 315px);
                 aspect-ratio: 420 / 235;
                 filter: drop-shadow(0 14px 20px rgba(2, 18, 38, 0.48));
             }
@@ -328,8 +343,8 @@
                 top: 56%;
                 left: 50%;
                 transform: translate(-50%, -50%);
-                width: clamp(38px, 4.3cqw, 60px);
-                height: clamp(38px, 4.3cqw, 60px);
+                width: clamp(38px, 4.2cqw, 58px);
+                height: clamp(38px, 4.2cqw, 58px);
                 border-radius: 50%;
                 background: rgba(255, 255, 255, 0.94);
                 padding: 7px;
@@ -343,23 +358,29 @@
                 height: 86%;
                 object-fit: contain;
             }
+            .gs-buttons-row {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex-wrap: wrap;
+                gap: 10px;
+            }
             .gs-btn-sortear {
-                width: clamp(220px, 25cqw, 360px);
-                padding: 12px 22px;
+                padding: 11px 20px;
                 border-radius: 999px;
                 border: 2.5px solid #f5a3c0;
                 background: linear-gradient(180deg, #cf0b58 0%, #a50443 100%);
                 color: #ffffff;
                 font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: clamp(0.95rem, 1.45cqw, 1.35rem);
-                letter-spacing: 0.04em;
+                font-size: clamp(0.84rem, 1.15cqw, 1.08rem);
+                letter-spacing: 0.03em;
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                gap: 10px;
+                gap: 8px;
                 cursor: pointer;
-                box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+                box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
                 transition: transform 0.16s ease, filter 0.2s ease;
             }
             .gs-btn-sortear:hover:not(:disabled) {
@@ -368,58 +389,78 @@
             }
             .gs-btn-sortear:disabled {
                 cursor: wait;
-                opacity: 0.88;
+                opacity: 0.85;
+            }
+            .gs-btn-resortear {
+                padding: 11px 18px;
+                border-radius: 999px;
+                border: 2.5px solid #fde047;
+                background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+                color: #ffffff;
+                font-family: 'Montserrat', 'Inter', sans-serif;
+                font-weight: 900;
+                font-size: clamp(0.82rem, 1.1cqw, 1.02rem);
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                gap: 7px;
+                cursor: pointer;
+                box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+                transition: transform 0.16s ease, filter 0.2s ease;
+            }
+            .gs-btn-resortear:hover:not(:disabled) {
+                transform: translateY(-2px) scale(1.02);
+                filter: brightness(1.07);
+            }
+            .gs-btn-resortear:disabled {
+                cursor: not-allowed;
+                opacity: 0.55;
             }
             .gs-play-tri {
                 width: 0;
                 height: 0;
-                border-top: 8px solid transparent;
-                border-bottom: 8px solid transparent;
-                border-left: 14px solid #ffffff;
+                border-top: 7px solid transparent;
+                border-bottom: 7px solid transparent;
+                border-left: 12px solid #ffffff;
                 display: inline-block;
             }
 
             /* Configurações editáveis */
             .gs-cfg-label {
-                font-size: 0.9rem;
+                font-size: 0.86rem;
                 font-weight: 700;
                 color: #1e293b;
-                margin-top: 4px;
+                margin-top: 2px;
             }
             .gs-stepper-row {
                 display: flex;
                 align-items: center;
                 gap: 10px;
-                margin: 14px 0;
+                margin: 8px 0 10px;
             }
             .gs-step-btn {
-                width: 40px;
-                height: 40px;
+                width: 36px;
+                height: 36px;
                 border-radius: 9px;
                 border: none;
                 background: #b1064c;
                 color: #ffffff;
-                font-size: 1.35rem;
+                font-size: 1.25rem;
                 font-weight: 800;
                 cursor: pointer;
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                transition: filter 0.15s, transform 0.12s;
-            }
-            .gs-step-btn:hover {
-                filter: brightness(1.1);
-                transform: scale(1.04);
             }
             .gs-step-input {
-                width: 74px;
-                height: 40px;
+                width: 68px;
+                height: 36px;
                 border-radius: 9px;
                 border: 1.5px solid #dfd5c5;
                 background: #ffffff;
                 text-align: center;
                 font-family: 'Inter', sans-serif;
-                font-size: 1.25rem;
+                font-size: 1.15rem;
                 font-weight: 800;
                 color: #0f172a;
                 outline: none;
@@ -427,17 +468,17 @@
             .gs-check-label {
                 display: flex;
                 align-items: center;
-                gap: 9px;
-                font-size: 0.88rem;
+                gap: 8px;
+                font-size: 0.84rem;
                 font-weight: 600;
                 color: #1e293b;
-                line-height: 1.32;
+                line-height: 1.28;
                 cursor: pointer;
                 text-transform: none;
             }
             .gs-check-label input[type="checkbox"] {
-                width: 20px;
-                height: 20px;
+                width: 18px;
+                height: 18px;
                 accent-color: #b1064c;
                 cursor: pointer;
                 flex-shrink: 0;
@@ -550,58 +591,72 @@
                 text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
             }
 
-            /* Comemoração interna */
+            /* Overlay interno do Prêmio Ganho */
+            .gs-premio-overlay {
+                position: absolute;
+                inset: 0;
+                z-index: 40;
+                background: #032d58;
+                display: none;
+                overflow: hidden;
+            }
+            .gs-premio-overlay.visible {
+                display: block;
+            }
+            .gs-premio-stage {
+                position: absolute;
+                inset: 0;
+                background-size: 100% 100%;
+                background-position: center;
+                background-repeat: no-repeat;
+                container-type: inline-size;
+            }
+            .gs-premio-winner-box {
+                position: absolute;
+                left: 23.2%;
+                top: 76.2%;
+                width: 53.6%;
+                height: 13.0%;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                text-align: center;
+            }
+            .gs-premio-pill {
+                display: inline-block;
+                background: linear-gradient(90deg, #cf0b58 0%, #e11d48 50%, #cf0b58 100%);
+                color: #ffffff;
+                font-family: 'Montserrat', 'Inter', sans-serif;
+                font-weight: 900;
+                font-size: 1.25cqw;
+                padding: 0.2cqw 1.2cqw;
+                border-radius: 999px;
+                margin-bottom: 0.3cqw;
+            }
+            .gs-premio-winner-name {
+                font-family: 'Montserrat', 'Inter', sans-serif;
+                font-weight: 900;
+                font-size: 2.65cqw;
+                color: #06396b;
+                line-height: 1.1;
+                text-transform: none;
+            }
+            .gs-premio-ctrls {
+                position: absolute;
+                bottom: 14px;
+                right: 16px;
+                z-index: 48;
+                display: flex;
+                gap: 8px;
+            }
             .gs-confetti-canvas {
                 position: absolute;
                 inset: 0;
                 width: 100%;
                 height: 100%;
                 pointer-events: none;
-                z-index: 35;
-            }
-            .gs-celebration {
-                position: absolute;
-                inset: 0;
-                z-index: 40;
-                background: rgba(4, 30, 62, 0.74);
-                backdrop-filter: blur(5px);
-                display: none;
-                align-items: center;
-                justify-content: center;
-                padding: 20px;
-            }
-            .gs-celebration.visible {
-                display: flex;
-            }
-            .gs-celebration-card {
-                background: linear-gradient(180deg, #fffdf7 0%, #fcf1db 100%);
-                border: 4px solid #fbbf24;
-                border-radius: 24px;
-                padding: 28px 40px;
-                max-width: 72%;
-                min-width: 340px;
-                text-align: center;
-                box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
-            }
-            .gs-celebration-badge {
-                display: inline-block;
-                background: linear-gradient(90deg, #c90a56 0%, #e11d48 50%, #c90a56 100%);
-                color: #ffffff;
-                font-family: 'Montserrat', 'Inter', sans-serif;
-                font-weight: 900;
-                font-size: clamp(1.25rem, 2.2cqw, 2.0rem);
-                padding: 6px 24px;
-                border-radius: 999px;
-                margin: 8px 0 14px 0;
-            }
-            .gs-celebration-name {
-                font-family: 'Montserrat', 'Inter', sans-serif;
-                font-weight: 900;
-                font-size: clamp(1.5rem, 2.8cqw, 2.5rem);
-                color: #06396b;
-                margin-bottom: 18px;
-                line-height: 1.2;
-                text-transform: none;
+                z-index: 45;
             }
         `;
         document.head.appendChild(st);
@@ -630,10 +685,28 @@
         if (totEl) totEl.textContent = String(nomes.length);
 
         const sortInfo = document.getElementById('gs-sorteados-count');
-        const btnResetSort = document.getElementById('gs-btn-reset-sorteados');
+        const btnResetTudo = document.getElementById('gs-btn-reset-tudo');
+        const premioInfo = document.getElementById('gs-prox-premio-info');
+        const btnResortear = document.getElementById('gs-btn-resortear');
+
         const qtdSort = Array.isArray(_gsEstado.sorteados) ? _gsEstado.sorteados.length : 0;
+        const ordAtual = Number(_gsEstado.premio_atual_ordem || 0);
+        const proxOrd = Number(_gsEstado.proximo_premio_ordem || 1);
+        const cat = Array.isArray(_gsEstado.premios_catalogo) && _gsEstado.premios_catalogo.length
+            ? _gsEstado.premios_catalogo
+            : _CATALOGO_PADRAO;
+        const proxObj = cat.find(p => p.ordem === proxOrd) || cat[0];
+
         if (sortInfo) sortInfo.textContent = `Já sorteados: ${qtdSort}`;
-        if (btnResetSort) btnResetSort.style.display = qtdSort > 0 ? 'inline-flex' : 'none';
+        if (premioInfo && proxObj) {
+            premioInfo.innerHTML = `<i class="ph-fill ph-gift"></i> Próximo: ${proxObj.ordem}º Prêmio (${_gsEsc(proxObj.nome)})`;
+        }
+        if (btnResetTudo) {
+            btnResetTudo.style.display = (qtdSort > 0 || ordAtual > 0) ? 'inline-flex' : 'none';
+        }
+        if (btnResortear && !_gsSpinning) {
+            btnResortear.disabled = !(ordAtual >= 1);
+        }
     }
 
     async function _gsSalvarConfigAgora(extraPayload) {
@@ -667,7 +740,7 @@
             }
             if (data.estado) {
                 _gsEstado = data.estado;
-                if (extraPayload && (extraPayload.limpar_lista || extraPayload.reiniciar_sorteados)) {
+                if (extraPayload && (extraPayload.limpar_lista || extraPayload.reiniciar_sorteados || extraPayload.reiniciar_premios)) {
                     if (ta && extraPayload.limpar_lista) ta.value = '';
                     const slot = document.getElementById('gs-ganhador-slot');
                     if (slot) {
@@ -726,7 +799,7 @@
             const conf = await Swal.fire({
                 icon: 'warning',
                 title: 'Limpar lista de participantes?',
-                text: 'Todos os nomes colados e o histórico de sorteados serão limpos.',
+                text: 'Todos os nomes colados, histórico de sorteados e fila de prêmios serão reiniciados.',
                 showCancelButton: true,
                 confirmButtonText: 'Sim, limpar lista',
                 cancelButtonText: 'Cancelar',
@@ -740,14 +813,14 @@
         await _gsSalvarConfigAgora({ limpar_lista: true, nomes_texto: '' });
     };
 
-    window._gsReiniciarSorteados = async function () {
-        await _gsSalvarConfigAgora({ reiniciar_sorteados: true });
+    window._gsReiniciarCicloCompleto = async function () {
+        await _gsSalvarConfigAgora({ reiniciar_sorteados: true, reiniciar_premios: true });
         if (typeof Swal !== 'undefined') {
             Swal.fire({
                 toast: true,
                 position: 'top-end',
                 icon: 'success',
-                title: 'Histórico de sorteados zerado! Todos os nomes estão disponíveis novamente.',
+                title: 'Sorteados zerados e fila voltada ao 1º prêmio!',
                 showConfirmButton: false,
                 timer: 2600
             });
@@ -813,7 +886,7 @@
         } catch (_) {}
     }
 
-    function _gsIniciarConfetes() {
+    function _gsIniciarConfetesContinuos() {
         const canvas = document.getElementById('gs-confetti-canvas');
         if (!canvas) return;
         const ctx = canvas.getContext('2d');
@@ -822,7 +895,7 @@
         const cores = ['#fbbf24', '#e11d48', '#10b981', '#38bdf8', '#f97316', '#ffffff', '#a855f7'];
         const pecas = Array.from({ length: 140 }, () => ({
             x: Math.random() * canvas.width,
-            y: -20 - Math.random() * canvas.height * 0.5,
+            y: -20 - Math.random() * canvas.height,
             w: 6 + Math.random() * 7,
             h: 9 + Math.random() * 9,
             cor: cores[Math.floor(Math.random() * cores.length)],
@@ -832,10 +905,13 @@
             vrot: -0.14 + Math.random() * 0.28
         }));
         cancelAnimationFrame(_gsConfettiId);
-        const fim = performance.now() + 6500;
-        function tick(now) {
+        _gsConfettiAtivo = true;
+        function tick() {
+            if (!_gsConfettiAtivo) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                return;
+            }
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-            if (now > fim) return;
             pecas.forEach(p => {
                 p.x += p.vx;
                 p.y += p.vy;
@@ -854,15 +930,23 @@
     }
 
     window._gsFecharComemoracao = function () {
-        const el = document.getElementById('gs-celebration-overlay');
+        _gsConfettiAtivo = false;
+        cancelAnimationFrame(_gsConfettiId);
+        const canvas = document.getElementById('gs-confetti-canvas');
+        if (canvas) {
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+        const el = document.getElementById('gs-premio-overlay');
         if (el) el.classList.remove('visible');
     };
 
-    window._gsRealizarSorteioInterno = async function () {
+    window._gsRealizarSorteioInterno = async function (repetirPremio = false) {
         if (_gsSpinning) return;
         await _gsSalvarConfigAgora();
 
         const btn = document.getElementById('gs-btn-sortear');
+        const btnRe = document.getElementById('gs-btn-resortear');
         const lbl = document.getElementById('gs-btn-sortear-lbl');
         const slot = document.getElementById('gs-ganhador-slot');
         const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
@@ -870,12 +954,14 @@
         window._gsFecharComemoracao();
         _gsSpinning = true;
         if (btn) btn.disabled = true;
-        if (lbl) lbl.textContent = 'SORTEANDO...';
+        if (btnRe) btnRe.disabled = true;
+        if (lbl) lbl.textContent = repetirPremio ? 'SORTEANDO DE NOVO...' : 'SORTEANDO...';
 
         try {
             const r = await fetch(`${apiBase}/public/sorteio/realizar`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' }
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ repetir_premio: Boolean(repetirPremio) })
             });
             const res = await r.json();
             if (!r.ok || !res.ok) {
@@ -915,15 +1001,21 @@
                 _gsAtualizarContadoresLocais();
             }
 
-            const ov = document.getElementById('gs-celebration-overlay');
-            const badge = document.getElementById('gs-celebration-badge');
-            const nameEl = document.getElementById('gs-celebration-name');
-            if (ov && nameEl) {
-                if (badge) badge.textContent = ganhadores.length > 1 ? '🎉 Vocês ganharam! 🎉' : '🎉 Você ganhou! 🎉';
-                nameEl.innerHTML = ganhadores.map(g => _gsEsc(g)).join('<br>');
+            await new Promise(rs => setTimeout(rs, 600));
+
+            const ov = document.getElementById('gs-premio-overlay');
+            const stgPr = document.getElementById('gs-premio-stage');
+            const pill = document.getElementById('gs-premio-pill');
+            const nameEl = document.getElementById('gs-premio-winner-name');
+            if (ov && stgPr && nameEl) {
+                const pr = res.premio || {};
+                const imgUrl = pr.img_url || '/assets/sorteio-premio-1.jpg';
+                stgPr.style.backgroundImage = `url('${imgUrl}')`;
+                if (pill) pill.textContent = ganhadores.length > 1 ? '🎉 Vocês ganharam! 🎉' : '🎉 Você ganhou! 🎉';
+                nameEl.textContent = ganhadores.join(' • ');
                 ov.classList.add('visible');
                 _gsTocarVitoria();
-                _gsIniciarConfetes();
+                _gsIniciarConfetesContinuos();
             }
         } catch (err) {
             if (typeof Swal !== 'undefined') {
@@ -934,6 +1026,7 @@
         } finally {
             _gsSpinning = false;
             if (btn) btn.disabled = false;
+            if (btnRe) btnRe.disabled = !(Number(_gsEstado.premio_atual_ordem || 0) >= 1);
             if (lbl) lbl.textContent = 'REALIZAR SORTEIO';
         }
     };
@@ -976,17 +1069,18 @@
                         </button>
                     </div>
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <span class="gs-premio-badge" id="gs-prox-premio-info">
+                            <i class="ph-fill ph-gift"></i> Próximo: 1º Prêmio (Máquina Lava e Seca)
+                        </span>
                         <span id="gs-sorteados-count" style="font-size:0.82rem; font-weight:600; color:#475569;">Já sorteados: 0</span>
-                        <button type="button" class="gs-btn-sec" id="gs-btn-reset-sorteados" style="display:none;" onclick="window._gsReiniciarSorteados()">
-                            <i class="ph ph-arrow-counter-clockwise"></i> Reiniciar sorteados
+                        <button type="button" class="gs-btn-sec" id="gs-btn-reset-tudo" style="display:none;" onclick="window._gsReiniciarCicloCompleto()" title="Zerar já sorteados e voltar para o 1º prêmio">
+                            <i class="ph ph-arrow-counter-clockwise"></i> Reiniciar no 1º prêmio
                         </button>
                         <span id="gs-save-status" style="font-size:0.82rem; font-weight:700; color:#16a34a;">Sincronizado ✓</span>
                     </div>
                 </div>
 
                 <div class="gs-stage" id="gs-stage-el">
-                    <div class="gs-corner-slogan">GENTE<br>QUE<br>FAZ<br>ACONTECER</div>
-
                     <!-- Topo Vetorial + Logo Oficial -->
                     <div class="gs-top-brand-zone">
                         <div class="gs-cream-logo-tab">
@@ -1013,7 +1107,7 @@
                         </div>
                     </div>
 
-                    <!-- Centro: Participantes | Urna 3D + Botão | Configurações -->
+                    <!-- Centro: Participantes | Urna 3D + 2 Botões | Configurações -->
                     <div class="gs-middle-grid">
                         <div class="gs-cream-card">
                             <div class="gs-card-title">
@@ -1057,10 +1151,16 @@
                                 </div>
                             </div>
 
-                            <button type="button" class="gs-btn-sortear" id="gs-btn-sortear" onclick="window._gsRealizarSorteioInterno()">
-                                <span class="gs-play-tri"></span>
-                                <span id="gs-btn-sortear-lbl">REALIZAR SORTEIO</span>
-                            </button>
+                            <div class="gs-buttons-row">
+                                <button type="button" class="gs-btn-sortear" id="gs-btn-sortear" onclick="window._gsRealizarSorteioInterno(false)">
+                                    <span class="gs-play-tri"></span>
+                                    <span id="gs-btn-sortear-lbl">REALIZAR SORTEIO</span>
+                                </button>
+                                <button type="button" class="gs-btn-resortear" id="gs-btn-resortear" onclick="window._gsRealizarSorteioInterno(true)" disabled title="Sorteia novamente este mesmo prêmio mantendo quem saiu como sorteado">
+                                    <i class="ph-bold ph-arrows-clockwise"></i>
+                                    <span>Sortear novamente</span>
+                                </button>
+                            </div>
                         </div>
 
                         <div class="gs-cream-card">
@@ -1079,7 +1179,7 @@
                             </div>
                             <label class="gs-check-label">
                                 <input type="checkbox" id="gs-chk-nao-repetir" checked onchange="window._gsOnTextareaInput()">
-                                <span>Não permitir o mesmo nome em novos sorteios</span>
+                                <span>Não permitir o mesmo nome em novos sorteios (reinicia automaticamente ao acabar a lista)</span>
                             </label>
                         </div>
                     </div>
@@ -1120,20 +1220,24 @@
                         <div class="gs-footer-party">FESTA DE FIM DE ANO – AMÉRICA RENTAL</div>
                     </div>
 
-                    <!-- Confetes + Animação Você ganhou! -->
-                    <canvas class="gs-confetti-canvas" id="gs-confetti-canvas"></canvas>
-                    <div class="gs-celebration" id="gs-celebration-overlay" onclick="if(event.target===this) window._gsFecharComemoracao()">
-                        <div class="gs-celebration-card">
-                            <div style="font-size:3.6rem; line-height:1;">🏆</div>
-                            <div>
-                                <span class="gs-celebration-badge" id="gs-celebration-badge">🎉 Você ganhou! 🎉</span>
+                    <!-- Overlay interno do Prêmio Ganho + Confetes -->
+                    <div class="gs-premio-overlay" id="gs-premio-overlay">
+                        <div class="gs-premio-stage" id="gs-premio-stage">
+                            <div class="gs-premio-winner-box">
+                                <span class="gs-premio-pill" id="gs-premio-pill">🎉 Você ganhou! 🎉</span>
+                                <div class="gs-premio-winner-name" id="gs-premio-winner-name"></div>
                             </div>
-                            <div class="gs-celebration-name" id="gs-celebration-name"></div>
-                            <button type="button" class="gs-btn-open-link" style="background:#06396b; border-radius:999px; padding:10px 28px; font-size:0.95rem;" onclick="window._gsFecharComemoracao()">
-                                Continuar
+                        </div>
+                        <div class="gs-premio-ctrls">
+                            <button type="button" class="gs-btn-resortear" style="padding:8px 16px; font-size:0.82rem;" onclick="window._gsRealizarSorteioInterno(true)">
+                                <i class="ph-bold ph-arrows-clockwise"></i> Sortear novamente
+                            </button>
+                            <button type="button" class="gs-btn-open-link" style="background:#06396b; border-radius:999px; padding:8px 18px; font-size:0.82rem;" onclick="window._gsFecharComemoracao()">
+                                Próximo sorteio
                             </button>
                         </div>
                     </div>
+                    <canvas class="gs-confetti-canvas" id="gs-confetti-canvas"></canvas>
                 </div>
             `;
             _gsMontarLampadas();
@@ -1160,7 +1264,7 @@
                 if (stg && est.bg_url) {
                     const img = new Image();
                     img.onload = () => { stg.style.backgroundImage = `url('${est.bg_url}')`; };
-                    img.onerror = () => { stg.style.backgroundImage = `url('${est.bg_fallback_url || '/assets/sorteio-bg-4k.jpg'}')`; };
+                    img.onerror = () => { stg.style.backgroundImage = `url('${est.bg_fallback_url || '/assets/sorteio-bg-main-hd.jpg'}')`; };
                     img.src = est.bg_url;
                 }
                 _gsAtualizarContadoresLocais();
