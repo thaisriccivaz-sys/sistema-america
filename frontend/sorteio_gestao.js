@@ -16,20 +16,21 @@
         premio_atual_ordem: 0,
         proximo_premio_ordem: 1,
         premios_catalogo: [],
-        bg_url: '/assets/sorteio-bg-main-hd.jpg'
+        frame_left_url: '/assets/sorteio-frame-left.png',
+        frame_right_url: '/assets/sorteio-frame-right.png'
     };
 
     const _CATALOGO_PADRAO = [
-        { ordem: 1, nome: 'Máquina Lava e Seca', img_url: '/assets/sorteio-premio-1.jpg' },
-        { ordem: 2, nome: 'iPhone', img_url: '/assets/sorteio-premio-2.jpg' },
-        { ordem: 3, nome: 'Air Fryer', img_url: '/assets/sorteio-premio-3.jpg' },
-        { ordem: 4, nome: 'Liquidificador', img_url: '/assets/sorteio-premio-4.jpg' },
-        { ordem: 5, nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-5.jpg' },
-        { ordem: 6, nome: 'Fogão 4 Bocas', img_url: '/assets/sorteio-premio-6.jpg' },
-        { ordem: 7, nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-7.jpg' },
-        { ordem: 8, nome: 'Caixa de Som JBL', img_url: '/assets/sorteio-premio-8.jpg' },
-        { ordem: 9, nome: 'Geladeira', img_url: '/assets/sorteio-premio-9.jpg' },
-        { ordem: 10, nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-10.jpg' }
+        { ordem: 1,  nome: 'Máquina Lava e Seca',        img_url: '/assets/sorteio-produto-1.png' },
+        { ordem: 2,  nome: 'Air Fryer',                  img_url: '/assets/sorteio-produto-2.png' },
+        { ordem: 3,  nome: 'Liquidificador',             img_url: '/assets/sorteio-produto-3.png' },
+        { ordem: 4,  nome: 'Fogão 4 Bocas',              img_url: '/assets/sorteio-produto-4.png' },
+        { ordem: 5,  nome: 'Geladeira',                  img_url: '/assets/sorteio-produto-5.png' },
+        { ordem: 6,  nome: 'iPhone',                     img_url: '/assets/sorteio-produto-6.png' },
+        { ordem: 7,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-produto-7.png' },
+        { ordem: 8,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-produto-8.png' },
+        { ordem: 9,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-produto-9.png' },
+        { ordem: 10, nome: 'Caixa de Som JBL',           img_url: '/assets/sorteio-produto-10.png' }
     ];
 
     function _gsEhThaisRicci() {
@@ -74,7 +75,7 @@
     }
 
     function _gsInjetarEstilos() {
-        if (document.getElementById('gs-sorteio-styles-v3')) return;
+        if (document.getElementById('gs-sorteio-styles-v4')) return;
         if (!document.getElementById('gs-sorteio-fonts')) {
             const lk = document.createElement('link');
             lk.id = 'gs-sorteio-fonts';
@@ -83,7 +84,7 @@
             document.head.appendChild(lk);
         }
         const st = document.createElement('style');
-        st.id = 'gs-sorteio-styles-v3';
+        st.id = 'gs-sorteio-styles-v4';
         st.textContent = `
             .gs-top-bar {
                 display: flex;
@@ -159,16 +160,12 @@
                 background: #e2e8f0;
             }
 
-            /* Palco HD Responsivo */
+            /* Palco HD Responsivo sem cortes */
             .gs-stage {
                 position: relative;
                 width: 100%;
                 min-height: calc(100vh - 185px);
-                background-color: #032d58;
-                background-image: url('/assets/sorteio-bg-main-hd.jpg');
-                background-size: cover;
-                background-position: center center;
-                background-repeat: no-repeat;
+                background-color: #022e5d;
                 border-radius: 16px;
                 box-shadow: 0 14px 40px rgba(4, 41, 79, 0.28);
                 overflow: hidden;
@@ -179,21 +176,44 @@
                 padding: 0 clamp(24px, 7.5%, 120px) 16px;
                 container-type: inline-size;
             }
+            .gs-frame-left,
+            .gs-frame-right {
+                position: absolute;
+                top: 0;
+                bottom: 0;
+                height: 100%;
+                width: auto;
+                max-width: 32%;
+                pointer-events: none;
+                z-index: 2;
+            }
+            .gs-frame-left {
+                left: 0;
+                object-fit: contain;
+                object-position: left top;
+            }
+            .gs-frame-right {
+                right: 0;
+                object-fit: contain;
+                object-position: right top;
+            }
+
             .gs-top-brand-zone {
                 display: flex;
                 flex-direction: column;
                 align-items: center;
                 z-index: 12;
                 width: 100%;
+                flex-shrink: 0;
             }
             .gs-cream-logo-tab {
-                background: linear-gradient(180deg, #fdf6e4 0%, #f9ebd0 100%);
-                padding: 8px 34px 10px;
+                background: linear-gradient(180deg, #fdf7e7 0%, #faedd3 100%);
+                padding: 7px 32px 9px;
                 border-radius: 0 0 20px 20px;
                 box-shadow: 0 6px 20px rgba(2, 24, 48, 0.32);
             }
             .gs-cream-logo-tab img {
-                height: clamp(28px, 3.8cqw, 52px);
+                height: clamp(26px, 3.6cqw, 48px);
                 width: auto;
                 display: block;
             }
@@ -201,7 +221,7 @@
                 display: flex;
                 flex-direction: column;
                 align-items: center;
-                margin-top: 6px;
+                margin-top: 5px;
             }
             .gs-headline-row {
                 display: flex;
@@ -211,21 +231,41 @@
             .gs-headline-sorteio {
                 font-family: 'Fredoka', 'Montserrat', sans-serif;
                 font-weight: 700;
-                font-size: clamp(2.0rem, 4.9cqw, 4.3rem);
+                font-size: clamp(1.9rem, 4.6cqw, 4.1rem);
                 line-height: 0.92;
                 color: #fbbf24;
                 transform: rotate(-1.5deg);
-                text-shadow: 0 3px 0 #04294f, 0 6px 16px rgba(0, 0, 0, 0.35);
+                text-shadow: 0 3px 0 #032244, 0 6px 16px rgba(0, 0, 0, 0.35);
             }
             .gs-headline-denomes {
                 font-family: 'Montserrat', sans-serif;
                 font-style: italic;
                 font-weight: 900;
-                font-size: clamp(1.3rem, 3.0cqw, 2.7rem);
+                font-size: clamp(1.25rem, 2.85cqw, 2.55rem);
                 line-height: 0.98;
                 color: #ffffff;
                 margin-top: 2px;
-                text-shadow: 0 3px 0 #04294f;
+                text-shadow: 0 3px 0 #032244;
+            }
+            .gs-headline-premio-sub {
+                font-family: 'Montserrat', sans-serif;
+                font-style: italic;
+                font-weight: 900;
+                font-size: clamp(1.2rem, 2.8cqw, 2.5rem);
+                line-height: 0.96;
+                color: #ffffff;
+                transform: rotate(-1.5deg);
+                text-shadow: 0 3px 0 #032244;
+            }
+            .gs-headline-ganho-main {
+                font-family: 'Montserrat', 'Fredoka', sans-serif;
+                font-style: italic;
+                font-weight: 900;
+                font-size: clamp(2.0rem, 4.8cqw, 4.2rem);
+                line-height: 0.92;
+                color: #fbbf24;
+                transform: rotate(-1.5deg);
+                text-shadow: 0 3px 0 #032244, 0 6px 16px rgba(0, 0, 0, 0.35);
             }
 
             .gs-middle-grid {
@@ -325,7 +365,6 @@
                 background: #fdf2f8;
             }
 
-            /* Coluna central: Urna + Botões lado a lado */
             .gs-center-col {
                 display: flex;
                 flex-direction: column;
@@ -374,7 +413,7 @@
                 font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
                 font-size: clamp(0.84rem, 1.15cqw, 1.08rem);
-                letter-spacing: 0.03em;
+                letter-spacing: 0.02em;
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
@@ -382,6 +421,7 @@
                 cursor: pointer;
                 box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
                 transition: transform 0.16s ease, filter 0.2s ease;
+                text-transform: none;
             }
             .gs-btn-sortear:hover:not(:disabled) {
                 transform: translateY(-2px) scale(1.02);
@@ -399,7 +439,7 @@
                 color: #ffffff;
                 font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: clamp(0.82rem, 1.1cqw, 1.02rem);
+                font-size: clamp(0.82rem, 1.1cqw, 1.04rem);
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
@@ -407,6 +447,7 @@
                 cursor: pointer;
                 box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
                 transition: transform 0.16s ease, filter 0.2s ease;
+                text-transform: none;
             }
             .gs-btn-resortear:hover:not(:disabled) {
                 transform: translateY(-2px) scale(1.02);
@@ -425,7 +466,6 @@
                 display: inline-block;
             }
 
-            /* Configurações editáveis */
             .gs-cfg-label {
                 font-size: 0.86rem;
                 font-weight: 700;
@@ -484,13 +524,13 @@
                 flex-shrink: 0;
             }
 
-            /* Letreiro Dourado 3D GANHADOR(A) */
             .gs-bottom-zone {
                 width: 100%;
                 display: flex;
                 flex-direction: column;
                 align-items: center;
                 z-index: 15;
+                flex-shrink: 0;
             }
             .gs-marquee-outer {
                 position: relative;
@@ -500,7 +540,7 @@
                 border-radius: 28px;
                 padding: 15px;
                 box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 24px rgba(251, 191, 36, 0.35), inset 0 2px 3px rgba(255, 255, 255, 0.75);
-                margin-top: 18px;
+                margin-top: 16px;
             }
             .gs-trophy-svg {
                 position: absolute;
@@ -591,37 +631,40 @@
                 text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
             }
 
-            /* Overlay interno do Prêmio Ganho */
+            /* Overlay interno Responsivo do Prêmio Ganho */
             .gs-premio-overlay {
                 position: absolute;
                 inset: 0;
                 z-index: 40;
-                background: #032d58;
+                background: #022e5d;
                 display: none;
+                flex-direction: column;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 clamp(24px, 7.5%, 120px) 16px;
                 overflow: hidden;
             }
             .gs-premio-overlay.visible {
-                display: block;
-            }
-            .gs-premio-stage {
-                position: absolute;
-                inset: 0;
-                background-size: 100% 100%;
-                background-position: center;
-                background-repeat: no-repeat;
-                container-type: inline-size;
-            }
-            .gs-premio-winner-box {
-                position: absolute;
-                left: 23.2%;
-                top: 76.2%;
-                width: 53.6%;
-                height: 13.0%;
                 display: flex;
-                flex-direction: column;
-                align-items: center;
+            }
+            .gs-premio-product-zone {
+                flex: 1;
+                min-height: 0;
+                width: 100%;
+                display: flex;
+                align-items: flex-end;
                 justify-content: center;
-                text-align: center;
+                z-index: 12;
+            }
+            .gs-premio-produto-img {
+                display: block;
+                height: 100%;
+                max-height: 290px;
+                width: auto;
+                max-width: 80%;
+                object-fit: contain;
+                object-position: center bottom;
+                margin-bottom: -14px;
             }
             .gs-premio-pill {
                 display: inline-block;
@@ -629,15 +672,15 @@
                 color: #ffffff;
                 font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: 1.25cqw;
-                padding: 0.2cqw 1.2cqw;
+                font-size: clamp(0.8rem, 1.2cqw, 1.05rem);
+                padding: 4px 16px;
                 border-radius: 999px;
-                margin-bottom: 0.3cqw;
+                margin-bottom: 5px;
             }
             .gs-premio-winner-name {
                 font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: 2.65cqw;
+                font-size: clamp(1.35rem, 2.5cqw, 2.35rem);
                 color: #06396b;
                 line-height: 1.1;
                 text-transform: none;
@@ -648,7 +691,6 @@
                 right: 16px;
                 z-index: 48;
                 display: flex;
-                gap: 8px;
             }
             .gs-confetti-canvas {
                 position: absolute;
@@ -663,8 +705,6 @@
     }
 
     function _gsMontarLampadas() {
-        const layer = document.getElementById('gs-bulbs-layer');
-        if (!layer) return;
         const pts = [];
         for (let i = 0; i <= 14; i++) {
             const x = 4 + (i * 92 / 14);
@@ -675,7 +715,8 @@
             pts.push([4 + (i * 92 / 14), 94]);
         }
         [28, 50, 72].forEach(y => { pts.push([1.5, y]); pts.push([98.5, y]); });
-        layer.innerHTML = pts.map(([x, y]) => `<span class="gs-bulb" style="left:${x}%; top:${y}%;"></span>`).join('');
+        const html = pts.map(([x, y]) => `<span class="gs-bulb" style="left:${x}%; top:${y}%;"></span>`).join('');
+        document.querySelectorAll('.js-gs-bulbs').forEach(layer => { layer.innerHTML = html; });
     }
 
     function _gsAtualizarContadoresLocais() {
@@ -697,8 +738,10 @@
             : _CATALOGO_PADRAO;
         const proxObj = cat.find(p => p.ordem === proxOrd) || cat[0];
 
-        if (sortInfo) sortInfo.textContent = `Já sorteados: ${qtdSort}`;
+        if (sortInfo) sortInfo.textContent = `Já sorteados na rodada: ${qtdSort}`;
         if (premioInfo && proxObj) {
+            const resumoOrdem = cat.map(p => `${p.ordem}º ${p.nome}`).join(' | ');
+            premioInfo.title = `Ordem dos prêmios: ${resumoOrdem}`;
             premioInfo.innerHTML = `<i class="ph-fill ph-gift"></i> Próximo: ${proxObj.ordem}º Prêmio (${_gsEsc(proxObj.nome)})`;
         }
         if (btnResetTudo) {
@@ -820,9 +863,9 @@
                 toast: true,
                 position: 'top-end',
                 icon: 'success',
-                title: 'Sorteados zerados e fila voltada ao 1º prêmio!',
+                title: 'Novo sorteio iniciado: todos os nomes voltaram para a roleta e fila no 1º prêmio!',
                 showConfirmButton: false,
-                timer: 2600
+                timer: 2800
             });
         }
     };
@@ -955,7 +998,7 @@
         _gsSpinning = true;
         if (btn) btn.disabled = true;
         if (btnRe) btnRe.disabled = true;
-        if (lbl) lbl.textContent = repetirPremio ? 'SORTEANDO DE NOVO...' : 'SORTEANDO...';
+        if (lbl) lbl.textContent = repetirPremio ? 'Sorteando de novo...' : 'Sorteando...';
 
         try {
             const r = await fetch(`${apiBase}/public/sorteio/realizar`, {
@@ -1004,13 +1047,15 @@
             await new Promise(rs => setTimeout(rs, 600));
 
             const ov = document.getElementById('gs-premio-overlay');
-            const stgPr = document.getElementById('gs-premio-stage');
+            const prodImg = document.getElementById('gs-premio-produto-img');
             const pill = document.getElementById('gs-premio-pill');
             const nameEl = document.getElementById('gs-premio-winner-name');
-            if (ov && stgPr && nameEl) {
+            if (ov && prodImg && nameEl) {
                 const pr = res.premio || {};
-                const imgUrl = pr.img_url || '/assets/sorteio-premio-1.jpg';
-                stgPr.style.backgroundImage = `url('${imgUrl}')`;
+                const ord = pr.ordem || 1;
+                const fallbackUrl = pr.fallback_url || `/assets/sorteio-produto-${ord}.png`;
+                prodImg.onerror = () => { prodImg.src = fallbackUrl; };
+                prodImg.src = pr.img_url || fallbackUrl;
                 if (pill) pill.textContent = ganhadores.length > 1 ? '🎉 Vocês ganharam! 🎉' : '🎉 Você ganhou! 🎉';
                 nameEl.textContent = ganhadores.join(' • ');
                 ov.classList.add('visible');
@@ -1027,7 +1072,7 @@
             _gsSpinning = false;
             if (btn) btn.disabled = false;
             if (btnRe) btnRe.disabled = !(Number(_gsEstado.premio_atual_ordem || 0) >= 1);
-            if (lbl) lbl.textContent = 'REALIZAR SORTEIO';
+            if (lbl) lbl.textContent = 'Realizar sorteio';
         }
     };
 
@@ -1072,19 +1117,22 @@
                         <span class="gs-premio-badge" id="gs-prox-premio-info">
                             <i class="ph-fill ph-gift"></i> Próximo: 1º Prêmio (Máquina Lava e Seca)
                         </span>
-                        <span id="gs-sorteados-count" style="font-size:0.82rem; font-weight:600; color:#475569;">Já sorteados: 0</span>
-                        <button type="button" class="gs-btn-sec" id="gs-btn-reset-tudo" style="display:none;" onclick="window._gsReiniciarCicloCompleto()" title="Zerar já sorteados e voltar para o 1º prêmio">
-                            <i class="ph ph-arrow-counter-clockwise"></i> Reiniciar no 1º prêmio
+                        <span id="gs-sorteados-count" style="font-size:0.82rem; font-weight:600; color:#475569;">Já sorteados na rodada: 0</span>
+                        <button type="button" class="gs-btn-sec" id="gs-btn-reset-tudo" style="display:none;" onclick="window._gsReiniciarCicloCompleto()" title="Zera quem já saiu na rodada (todos voltam para a roleta) e volta para o 1º prêmio">
+                            <i class="ph ph-arrow-counter-clockwise"></i> Iniciar novo sorteio
                         </button>
                         <span id="gs-save-status" style="font-size:0.82rem; font-weight:700; color:#16a34a;">Sincronizado ✓</span>
                     </div>
                 </div>
 
                 <div class="gs-stage" id="gs-stage-el">
-                    <!-- Topo Vetorial + Logo Oficial -->
+                    <img class="gs-frame-left" id="gs-main-frame-left" src="/assets/sorteio-frame-left.png" alt="">
+                    <img class="gs-frame-right" id="gs-main-frame-right" src="/assets/sorteio-frame-right.png" alt="">
+
+                    <!-- Topo Vetorial + Logo Oficial Nítido -->
                     <div class="gs-top-brand-zone">
                         <div class="gs-cream-logo-tab">
-                            <img src="/assets/sorteio-logo-america.png" alt="América Rental desde 1999">
+                            <img src="/assets/sorteio-logo-america-v4.png" alt="América Rental desde 1999">
                         </div>
                         <div class="gs-headline-wrap">
                             <div class="gs-headline-row">
@@ -1107,7 +1155,7 @@
                         </div>
                     </div>
 
-                    <!-- Centro: Participantes | Urna 3D + 2 Botões | Configurações -->
+                    <!-- Centro: Participantes | Urna 3D + Realizar sorteio (esq) & Sortear novamente (dir) | Configurações -->
                     <div class="gs-middle-grid">
                         <div class="gs-cream-card">
                             <div class="gs-card-title">
@@ -1154,7 +1202,7 @@
                             <div class="gs-buttons-row">
                                 <button type="button" class="gs-btn-sortear" id="gs-btn-sortear" onclick="window._gsRealizarSorteioInterno(false)">
                                     <span class="gs-play-tri"></span>
-                                    <span id="gs-btn-sortear-lbl">REALIZAR SORTEIO</span>
+                                    <span id="gs-btn-sortear-lbl">Realizar sorteio</span>
                                 </button>
                                 <button type="button" class="gs-btn-resortear" id="gs-btn-resortear" onclick="window._gsRealizarSorteioInterno(true)" disabled title="Sorteia novamente este mesmo prêmio mantendo quem saiu como sorteado">
                                     <i class="ph-bold ph-arrows-clockwise"></i>
@@ -1179,7 +1227,7 @@
                             </div>
                             <label class="gs-check-label">
                                 <input type="checkbox" id="gs-chk-nao-repetir" checked onchange="window._gsOnTextareaInput()">
-                                <span>Não permitir o mesmo nome em novos sorteios (reinicia automaticamente ao acabar a lista)</span>
+                                <span>Não permitir o mesmo nome na rodada (reinicia ao acabar a lista)</span>
                             </label>
                         </div>
                     </div>
@@ -1199,7 +1247,7 @@
                                 <rect x="24" y="59" width="32" height="9" rx="4" fill="#F59E0B"/>
                                 <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" fill="#FBBF24"/>
                             </svg>
-                            <div class="gs-bulbs-layer" id="gs-bulbs-layer"></div>
+                            <div class="gs-bulbs-layer js-gs-bulbs"></div>
                             <div class="gs-marquee-inner">
                                 <div class="gs-marquee-title" id="gs-marquee-title">GANHADOR(A)</div>
                                 <div class="gs-marquee-row">
@@ -1220,20 +1268,63 @@
                         <div class="gs-footer-party">FESTA DE FIM DE ANO – AMÉRICA RENTAL</div>
                     </div>
 
-                    <!-- Overlay interno do Prêmio Ganho + Confetes -->
+                    <!-- Overlay interno Responsivo do Prêmio Ganho + Botão único Voltar para o sorteio -->
                     <div class="gs-premio-overlay" id="gs-premio-overlay">
-                        <div class="gs-premio-stage" id="gs-premio-stage">
-                            <div class="gs-premio-winner-box">
-                                <span class="gs-premio-pill" id="gs-premio-pill">🎉 Você ganhou! 🎉</span>
-                                <div class="gs-premio-winner-name" id="gs-premio-winner-name"></div>
+                        <img class="gs-frame-left" id="gs-premio-frame-left" src="/assets/sorteio-frame-left.png" alt="">
+                        <img class="gs-frame-right" id="gs-premio-frame-right" src="/assets/sorteio-frame-right.png" alt="">
+
+                        <div class="gs-top-brand-zone">
+                            <div class="gs-cream-logo-tab">
+                                <img src="/assets/sorteio-logo-america-v4.png" alt="América Rental desde 1999">
+                            </div>
+                            <div class="gs-headline-wrap">
+                                <div class="gs-headline-premio-sub">PRÊMIO</div>
+                                <div class="gs-headline-row">
+                                    <svg width="40" height="40" viewBox="0 0 56 56" fill="none">
+                                        <path d="M46 14L14 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                        <path d="M44 28L6 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                        <path d="M46 42L14 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                    </svg>
+                                    <div class="gs-headline-ganho-main">GANHO!</div>
+                                    <svg width="40" height="40" viewBox="0 0 56 56" fill="none">
+                                        <path d="M10 14L42 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                        <path d="M12 28L50 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                        <path d="M10 42L42 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                    </svg>
+                                </div>
                             </div>
                         </div>
+
+                        <div class="gs-premio-product-zone">
+                            <img class="gs-premio-produto-img" id="gs-premio-produto-img" src="/assets/sorteio-produto-1.png" alt="Prêmio">
+                        </div>
+
+                        <div class="gs-bottom-zone">
+                            <div class="gs-marquee-outer">
+                                <svg class="gs-trophy-svg" viewBox="0 0 80 80" fill="none">
+                                    <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" stroke="#FFFFFF" stroke-width="9" stroke-linejoin="round"/>
+                                    <path d="M22 18H13C13 30 18 36 25 37" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+                                    <path d="M58 18H67C67 30 62 36 55 37" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+                                    <path d="M35 48H45V60H35V48Z" stroke="#FFFFFF" stroke-width="9" stroke-linejoin="round"/>
+                                    <rect x="24" y="59" width="32" height="9" rx="4" stroke="#FFFFFF" stroke-width="9"/>
+                                    <path d="M22 18H13C13 30 18 36 25 37" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                    <path d="M58 18H67C67 30 62 36 55 37" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                    <rect x="35" y="47" width="10" height="14" fill="#D97706"/>
+                                    <rect x="24" y="59" width="32" height="9" rx="4" fill="#F59E0B"/>
+                                    <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" fill="#FBBF24"/>
+                                </svg>
+                                <div class="gs-bulbs-layer js-gs-bulbs"></div>
+                                <div class="gs-marquee-inner">
+                                    <span class="gs-premio-pill" id="gs-premio-pill">🎉 Você ganhou! 🎉</span>
+                                    <div class="gs-premio-winner-name" id="gs-premio-winner-name"></div>
+                                </div>
+                            </div>
+                            <div class="gs-footer-party">FESTA DE FIM DE ANO – AMÉRICA RENTAL</div>
+                        </div>
+
                         <div class="gs-premio-ctrls">
-                            <button type="button" class="gs-btn-resortear" style="padding:8px 16px; font-size:0.82rem;" onclick="window._gsRealizarSorteioInterno(true)">
-                                <i class="ph-bold ph-arrows-clockwise"></i> Sortear novamente
-                            </button>
-                            <button type="button" class="gs-btn-open-link" style="background:#06396b; border-radius:999px; padding:8px 18px; font-size:0.82rem;" onclick="window._gsFecharComemoracao()">
-                                Próximo sorteio
+                            <button type="button" class="gs-btn-open-link" style="background:#06396b; border:2px solid rgba(255,255,255,0.6); border-radius:999px; padding:9px 18px; font-size:0.84rem;" onclick="window._gsFecharComemoracao()">
+                                <i class="ph-bold ph-arrow-left"></i> Voltar para o sorteio
                             </button>
                         </div>
                     </div>
@@ -1254,18 +1345,24 @@
                 const ta = document.getElementById('gs-nomes-textarea');
                 const qtdIn = document.getElementById('gs-qtd-input');
                 const chk = document.getElementById('gs-chk-nao-repetir');
-                const stg = document.getElementById('gs-stage-el');
                 const titleEl = document.getElementById('gs-marquee-title');
 
                 if (ta && document.activeElement !== ta) ta.value = est.nomes_texto || '';
                 if (qtdIn && document.activeElement !== qtdIn) qtdIn.value = String(est.quantidade_ganhadores || 1);
                 if (chk) chk.checked = Boolean(est.nao_repetir);
                 if (titleEl) titleEl.textContent = (est.quantidade_ganhadores || 1) > 1 ? 'GANHADORES(AS)' : 'GANHADOR(A)';
-                if (stg && est.bg_url) {
-                    const img = new Image();
-                    img.onload = () => { stg.style.backgroundImage = `url('${est.bg_url}')`; };
-                    img.onerror = () => { stg.style.backgroundImage = `url('${est.bg_fallback_url || '/assets/sorteio-bg-main-hd.jpg'}')`; };
-                    img.src = est.bg_url;
+
+                if (est.frame_left_url) {
+                    ['gs-main-frame-left', 'gs-premio-frame-left'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if (el) { el.onerror = () => { el.src = '/assets/sorteio-frame-left.png'; }; el.src = est.frame_left_url; }
+                    });
+                }
+                if (est.frame_right_url) {
+                    ['gs-main-frame-right', 'gs-premio-frame-right'].forEach(id => {
+                        const el = document.getElementById(id);
+                        if (el) { el.onerror = () => { el.src = '/assets/sorteio-frame-right.png'; }; el.src = est.frame_right_url; }
+                    });
                 }
                 _gsAtualizarContadoresLocais();
                 _gsSetSaveStatus('Sincronizado com o link ✓', '#16a34a');

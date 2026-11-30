@@ -4210,6 +4210,10 @@ function aplicarFiltrosColaboradores() {
         if (f.tamCalcado && (!c.tamanho_calcado || c.tamanho_calcado !== f.tamCalcado)) return false;
 
         if (f.aptoSorteio) {
+            const deptNorm = String(c.departamento || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+            // Colaboradores do departamento Supervisão não participam nem aparecem no filtro do sorteio
+            if (deptNorm.includes('supervis')) return false;
+
             const faltas = c.faltas_ano || 0;
             const punicoes = c.punicoes || 0;
             const statusEf = getEffectiveStatus(c);

@@ -19,47 +19,68 @@
             width: 100vw;
             height: 100vh;
             overflow: hidden;
-            background: #032d58;
+            background: #022e5d;
             font-family: 'Inter', sans-serif;
             user-select: none;
             -webkit-font-smoothing: antialiased;
         }
 
-        /* Palco Principal 100% Tela Cheia Responsivo (Fundo HD extraído do PSD) */
+        /* Molduras Laterais HD 100% Responsivas (escalam por 100vh sem NUNCA cortar logo, topo ou rodapé) */
+        .bg-frame-left,
+        .bg-frame-right {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            height: 100%;
+            width: auto;
+            max-width: 34vw;
+            pointer-events: none;
+            z-index: 2;
+            image-rendering: -webkit-optimize-contrast;
+        }
+        .bg-frame-left {
+            left: 0;
+            object-fit: contain;
+            object-position: left top;
+        }
+        .bg-frame-right {
+            right: 0;
+            object-fit: contain;
+            object-position: right top;
+        }
+
+        /* Palco Principal 100% Tela Cheia Responsivo */
         .sorteio-viewport {
             position: relative;
             width: 100vw;
             height: 100vh;
-            background-image: url('/assets/sorteio-bg-main-hd.jpg');
-            background-size: cover;
-            background-position: center center;
-            background-repeat: no-repeat;
+            background: #022e5d;
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: space-between;
-            padding: 0 clamp(5vw, 12vw, 15vw) clamp(1.2vh, 2.2vh, 3vh);
+            padding: 0 clamp(4vw, 13vw, 16vw) clamp(0.8vh, 1.6vh, 2.4vh);
             overflow: hidden;
         }
 
         /* Botão discreto de tela cheia no canto superior direito */
         .btn-fullscreen-top {
             position: fixed;
-            top: clamp(10px, 1.8vh, 22px);
-            right: clamp(12px, 1.6vw, 26px);
+            top: clamp(8px, 1.4vh, 18px);
+            right: clamp(10px, 1.4vw, 24px);
             z-index: 95;
-            background: rgba(4, 35, 68, 0.72);
+            background: rgba(4, 35, 68, 0.75);
             color: #ffffff;
-            border: 1px solid rgba(255, 255, 255, 0.38);
+            border: 1px solid rgba(255, 255, 255, 0.42);
             border-radius: 999px;
-            padding: clamp(6px, 0.8vmin, 10px) clamp(12px, 1.4vmin, 18px);
-            font-size: clamp(0.75rem, 1.25vmin, 1rem);
+            padding: clamp(5px, 0.7vmin, 9px) clamp(11px, 1.3vmin, 17px);
+            font-size: clamp(0.72rem, 1.2vmin, 0.95rem);
             font-weight: 700;
             cursor: pointer;
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            opacity: 0.35;
+            opacity: 0.38;
             transition: opacity 0.2s, transform 0.2s, background 0.2s;
             backdrop-filter: blur(6px);
         }
@@ -69,27 +90,28 @@
             transform: scale(1.04);
         }
 
-        /* Topo: Aba Creme Logo Oficial + Título Vetorial SORTEIO DE NOMES */
+        /* Topo: Aba Creme Logo Oficial + Título Vetorial */
         .top-header-zone {
             display: flex;
             flex-direction: column;
             align-items: center;
-            z-index: 12;
+            z-index: 14;
             flex-shrink: 0;
             width: 100%;
         }
         .brand-cream-tab {
-            background: linear-gradient(180deg, #fdf6e4 0%, #f9ebd0 100%);
-            padding: clamp(6px, 1.15vh, 16px) clamp(26px, 3.8vw, 58px) clamp(8px, 1.35vh, 18px);
-            border-radius: 0 0 clamp(16px, 2.2vmin, 28px) clamp(16px, 2.2vmin, 28px);
-            box-shadow: 0 8px 24px rgba(2, 24, 48, 0.35);
+            background: linear-gradient(180deg, #fdf7e7 0%, #faedd3 100%);
+            padding: clamp(5px, 1.0vh, 14px) clamp(24px, 3.6vw, 54px) clamp(7px, 1.2vh, 16px);
+            border-radius: 0 0 clamp(14px, 2.0vmin, 26px) clamp(14px, 2.0vmin, 26px);
+            box-shadow: 0 8px 24px rgba(1, 18, 38, 0.38);
             display: flex;
             align-items: center;
             justify-content: center;
         }
         .brand-cream-tab img {
-            height: clamp(32px, 5.8vh, 68px);
+            height: clamp(28px, 5.0vh, 60px);
             width: auto;
+            max-width: 44vw;
             display: block;
             object-fit: contain;
         }
@@ -99,47 +121,71 @@
             display: flex;
             flex-direction: column;
             align-items: center;
-            margin-top: clamp(4px, 1.0vh, 14px);
+            margin-top: clamp(3px, 0.8vh, 12px);
         }
         .headline-row-top {
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: clamp(8px, 1.4vw, 24px);
+            gap: clamp(8px, 1.3vw, 22px);
         }
         .headline-rays {
-            width: clamp(28px, 4.6vmin, 58px);
-            height: clamp(28px, 4.6vmin, 58px);
+            width: clamp(26px, 4.3vmin, 54px);
+            height: clamp(26px, 4.3vmin, 54px);
             flex-shrink: 0;
         }
         .headline-sorteio {
             font-family: 'Fredoka', 'Montserrat', sans-serif;
             font-weight: 700;
-            font-size: clamp(2.5rem, 7.8vmin, 6.0rem);
+            font-size: clamp(2.1rem, 6.8vmin, 5.4rem);
             line-height: 0.92;
             color: #fbbf24;
             letter-spacing: 0.02em;
             transform: rotate(-1.5deg);
-            text-shadow: 0 4px 0 #04294f, 0 8px 20px rgba(0, 0, 0, 0.35);
+            text-shadow: 0 4px 0 #032244, 0 8px 20px rgba(0, 0, 0, 0.35);
         }
         .headline-denomes {
             font-family: 'Montserrat', sans-serif;
             font-style: italic;
             font-weight: 900;
-            font-size: clamp(1.6rem, 4.8vmin, 3.7rem);
+            font-size: clamp(1.35rem, 4.3vmin, 3.4rem);
             line-height: 0.98;
             color: #ffffff;
             letter-spacing: 0.03em;
-            margin-top: clamp(1px, 0.3vh, 5px);
-            text-shadow: 0 4px 0 #04294f, 0 6px 16px rgba(0, 0, 0, 0.35);
+            margin-top: clamp(1px, 0.25vh, 4px);
+            text-shadow: 0 4px 0 #032244, 0 6px 16px rgba(0, 0, 0, 0.35);
         }
         .headline-underline {
-            width: clamp(150px, 22vmin, 290px);
-            height: clamp(10px, 1.7vmin, 22px);
-            margin-top: clamp(2px, 0.4vh, 6px);
+            width: clamp(135px, 20vmin, 270px);
+            height: clamp(9px, 1.5vmin, 20px);
+            margin-top: clamp(1px, 0.3vh, 5px);
         }
 
-        /* Área Central (Sem quadros laterais): Urna 3D + Botões Realizar sorteio & Sortear novamente lado a lado */
+        /* Headline específico da Tela do Prêmio: PRÊMIO GANHO! 100% Vetorial */
+        .headline-premio-sub {
+            font-family: 'Montserrat', sans-serif;
+            font-style: italic;
+            font-weight: 900;
+            font-size: clamp(1.35rem, 4.2vmin, 3.3rem);
+            line-height: 0.96;
+            color: #ffffff;
+            letter-spacing: 0.03em;
+            transform: rotate(-1.5deg);
+            text-shadow: 0 4px 0 #032244, 0 6px 16px rgba(0, 0, 0, 0.38);
+        }
+        .headline-ganho-main {
+            font-family: 'Montserrat', 'Fredoka', sans-serif;
+            font-style: italic;
+            font-weight: 900;
+            font-size: clamp(2.15rem, 7.0vmin, 5.5rem);
+            line-height: 0.92;
+            color: #fbbf24;
+            letter-spacing: 0.02em;
+            transform: rotate(-1.5deg);
+            text-shadow: 0 4px 0 #032244, 0 8px 20px rgba(0, 0, 0, 0.4);
+        }
+
+        /* Área Central: Urna 3D + Botões Realizar sorteio (esquerda) & Sortear novamente (direita) */
         .center-stage-area {
             flex: 1;
             min-height: 0;
@@ -148,18 +194,18 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: clamp(10px, 2.0vh, 24px);
+            gap: clamp(8px, 1.8vh, 20px);
             z-index: 14;
         }
         .urna-wrapper {
             position: relative;
-            width: clamp(240px, 31vw, 500px);
-            max-height: 26vh;
+            width: clamp(210px, 28vw, 460px);
+            max-height: 24vh;
             aspect-ratio: 420 / 235;
             display: flex;
             align-items: center;
             justify-content: center;
-            filter: drop-shadow(0 18px 28px rgba(2, 18, 38, 0.55));
+            filter: drop-shadow(0 16px 26px rgba(1, 16, 34, 0.55));
         }
         .urna-svg {
             width: 100%;
@@ -171,11 +217,11 @@
             top: 56%;
             left: 50%;
             transform: translate(-50%, -50%);
-            width: clamp(46px, 6.2vmin, 86px);
-            height: clamp(46px, 6.2vmin, 86px);
+            width: clamp(42px, 5.8vmin, 80px);
+            height: clamp(42px, 5.8vmin, 80px);
             border-radius: 50%;
-            background: rgba(255, 255, 255, 0.95);
-            padding: clamp(6px, 0.85vmin, 12px);
+            background: rgba(255, 255, 255, 0.96);
+            padding: clamp(5px, 0.8vmin, 11px);
             box-shadow: 0 5px 16px rgba(4, 41, 79, 0.34);
             display: flex;
             align-items: center;
@@ -211,7 +257,7 @@
             to { transform: translateY(-10px) rotate(6deg); }
         }
 
-        /* Linha de botões lado a lado */
+        /* Linha de botões: Realizar sorteio à esquerda | Sortear novamente à direita */
         .buttons-action-row {
             display: flex;
             align-items: center;
@@ -221,19 +267,19 @@
             z-index: 16;
         }
         .btn-realizar-sorteio {
-            padding: clamp(11px, 1.75vh, 22px) clamp(24px, 2.8vw, 44px);
+            padding: clamp(10px, 1.55vh, 20px) clamp(22px, 2.6vw, 42px);
             border-radius: 999px;
             border: 3px solid #f5a3c0;
             background: linear-gradient(180deg, #cf0b58 0%, #a50443 100%);
             color: #ffffff;
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: clamp(0.96rem, 2.0vmin, 1.65rem);
-            letter-spacing: 0.03em;
+            font-size: clamp(0.94rem, 1.9vmin, 1.55rem);
+            letter-spacing: 0.02em;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: clamp(9px, 1.0vw, 16px);
+            gap: clamp(8px, 0.95vw, 15px);
             cursor: pointer;
             box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42), inset 0 2px 0 rgba(255, 255, 255, 0.32);
             transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.2s ease;
@@ -253,7 +299,7 @@
         }
 
         .btn-sortear-novamente {
-            padding: clamp(11px, 1.75vh, 22px) clamp(22px, 2.4vw, 38px);
+            padding: clamp(10px, 1.55vh, 20px) clamp(20px, 2.4vw, 38px);
             border-radius: 999px;
             border: 3px solid #fde047;
             background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
@@ -281,16 +327,16 @@
         }
         .btn-sortear-novamente:disabled {
             cursor: not-allowed;
-            opacity: 0.55;
-            filter: grayscale(0.25);
+            opacity: 0.52;
+            filter: grayscale(0.28);
         }
 
         .btn-play-tri {
             width: 0;
             height: 0;
-            border-top: clamp(7px, 0.95vmin, 11px) solid transparent;
-            border-bottom: clamp(7px, 0.95vmin, 11px) solid transparent;
-            border-left: clamp(12px, 1.55vmin, 19px) solid #ffffff;
+            border-top: clamp(6px, 0.9vmin, 11px) solid transparent;
+            border-bottom: clamp(6px, 0.9vmin, 11px) solid transparent;
+            border-left: clamp(11px, 1.5vmin, 18px) solid #ffffff;
             display: inline-block;
             flex-shrink: 0;
         }
@@ -301,28 +347,29 @@
             display: flex;
             flex-direction: column;
             align-items: center;
-            z-index: 15;
+            z-index: 18;
             flex-shrink: 0;
         }
         .marquee-outer {
             position: relative;
-            width: min(64vw, 1020px);
-            min-width: min(88vw, 460px);
+            width: min(62vw, 980px);
+            min-width: min(86vw, 440px);
             background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 48%, #d97706 100%);
-            border-radius: clamp(20px, 3.0vmin, 38px);
-            padding: clamp(12px, 1.9vmin, 22px);
+            border-radius: clamp(18px, 2.8vmin, 36px);
+            padding: clamp(10px, 1.6vmin, 20px);
             box-shadow:
-                0 16px 40px rgba(0, 0, 0, 0.48),
-                0 0 28px rgba(251, 191, 36, 0.38),
+                0 14px 36px rgba(0, 0, 0, 0.48),
+                0 0 26px rgba(251, 191, 36, 0.38),
                 inset 0 2px 3px rgba(255, 255, 255, 0.75),
                 inset 0 -3px 6px rgba(146, 64, 14, 0.65);
-            margin-top: clamp(10px, 1.6vh, 22px);
+            margin-top: clamp(8px, 1.4vh, 18px);
         }
         .sorteio-viewport.spinning .marquee-outer,
-        .sorteio-viewport.winner-revealed .marquee-outer {
+        .sorteio-viewport.winner-revealed .marquee-outer,
+        .premio-fullscreen-overlay .marquee-outer {
             box-shadow:
-                0 18px 44px rgba(0, 0, 0, 0.52),
-                0 0 48px 10px rgba(253, 224, 71, 0.72),
+                0 16px 40px rgba(0, 0, 0, 0.52),
+                0 0 42px 8px rgba(253, 224, 71, 0.68),
                 inset 0 2px 3px rgba(255, 255, 255, 0.85);
         }
         .marquee-trophy-badge {
@@ -330,21 +377,21 @@
             top: 0;
             left: 50%;
             transform: translate(-50%, -56%);
-            width: clamp(46px, 6.2vmin, 82px);
-            height: clamp(46px, 6.2vmin, 82px);
-            z-index: 20;
+            width: clamp(42px, 5.8vmin, 76px);
+            height: clamp(42px, 5.8vmin, 76px);
+            z-index: 22;
             filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.32));
         }
         .marquee-bulbs-layer {
             position: absolute;
             inset: 0;
             pointer-events: none;
-            z-index: 16;
+            z-index: 19;
         }
         .marquee-bulb {
             position: absolute;
-            width: clamp(7px, 0.95vmin, 13px);
-            height: clamp(7px, 0.95vmin, 13px);
+            width: clamp(6px, 0.9vmin, 12px);
+            height: clamp(6px, 0.9vmin, 12px);
             border-radius: 50%;
             background: radial-gradient(circle, #ffffff 25%, #fef08a 65%, #f59e0b 100%);
             box-shadow: 0 0 8px 2px rgba(255, 251, 214, 0.95), 0 0 16px 4px rgba(251, 191, 36, 0.75);
@@ -364,10 +411,10 @@
 
         .marquee-inner {
             background: linear-gradient(180deg, #fdf6e6 0%, #faedd2 100%);
-            border-radius: clamp(13px, 2.0vmin, 26px);
+            border-radius: clamp(12px, 1.9vmin, 24px);
             border: 2px solid #d97706;
-            padding: clamp(10px, 1.8vh, 22px) clamp(18px, 2.6vw, 42px);
-            min-height: clamp(82px, 13.5vh, 155px);
+            padding: clamp(8px, 1.5vh, 20px) clamp(16px, 2.4vw, 38px);
+            min-height: clamp(74px, 12.2vh, 142px);
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -377,22 +424,22 @@
         .marquee-title {
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: clamp(1.05rem, 2.3vmin, 1.95rem);
+            font-size: clamp(0.98rem, 2.15vmin, 1.8rem);
             color: #06396b;
             letter-spacing: 0.04em;
             line-height: 1.1;
-            margin-bottom: clamp(2px, 0.5vh, 8px);
+            margin-bottom: clamp(2px, 0.4vh, 7px);
         }
         .marquee-name-row {
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: clamp(12px, 1.8vw, 30px);
+            gap: clamp(10px, 1.6vw, 28px);
             width: 100%;
         }
         .burst-rays {
-            width: clamp(28px, 4.2vmin, 54px);
-            height: clamp(28px, 4.2vmin, 54px);
+            width: clamp(24px, 3.8vmin, 48px);
+            height: clamp(24px, 3.8vmin, 48px);
             flex-shrink: 0;
         }
         .ganhador-slot {
@@ -400,7 +447,7 @@
             text-align: center;
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: clamp(2.1rem, 5.2vmin, 4.4rem);
+            font-size: clamp(1.9rem, 4.8vmin, 4.1rem);
             line-height: 1.08;
             color: #06396b;
             text-transform: none;
@@ -408,11 +455,11 @@
             text-overflow: ellipsis;
         }
         .ganhador-slot.is-name {
-            font-size: clamp(1.45rem, 3.6vmin, 3.1rem);
+            font-size: clamp(1.35rem, 3.4vmin, 2.95rem);
             white-space: nowrap;
         }
         .ganhador-slot.is-multi {
-            font-size: clamp(1.05rem, 2.35vmin, 2.0rem);
+            font-size: clamp(1.0rem, 2.2vmin, 1.9rem);
             white-space: normal;
             display: -webkit-box;
             -webkit-line-clamp: 2;
@@ -437,74 +484,74 @@
         }
 
         .footer-party-title {
-            margin-top: clamp(6px, 1.25vh, 16px);
+            margin-top: clamp(4px, 1.0vh, 14px);
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: clamp(0.85rem, 1.75vmin, 1.45rem);
+            font-size: clamp(0.8rem, 1.65vmin, 1.35rem);
             letter-spacing: 0.06em;
             color: #ec297b;
             text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
             text-align: center;
         }
 
-        /* TELA FINAL DE CADA PRÊMIO GANHO (100% Tela Cheia Responsiva + Nome no Letreiro + Confetes) */
+        /* TELA FINAL DO PRÊMIO GANHO — 100% Responsiva (Zero corte em logo ou fundo) + Qualidade HD Vetorial */
         .premio-fullscreen-overlay {
             position: fixed;
             inset: 0;
             width: 100vw;
             height: 100vh;
             z-index: 60;
-            background: #032d58;
+            background: #022e5d;
             display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 clamp(4vw, 13vw, 16vw) clamp(0.8vh, 1.6vh, 2.4vh);
             overflow: hidden;
             animation: prizeFadeZoom 0.42s cubic-bezier(0.2, 1, 0.3, 1);
         }
         .premio-fullscreen-overlay.visible {
-            display: block;
+            display: flex;
         }
         @keyframes prizeFadeZoom {
-            from { opacity: 0; transform: scale(0.96); }
+            from { opacity: 0; transform: scale(0.97); }
             to { opacity: 1; transform: scale(1); }
         }
 
-        /* Container cover matemático: preenche 100vw x 100vh sem barras e mantém o nome cravado no letreiro! */
-        .premio-cover-stage {
-            position: absolute;
-            left: 50%;
-            top: 50%;
-            transform: translate(-50%, -50%);
-            width: max(100vw, calc(100vh * 1671 / 941));
-            height: max(100vh, calc(100vw * 941 / 1671));
-            background-size: 100% 100%;
-            background-position: center;
-            background-repeat: no-repeat;
-            container-type: inline-size;
-        }
-        .premio-marquee-winner-box {
-            position: absolute;
-            left: 23.2%;
-            top: 76.2%;
-            width: 53.6%;
-            height: 13.0%;
+        .premio-product-zone {
+            flex: 1;
+            min-height: 0;
+            width: 100%;
             display: flex;
-            flex-direction: column;
-            align-items: center;
+            align-items: flex-end;
             justify-content: center;
-            text-align: center;
-            padding: 0.3cqw 1.4cqw;
+            z-index: 12;
+            overflow: visible;
         }
+        .premio-produto-img {
+            display: block;
+            height: 100%;
+            max-height: 43vh;
+            width: auto;
+            max-width: min(72vw, 960px);
+            object-fit: contain;
+            object-position: center bottom;
+            margin-bottom: calc(-1 * clamp(10px, 1.8vh, 22px));
+            pointer-events: none;
+        }
+
         .premio-voce-ganhou-pill {
             display: inline-block;
             background: linear-gradient(90deg, #cf0b58 0%, #e11d48 50%, #cf0b58 100%);
             color: #ffffff;
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: 1.25cqw;
-            padding: 0.2cqw 1.2cqw;
+            font-size: clamp(0.82rem, 1.75vmin, 1.35rem);
+            padding: clamp(3px, 0.45vh, 7px) clamp(14px, 1.6vw, 26px);
             border-radius: 999px;
             letter-spacing: 0.03em;
-            margin-bottom: 0.35cqw;
-            box-shadow: 0 4px 12px rgba(207, 11, 88, 0.3);
+            margin-bottom: clamp(3px, 0.55vh, 8px);
+            box-shadow: 0 4px 12px rgba(207, 11, 88, 0.32);
             animation: pillPulse 0.8s ease-in-out infinite alternate;
         }
         @keyframes pillPulse {
@@ -514,8 +561,8 @@
         .premio-winner-name-text {
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: 2.75cqw;
-            line-height: 1.1;
+            font-size: clamp(1.45rem, 3.8vmin, 3.2rem);
+            line-height: 1.08;
             color: #06396b;
             text-transform: none;
             max-width: 96%;
@@ -525,50 +572,43 @@
             animation: winnerLandPop 0.55s cubic-bezier(0.22, 1.4, 0.36, 1);
         }
         .premio-winner-name-text.multi {
-            font-size: 1.75cqw;
+            font-size: clamp(1.05rem, 2.3vmin, 2.0rem);
             white-space: normal;
         }
 
-        /* Barra flutuante discreta de controles na tela do prêmio */
+        /* Botão único no canto inferior direito (Anexo 2): Voltar para o sorteio */
         .premio-floating-controls {
             position: fixed;
             bottom: clamp(12px, 2.2vh, 26px);
             right: clamp(14px, 2.0vw, 30px);
-            z-index: 85;
+            z-index: 88;
             display: flex;
             align-items: center;
-            gap: 10px;
-        }
-        .btn-premio-ctrl {
-            border: none;
-            border-radius: 999px;
-            padding: clamp(9px, 1.2vmin, 14px) clamp(16px, 2.0vmin, 26px);
-            font-family: 'Montserrat', 'Inter', sans-serif;
-            font-size: clamp(0.8rem, 1.35vmin, 1.05rem);
-            font-weight: 800;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            gap: 7px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-            transition: transform 0.15s ease, filter 0.18s ease;
-        }
-        .btn-premio-ctrl:hover {
-            transform: translateY(-2px) scale(1.03);
-            filter: brightness(1.08);
         }
         .btn-premio-voltar {
             background: #06396b;
             color: #ffffff;
-            border: 2px solid rgba(255, 255, 255, 0.5);
+            border: 2px solid rgba(255, 255, 255, 0.62);
+            border-radius: 999px;
+            padding: clamp(10px, 1.35vmin, 15px) clamp(18px, 2.2vmin, 28px);
+            font-family: 'Montserrat', 'Inter', sans-serif;
+            font-size: clamp(0.84rem, 1.45vmin, 1.1rem);
+            font-weight: 800;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+            transition: transform 0.15s ease, filter 0.18s ease, background 0.18s ease;
+            text-transform: none;
         }
-        .btn-premio-resortear {
-            background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
-            color: #ffffff;
-            border: 2px solid #fde047;
+        .btn-premio-voltar:hover {
+            transform: translateY(-2px) scale(1.03);
+            background: #0a4a8a;
+            filter: brightness(1.08);
         }
 
-        /* Confetes contínuos sempre acima da tela principal e da tela do prêmio */
+        /* Confetes contínuos */
         #confetti-canvas {
             position: fixed;
             inset: 0;
@@ -602,11 +642,15 @@
 
     <div id="sorteio-toast" class="sorteio-toast"></div>
 
+    <!-- TELA PRINCIPAL DO SORTEIO -->
     <div class="sorteio-viewport" id="sorteio-stage">
+        <img class="bg-frame-left" id="main-frame-left" src="/assets/sorteio-frame-left.png" alt="">
+        <img class="bg-frame-right" id="main-frame-right" src="/assets/sorteio-frame-right.png" alt="">
+
         <!-- Topo: Logo Oficial América Rental + Título Vetorial -->
         <div class="top-header-zone">
             <div class="brand-cream-tab">
-                <img src="/assets/sorteio-logo-america.png" alt="América Rental desde 1999">
+                <img id="main-logo-img" src="/assets/sorteio-logo-america-v4.png" alt="América Rental desde 1999">
             </div>
             <div class="headline-wrap">
                 <div class="headline-row-top">
@@ -629,7 +673,7 @@
             </div>
         </div>
 
-        <!-- Centro: Urna de Acrílico 3D + Botões Realizar sorteio e Sortear novamente lado a lado -->
+        <!-- Centro: Urna de Acrílico 3D + Botões Realizar sorteio (esquerda) e Sortear novamente (direita) -->
         <div class="center-stage-area">
             <div class="urna-wrapper">
                 <svg class="urna-svg" viewBox="0 0 420 235" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -688,10 +732,10 @@
             <div class="buttons-action-row">
                 <button type="button" class="btn-realizar-sorteio" id="btn-pub-sortear" onclick="executarSorteioPublico(false)">
                     <span class="btn-play-tri"></span>
-                    <span id="btn-pub-sortear-lbl">REALIZAR SORTEIO</span>
+                    <span id="btn-pub-sortear-lbl">Realizar sorteio</span>
                 </button>
-                <button type="button" class="btn-sortear-novamente" id="btn-pub-resortear" onclick="executarSorteioPublico(true)" disabled title="Repete o sorteio deste mesmo prêmio mantendo quem já saiu como sorteado">
-                    <i class="ph-bold ph-arrows-clockwise" style="font-size:1.25em;"></i>
+                <button type="button" class="btn-sortear-novamente" id="btn-pub-resortear" onclick="executarSorteioPublico(true)" disabled title="Sorteia novamente este mesmo prêmio mantendo quem já saiu como sorteado">
+                    <i class="ph-bold ph-arrows-clockwise" style="font-size:1.2em;"></i>
                     <span>Sortear novamente</span>
                 </button>
             </div>
@@ -722,7 +766,7 @@
                     </defs>
                 </svg>
 
-                <div class="marquee-bulbs-layer" id="marquee-bulbs-layer"></div>
+                <div class="marquee-bulbs-layer js-marquee-bulbs"></div>
 
                 <div class="marquee-inner">
                     <div class="marquee-title" id="pub-marquee-title">GANHADOR(A)</div>
@@ -746,20 +790,78 @@
         </div>
     </div>
 
-    <!-- Tela Cheia do Prêmio Ganho + Nome do Ganhador no Letreiro -->
+    <!-- TELA CHEIA RESPONSIVA DO PRÊMIO GANHO (Vetorial HD + Sem cortes + Botão único Voltar para o sorteio) -->
     <div class="premio-fullscreen-overlay" id="premio-fullscreen-overlay">
-        <div class="premio-cover-stage" id="premio-cover-stage">
-            <div class="premio-marquee-winner-box">
-                <span class="premio-voce-ganhou-pill" id="premio-voce-ganhou-pill">🎉 Você ganhou! 🎉</span>
-                <div class="premio-winner-name-text" id="premio-winner-name-text"></div>
+        <img class="bg-frame-left" id="premio-frame-left" src="/assets/sorteio-frame-left.png" alt="">
+        <img class="bg-frame-right" id="premio-frame-right" src="/assets/sorteio-frame-right.png" alt="">
+
+        <!-- Topo idêntico 100% responsivo (Logo nunca corta!) -->
+        <div class="top-header-zone">
+            <div class="brand-cream-tab">
+                <img id="premio-logo-img" src="/assets/sorteio-logo-america-v4.png" alt="América Rental desde 1999">
+            </div>
+            <div class="headline-wrap">
+                <div class="headline-premio-sub">PRÊMIO</div>
+                <div class="headline-row-top">
+                    <svg class="headline-rays" viewBox="0 0 56 56" fill="none">
+                        <path d="M46 14L14 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M44 28L6 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M46 42L14 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                    </svg>
+                    <div class="headline-ganho-main">GANHO!</div>
+                    <svg class="headline-rays" viewBox="0 0 56 56" fill="none">
+                        <path d="M10 14L42 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M12 28L50 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M10 42L42 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                    </svg>
+                </div>
             </div>
         </div>
+
+        <!-- Produto + Pódio HD perfeitamente proporcionais ao espaço central -->
+        <div class="premio-product-zone">
+            <img class="premio-produto-img" id="premio-produto-img" src="/assets/sorteio-produto-1.png" alt="Prêmio sorteado">
+        </div>
+
+        <!-- Letreiro 3D Vetorial com Nome do Ganhador + Rodapé -->
+        <div class="bottom-zone">
+            <div class="marquee-outer">
+                <svg class="marquee-trophy-badge" viewBox="0 0 80 80" fill="none">
+                    <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" stroke="#FFFFFF" stroke-width="9" stroke-linejoin="round"/>
+                    <path d="M22 18H13C13 30 18 36 25 37" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M58 18H67C67 30 62 36 55 37" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M35 48H45V60H35V48Z" stroke="#FFFFFF" stroke-width="9" stroke-linejoin="round"/>
+                    <rect x="24" y="59" width="32" height="9" rx="4" stroke="#FFFFFF" stroke-width="9"/>
+
+                    <path d="M22 18H13C13 30 18 36 25 37" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M58 18H67C67 30 62 36 55 37" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <rect x="35" y="47" width="10" height="14" fill="#D97706"/>
+                    <rect x="24" y="59" width="32" height="9" rx="4" fill="#F59E0B"/>
+                    <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" fill="url(#trophyGoldPrem)"/>
+                    <path d="M28 18H34V36C31 35 28 31 28 26V18Z" fill="#FEF08A" fill-opacity="0.65"/>
+                    <defs>
+                        <linearGradient id="trophyGoldPrem" x1="22" y1="14" x2="58" y2="49" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#FDE047"/>
+                            <stop offset="55%" stop-color="#F59E0B"/>
+                            <stop offset="100%" stop-color="#D97706"/>
+                        </linearGradient>
+                    </defs>
+                </svg>
+
+                <div class="marquee-bulbs-layer js-marquee-bulbs"></div>
+
+                <div class="marquee-inner">
+                    <span class="premio-voce-ganhou-pill" id="premio-voce-ganhou-pill">🎉 Você ganhou! 🎉</span>
+                    <div class="premio-winner-name-text" id="premio-winner-name-text"></div>
+                </div>
+            </div>
+
+            <div class="footer-party-title">FESTA DE FIM DE ANO – AMÉRICA RENTAL</div>
+        </div>
+
         <div class="premio-floating-controls">
-            <button type="button" class="btn-premio-ctrl btn-premio-resortear" onclick="executarSorteioPublico(true)">
-                <i class="ph-bold ph-arrows-clockwise"></i> Sortear novamente
-            </button>
-            <button type="button" class="btn-premio-ctrl btn-premio-voltar" onclick="fecharTelaPremio()">
-                <i class="ph-bold ph-arrow-left"></i> Próximo sorteio
+            <button type="button" class="btn-premio-voltar" onclick="fecharTelaPremio()">
+                <i class="ph-bold ph-arrow-left"></i> Voltar para o sorteio
             </button>
         </div>
     </div>
@@ -775,8 +877,6 @@
         let _confettiAtivo = false;
 
         function montarLampadasMarquee() {
-            const layer = document.getElementById('marquee-bulbs-layer');
-            if (!layer) return;
             const pts = [];
             for (let i = 0; i <= 14; i++) {
                 const x = 4 + (i * 92 / 14);
@@ -790,9 +890,12 @@
                 pts.push([1.4, y]);
                 pts.push([98.6, y]);
             });
-            layer.innerHTML = pts.map(([x, y], idx) =>
+            const html = pts.map(([x, y], idx) =>
                 `<span class="marquee-bulb ${idx % 2 === 1 ? 'odd' : ''}" style="left:${x}%; top:${y}%;"></span>`
             ).join('');
+            document.querySelectorAll('.js-marquee-bulbs').forEach(layer => {
+                layer.innerHTML = html;
+            });
         }
 
         function escHtml(s) {
@@ -872,19 +975,25 @@
             const eraPrimeiroLoad = !_estadoSorteio;
             _estadoSorteio = est;
 
-            if (est.bg_url) {
-                const stg = document.getElementById('sorteio-stage');
-                if (stg && stg.dataset.bgLoaded !== est.bg_url) {
-                    const img = new Image();
-                    img.onload = () => {
-                        stg.style.backgroundImage = `url('${est.bg_url}')`;
-                        stg.dataset.bgLoaded = est.bg_url;
-                    };
-                    img.onerror = () => {
-                        stg.style.backgroundImage = `url('${est.bg_fallback_url || '/assets/sorteio-bg-main-hd.jpg'}')`;
-                    };
-                    img.src = est.bg_url;
-                }
+            if (est.frame_left_url) {
+                ['main-frame-left', 'premio-frame-left'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el && el.dataset.srcLoaded !== est.frame_left_url) {
+                        el.dataset.srcLoaded = est.frame_left_url;
+                        el.onerror = () => { el.src = '/assets/sorteio-frame-left.png'; };
+                        el.src = est.frame_left_url;
+                    }
+                });
+            }
+            if (est.frame_right_url) {
+                ['main-frame-right', 'premio-frame-right'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el && el.dataset.srcLoaded !== est.frame_right_url) {
+                        el.dataset.srcLoaded = est.frame_right_url;
+                        el.onerror = () => { el.src = '/assets/sorteio-frame-right.png'; };
+                        el.src = est.frame_right_url;
+                    }
+                });
             }
 
             if (eraPrimeiroLoad && Array.isArray(est.premios_catalogo)) {
@@ -897,7 +1006,16 @@
 
             const btnResortear = document.getElementById('btn-pub-resortear');
             if (btnResortear && !_sorteandoAgora) {
-                btnResortear.disabled = !(Number(est.premio_atual_ordem || 0) >= 1);
+                const temPremio = Number(est.premio_atual_ordem || 0) >= 1;
+                btnResortear.disabled = !temPremio;
+                // Se reiniciou um novo sorteio do zero, limpa o slot do ganhador anterior
+                if (!temPremio && (!Array.isArray(est.sorteados) || est.sorteados.length === 0)) {
+                    const slot = document.getElementById('pub-ganhador-slot');
+                    if (slot && slot.textContent !== '?') {
+                        slot.className = 'ganhador-slot';
+                        slot.textContent = '?';
+                    }
+                }
             }
         }
 
@@ -982,19 +1100,19 @@
 
         function exibirTelaPremioGanho(premio, ganhadores) {
             const ov = document.getElementById('premio-fullscreen-overlay');
-            const stagePremio = document.getElementById('premio-cover-stage');
+            const prodImg = document.getElementById('premio-produto-img');
             const pill = document.getElementById('premio-voce-ganhou-pill');
             const nameEl = document.getElementById('premio-winner-name-text');
-            if (!ov || !stagePremio || !nameEl) return;
+            if (!ov || !prodImg || !nameEl) return;
 
-            const imgUrl = (premio && premio.img_url) ? premio.img_url : '/assets/sorteio-premio-1.jpg';
-            const fallbackUrl = (premio && premio.fallback_url) ? premio.fallback_url : '/assets/sorteio-premio-1.jpg';
+            const ord = (premio && premio.ordem) ? premio.ordem : 1;
+            const fallbackUrl = (premio && premio.fallback_url) ? premio.fallback_url : `/assets/sorteio-produto-${ord}.png`;
+            const imgUrl = (premio && premio.img_url) ? premio.img_url : fallbackUrl;
 
-            const img = new Image();
-            img.onload = () => { stagePremio.style.backgroundImage = `url('${imgUrl}')`; };
-            img.onerror = () => { stagePremio.style.backgroundImage = `url('${fallbackUrl}')`; };
-            img.src = imgUrl;
-            stagePremio.style.backgroundImage = `url('${imgUrl}')`;
+            prodImg.onerror = () => {
+                if (prodImg.src !== location.origin + fallbackUrl) prodImg.src = fallbackUrl;
+            };
+            prodImg.src = imgUrl;
 
             if (ganhadores.length > 1) {
                 if (pill) pill.textContent = '🎉 Vocês ganharam! 🎉';
@@ -1072,7 +1190,7 @@
             _sorteandoAgora = true;
             if (btnSortear) btnSortear.disabled = true;
             if (btnResortear) btnResortear.disabled = true;
-            if (lbl) lbl.textContent = repetirPremio ? 'SORTEANDO DE NOVO...' : 'SORTEANDO...';
+            if (lbl) lbl.textContent = repetirPremio ? 'Sorteando de novo...' : 'Sorteando...';
             if (stage) {
                 stage.classList.remove('winner-revealed');
                 stage.classList.add('spinning');
@@ -1103,7 +1221,6 @@
                 }
                 if (res.estado) aplicarEstadoNaTela(res.estado);
 
-                // Breve pausa mostrando o nome cravado no letreiro antes de abrir a arte tela cheia do prêmio ganho
                 await new Promise(rs => setTimeout(rs, 650));
                 exibirTelaPremioGanho(res.premio, ganhadores);
             } catch (err) {
@@ -1116,7 +1233,7 @@
                     const temPremio = _estadoSorteio && Number(_estadoSorteio.premio_atual_ordem || 0) >= 1;
                     btnResortear.disabled = !temPremio;
                 }
-                if (lbl) lbl.textContent = 'REALIZAR SORTEIO';
+                if (lbl) lbl.textContent = 'Realizar sorteio';
             }
         }
 

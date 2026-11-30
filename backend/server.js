@@ -60435,17 +60435,21 @@ app.post('/api/rh/ferias-retorno-confirmar', authenticateToken, (req, res) => {
 // GESTÃO → SORTEIO (Exclusivo thais.ricci + Link Público /sorteio)
 // ====================================================================
 const PREMIOS_SORTEIO_CATALOGO = [
-    { ordem: 1, nome: 'Máquina Lava e Seca', arquivo: 'sorteio-premio-1.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-1.jpg' },
-    { ordem: 2, nome: 'iPhone', arquivo: 'sorteio-premio-2.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-2.jpg' },
-    { ordem: 3, nome: 'Air Fryer', arquivo: 'sorteio-premio-3.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-3.jpg' },
-    { ordem: 4, nome: 'Liquidificador', arquivo: 'sorteio-premio-4.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-4.jpg' },
-    { ordem: 5, nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-5.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-5.jpg' },
-    { ordem: 6, nome: 'Fogão 4 Bocas', arquivo: 'sorteio-premio-6.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-6.jpg' },
-    { ordem: 7, nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-7.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-7.jpg' },
-    { ordem: 8, nome: 'Caixa de Som JBL', arquivo: 'sorteio-premio-8.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-8.jpg' },
-    { ordem: 9, nome: 'Geladeira', arquivo: 'sorteio-premio-9.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-9.jpg' },
-    { ordem: 10, nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-10.jpg', r2_key: 'Sorteio/Premios/sorteio-premio-10.jpg' }
+    { ordem: 1,  nome: 'Máquina Lava e Seca',        arquivo: 'sorteio-produto-1.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-1.png' },
+    { ordem: 2,  nome: 'Air Fryer',                  arquivo: 'sorteio-produto-2.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-2.png' },
+    { ordem: 3,  nome: 'Liquidificador',             arquivo: 'sorteio-produto-3.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-3.png' },
+    { ordem: 4,  nome: 'Fogão 4 Bocas',              arquivo: 'sorteio-produto-4.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-4.png' },
+    { ordem: 5,  nome: 'Geladeira',                  arquivo: 'sorteio-produto-5.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-5.png' },
+    { ordem: 6,  nome: 'iPhone',                     arquivo: 'sorteio-produto-6.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-6.png' },
+    { ordem: 7,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-produto-7.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-7.png' },
+    { ordem: 8,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-produto-8.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-8.png' },
+    { ordem: 9,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-produto-9.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-9.png' },
+    { ordem: 10, nome: 'Caixa de Som JBL',           arquivo: 'sorteio-produto-10.png', r2_key: 'Sorteio/Assets/v4/sorteio-produto-10.png' }
 ];
+
+const SORTEIO_FRAME_LEFT_R2_KEY = 'Sorteio/Assets/v4/sorteio-frame-left.png';
+const SORTEIO_FRAME_RIGHT_R2_KEY = 'Sorteio/Assets/v4/sorteio-frame-right.png';
+const SORTEIO_LOGO_R2_KEY = 'Sorteio/Assets/v4/sorteio-logo-america-v4.png';
 
 db.serialize(() => {
     db.run(`CREATE TABLE IF NOT EXISTS sorteio_config (
@@ -60465,49 +60469,72 @@ db.serialize(() => {
     db.run(`ALTER TABLE sorteio_config ADD COLUMN premios_r2_json TEXT DEFAULT '{}'`, () => {});
     db.run(`INSERT OR IGNORE INTO sorteio_config (id, nomes_texto, quantidade_ganhadores, nao_repetir, sorteados_json, ultimo_ganhador_json, premio_atual_ordem, premios_r2_json)
             VALUES (1, '', 1, 1, '[]', '[]', 0, '{}')`, [], () => {
-        // Garantir upload da arte oficial de fundo e das 10 imagens de prêmios no Cloudflare R2 quando configurado
-        try {
-            const r2Sorteio = require('./utils/r2');
-            if (r2Sorteio && r2Sorteio.isReady()) {
-                db.get('SELECT id, bg_r2_key, premios_r2_json FROM sorteio_config WHERE id = 1', [], async (errBg, rowBg) => {
-                    if (errBg || !rowBg) return;
-                    const targetR2Key = 'Sorteio/Assets/sorteio-bg-main-hd.jpg';
-                    if (rowBg.bg_r2_key !== targetR2Key) {
-                        const localBgPath = path.join(__dirname, '../frontend/assets/sorteio-bg-main-hd.jpg');
-                        if (fs.existsSync(localBgPath)) {
+        // Migração única v4: ao trocar para os novos assets v4, reiniciar fila no 1º prêmio (preservando os nomes colados)
+        db.get('SELECT id, bg_r2_key, premios_r2_json FROM sorteio_config WHERE id = 1', [], async (errBg, rowBg) => {
+            if (errBg || !rowBg) return;
+            let mapPremios = {};
+            try { mapPremios = JSON.parse(rowBg.premios_r2_json || '{}') || {}; } catch (_) { mapPremios = {}; }
+
+            if (mapPremios._schema_v !== 'v4') {
+                mapPremios._schema_v = 'v4';
+                db.run(
+                    `UPDATE sorteio_config
+                     SET premio_atual_ordem = 0,
+                         sorteados_json = '[]',
+                         ultimo_ganhador_json = '[]',
+                         premios_r2_json = ?
+                     WHERE id = 1`,
+                    [JSON.stringify(mapPremios)]
+                );
+            }
+
+            try {
+                const r2Sorteio = require('./utils/r2');
+                if (r2Sorteio && r2Sorteio.isReady()) {
+                    const extraAssets = [
+                        { key: SORTEIO_FRAME_LEFT_R2_KEY, file: 'sorteio-frame-left.png', mapField: '_frame_left' },
+                        { key: SORTEIO_FRAME_RIGHT_R2_KEY, file: 'sorteio-frame-right.png', mapField: '_frame_right' },
+                        { key: SORTEIO_LOGO_R2_KEY, file: 'sorteio-logo-america-v4.png', mapField: '_logo_v4' }
+                    ];
+                    let mudouR2 = false;
+                    for (const ea of extraAssets) {
+                        if (mapPremios[ea.mapField] === ea.key) continue;
+                        const pLocal = path.join(__dirname, '../frontend/assets', ea.file);
+                        if (fs.existsSync(pLocal)) {
                             try {
-                                await r2Sorteio.uploadToR2(targetR2Key, localBgPath, 'image/jpeg');
-                                db.run('UPDATE sorteio_config SET bg_r2_key = ? WHERE id = 1', [targetR2Key]);
+                                await r2Sorteio.uploadToR2(ea.key, pLocal, 'image/png');
+                                mapPremios[ea.mapField] = ea.key;
+                                mudouR2 = true;
                             } catch (upErr) {
-                                console.warn('[SORTEIO R2] Falha ao sincronizar background HD no R2:', upErr.message);
+                                console.warn('[SORTEIO R2] Falha ao sincronizar asset:', ea.file, upErr.message);
                             }
                         }
                     }
+                    if (rowBg.bg_r2_key !== SORTEIO_FRAME_LEFT_R2_KEY && mapPremios._frame_left === SORTEIO_FRAME_LEFT_R2_KEY) {
+                        db.run('UPDATE sorteio_config SET bg_r2_key = ? WHERE id = 1', [SORTEIO_FRAME_LEFT_R2_KEY]);
+                    }
 
-                    let mapPremios = {};
-                    try { mapPremios = JSON.parse(rowBg.premios_r2_json || '{}') || {}; } catch (_) { mapPremios = {}; }
-                    let mudouPremioR2 = false;
                     for (const pr of PREMIOS_SORTEIO_CATALOGO) {
                         if (mapPremios[String(pr.ordem)] === pr.r2_key) continue;
                         const localPrPath = path.join(__dirname, '../frontend/assets', pr.arquivo);
                         if (fs.existsSync(localPrPath)) {
                             try {
-                                await r2Sorteio.uploadToR2(pr.r2_key, localPrPath, 'image/jpeg');
+                                await r2Sorteio.uploadToR2(pr.r2_key, localPrPath, 'image/png');
                                 mapPremios[String(pr.ordem)] = pr.r2_key;
-                                mudouPremioR2 = true;
+                                mudouR2 = true;
                             } catch (ePr) {
                                 console.warn(`[SORTEIO R2] Falha ao sincronizar prêmio ${pr.ordem}:`, ePr.message);
                             }
                         }
                     }
-                    if (mudouPremioR2) {
+                    if (mudouR2) {
                         db.run('UPDATE sorteio_config SET premios_r2_json = ? WHERE id = 1', [JSON.stringify(mapPremios)]);
                     }
-                });
+                }
+            } catch (eR2) {
+                console.warn('[SORTEIO R2] Ignorado:', eR2.message);
             }
-        } catch (eR2) {
-            console.warn('[SORTEIO R2] Ignorado:', eR2.message);
-        }
+        });
     });
 });
 
@@ -60588,14 +60615,17 @@ function montarPayloadEstadoSorteio(row) {
         ? 1
         : (premioAtualOrdem + 1);
 
-    const targetBgKey = 'Sorteio/Assets/sorteio-bg-main-hd.jpg';
-    let bgUrl = '/assets/sorteio-bg-main-hd.jpg';
-    if (r.bg_r2_key === targetBgKey) {
-        if (process.env.R2_PUBLIC_URL) {
-            bgUrl = `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${r.bg_r2_key}`;
-        } else {
-            bgUrl = '/api/public/sorteio/bg';
-        }
+    let frameLeftUrl = '/assets/sorteio-frame-left.png';
+    let frameRightUrl = '/assets/sorteio-frame-right.png';
+    if (mapPremiosR2._frame_left === SORTEIO_FRAME_LEFT_R2_KEY) {
+        frameLeftUrl = process.env.R2_PUBLIC_URL
+            ? `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${SORTEIO_FRAME_LEFT_R2_KEY}`
+            : '/api/public/sorteio/frame/left';
+    }
+    if (mapPremiosR2._frame_right === SORTEIO_FRAME_RIGHT_R2_KEY) {
+        frameRightUrl = process.env.R2_PUBLIC_URL
+            ? `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${SORTEIO_FRAME_RIGHT_R2_KEY}`
+            : '/api/public/sorteio/frame/right';
     }
 
     const catalogoPremios = PREMIOS_SORTEIO_CATALOGO.map(p => resolverInfoPremioSorteio(p.ordem, mapPremiosR2));
@@ -60616,24 +60646,29 @@ function montarPayloadEstadoSorteio(row) {
         proximo_premio: resolverInfoPremioSorteio(proximoPremioOrdem, mapPremiosR2),
         total_premios: PREMIOS_SORTEIO_CATALOGO.length,
         premios_catalogo: catalogoPremios,
-        bg_url: bgUrl,
-        bg_fallback_url: '/assets/sorteio-bg-main-hd.jpg',
+        frame_left_url: frameLeftUrl,
+        frame_right_url: frameRightUrl,
         updated_at: r.updated_at || null
     };
 }
 
-app.get('/api/public/sorteio/bg', async (req, res) => {
-    db.get('SELECT bg_r2_key FROM sorteio_config WHERE id = 1', [], async (err, row) => {
+app.get('/api/public/sorteio/frame/:side', async (req, res) => {
+    const isRight = req.params.side === 'right';
+    const targetKey = isRight ? SORTEIO_FRAME_RIGHT_R2_KEY : SORTEIO_FRAME_LEFT_R2_KEY;
+    const localFile = isRight ? 'sorteio-frame-right.png' : 'sorteio-frame-left.png';
+    db.get('SELECT premios_r2_json FROM sorteio_config WHERE id = 1', [], async (err, row) => {
         try {
             const r2Sorteio = require('./utils/r2');
-            if (!err && row && row.bg_r2_key === 'Sorteio/Assets/sorteio-bg-main-hd.jpg' && r2Sorteio.isReady()) {
-                const { stream, contentType } = await r2Sorteio.downloadStreamFromR2(row.bg_r2_key);
-                res.setHeader('Content-Type', contentType || 'image/jpeg');
+            const map = row && row.premios_r2_json ? JSON.parse(row.premios_r2_json) : {};
+            const field = isRight ? '_frame_right' : '_frame_left';
+            if (!err && map[field] === targetKey && r2Sorteio.isReady()) {
+                const { stream, contentType } = await r2Sorteio.downloadStreamFromR2(targetKey);
+                res.setHeader('Content-Type', contentType || 'image/png');
                 res.setHeader('Cache-Control', 'public, max-age=86400');
                 return stream.pipe(res);
             }
         } catch (_) {}
-        return res.sendFile(path.join(__dirname, '../frontend/assets/sorteio-bg-main-hd.jpg'));
+        return res.sendFile(path.join(__dirname, '../frontend/assets', localFile));
     });
 });
 
@@ -60646,7 +60681,7 @@ app.get('/api/public/sorteio/premio-img/:ordem', async (req, res) => {
             const map = row && row.premios_r2_json ? JSON.parse(row.premios_r2_json) : {};
             if (!err && map[String(ord)] === item.r2_key && r2Sorteio.isReady()) {
                 const { stream, contentType } = await r2Sorteio.downloadStreamFromR2(item.r2_key);
-                res.setHeader('Content-Type', contentType || 'image/jpeg');
+                res.setHeader('Content-Type', contentType || 'image/png');
                 res.setHeader('Cache-Control', 'public, max-age=86400');
                 return stream.pipe(res);
             }
@@ -60788,6 +60823,10 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
             cicloNomesReiniciado = true;
         }
 
+        // Na roleta de animação só rodam os nomes ainda NÃO sorteados na rodada atual
+        // (se iniciou um novo sorteio / nova rodada, todos os nomes voltam a aparecer)
+        const poolAnimacaoRodada = [...pool];
+
         const cryptoSorteio = require('crypto');
         const qtdSortear = Math.max(1, Math.min(estadoAtual.quantidade_ganhadores, estadoAtual.participantes.length));
         const ganhadores = [];
@@ -60828,7 +60867,7 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
                         premio: estadoNovo.premio_atual,
                         repetir_premio: repetirPremio,
                         ciclo_nomes_reiniciado: cicloNomesReiniciado,
-                        pool_animacao: estadoAtual.participantes,
+                        pool_animacao: poolAnimacaoRodada,
                         estado: estadoNovo
                     });
                 });
