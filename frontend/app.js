@@ -4558,6 +4558,142 @@ window.exportarColaboradoresXLSX = async function () {
     saveAs(blob, `${dia}${mes}${ano}_Colaboradores${ms}.xlsx`);
 };
 
+window.atualizarEscalasParaSegASex = async function () {
+    const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+    const token = (typeof currentToken !== 'undefined' && currentToken) ? currentToken : (localStorage.getItem('erp_token') || localStorage.getItem('token') || '');
+
+    try {
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                title: 'Verificando escalas...',
+                text: 'Buscando colaboradores com escalas de sábado.',
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading()
+            });
+        }
+
+        const rPrev = await fetch(`${apiBase}/colaboradores/atualizar-escalas-seg-sexta/preview`, {
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+        });
+        const prev = await rPrev.json();
+        if (!rPrev.ok) {
+            throw new Error(prev.error || 'Erro ao consultar colaboradores.');
+        }
+
+        const ativos = Array.isArray(prev.ativos) ? prev.ativos : [];
+        const desligados = Array.isArray(prev.desligados) ? prev.desligados : [];
+
+        if (ativos.length === 0 && desligados.length === 0) {
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    icon: 'info',
+                    title: 'Nenhuma escala para atualizar',
+                    html: 'Nenhum colaborador possui atualmente as escalas:<br><div style="margin-top:8px; font-size:0.86rem; color:#475569; text-align:left; background:#f8fafc; padding:10px 12px; border-radius:8px; border:1px solid #e2e8f0;">• Seg à Sábado (Horas iguais)<br>• Seg à Sexta e Sábado 4h<br>• Seg à Sexta e Sábados Alternados (Compensado)</div>',
+                    confirmButtonColor: '#2563eb'
+                });
+            } else {
+                alert('Nenhum colaborador encontrado nessas escalas.');
+            }
+            return;
+        }
+
+        const listaHtml = ativos.length > 0
+            ? `<div style="max-height:210px; overflow-y:auto; margin-top:10px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; padding:8px 10px; text-align:left; font-size:0.81rem;">
+                ${ativos.map(c => `<div style="padding:4px 0; border-bottom:1px dashed #e2e8f0; display:flex; justify-content:space-between; gap:8px;">
+                    <span style="font-weight:600; color:#1e293b;">${escHtml(c.nome_completo)}</span>
+                    <span style="color:#6d28d9; font-weight:600; white-space:nowrap;">${escHtml(c.escala_label)}</span>
+                </div>`).join('')}
+               </div>`
+            : `<div style="margin-top:10px; padding:8px 10px; border-radius:8px; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; font-size:0.82rem;">Nenhum colaborador ativo encontrado nessas escalas.</div>`;
+
+        const chkDesligadosHtml = desligados.length > 0
+            ? `<label style="display:flex; align-items:center; gap:8px; margin-top:10px; font-size:0.82rem; color:#475569; cursor:pointer; user-select:none; text-align:left;">
+                <input type="checkbox" id="chk-incluir-desligados-escala" ${ativos.length === 0 ? 'checked' : ''} style="width:15px; height:15px; accent-color:#7c3aed; cursor:pointer;">
+                <span>Incluir também colaboradores <b>Desligados</b> (${desligados.length})</span>
+               </label>`
+            : '';
+
+        let incluirDesligados = ativos.length === 0 && desligados.length > 0;
+
+        if (typeof Swal !== 'undefined') {
+            const conf = await Swal.fire({
+                icon: 'question',
+                title: 'Atualizar escalas para Seg à Sexta?',
+                width: '600px',
+                html: `
+                    <div style="text-align:left; font-size:0.88rem; color:#334155; line-height:1.45;">
+                        <div>Todos os colaboradores abaixo com as escalas:</div>
+                        <div style="margin:6px 0 8px 0; padding:7px 10px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:7px; font-size:0.8rem; color:#5b21b6; font-weight:600;">
+                            • Seg à Sábado (Horas iguais)<br>
+                            • Seg à Sexta e Sábado 4h<br>
+                            • Seg à Sexta e Sábados Alternados (Compensado)
+                        </div>
+                        <div>terão sua escala alterada para <b>Seg à Sexta</b> (com recálculo automático do horário de saída de Seg-Sex):</div>
+                        <div style="margin-top:8px; font-weight:700; color:#0f172a;">Colaboradores ativos encontrados: ${ativos.length}</div>
+                        ${listaHtml}
+                        ${chkDesligadosHtml}
+                    </div>
+                `,
+                showCancelButton: true,
+                confirmButtonText: 'Sim, atualizar escalas',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#7c3aed',
+                cancelButtonColor: '#64748b',
+                preConfirm: () => {
+                    const chk = document.getElementById('chk-incluir-desligados-escala');
+                    return { incluirDesligados: chk ? Boolean(chk.checked) : false };
+                }
+            });
+            if (!conf.isConfirmed) return;
+            incluirDesligados = Boolean(conf.value && conf.value.incluirDesligados);
+            if (ativos.length === 0 && !incluirDesligados) return;
+
+            Swal.fire({
+                title: 'Atualizando escalas...',
+                text: 'Por favor, aguarde.',
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading()
+            });
+        } else {
+            if (!window.confirm(`Deseja alterar a escala de ${ativos.length} colaborador(es) para Seg à Sexta?`)) return;
+        }
+
+        const rExec = await fetch(`${apiBase}/colaboradores/atualizar-escalas-seg-sexta`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({ incluir_desligados: incluirDesligados })
+        });
+        const res = await rExec.json();
+        if (!rExec.ok || !res.success) {
+            throw new Error(res.error || 'Falha ao atualizar escalas.');
+        }
+
+        await loadColaboradores();
+
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                icon: 'success',
+                title: 'Escalas atualizadas!',
+                html: `<b>${res.atualizados}</b> colaborador(es) tiveram a escala alterada para <b>Seg à Sexta</b> com sucesso.`,
+                confirmButtonColor: '#16a34a'
+            });
+        } else {
+            alert(`${res.atualizados} colaborador(es) atualizados para Seg à Sexta!`);
+        }
+    } catch (err) {
+        console.error('[ATUALIZAR ESCALAS]', err);
+        if (typeof Swal !== 'undefined') {
+            Swal.fire('Erro', err.message || 'Erro ao atualizar escalas.', 'error');
+        } else {
+            alert('Erro: ' + (err.message || 'Erro ao atualizar escalas.'));
+        }
+    }
+};
+
 function renderColaboradores(lista) {
     const wrapper = document.querySelector('#view-colaboradores .card');
     if (!wrapper) return;

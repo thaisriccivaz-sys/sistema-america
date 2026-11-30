@@ -5654,6 +5654,156 @@ app.get('/api/colaboradores/resumo', authenticateToken, (req, res) => {
     });
 });
 
+// Helper e rotas para atualizar em massa escalas de Sábado para "Seg à Sexta" (padrao_seg_sexta)
+function classificarEscalaAlvoParaSegSexta(escalaRaw) {
+    const raw = String(escalaRaw || '').trim();
+    if (!raw) return null;
+    const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (raw === 'padrao_seis_dias' || norm === 'seg a sabado (horas iguais)' || norm === 'seg a sabado trabalhando horas iguais') {
+        return { codigo: 'padrao_seis_dias', label: 'Seg à Sábado (Horas iguais)' };
+    }
+    if (raw === 'padrao_sab_4h' || norm === 'seg a sexta e sabado 4h' || norm === 'seg a sexta horas iguais e sabado trabalhando 4 horas') {
+        return { codigo: 'padrao_sab_4h', label: 'Seg à Sexta e Sábado 4h' };
+    }
+    if (raw === 'padrao_sab_alternado' || norm === 'seg a sexta e sabados alternados (compensado)' || norm === 'seg a sexta horas iguais e sabados alternados (compensados)') {
+        return { codigo: 'padrao_sab_alternado', label: 'Seg à Sexta e Sábados Alternados (Compensado)' };
+    }
+    return null;
+}
+
+app.get('/api/colaboradores/atualizar-escalas-seg-sexta/preview', authenticateToken, (req, res) => {
+    db.all(
+        `/* INCLUIR_SERVICO */ SELECT id, nome_completo, departamento, cargo, status, escala_tipo, horario_entrada, horario_saida, intervalo_entrada, intervalo_saida
+         FROM colaboradores
+         ORDER BY nome_completo ASC`,
+        [],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            const ativos = [];
+            const desligados = [];
+            (rows || []).forEach(c => {
+                const info = classificarEscalaAlvoParaSegSexta(c.escala_tipo);
+                if (!info) return;
+                const item = {
+                    id: c.id,
+                    nome_completo: c.nome_completo,
+                    departamento: c.departamento || '',
+                    cargo: c.cargo || '',
+                    status: c.status || '',
+                    escala_tipo: c.escala_tipo,
+                    escala_label: info.label
+                };
+                if (String(c.status || '').trim().toLowerCase() === 'desligado') {
+                    desligados.push(item);
+                } else {
+                    ativos.push(item);
+                }
+            });
+            res.json({ ativos, desligados });
+        }
+    );
+});
+
+app.post('/api/colaboradores/atualizar-escalas-seg-sexta', authenticateToken, (req, res) => {
+    const incluirDesligados = Boolean(req.body && req.body.incluir_desligados);
+    const loggedUser = req.user ? (req.user.username || req.user.nome || 'SYSTEM') : 'SYSTEM';
+
+    db.all(
+        `/* INCLUIR_SERVICO */ SELECT id, nome_completo, status, escala_tipo, escala_folgas, escala_ciclo_inicio, horario_entrada, horario_saida, intervalo_entrada, intervalo_saida, sabado_entrada, sabado_saida
+         FROM colaboradores
+         ORDER BY nome_completo ASC`,
+        [],
+        async (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+
+            const alvos = (rows || []).filter(c => {
+                const info = classificarEscalaAlvoParaSegSexta(c.escala_tipo);
+                if (!info) return false;
+                if (!incluirDesligados && String(c.status || '').trim().toLowerCase() === 'desligado') return false;
+                return true;
+            });
+
+            if (alvos.length === 0) {
+                return res.json({ success: true, atualizados: 0, nomes: [] });
+            }
+
+            try {
+                let atualizados = 0;
+                const nomesAtualizados = [];
+
+                for (const c of alvos) {
+                    const infoAnt = classificarEscalaAlvoParaSegSexta(c.escala_tipo);
+                    let novoHorSaida = c.horario_saida || null;
+                    let novoIntEntrada = c.intervalo_entrada || null;
+                    let novoIntSaida = c.intervalo_saida || null;
+                    const entStr = String(c.horario_entrada || '').trim();
+
+                    if (/^\d{1,2}:\d{2}$/.test(entStr)) {
+                        const [he, me] = entStr.split(':').map(Number);
+                        let intervaloMins = 0;
+                        if (novoIntEntrada && novoIntSaida && /^\d{1,2}:\d{2}$/.test(String(novoIntEntrada).trim()) && /^\d{1,2}:\d{2}$/.test(String(novoIntSaida).trim())) {
+                            const [h1, m1] = String(novoIntEntrada).trim().split(':').map(Number);
+                            const [h2, m2] = String(novoIntSaida).trim().split(':').map(Number);
+                            intervaloMins = (h2 * 60 + m2) - (h1 * 60 + m1);
+                            if (intervaloMins < 0) intervaloMins += 24 * 60;
+                        } else if (!novoIntEntrada && !novoIntSaida) {
+                            const tempEntAlmoco = (he * 60 + me) + (4 * 60);
+                            const tempSaiAlmoco = tempEntAlmoco + 60;
+                            novoIntEntrada = `${String(Math.floor(tempEntAlmoco / 60) % 24).padStart(2, '0')}:${String(tempEntAlmoco % 60).padStart(2, '0')}`;
+                            novoIntSaida = `${String(Math.floor(tempSaiAlmoco / 60) % 24).padStart(2, '0')}:${String(tempSaiAlmoco % 60).padStart(2, '0')}`;
+                            intervaloMins = 60;
+                        }
+                        const workMins = 8 * 60 + 48; // 8h48m (Seg à Sexta)
+                        const totalMins = (he * 60 + me) + workMins + intervaloMins;
+                        novoHorSaida = `${String(Math.floor(totalMins / 60) % 24).padStart(2, '0')}:${String(totalMins % 60).padStart(2, '0')}`;
+                    }
+
+                    await new Promise((resolve, reject) => {
+                        db.run(
+                            `UPDATE colaboradores
+                             SET escala_tipo = 'padrao_seg_sexta',
+                                 escala_folgas = '["Dom"]',
+                                 escala_ciclo_inicio = NULL,
+                                 sabado_entrada = NULL,
+                                 sabado_saida = NULL,
+                                 intervalo_entrada = ?,
+                                 intervalo_saida = ?,
+                                 horario_saida = ?,
+                                 updated_at = CURRENT_TIMESTAMP
+                             WHERE id = ?`,
+                            [novoIntEntrada, novoIntSaida, novoHorSaida, c.id],
+                            function (errUp) {
+                                if (errUp) return reject(errUp);
+                                resolve();
+                            }
+                        );
+                    });
+
+                    db.run(
+                        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
+                         VALUES (?, 'Colaboradores', 'escala_tipo (Atualização em Massa)', ?, ?, ?)`,
+                        [
+                            loggedUser,
+                            `${c.escala_tipo || ''}${infoAnt ? ` (${infoAnt.label})` : ''} | Saída: ${c.horario_saida || '-'}`,
+                            `padrao_seg_sexta (Seg à Sexta) | Saída: ${novoHorSaida || '-'}`,
+                            c.id
+                        ],
+                        () => {}
+                    );
+
+                    atualizados++;
+                    nomesAtualizados.push(c.nome_completo);
+                }
+
+                res.json({ success: true, atualizados, nomes: nomesAtualizados });
+            } catch (eUp) {
+                console.error('[ATUALIZAR ESCALAS MASSA] Erro:', eUp);
+                res.status(500).json({ error: eUp.message || 'Erro ao atualizar escalas em massa.' });
+            }
+        }
+    );
+});
+
 app.get('/api/colaboradores/:id', authenticateToken, (req, res) => {
     db.get('SELECT * FROM colaboradores WHERE id = ?', [req.params.id], (err, row) => {
         if (err || !row) return res.status(err ? 500 : 404).json({ error: err ? err.message : 'Nao encontrado' });
