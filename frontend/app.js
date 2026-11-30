@@ -4704,7 +4704,8 @@ function renderColaboradores(lista) {
     // Coletar opções únicas para os selects dos filtros
     const deptos = [...new Set(_todosColaboradores.map(c => c.departamento).filter(Boolean))].sort();
     const cargos = [...new Set(_todosColaboradores.map(c => c.cargo).filter(Boolean))].sort();
-    const escalas = [...new Set(_todosColaboradores.map(c => c.escala_tipo).filter(Boolean))].sort();
+    const escalasOcultas = new Set(['padrao_seis_dias', 'padrao_sab_4h', 'padrao_sab_alternado', 'escala_uma_folga']);
+    const escalas = [...new Set(_todosColaboradores.map(c => c.escala_tipo).filter(e => e && !escalasOcultas.has(e)))].sort();
     const beneficiosList = ['Faculdade', 'Academia', 'Terapia', 'Celulares', 'Chaves', 'Brigadista'];
 
     window._listaColaboradoresFiltrada = lista;
@@ -25380,11 +25381,11 @@ window._abrirModalRetornoFeriasEscala = function () {
                         <label style="display:block;font-size:0.82rem;font-weight:700;color:#334155;margin-bottom:5px;">Padrão de Escala / Frequência</label>
                         <select id="ret-ferias-escala-padrao" onchange="window._retFeriasToggleEscalaTipo()" style="width:100%;padding:9px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;color:#0f172a;background:#fff;box-sizing:border-box;">
                             <option value="" disabled ${!item.escala_tipo ? 'selected' : ''}>Selecionar Padrão</option>
-                            <option value="padrao_seis_dias" ${item.escala_tipo === 'padrao_seis_dias' ? 'selected' : ''}>Seg à Sábado (Horas iguais)</option>
-                            <option value="padrao_sab_4h" ${item.escala_tipo === 'padrao_sab_4h' ? 'selected' : ''}>Seg à Sexta e Sábado 4h</option>
-                            <option value="padrao_sab_alternado" ${item.escala_tipo === 'padrao_sab_alternado' ? 'selected' : ''}>Seg à Sexta e Sábados Alternados (Compensado)</option>
+                            <option value="padrao_seis_dias" hidden disabled style="display:none;" ${item.escala_tipo === 'padrao_seis_dias' ? 'selected' : ''}>Seg à Sábado (Horas iguais)</option>
+                            <option value="padrao_sab_4h" hidden disabled style="display:none;" ${item.escala_tipo === 'padrao_sab_4h' ? 'selected' : ''}>Seg à Sexta e Sábado 4h</option>
+                            <option value="padrao_sab_alternado" hidden disabled style="display:none;" ${item.escala_tipo === 'padrao_sab_alternado' ? 'selected' : ''}>Seg à Sexta e Sábados Alternados (Compensado)</option>
                             <option value="padrao_seg_sexta" ${item.escala_tipo === 'padrao_seg_sexta' ? 'selected' : ''}>Seg à Sexta</option>
-                            <option value="escala_uma_folga" ${item.escala_tipo === 'escala_uma_folga' ? 'selected' : ''}>Folga 1 Dia na Semana</option>
+                            <option value="escala_uma_folga" hidden disabled style="display:none;" ${item.escala_tipo === 'escala_uma_folga' ? 'selected' : ''}>Folga 1 Dia na Semana</option>
                             <option value="escala_duas_folgas" ${item.escala_tipo === 'escala_duas_folgas' ? 'selected' : ''}>Folga 2 Dias na Semana</option>
                             <option value="escala_12x36" ${item.escala_tipo === 'escala_12x36' ? 'selected' : ''}>12x36</option>
                         </select>

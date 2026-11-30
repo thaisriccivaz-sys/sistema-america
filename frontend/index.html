@@ -1190,7 +1190,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                             </button>
                             <script>/* btn-dev-excluir-todos oculto */</script>
                             <button type="button" id="btn-atualizar-escalas-colab" onclick="window.atualizarEscalasParaSegASex()"
-                                style="display:inline-flex; gap:6px; align-items:center; padding:0.5rem 1rem; background:#7c3aed; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:600; font-size:0.85rem; transition:background 0.2s;"
+                                style="display:none; gap:6px; align-items:center; padding:0.5rem 1rem; background:#7c3aed; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:600; font-size:0.85rem; transition:background 0.2s;"
                                 onmouseover="this.style.background='#6d28d9'" onmouseout="this.style.background='#7c3aed'"
                                 title="Alterar para Seg à Sexta todos os colaboradores com escala Seg à Sábado (Horas iguais), Seg à Sexta e Sábado 4h ou Seg à Sexta e Sábados Alternados (Compensado)">
                                 <i class="ph ph-arrows-clockwise"></i> Atualizar escalas
@@ -2267,15 +2267,12 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                                     <label>Padrão de Escala / Frequência</label>
                                                     <select id="colab-escala-padrao" onchange="toggleFormEscalaTipo()">
                                                         <option value="" disabled selected>Selecionar Padrão</option>
-                                                        <option value="padrao_seis_dias">Seg à Sábado (Horas iguais)
-                                                        </option>
-                                                        <option value="padrao_sab_4h">Seg à Sexta e Sábado 4h</option>
-                                                        <option value="padrao_sab_alternado">Seg à Sexta e Sábados
-                                                            Alternados (Compensado)</option>
+                                                        <option value="padrao_seis_dias" hidden disabled style="display:none;">Seg à Sábado (Horas iguais)</option>
+                                                        <option value="padrao_sab_4h" hidden disabled style="display:none;">Seg à Sexta e Sábado 4h</option>
+                                                        <option value="padrao_sab_alternado" hidden disabled style="display:none;">Seg à Sexta e Sábados Alternados (Compensado)</option>
                                                         <option value="padrao_seg_sexta">Seg à Sexta</option>
-                                                        <option value="escala_uma_folga">Folga 1 Dia na Semana</option>
-                                                        <option value="escala_duas_folgas">Folga 2 Dias na Semana
-                                                        </option>
+                                                        <option value="escala_uma_folga" hidden disabled style="display:none;">Folga 1 Dia na Semana</option>
+                                                        <option value="escala_duas_folgas">Folga 2 Dias na Semana</option>
                                                         <option value="escala_12x36">12x36</option>
                                                     </select>
                                                 </div>
@@ -7051,7 +7048,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="rota_redonda.js?v=20261119v1"></script>
-    <script src="app.js?v=20261130v1"></script>
+    <script src="app.js?v=20261130v2"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
     <script src="testes_candidatos.js?v=1787088722966"></script>
     <!-- Global Scroll-to-Top Button -->
