@@ -21,16 +21,16 @@
     };
 
     const _CATALOGO_PADRAO = [
-        { ordem: 1,  nome: 'Máquina Lava e Seca',        img_url: '/assets/sorteio-produto-1.png' },
-        { ordem: 2,  nome: 'Air Fryer',                  img_url: '/assets/sorteio-produto-2.png' },
-        { ordem: 3,  nome: 'Liquidificador',             img_url: '/assets/sorteio-produto-3.png' },
-        { ordem: 4,  nome: 'Fogão 4 Bocas',              img_url: '/assets/sorteio-produto-4.png' },
-        { ordem: 5,  nome: 'Geladeira',                  img_url: '/assets/sorteio-produto-5.png' },
-        { ordem: 6,  nome: 'iPhone',                     img_url: '/assets/sorteio-produto-6.png' },
-        { ordem: 7,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-produto-7.png' },
-        { ordem: 8,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-produto-8.png' },
-        { ordem: 9,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-produto-9.png' },
-        { ordem: 10, nome: 'Caixa de Som JBL',           img_url: '/assets/sorteio-produto-10.png' }
+        { ordem: 1,  nome: 'Liquidificador',             img_url: '/assets/sorteio-premio-v5-1.png' },
+        { ordem: 2,  nome: 'Fritadeira',                 img_url: '/assets/sorteio-premio-v5-2.png' },
+        { ordem: 3,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-3.png' },
+        { ordem: 4,  nome: 'Celular',                    img_url: '/assets/sorteio-premio-v5-4.png' },
+        { ordem: 5,  nome: 'Fogão',                      img_url: '/assets/sorteio-premio-v5-5.png' },
+        { ordem: 6,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-6.png' },
+        { ordem: 7,  nome: 'Geladeira',                  img_url: '/assets/sorteio-premio-v5-7.png' },
+        { ordem: 8,  nome: 'Caixa de som',               img_url: '/assets/sorteio-premio-v5-8.png' },
+        { ordem: 9,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-9.png' },
+        { ordem: 10, nome: 'Lava e seca',                img_url: '/assets/sorteio-premio-v5-10.png' }
     ];
 
     function _gsEhThaisRicci() {
@@ -164,7 +164,8 @@
             .gs-stage {
                 position: relative;
                 width: 100%;
-                min-height: calc(100vh - 185px);
+                height: calc(100vh - 195px);
+                min-height: 470px;
                 background-color: #022e5d;
                 border-radius: 16px;
                 box-shadow: 0 14px 40px rgba(4, 41, 79, 0.28);
@@ -173,7 +174,7 @@
                 flex-direction: column;
                 align-items: center;
                 justify-content: space-between;
-                padding: 0 clamp(24px, 7.5%, 120px) 16px;
+                padding: 0 clamp(24px, 7.5%, 120px) 12px;
                 container-type: inline-size;
             }
             .gs-frame-left,
@@ -287,8 +288,8 @@
             .gs-cream-card {
                 background: linear-gradient(180deg, #fdf5e6 0%, #faecd4 100%);
                 border-radius: 18px;
-                padding: 16px 18px;
-                height: clamp(245px, 27cqw, 320px);
+                padding: 12px 16px;
+                height: clamp(205px, 23cqw, 275px);
                 box-shadow: 0 12px 30px rgba(2, 22, 46, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.85);
                 display: flex;
                 flex-direction: column;
@@ -537,18 +538,18 @@
                 width: min(76%, 820px);
                 min-width: 320px;
                 background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 48%, #d97706 100%);
-                border-radius: 28px;
-                padding: 15px;
+                border-radius: 24px;
+                padding: 11px;
                 box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 24px rgba(251, 191, 36, 0.35), inset 0 2px 3px rgba(255, 255, 255, 0.75);
-                margin-top: 16px;
+                margin-top: 8px;
             }
             .gs-trophy-svg {
                 position: absolute;
                 top: 0;
                 left: 50%;
                 transform: translate(-50%, -56%);
-                width: 58px;
-                height: 58px;
+                width: 50px;
+                height: 50px;
                 z-index: 20;
                 filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.3));
             }
@@ -569,10 +570,10 @@
             }
             .gs-marquee-inner {
                 background: linear-gradient(180deg, #fdf6e6 0%, #faedd2 100%);
-                border-radius: 18px;
+                border-radius: 16px;
                 border: 2px solid #d97706;
-                padding: 12px 24px;
-                min-height: 96px;
+                padding: 8px 20px;
+                min-height: 76px;
                 display: flex;
                 flex-direction: column;
                 align-items: center;
@@ -622,10 +623,10 @@
                 color: #b1064c;
             }
             .gs-footer-party {
-                margin-top: 10px;
+                margin-top: 6px;
                 font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: clamp(0.8rem, 1.2cqw, 1.08rem);
+                font-size: clamp(0.76rem, 1.15cqw, 1.02rem);
                 letter-spacing: 0.06em;
                 color: #ec297b;
                 text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
@@ -641,7 +642,7 @@
                 flex-direction: column;
                 align-items: center;
                 justify-content: space-between;
-                padding: 0 clamp(24px, 7.5%, 120px) 16px;
+                padding: 0 clamp(24px, 7.5%, 120px) 12px;
                 overflow: hidden;
             }
             .gs-premio-overlay.visible {
@@ -659,12 +660,12 @@
             .gs-premio-produto-img {
                 display: block;
                 height: 100%;
-                max-height: 290px;
+                max-height: min(35vh, 245px);
                 width: auto;
                 max-width: 80%;
                 object-fit: contain;
                 object-position: center bottom;
-                margin-bottom: -14px;
+                margin-bottom: -12px;
             }
             .gs-premio-pill {
                 display: inline-block;
@@ -1014,16 +1015,19 @@
             const ganhadores = Array.isArray(res.ganhadores) ? res.ganhadores : [];
             const base = Array.isArray(res.pool_animacao) && res.pool_animacao.length > 0 ? [...res.pool_animacao] : [...ganhadores];
             const totalPassos = Math.max(36, Math.min(58, base.length * 2 + 22));
+            const _letraIni = (s) => {
+                const m = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z]/);
+                return m ? m[0] : '';
+            };
             const seq = [];
-            while (seq.length < totalPassos) {
-                const c = [...base];
-                for (let i = c.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [c[i], c[j]] = [c[j], c[i]];
-                }
-                seq.push(...c);
+            let ultLet = '';
+            for (let p = 0; p < totalPassos; p++) {
+                const dif = ultLet ? base.filter(n => _letraIni(n) !== ultLet) : base;
+                const cand = dif.length > 0 ? dif : base;
+                const esc = cand[Math.floor(Math.random() * cand.length)];
+                seq.push(esc);
+                ultLet = _letraIni(esc);
             }
-            seq.length = totalPassos;
 
             if (slot) {
                 slot.className = 'gs-slot is-name';
@@ -1053,7 +1057,7 @@
             if (ov && prodImg && nameEl) {
                 const pr = res.premio || {};
                 const ord = pr.ordem || 1;
-                const fallbackUrl = pr.fallback_url || `/assets/sorteio-produto-${ord}.png`;
+                const fallbackUrl = pr.fallback_url || `/assets/sorteio-premio-v5-${ord}.png`;
                 prodImg.onerror = () => { prodImg.src = fallbackUrl; };
                 prodImg.src = pr.img_url || fallbackUrl;
                 if (pill) pill.textContent = ganhadores.length > 1 ? '🎉 Vocês ganharam! 🎉' : '🎉 Você ganhou! 🎉';
@@ -1115,7 +1119,7 @@
                     </div>
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <span class="gs-premio-badge" id="gs-prox-premio-info">
-                            <i class="ph-fill ph-gift"></i> Próximo: 1º Prêmio (Máquina Lava e Seca)
+                            <i class="ph-fill ph-gift"></i> Próximo: 1º Prêmio (Liquidificador)
                         </span>
                         <span id="gs-sorteados-count" style="font-size:0.82rem; font-weight:600; color:#475569;">Já sorteados na rodada: 0</span>
                         <button type="button" class="gs-btn-sec" id="gs-btn-reset-tudo" style="display:none;" onclick="window._gsReiniciarCicloCompleto()" title="Zera quem já saiu na rodada (todos voltam para a roleta) e volta para o 1º prêmio">
@@ -1296,7 +1300,7 @@
                         </div>
 
                         <div class="gs-premio-product-zone">
-                            <img class="gs-premio-produto-img" id="gs-premio-produto-img" src="/assets/sorteio-produto-1.png" alt="Prêmio">
+                            <img class="gs-premio-produto-img" id="gs-premio-produto-img" src="/assets/sorteio-premio-v5-1.png" alt="Prêmio">
                         </div>
 
                         <div class="gs-bottom-zone">

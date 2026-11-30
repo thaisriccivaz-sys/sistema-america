@@ -820,7 +820,7 @@
 
         <!-- Produto + Pódio HD perfeitamente proporcionais ao espaço central -->
         <div class="premio-product-zone">
-            <img class="premio-produto-img" id="premio-produto-img" src="/assets/sorteio-produto-1.png" alt="Prêmio sorteado">
+            <img class="premio-produto-img" id="premio-produto-img" src="/assets/sorteio-premio-v5-1.png" alt="Prêmio sorteado">
         </div>
 
         <!-- Letreiro 3D Vetorial com Nome do Ganhador + Rodapé -->
@@ -1106,7 +1106,7 @@
             if (!ov || !prodImg || !nameEl) return;
 
             const ord = (premio && premio.ordem) ? premio.ordem : 1;
-            const fallbackUrl = (premio && premio.fallback_url) ? premio.fallback_url : `/assets/sorteio-produto-${ord}.png`;
+            const fallbackUrl = (premio && premio.fallback_url) ? premio.fallback_url : `/assets/sorteio-premio-v5-${ord}.png`;
             const imgUrl = (premio && premio.img_url) ? premio.img_url : fallbackUrl;
 
             prodImg.onerror = () => {
@@ -1135,6 +1135,11 @@
             pararConfetes();
         }
 
+        function _letraInicialSorteio(s) {
+            const m = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z]/);
+            return m ? m[0] : '';
+        }
+
         async function animarRoletaNomes(listaNomes, textoFinal, isMulti) {
             const slot = document.getElementById('pub-ganhador-slot');
             if (!slot) return;
@@ -1142,16 +1147,15 @@
             const base = Array.isArray(listaNomes) && listaNomes.length > 0 ? [...listaNomes] : [textoFinal];
             const sequencia = [];
             const totalPassos = Math.max(38, Math.min(62, base.length * 2 + 24));
+            let ultLetra = '';
 
-            while (sequencia.length < totalPassos) {
-                const copia = [...base];
-                for (let i = copia.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [copia[i], copia[j]] = [copia[j], copia[i]];
-                }
-                sequencia.push(...copia);
+            for (let p = 0; p < totalPassos; p++) {
+                const dif = ultLetra ? base.filter(n => _letraInicialSorteio(n) !== ultLetra) : base;
+                const cand = dif.length > 0 ? dif : base;
+                const escolhidoPasso = cand[Math.floor(Math.random() * cand.length)];
+                sequencia.push(escolhidoPasso);
+                ultLetra = _letraInicialSorteio(escolhidoPasso);
             }
-            sequencia.length = totalPassos;
 
             slot.classList.remove('winner-final', 'is-multi');
             slot.classList.add('is-name');

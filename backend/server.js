@@ -60435,16 +60435,16 @@ app.post('/api/rh/ferias-retorno-confirmar', authenticateToken, (req, res) => {
 // GESTÃO → SORTEIO (Exclusivo thais.ricci + Link Público /sorteio)
 // ====================================================================
 const PREMIOS_SORTEIO_CATALOGO = [
-    { ordem: 1,  nome: 'Máquina Lava e Seca',        arquivo: 'sorteio-produto-1.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-1.png' },
-    { ordem: 2,  nome: 'Air Fryer',                  arquivo: 'sorteio-produto-2.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-2.png' },
-    { ordem: 3,  nome: 'Liquidificador',             arquivo: 'sorteio-produto-3.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-3.png' },
-    { ordem: 4,  nome: 'Fogão 4 Bocas',              arquivo: 'sorteio-produto-4.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-4.png' },
-    { ordem: 5,  nome: 'Geladeira',                  arquivo: 'sorteio-produto-5.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-5.png' },
-    { ordem: 6,  nome: 'iPhone',                     arquivo: 'sorteio-produto-6.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-6.png' },
-    { ordem: 7,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-produto-7.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-7.png' },
-    { ordem: 8,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-produto-8.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-8.png' },
-    { ordem: 9,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-produto-9.png',  r2_key: 'Sorteio/Assets/v4/sorteio-produto-9.png' },
-    { ordem: 10, nome: 'Caixa de Som JBL',           arquivo: 'sorteio-produto-10.png', r2_key: 'Sorteio/Assets/v4/sorteio-produto-10.png' }
+    { ordem: 1,  nome: 'Liquidificador',             arquivo: 'sorteio-premio-v5-1.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-1.png' },
+    { ordem: 2,  nome: 'Fritadeira',                 arquivo: 'sorteio-premio-v5-2.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-2.png' },
+    { ordem: 3,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-3.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-3.png' },
+    { ordem: 4,  nome: 'Celular',                    arquivo: 'sorteio-premio-v5-4.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-4.png' },
+    { ordem: 5,  nome: 'Fogão',                      arquivo: 'sorteio-premio-v5-5.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-5.png' },
+    { ordem: 6,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-6.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-6.png' },
+    { ordem: 7,  nome: 'Geladeira',                  arquivo: 'sorteio-premio-v5-7.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-7.png' },
+    { ordem: 8,  nome: 'Caixa de som',               arquivo: 'sorteio-premio-v5-8.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-8.png' },
+    { ordem: 9,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-9.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-9.png' },
+    { ordem: 10, nome: 'Lava e seca',                arquivo: 'sorteio-premio-v5-10.png', r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-10.png' }
 ];
 
 const SORTEIO_FRAME_LEFT_R2_KEY = 'Sorteio/Assets/v4/sorteio-frame-left.png';
@@ -60475,8 +60475,8 @@ db.serialize(() => {
             let mapPremios = {};
             try { mapPremios = JSON.parse(rowBg.premios_r2_json || '{}') || {}; } catch (_) { mapPremios = {}; }
 
-            if (mapPremios._schema_v !== 'v4') {
-                mapPremios._schema_v = 'v4';
+            if (mapPremios._schema_v !== 'v5') {
+                mapPremios._schema_v = 'v5';
                 db.run(
                     `UPDATE sorteio_config
                      SET premio_atual_ordem = 0,
@@ -60552,6 +60552,12 @@ function normNomeSorteio(s) {
         .toLowerCase()
         .replace(/\s+/g, ' ')
         .trim();
+}
+
+function primeiraLetraSorteio(s) {
+    const norm = normNomeSorteio(s);
+    const m = norm.match(/[a-z]/);
+    return m ? m[0] : '';
 }
 
 function calcularDisponiveisSorteio(participantes, sorteados, naoRepetir) {
@@ -60831,6 +60837,10 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
         const qtdSortear = Math.max(1, Math.min(estadoAtual.quantidade_ganhadores, estadoAtual.participantes.length));
         const ganhadores = [];
 
+        // Nunca sortear 2 seguidos com a mesma letra inicial (ex.: Abner seguido de Alay)
+        const ultArr = Array.isArray(estadoAtual.ultimo_ganhador) ? estadoAtual.ultimo_ganhador : [];
+        let ultimaLetra = ultArr.length > 0 ? primeiraLetraSorteio(ultArr[ultArr.length - 1]) : '';
+
         for (let i = 0; i < qtdSortear; i++) {
             if (pool.length === 0) {
                 // Caso acabem os nomes no meio de um sorteio múltiplo, reinicia o ciclo preservando quem já saiu nesta rodada
@@ -60839,9 +60849,15 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
                 pool = calcularDisponiveisSorteio(estadoAtual.participantes, ganhadores, true);
                 if (pool.length === 0) break;
             }
-            const idx = cryptoSorteio.randomInt(0, pool.length);
-            ganhadores.push(pool[idx]);
-            pool.splice(idx, 1);
+            const candidatosOutraLetra = ultimaLetra
+                ? pool.filter(nome => primeiraLetraSorteio(nome) !== ultimaLetra)
+                : pool;
+            const subPool = candidatosOutraLetra.length > 0 ? candidatosOutraLetra : pool;
+            const escolhido = subPool[cryptoSorteio.randomInt(0, subPool.length)];
+            ganhadores.push(escolhido);
+            ultimaLetra = primeiraLetraSorteio(escolhido);
+            const idxPool = pool.indexOf(escolhido);
+            if (idxPool !== -1) pool.splice(idxPool, 1);
         }
 
         const novosSorteados = estadoAtual.nao_repetir
