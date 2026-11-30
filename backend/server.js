@@ -34795,10 +34795,26 @@ app.get('/api/estoque/historico', authenticateToken, (req, res) => {
     });
 });
 
+function usuarioReqEhThaisEstoque(reqUser) {
+    if (!reqUser) return false;
+    const candidatos = [reqUser.username, reqUser.nome, reqUser.email];
+    return candidatos.some(c => {
+        const raw = String(c || '').trim().toLowerCase();
+        if (!raw) return false;
+        if (raw === 'thais.ricci' || raw.startsWith('thais.ricci@')) return true;
+        const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+        return norm === 'thais ricci';
+    });
+}
+
 // Adicionar Item
 app.post('/api/estoque', authenticateToken, async (req, res) => {
     try {
         let { nome, departamento, categoria, subcategoria, tem_tamanho, tamanhos_lista, quantidade_atual, quantidade_minima, quantidade_maxima, foto_base64, regras_epi_base64, placas_vinculadas } = req.body;
+        if (!usuarioReqEhThaisEstoque(req.user)) {
+            quantidade_minima = 0;
+            quantidade_maxima = 0;
+        }
         if (nome) nome = nome.toLowerCase().replace(/(?:^|\s)\S/g, function(a) { return a.toUpperCase(); });
         const usuario = req.user ? (req.user.nome || req.user.username || 'Sistema') : 'Sistema';
 
@@ -34888,6 +34904,10 @@ app.put('/api/estoque/:id', authenticateToken, async (req, res) => {
             db.get('SELECT * FROM estoque WHERE id = ?', [id], (err, row) => err ? reject(err) : resolve(row));
         });
         if (!oldRow) return res.status(404).json({ error: 'Item nao encontrado' });
+        if (!usuarioReqEhThaisEstoque(req.user)) {
+            quantidade_minima = oldRow.quantidade_minima || 0;
+            quantidade_maxima = oldRow.quantidade_maxima || 0;
+        }
         const subcatSalvar = (subcategoria !== undefined) ? (subcategoria || null) : (oldRow.subcategoria || null);
         const temTamSalvar = (tem_tamanho !== undefined) ? (tem_tamanho ? 1 : 0) : (oldRow.tem_tamanho ? 1 : 0);
         const tamListaSalvar = (tamanhos_lista !== undefined)
@@ -35120,12 +35140,18 @@ app.post('/api/estoque/:id/sync-enderecos', authenticateToken, (req, res) => {
         const enderecos = req.body.enderecos || [];
         const usuario = req.user ? (req.user.nome || req.user.username || 'Sistema') : 'Sistema';
         
+        const podeEditarMinMax = usuarioReqEhThaisEstoque(req.user);
         // 1. Busca quantidades antigas ANTES de alterar (chave: endereco_id + '__' + tamanho)
-        db.all('SELECT endereco_id, COALESCE(tamanho, "") as tamanho, quantidade FROM estoque_saldo_por_endereco WHERE estoque_id = ?', [id], (errQ, oldSaldos) => {
+        db.all('SELECT endereco_id, COALESCE(tamanho, "") as tamanho, quantidade, quantidade_minima, quantidade_maxima FROM estoque_saldo_por_endereco WHERE estoque_id = ?', [id], (errQ, oldSaldos) => {
             const oldMap = {};
+            const oldMinMaxMap = {};
             (oldSaldos || []).forEach(s => {
                 const k = String(s.endereco_id) + '__' + String(s.tamanho || '').trim().toUpperCase();
                 oldMap[k] = s.quantidade;
+                oldMinMaxMap[k] = {
+                    min: parseInt(s.quantidade_minima) || 0,
+                    max: parseInt(s.quantidade_maxima) || 0
+                };
             });
             
             db.serialize(() => {
@@ -35154,7 +35180,12 @@ app.post('/api/estoque/:id/sync-enderecos', authenticateToken, (req, res) => {
                                 const ruaNum = parseInt(ruaRaw, 10);
                                 if (ruaNum >= 1 && ruaNum <= 26) ruaVal = String.fromCharCode(64 + ruaNum);
                             }
-                            stmt.run([id, e.endereco_id, tam, parseInt(e.quantidade) || 0, parseInt(e.quantidade_minima) || 0, parseInt(e.quantidade_maxima) || 0, e.tipo_estoque || 'matriz', ruaVal]);
+                            const kRow = String(e.endereco_id) + '__' + tam;
+                            const minSalvar = podeEditarMinMax ? (parseInt(e.quantidade_minima) || 0) : (oldMinMaxMap[kRow] ? oldMinMaxMap[kRow].min : 0);
+                            const maxSalvar = podeEditarMinMax ? (parseInt(e.quantidade_maxima) || 0) : (oldMinMaxMap[kRow] ? oldMinMaxMap[kRow].max : 0);
+                            e.quantidade_minima = minSalvar;
+                            e.quantidade_maxima = maxSalvar;
+                            stmt.run([id, e.endereco_id, tam, parseInt(e.quantidade) || 0, minSalvar, maxSalvar, e.tipo_estoque || 'matriz', ruaVal]);
                         });
                         
                         stmt.finalize(() => {
@@ -35213,10 +35244,13 @@ app.post('/api/estoque/:id/saldo-enderecos', authenticateToken, (req, res) => {
     const qmin = parseInt(quantidade_minima) || 0;
     const qmax = parseInt(quantidade_maxima) || 0;
 
+    const podeEditarMinMaxSaldo = usuarioReqEhThaisEstoque(req.user);
     // Primeiro busca o saldo atual para calcular a diferenºa no total
-    db.get('SELECT quantidade FROM estoque_saldo_por_endereco WHERE estoque_id = ? AND endereco_id = ?', [id, endereco_id], (errS, saldoAtual) => {
+    db.get('SELECT quantidade, quantidade_minima, quantidade_maxima FROM estoque_saldo_por_endereco WHERE estoque_id = ? AND endereco_id = ?', [id, endereco_id], (errS, saldoAtual) => {
         const qtdAnterior = saldoAtual ? (saldoAtual.quantidade || 0) : 0;
         const diff = qtd - qtdAnterior; // diferenºa para atualizar o total do produto
+        const qminFinal = podeEditarMinMaxSaldo ? qmin : (saldoAtual ? (parseInt(saldoAtual.quantidade_minima) || 0) : 0);
+        const qmaxFinal = podeEditarMinMaxSaldo ? qmax : (saldoAtual ? (parseInt(saldoAtual.quantidade_maxima) || 0) : 0);
 
         // Upsert no saldo por endereço - SET absoluto (nao soma)
         db.run(
@@ -35226,7 +35260,7 @@ app.post('/api/estoque/:id/saldo-enderecos', authenticateToken, (req, res) => {
                  quantidade = ?,
                  quantidade_minima = ?,
                  quantidade_maxima = ?`,
-            [id, endereco_id, qtd, qmin, qmax, qtd, qmin, qmax],
+            [id, endereco_id, qtd, qminFinal, qmaxFinal, qtd, qminFinal, qmaxFinal],
             (err) => {
                 if (err) return res.status(500).json({ error: err.message });
 

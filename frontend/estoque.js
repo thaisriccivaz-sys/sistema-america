@@ -1252,6 +1252,34 @@ window._movimentarTamanhoNoModal = async function(tam, tipo) {
     }
 };
 
+window.usuarioPodeEditarMinMaxEstoque = function() {
+    if (typeof window.usuarioLogadoEhThais === 'function' && window.usuarioLogadoEhThais()) {
+        return true;
+    }
+    const candidatos = [];
+    if (window.currentUser) {
+        candidatos.push(window.currentUser.username, window.currentUser.nome, window.currentUser.email);
+    }
+    if (typeof currentUser !== 'undefined' && currentUser) {
+        candidatos.push(currentUser.username, currentUser.nome, currentUser.email);
+    }
+    try {
+        const u1 = JSON.parse(localStorage.getItem('erp_user') || 'null');
+        if (u1) candidatos.push(u1.username, u1.nome, u1.email);
+    } catch (_) {}
+    try {
+        const u2 = JSON.parse(localStorage.getItem('user') || 'null');
+        if (u2) candidatos.push(u2.username, u2.nome, u2.email);
+    } catch (_) {}
+    return candidatos.some(c => {
+        const raw = String(c || '').trim().toLowerCase();
+        if (!raw) return false;
+        if (raw === 'thais.ricci' || raw.startsWith('thais.ricci@')) return true;
+        const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+        return norm === 'thais ricci';
+    });
+};
+
 window._renderTamanhosNoModal = function() {
     const chipsEl = document.getElementById('estoque-tamanhos-chips');
     const listaEl = document.getElementById('estoque-tamanhos-lista');
@@ -1344,16 +1372,18 @@ window._renderTamanhosNoModal = function() {
                             'style="width:100%;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;font-size:0.9rem;text-align:center;box-sizing:border-box;font-weight:700;">' +
                     '</div>' +
                     '<div>' +
-                        '<label style="display:block;font-size:0.72rem;font-weight:600;color:#f59e0b;margin-bottom:3px;">Qtd. Mínima</label>' +
+                        '<label style="display:block;font-size:0.72rem;font-weight:600;color:#f59e0b;margin-bottom:3px;">Qtd. Mínima' + (!window.usuarioPodeEditarMinMaxEstoque() ? ' <i class="ph ph-lock-simple" title="Apenas thais.ricci pode alterar"></i>' : '') + '</label>' +
                         '<input type="number" min="0" value="' + (linha.quantidade_minima || 0) + '" placeholder="0" ' +
-                            'oninput="window._enderecoLinhas[' + idxGlobal + '].quantidade_minima = parseInt(this.value) || 0;" ' +
-                            'style="width:100%;border:1.5px solid #fde68a;border-radius:6px;padding:6px 8px;font-size:0.9rem;text-align:center;background:#fffbeb;box-sizing:border-box;">' +
+                            (window.usuarioPodeEditarMinMaxEstoque()
+                                ? 'oninput="window._enderecoLinhas[' + idxGlobal + '].quantidade_minima = parseInt(this.value) || 0;" style="width:100%;border:1.5px solid #fde68a;border-radius:6px;padding:6px 8px;font-size:0.9rem;text-align:center;background:#fffbeb;box-sizing:border-box;"'
+                                : 'disabled readonly title="Apenas a usuária thais.ricci pode alterar o estoque mínimo e máximo." style="width:100%;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;font-size:0.9rem;text-align:center;background:#f1f5f9;color:#64748b;cursor:not-allowed;box-sizing:border-box;"') + '>' +
                     '</div>' +
                     '<div>' +
-                        '<label style="display:block;font-size:0.72rem;font-weight:600;color:#10b981;margin-bottom:3px;">Qtd. Máxima</label>' +
+                        '<label style="display:block;font-size:0.72rem;font-weight:600;color:#10b981;margin-bottom:3px;">Qtd. Máxima' + (!window.usuarioPodeEditarMinMaxEstoque() ? ' <i class="ph ph-lock-simple" title="Apenas thais.ricci pode alterar"></i>' : '') + '</label>' +
                         '<input type="number" min="0" value="' + (linha.quantidade_maxima || 0) + '" placeholder="0" ' +
-                            'oninput="window._enderecoLinhas[' + idxGlobal + '].quantidade_maxima = parseInt(this.value) || 0;" ' +
-                            'style="width:100%;border:1.5px solid #a7f3d0;border-radius:6px;padding:6px 8px;font-size:0.9rem;text-align:center;background:#f0fdf4;box-sizing:border-box;">' +
+                            (window.usuarioPodeEditarMinMaxEstoque()
+                                ? 'oninput="window._enderecoLinhas[' + idxGlobal + '].quantidade_maxima = parseInt(this.value) || 0;" style="width:100%;border:1.5px solid #a7f3d0;border-radius:6px;padding:6px 8px;font-size:0.9rem;text-align:center;background:#f0fdf4;box-sizing:border-box;"'
+                                : 'disabled readonly title="Apenas a usuária thais.ricci pode alterar o estoque mínimo e máximo." style="width:100%;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;font-size:0.9rem;text-align:center;background:#f1f5f9;color:#64748b;cursor:not-allowed;box-sizing:border-box;"') + '>' +
                     '</div>' +
                 '</div>' +
             '</div>';
@@ -1451,16 +1481,18 @@ window._renderLinhasEndereco = function() {
                         'style="width:100%;border:1px solid #cbd5e1;border-radius:6px;padding:4px 8px;font-size:0.85rem;text-align:center;box-sizing:border-box;">' +
                 '</div>' +
                 '<div>' +
-                    '<label style="display:block;font-size:0.72rem;font-weight:600;color:#f59e0b;margin-bottom:2px;">Qtd. Mínima</label>' +
+                    '<label style="display:block;font-size:0.72rem;font-weight:600;color:#f59e0b;margin-bottom:2px;">Qtd. Mínima' + (!window.usuarioPodeEditarMinMaxEstoque() ? ' <i class="ph ph-lock-simple" title="Apenas thais.ricci pode alterar"></i>' : '') + '</label>' +
                     '<input type="number" min="0" value="' + (linha.quantidade_minima || 0) + '" placeholder="0" ' +
-                        'oninput="window._enderecoLinhas[' + idx + '].quantidade_minima = parseInt(this.value) || 0;" ' +
-                        'style="width:100%;border:1.5px solid #fde68a;border-radius:6px;padding:4px 8px;font-size:0.85rem;text-align:center;background:#fffbeb;box-sizing:border-box;">' +
+                        (window.usuarioPodeEditarMinMaxEstoque()
+                            ? 'oninput="window._enderecoLinhas[' + idx + '].quantidade_minima = parseInt(this.value) || 0;" style="width:100%;border:1.5px solid #fde68a;border-radius:6px;padding:4px 8px;font-size:0.85rem;text-align:center;background:#fffbeb;box-sizing:border-box;"'
+                            : 'disabled readonly title="Apenas a usuária thais.ricci pode alterar o estoque mínimo e máximo." style="width:100%;border:1px solid #cbd5e1;border-radius:6px;padding:4px 8px;font-size:0.85rem;text-align:center;background:#f1f5f9;color:#64748b;cursor:not-allowed;box-sizing:border-box;"') + '>' +
                 '</div>' +
                 '<div>' +
-                    '<label style="display:block;font-size:0.72rem;font-weight:600;color:#10b981;margin-bottom:2px;">Qtd. Máxima</label>' +
+                    '<label style="display:block;font-size:0.72rem;font-weight:600;color:#10b981;margin-bottom:2px;">Qtd. Máxima' + (!window.usuarioPodeEditarMinMaxEstoque() ? ' <i class="ph ph-lock-simple" title="Apenas thais.ricci pode alterar"></i>' : '') + '</label>' +
                     '<input type="number" min="0" value="' + (linha.quantidade_maxima || 0) + '" placeholder="0" ' +
-                        'oninput="window._enderecoLinhas[' + idx + '].quantidade_maxima = parseInt(this.value) || 0;" ' +
-                        'style="width:100%;border:1.5px solid #a7f3d0;border-radius:6px;padding:4px 8px;font-size:0.85rem;text-align:center;background:#f0fdf4;box-sizing:border-box;">' +
+                        (window.usuarioPodeEditarMinMaxEstoque()
+                            ? 'oninput="window._enderecoLinhas[' + idx + '].quantidade_maxima = parseInt(this.value) || 0;" style="width:100%;border:1.5px solid #a7f3d0;border-radius:6px;padding:4px 8px;font-size:0.85rem;text-align:center;background:#f0fdf4;box-sizing:border-box;"'
+                            : 'disabled readonly title="Apenas a usuária thais.ricci pode alterar o estoque mínimo e máximo." style="width:100%;border:1px solid #cbd5e1;border-radius:6px;padding:4px 8px;font-size:0.85rem;text-align:center;background:#f1f5f9;color:#64748b;cursor:not-allowed;box-sizing:border-box;"') + '>' +
                 '</div>' +
             '</div>' +
         '</div>';
