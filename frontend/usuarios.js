@@ -126,6 +126,7 @@ const TELAS_SISTEMA = [
     { modulo: 'Diretoria', pagina_id: 'ficha-epi',             pagina_nome: 'Ficha EPI', icone: 'ph-shield-check' },
     { modulo: 'Diretoria', pagina_id: 'gerenciar-avaliacoes',  pagina_nome: 'Avaliações', icone: 'ph-clipboard-text' },
     { modulo: 'Diretoria', pagina_id: 'comercial-servicos-precificacao', pagina_nome: 'Precificação de Serviços', icone: 'ph-calculator' },
+    { modulo: 'Diretoria', pagina_id: 'gestao-sorteio', pagina_nome: 'Sorteio (Exclusivo thais.ricci)', icone: 'ph-trophy' },
 ];
 
 const DEPARTAMENTOS = ['RH', 'Financeiro', 'Comercial', 'Logística', 'Administrativo', 'Diretoria', 'Todas'];
@@ -726,7 +727,7 @@ const MENU_HIERARQUIA = [
                 titulo: 'Telas',
                 telas: [
                     'usuarios-permissoes', 'cargos', 'chaves', 'certificado-digital',
-                    'homologacao', 'departamentos', 'geradores', 'ficha-epi', 'gerenciar-avaliacoes', 'dissidio', 'comercial-servicos-precificacao'
+                    'homologacao', 'departamentos', 'geradores', 'ficha-epi', 'gerenciar-avaliacoes', 'dissidio', 'comercial-servicos-precificacao', 'gestao-sorteio'
                 ]
             }
         ]

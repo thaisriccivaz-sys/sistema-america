@@ -19290,6 +19290,12 @@ app.get('/avaliacao-publica.html', (req, res) => {
     res.sendFile(path.join(__dirname, '../frontend/avaliacao-publica.html'));
 });
 
+// Rota publica dedicada para a tela de Sorteio (https://fluxoar.com.br/sorteio)
+app.get(['/sorteio', '/sorteio/'], (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(__dirname, '../frontend/sorteio.html'));
+});
+
 // --- SERVIR ARQUIVOS ESTÁTICOS ---
 app.use(express.static(path.join(__dirname, '../frontend'), {
     setHeaders: (res, filePath) => {
@@ -60376,6 +60382,277 @@ app.post('/api/rh/ferias-retorno-confirmar', authenticateToken, (req, res) => {
                         res.json({ success: true, colaborador_id, data_fim_ferias });
                     }
                 );
+            }
+        );
+    });
+});
+
+// ====================================================================
+// GESTÃO → SORTEIO (Exclusivo thais.ricci + Link Público /sorteio)
+// ====================================================================
+db.serialize(() => {
+    db.run(`CREATE TABLE IF NOT EXISTS sorteio_config (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        nomes_texto TEXT DEFAULT '',
+        quantidade_ganhadores INTEGER DEFAULT 1,
+        nao_repetir INTEGER DEFAULT 1,
+        sorteados_json TEXT DEFAULT '[]',
+        ultimo_ganhador_json TEXT DEFAULT '[]',
+        bg_r2_key TEXT DEFAULT NULL,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_by TEXT DEFAULT NULL
+    )`);
+    db.run(`INSERT OR IGNORE INTO sorteio_config (id, nomes_texto, quantidade_ganhadores, nao_repetir, sorteados_json, ultimo_ganhador_json)
+            VALUES (1, '', 1, 1, '[]', '[]')`, [], () => {
+        // Garantir upload da arte oficial do sorteio no Cloudflare R2 quando configurado
+        try {
+            const r2Sorteio = require('./utils/r2');
+            if (r2Sorteio && r2Sorteio.isReady()) {
+                db.get('SELECT id, bg_r2_key FROM sorteio_config WHERE id = 1', [], async (errBg, rowBg) => {
+                    if (errBg || !rowBg || rowBg.bg_r2_key) return;
+                    const localBgPath = path.join(__dirname, '../frontend/assets/sorteio-bg-clean.jpg');
+                    if (fs.existsSync(localBgPath)) {
+                        try {
+                            const r2Key = 'Sorteio/Assets/sorteio-bg-clean.jpg';
+                            await r2Sorteio.uploadToR2(r2Key, localBgPath, 'image/jpeg');
+                            db.run('UPDATE sorteio_config SET bg_r2_key = ? WHERE id = 1', [r2Key]);
+                        } catch (upErr) {
+                            console.warn('[SORTEIO R2] Falha ao sincronizar background no R2:', upErr.message);
+                        }
+                    }
+                });
+            }
+        } catch (eR2) {
+            console.warn('[SORTEIO R2] Ignorado:', eR2.message);
+        }
+    });
+});
+
+function parseParticipantesSorteio(texto) {
+    return String(texto || '')
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+}
+
+function normNomeSorteio(s) {
+    return String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function calcularDisponiveisSorteio(participantes, sorteados, naoRepetir) {
+    if (!naoRepetir) return [...participantes];
+    const usadosCount = new Map();
+    (Array.isArray(sorteados) ? sorteados : []).forEach(n => {
+        const k = normNomeSorteio(n);
+        if (!k) return;
+        usadosCount.set(k, (usadosCount.get(k) || 0) + 1);
+    });
+    const disp = [];
+    participantes.forEach(p => {
+        const k = normNomeSorteio(p);
+        const rest = usadosCount.get(k) || 0;
+        if (rest > 0) {
+            usadosCount.set(k, rest - 1);
+        } else {
+            disp.push(p);
+        }
+    });
+    return disp;
+}
+
+function montarPayloadEstadoSorteio(row) {
+    const r = row || {};
+    const nomesTexto = String(r.nomes_texto || '');
+    const participantes = parseParticipantesSorteio(nomesTexto);
+    const qtd = Math.max(1, Math.min(50, parseInt(r.quantidade_ganhadores, 10) || 1));
+    const naoRepetir = r.nao_repetir === 0 || r.nao_repetir === '0' || r.nao_repetir === false ? false : true;
+    let sorteados = [];
+    let ultimoGanhador = [];
+    try { sorteados = JSON.parse(r.sorteados_json || '[]'); if (!Array.isArray(sorteados)) sorteados = []; } catch (_) { sorteados = []; }
+    try { ultimoGanhador = JSON.parse(r.ultimo_ganhador_json || '[]'); if (!Array.isArray(ultimoGanhador)) ultimoGanhador = []; } catch (_) { ultimoGanhador = []; }
+    const disponiveis = calcularDisponiveisSorteio(participantes, sorteados, naoRepetir);
+
+    let bgUrl = '/assets/sorteio-bg-clean.jpg';
+    if (r.bg_r2_key) {
+        if (process.env.R2_PUBLIC_URL) {
+            bgUrl = `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${r.bg_r2_key}`;
+        } else {
+            bgUrl = '/api/public/sorteio/bg';
+        }
+    }
+
+    return {
+        nomes_texto: nomesTexto,
+        participantes,
+        total_nomes: participantes.length,
+        quantidade_ganhadores: qtd,
+        nao_repetir: naoRepetir,
+        sorteados,
+        disponiveis,
+        total_disponiveis: disponiveis.length,
+        ultimo_ganhador: ultimoGanhador,
+        bg_url: bgUrl,
+        bg_fallback_url: '/assets/sorteio-bg-clean.jpg',
+        updated_at: r.updated_at || null
+    };
+}
+
+app.get('/api/public/sorteio/bg', async (req, res) => {
+    db.get('SELECT bg_r2_key FROM sorteio_config WHERE id = 1', [], async (err, row) => {
+        try {
+            const r2Sorteio = require('./utils/r2');
+            if (!err && row && row.bg_r2_key && r2Sorteio.isReady()) {
+                const { stream, contentType } = await r2Sorteio.downloadStreamFromR2(row.bg_r2_key);
+                res.setHeader('Content-Type', contentType || 'image/jpeg');
+                res.setHeader('Cache-Control', 'public, max-age=86400');
+                return stream.pipe(res);
+            }
+        } catch (_) {}
+        return res.sendFile(path.join(__dirname, '../frontend/assets/sorteio-bg-clean.jpg'));
+    });
+});
+
+app.get('/api/public/sorteio/estado', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(montarPayloadEstadoSorteio(row));
+    });
+});
+
+app.put('/api/gestao/sorteio/config', authenticateToken, (req, res) => {
+    const usr = String((req.user && req.user.username) || '').trim().toLowerCase();
+    if (usr !== 'thais.ricci') {
+        return res.status(403).json({ error: 'Apenas o usuário thais.ricci possui acesso à configuração do sorteio.' });
+    }
+
+    db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err, atual) => {
+        if (err) return res.status(500).json({ error: err.message });
+        const row = atual || {};
+        const body = req.body || {};
+
+        let nomesTexto = body.nomes_texto !== undefined ? String(body.nomes_texto || '') : String(row.nomes_texto || '');
+        let qtd = body.quantidade_ganhadores !== undefined
+            ? Math.max(1, Math.min(50, parseInt(body.quantidade_ganhadores, 10) || 1))
+            : Math.max(1, Math.min(50, parseInt(row.quantidade_ganhadores, 10) || 1));
+        let naoRepetir = body.nao_repetir !== undefined
+            ? (body.nao_repetir ? 1 : 0)
+            : (row.nao_repetir === 0 ? 0 : 1);
+
+        let sorteados = [];
+        let ultimoGanhador = [];
+        try { sorteados = JSON.parse(row.sorteados_json || '[]'); if (!Array.isArray(sorteados)) sorteados = []; } catch (_) { sorteados = []; }
+        try { ultimoGanhador = JSON.parse(row.ultimo_ganhador_json || '[]'); if (!Array.isArray(ultimoGanhador)) ultimoGanhador = []; } catch (_) { ultimoGanhador = []; }
+
+        if (body.limpar_lista) {
+            nomesTexto = '';
+            sorteados = [];
+            ultimoGanhador = [];
+        } else if (body.reiniciar_sorteados) {
+            sorteados = [];
+            ultimoGanhador = [];
+        } else if (body.nomes_texto !== undefined) {
+            // Manter em sorteados apenas nomes que continuam existindo na lista atual
+            const parts = parseParticipantesSorteio(nomesTexto);
+            if (parts.length === 0) {
+                sorteados = [];
+                ultimoGanhador = [];
+            } else {
+                const contagemLista = new Map();
+                parts.forEach(p => {
+                    const k = normNomeSorteio(p);
+                    contagemLista.set(k, (contagemLista.get(k) || 0) + 1);
+                });
+                const filtrados = [];
+                sorteados.forEach(s => {
+                    const k = normNomeSorteio(s);
+                    const rest = contagemLista.get(k) || 0;
+                    if (rest > 0) {
+                        contagemLista.set(k, rest - 1);
+                        filtrados.push(s);
+                    }
+                });
+                sorteados = filtrados;
+            }
+        }
+
+        const sorteadosJson = JSON.stringify(sorteados);
+        const ultimoJson = JSON.stringify(ultimoGanhador);
+
+        db.run(
+            `UPDATE sorteio_config
+             SET nomes_texto = ?,
+                 quantidade_ganhadores = ?,
+                 nao_repetir = ?,
+                 sorteados_json = ?,
+                 ultimo_ganhador_json = ?,
+                 updated_at = CURRENT_TIMESTAMP,
+                 updated_by = ?
+             WHERE id = 1`,
+            [nomesTexto, qtd, naoRepetir, sorteadosJson, ultimoJson, usr],
+            function (errUp) {
+                if (errUp) return res.status(500).json({ error: errUp.message });
+                db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err2, rowNovo) => {
+                    if (err2) return res.status(500).json({ error: err2.message });
+                    res.json({ ok: true, estado: montarPayloadEstadoSorteio(rowNovo) });
+                });
+            }
+        );
+    });
+});
+
+app.post('/api/public/sorteio/realizar', (req, res) => {
+    db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        const estadoAtual = montarPayloadEstadoSorteio(row);
+
+        if (estadoAtual.participantes.length === 0) {
+            return res.status(400).json({ error: 'A lista de participantes está vazia.' });
+        }
+
+        const pool = [...estadoAtual.disponiveis];
+        if (pool.length === 0) {
+            return res.status(400).json({
+                error: 'Todos os nomes da lista já foram sorteados! Reinicie os sorteados na tela Gestão → Sorteio para sortear novamente.'
+            });
+        }
+
+        const cryptoSorteio = require('crypto');
+        const qtdSortear = Math.max(1, Math.min(estadoAtual.quantidade_ganhadores, pool.length));
+        const ganhadores = [];
+        for (let i = 0; i < qtdSortear; i++) {
+            const idx = cryptoSorteio.randomInt(0, pool.length);
+            ganhadores.push(pool[idx]);
+            pool.splice(idx, 1);
+        }
+
+        const novosSorteados = estadoAtual.nao_repetir
+            ? [...estadoAtual.sorteados, ...ganhadores]
+            : estadoAtual.sorteados;
+
+        db.run(
+            `UPDATE sorteio_config
+             SET sorteados_json = ?,
+                 ultimo_ganhador_json = ?,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = 1`,
+            [JSON.stringify(novosSorteados), JSON.stringify(ganhadores)],
+            function (errUp) {
+                if (errUp) return res.status(500).json({ error: errUp.message });
+                db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err2, rowNovo) => {
+                    if (err2) return res.status(500).json({ error: err2.message });
+                    res.json({
+                        ok: true,
+                        ganhadores,
+                        pool_animacao: estadoAtual.participantes,
+                        estado: montarPayloadEstadoSorteio(rowNovo)
+                    });
+                });
             }
         );
     });

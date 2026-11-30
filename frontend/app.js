@@ -745,6 +745,7 @@ const BREADCRUMB_MAP = {
     'gerenciar-avaliacoes': { path: 'Diretoria → Gerenciar Avaliações', code: 'DIRAVAL' },
     'feedback-gestor': { path: 'Gestão → Feedback', code: 'GES001' },
     'experiencia-gestor': { path: 'Gestão → Experiência', code: 'GES002' },
+    'gestao-sorteio': { path: 'Gestão → Sorteio', code: 'GES003' },
     'satisfacao-rh': { path: 'RH → Avaliações → Satisfação', code: 'RHSAT01' },
     'experiencia': { path: 'RH → Experiência', code: 'RHEXP01' },
     'experiencia-rh': { path: 'RH → Avaliações → Experiência', code: 'RHEXP01' },
@@ -941,10 +942,12 @@ window.carregarPermissoesOnline = async function () {
         || (currentUser.grupo_nome && currentUser.grupo_nome.toLowerCase() === 'diretoria');
     window.isTopAdmin = isTopAdmin;
 
+    const isThaisRicciUser = Boolean(currentUser && String(currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
+
     // Remove qualquer display-none forçado das categorias primeiro (exceto Gestão, que depende de ser gestor ou Diretoria)
     document.querySelectorAll('.dept-item').forEach(el => {
         if (el.id === 'dept-item-gestao') {
-            el.style.setProperty('display', isTopAdmin ? 'flex' : 'none', 'important');
+            el.style.setProperty('display', (isTopAdmin || isThaisRicciUser) ? 'flex' : 'none', 'important');
         } else {
             el.style.display = '';
         }
@@ -959,8 +962,11 @@ window.carregarPermissoesOnline = async function () {
         window.isUniAmericaAdmin = true;
         window.uniAmericaPerms = { isAdmin: true, isUsuario: false };
         document.querySelectorAll('.nav-item').forEach(el => {
-            if (['comercial-contatos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(el.getAttribute('data-target'))) {
+            const tgt = el.getAttribute('data-target');
+            if (['comercial-contatos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(tgt)) {
                 el.style.cssText = 'display: none !important;';
+            } else if (tgt === 'gestao-sorteio') {
+                el.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
             } else {
                 el.style.display = '';
             }
@@ -1082,6 +1088,12 @@ window.carregarPermissoesOnline = async function () {
                 return;
             }
 
+            // Sorteio (Gestão) é exclusivo para o usuário thais.ricci
+            if (pathId === 'gestao-sorteio') {
+                link.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
+                return;
+            }
+
             // O nav-item de feedback-gestor é controlado pela lógica de gestor de departamento
             // (dept-item-gestao), não pelo sistema de permissões. Não ocultar aqui.
             if (link.closest('#dept-item-gestao')) return;
@@ -1200,12 +1212,16 @@ window.carregarPermissoesOnline = async function () {
 
                 const gestaoMenu = document.getElementById('dept-item-gestao');
                 if (gestaoMenu) {
-                    if (isManager || window.isTopAdmin) {
+                    if (isManager || window.isTopAdmin || isThaisRicciUser) {
                         // Mostra o menu Gestão explicitamente (sobrescreve o display:none do HTML)
                         gestaoMenu.style.setProperty('display', 'flex', 'important');
                     } else {
                         gestaoMenu.style.setProperty('display', 'none', 'important');
                     }
+                }
+                const navSortEl = document.getElementById('nav-gestao-sorteio-item');
+                if (navSortEl) {
+                    navSortEl.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
                 }
             })
             .catch(err => console.error('Erro Gestao', err));
@@ -1417,6 +1433,7 @@ const TAB_META = {
     'gestao-departamentos': { color: '#4b5563', icon: 'ph-users-three', title: 'Gestão' },
     'feedback-gestor': { color: '#4b5563', icon: 'ph-chat-circle-text', title: 'Feedback' },
     'experiencia-gestor': { color: '#4b5563', icon: 'ph-user-check', title: 'Experiência' },
+    'gestao-sorteio': { color: '#c90a56', icon: 'ph-trophy', title: 'Sorteio' },
     'sac': { color: '#ef4444', icon: 'ph-headset', title: 'SAC — Portal de Ocorrências' },
     'rota-sucesso-ajudantes':  { color: '#f503c5', icon: 'ph-rocket', title: 'Rota de Sucesso — Ajudantes' },
     'rota-sucesso-motoristas': { color: '#f503c5', icon: 'ph-rocket', title: 'Rota de Sucesso — Motoristas' },
@@ -1669,6 +1686,9 @@ window.navigateToTab = function (tabId) {
     if (tab.target === 'comercial-os' && typeof window.renderTelaOSComercial === 'function') {
         setTimeout(() => window.renderTelaOSComercial(), 50);
     }
+    if (tab.target === 'gestao-sorteio' && typeof window.renderGestaoSorteio === 'function') {
+        setTimeout(() => window.renderGestaoSorteio(), 80);
+    }
     if (tab.target === 'comercial-aprovacao' && typeof window.renderTelaAprovacaoComercial === 'function') {
         setTimeout(() => window.renderTelaAprovacaoComercial(), 50);
     }
@@ -1745,6 +1765,10 @@ window.closeAppTab = async function (tabId, forceClose = false) {
 // Para colaborador/prontuário, use openColaboradorTab / openProntuarioTab.
 function navigateTo(target) {
     if (target === 'comercial-propostas') target = 'comercial-proposta';
+    if (target === 'gestao-sorteio') {
+        const _usrAtual = String((window.currentUser && window.currentUser.username) || '').trim().toLowerCase();
+        if (_usrAtual !== 'thais.ricci') return;
+    }
     let _abaEhNova = false;
     if (target !== 'login') {
         const prevActiveTab = appOpenTabs.find(t => t.active);
@@ -1928,6 +1952,8 @@ function navigateTo(target) {
         if (typeof window.initFeedbackGestor === 'function') setTimeout(() => window.initFeedbackGestor(), 80);
     } else if (target === 'experiencia-gestor') {
         if (typeof window.loadExperienciaGestor === 'function') setTimeout(() => window.loadExperienciaGestor(), 80);
+    } else if (target === 'gestao-sorteio') {
+        if (typeof window.renderGestaoSorteio === 'function') setTimeout(() => window.renderGestaoSorteio(), 80);
     } else if (target === 'gestao-departamentos') {
         // Menu pai "Gestão" não tem tela própria — redireciona para Feedback
         navigateTo('feedback-gestor');
@@ -19534,6 +19560,10 @@ function getNormalizedPageSearchData() {
     const pages = [];
     for (const [key, obj] of Object.entries(BREADCRUMB_MAP)) {
         if (EXCLUDED_SEARCH_KEYS.has(key)) continue;
+        if (key === 'gestao-sorteio') {
+            const _ehThais = Boolean(window.currentUser && String(window.currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
+            if (!_ehThais) continue;
+        }
         const parts = obj.path.split('→').map(p => p.trim());
         const rootPath = parts[0];
 
