@@ -338,8 +338,23 @@ async function _calcularDiasEscala(colab, ano, mes) {
             cur.setDate(cur.getDate() + 1);
         }
 
+    } else if (escalaTipo === 'escala_12x36' || escalaTipo.toLowerCase().includes('12x36')) {
+        // 12x36: dia sim, dia não a partir de escala_ciclo_inicio (par = trabalho, ímpar = folga 36h)
+        while (cur.getMonth() === mes - 1) {
+            if (cicloRef) {
+                const MS_DIA = 24 * 60 * 60 * 1000;
+                const refDay = new Date(cicloRef.getFullYear(), cicloRef.getMonth(), cicloRef.getDate());
+                const curDay = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate());
+                const diffDias = Math.round((curDay - refDay) / MS_DIA);
+                if (((diffDias % 2) + 2) % 2 === 0 && !ehFeriado(cur)) count++;
+            } else {
+                // Fallback caso ciclo_inicio não esteja preenchido: metade dos dias do período
+                if ((cur.getDate() % 2) === 1 && !ehFeriado(cur)) count++;
+            }
+            cur.setDate(cur.getDate() + 1);
+        }
+
     } else {
-        // padrao_seg_sexta / null / sem cadastro / ADM / supervisão → Seg–Sex
         while (cur.getMonth() === mes - 1) {
             const ds = cur.getDay();
             if (ds >= 1 && ds <= 5 && !ehFeriado(cur)) count++;
@@ -2306,10 +2321,11 @@ function _vtIsFolga(c, dateStr) {
     // 12×36: ciclo alternado dia trabalha/dia folga
     if (escalaStr.includes('12x36')) {
         if (c.escala_ciclo_inicio) {
-            const ciclo = new Date(c.escala_ciclo_inicio + 'T12:00:00');
+            const rawCiclo = String(c.escala_ciclo_inicio).trim();
+            const isoCiclo = rawCiclo.includes('/') ? rawCiclo.split('/').reverse().join('-') : rawCiclo.substring(0, 10);
+            const ciclo = new Date(isoCiclo + 'T12:00:00');
             const diffDias = Math.round((d - ciclo) / 86400000);
-            if (diffDias < 0) return false;
-            return diffDias % 2 === 1; // par=trabalha, ímpar=folga
+            return ((diffDias % 2) + 2) % 2 === 1; // par=trabalha, ímpar=folga
         }
         return false;
     }

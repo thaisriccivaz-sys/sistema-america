@@ -268,18 +268,40 @@ router.get('/ponto-colaborador', async (req, res) => {
         return res.status(400).json({ success: false, message: 'CPF inválido.' });
     }
 
-    // Buscar salário do colaborador no banco para calcular adicional noturno
+    // Buscar cadastro completo do colaborador + atestados do prontuário no banco
     let colaborador = null;
+    let atestadosColab = [];
     try {
         colaborador = await new Promise(function(resolve, reject) {
             db.get(
-                "SELECT salario FROM colaboradores WHERE REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ?",
+                `SELECT id, nome_completo, salario, status, tipo_contrato, data_admissao,
+                        escala_tipo, escala_ciclo_inicio, escala_folgas, horario_entrada, horario_saida,
+                        ferias_programadas_inicio, ferias_programadas_fim,
+                        ferias_fracionadas, ferias_fracionadas_tipo, ferias_fracionadas_inicio2, ferias_fracionadas_fim2
+                 FROM colaboradores
+                 WHERE REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ?
+                 ORDER BY CASE WHEN LOWER(TRIM(COALESCE(status,''))) = 'desligado' THEN 1 ELSE 0 END ASC, id DESC
+                 LIMIT 1`,
                 [cpfLimpo],
                 function(err, row) { if (err) reject(err); else resolve(row || null); }
             );
         });
-        console.log('[ControlID] salário para CPF=' + cpfLimpo + ':', colaborador ? colaborador.salario : 'NÃO ENCONTRADO');
-    } catch(e) { colaborador = null; console.warn('[ControlID] Erro ao buscar salário:', e.message); }
+        if (colaborador && colaborador.id) {
+            atestadosColab = await new Promise(function(resolve) {
+                db.all(
+                    `SELECT id, document_type, cid, atestado_tipo, atestado_inicio, atestado_fim
+                     FROM documentos
+                     WHERE colaborador_id = ?
+                       AND (LOWER(COALESCE(tab_name, '')) LIKE '%atestado%' OR LOWER(COALESCE(document_type, '')) LIKE '%atestado%')
+                       AND COALESCE(LOWER(TRIM(atestado_tipo)), 'dias') != 'horas'
+                       AND atestado_inicio IS NOT NULL AND TRIM(atestado_inicio) != ''`,
+                    [colaborador.id],
+                    function(errA, rowsA) { resolve((!errA && Array.isArray(rowsA)) ? rowsA : []); }
+                );
+            });
+        }
+        console.log('[ControlID] colaborador CPF=' + cpfLimpo + ':', colaborador ? (colaborador.nome_completo + ' | escala=' + colaborador.escala_tipo + ' | atestados=' + atestadosColab.length) : 'NÃO ENCONTRADO');
+    } catch(e) { colaborador = null; atestadosColab = []; console.warn('[ControlID] Erro ao buscar cadastro/atestados:', e.message); }
 
 
     try {
@@ -486,6 +508,174 @@ router.get('/ponto-colaborador', async (req, res) => {
             }
         }
 
+        // ── PASSO 4b: Sincronizar Escala 12x36, Férias e Atestados do Prontuário + Regra de Falta Dia Inteiro ──
+        if (Array.isArray(apuracaoData) && apuracaoData.length > 0) {
+            const _normIsoDate = (raw) => {
+                const s = String(raw || '').trim().substring(0, 10);
+                if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+                const m = s.match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$/);
+                if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+                return '';
+            };
+            const _epochDayIdx = (iso) => {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+                const [yy, mm2, dd] = iso.split('-').map(Number);
+                return Math.round(Date.UTC(yy, mm2 - 1, dd) / 86400000);
+            };
+            const _isoFromEpochIdx = (idx) => {
+                const dt = new Date(idx * 86400000);
+                return dt.toISOString().substring(0, 10);
+            };
+            const _temBatidaRealDia = (d) => {
+                if ((parseInt(d.diasTrabalhados) || 0) > 0) return true;
+                if ((parseInt(d.totalHorasTrabalhadas) || 0) > 0) return true;
+                if ((parseInt(d.horasTotalNoturno) || 0) > 0) return true;
+                if ((parseInt(d.horasTotalNaoExtra) || 0) > 0) return true;
+                if (Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(m => (parseInt(m && m.hora) || 0) > 0)) return true;
+                if (Array.isArray(d.marcacoes) && d.marcacoes.some(m => {
+                    const h = typeof m === 'object' ? (m.hora || m.time) : m;
+                    const dig = String(h || '').replace(/\D/g, '');
+                    return dig !== '' && parseInt(dig, 10) > 0;
+                })) return true;
+                return false;
+            };
+
+            const nowLocal = new Date(Date.now() - 3 * 3600 * 1000);
+            const hojeIso = nowLocal.toISOString().substring(0, 10);
+            const admIso = colaborador ? _normIsoDate(colaborador.data_admissao) : '';
+
+            // 1. Mapa de Férias cadastradas no Sistema América
+            const feriasCadastroSet = {};
+            const _addRangeSet = (target, rawIni, rawFim, val) => {
+                const ini = _normIsoDate(rawIni);
+                const fim = _normIsoDate(rawFim) || ini;
+                if (!ini || !fim || ini > fim) return;
+                const i0 = _epochDayIdx(ini), i1 = _epochDayIdx(fim);
+                if (i0 === null || i1 === null || (i1 - i0) > 370) return;
+                for (let k = i0; k <= i1; k++) target[_isoFromEpochIdx(k)] = val;
+            };
+            if (colaborador) {
+                if (colaborador.ferias_programadas_inicio && colaborador.ferias_programadas_fim) {
+                    _addRangeSet(feriasCadastroSet, colaborador.ferias_programadas_inicio, colaborador.ferias_programadas_fim, true);
+                }
+                if (colaborador.ferias_fracionadas_inicio2 && colaborador.ferias_fracionadas_fim2) {
+                    _addRangeSet(feriasCadastroSet, colaborador.ferias_fracionadas_inicio2, colaborador.ferias_fracionadas_fim2, true);
+                }
+            }
+
+            // 2. Mapa de Atestados (dia inteiro) anexados no Prontuário Digital
+            const atestadosPorData = {};
+            (atestadosColab || []).forEach(doc => {
+                _addRangeSet(atestadosPorData, doc.atestado_inicio, doc.atestado_fim || doc.atestado_inicio, doc);
+            });
+
+            // 3. Escala 12x36 (dia sim, dia não): determinar paridade correta de trabalho x folga
+            const isColab12x36 = !!(colaborador && String(colaborador.escala_tipo || '').toLowerCase().includes('12x36'));
+            let paridadeTrabalho12x36 = null;
+            if (isColab12x36) {
+                const isoCiclo = _normIsoDate(colaborador.escala_ciclo_inicio);
+                const idxCiclo = isoCiclo ? _epochDayIdx(isoCiclo) : null;
+                const paridadeCiclo = idxCiclo !== null ? (((idxCiclo % 2) + 2) % 2) : null;
+
+                const presencasPar = [0, 0];
+                apuracaoData.forEach(d => {
+                    const dtIso = _normIsoDate(d.date || d.dateTimeStr);
+                    const idxDia = _epochDayIdx(dtIso);
+                    if (idxDia === null) return;
+                    const minReal = Math.max(
+                        parseInt(d.totalHorasTrabalhadas) || 0,
+                        parseInt(d.horasTotalNoturno) || 0,
+                        parseInt(d.horasTotalNaoExtra) || 0
+                    );
+                    if (_temBatidaRealDia(d) && (minReal >= 180 || (parseInt(d.diasTrabalhados) || 0) > 0)) {
+                        presencasPar[((idxDia % 2) + 2) % 2]++;
+                    }
+                });
+
+                paridadeTrabalho12x36 = paridadeCiclo;
+                if (paridadeTrabalho12x36 === null) {
+                    if (presencasPar[0] >= 2 && presencasPar[0] > presencasPar[1]) paridadeTrabalho12x36 = 0;
+                    else if (presencasPar[1] >= 2 && presencasPar[1] > presencasPar[0]) paridadeTrabalho12x36 = 1;
+                } else {
+                    const outraPar = 1 - paridadeTrabalho12x36;
+                    if (presencasPar[outraPar] >= 4 && presencasPar[paridadeTrabalho12x36] <= 1) {
+                        console.log(`[ControlID 12x36] ${colaborador.nome_completo}: ajustando paridade pelo ponto real (${presencasPar[0]} par vs ${presencasPar[1]} ímpar).`);
+                        paridadeTrabalho12x36 = outraPar;
+                    }
+                }
+            }
+
+            // 4. Aplicar sincronização dia a dia na apuracaoData
+            apuracaoData.forEach(d => {
+                const dtIso = _normIsoDate(d.date || d.dateTimeStr);
+                const temPresenca = _temBatidaRealDia(d);
+
+                // 4a. Ajuste de dia de trabalho x dia de folga para escala 12x36
+                if (isColab12x36 && paridadeTrabalho12x36 !== null && dtIso) {
+                    const idxDia = _epochDayIdx(dtIso);
+                    const ehFolga12x36 = (((idxDia % 2) + 2) % 2) !== paridadeTrabalho12x36;
+                    d.escala12x36 = true;
+                    if (ehFolga12x36) {
+                        d.folga = true;
+                        d.faltasDiasInteiro = 0;
+                        d.faltaDiaInteiro = 0;
+                        if (!temPresenca) {
+                            d.horasFaltaAtraso = 0;
+                            d.horasApenasFalta = 0;
+                            d.horasUteis = 0;
+                            d.strHorarioContratualSimples = '';
+                        }
+                    } else {
+                        d.folga = false;
+                        d.dsrConsideradoMinutos = 0;
+                        if (!(d.strHorarioContratualSimples || '').trim() && colaborador.horario_entrada && colaborador.horario_saida) {
+                            d.strHorarioContratualSimples = `${colaborador.horario_entrada} - ${colaborador.horario_saida}`;
+                        }
+                        if ((parseInt(d.horasUteis) || 0) === 0) {
+                            d.horasUteis = 720;
+                        }
+                        if (!temPresenca && !d.isFerias && !feriasCadastroSet[dtIso] && !atestadosPorData[dtIso]
+                            && !d.idJustification && !d.isHoliday && dtIso <= hojeIso && (!admIso || dtIso >= admIso)) {
+                            d.faltasDiasInteiro = 1;
+                            d.faltaDiaInteiro = 1;
+                        }
+                    }
+                }
+
+                // 4b. Férias cadastradas no Sistema América
+                if (dtIso && feriasCadastroSet[dtIso]) {
+                    d.isFerias = true;
+                    d.toolTipAlert = d.toolTipAlert || 'Férias';
+                    d.faltasDiasInteiro = 0;
+                    d.faltaDiaInteiro = 0;
+                    if (!temPresenca) d.horasFaltaAtraso = 0;
+                }
+
+                // 4c. Atestado Médico anexado no Prontuário Digital
+                if (dtIso && atestadosPorData[dtIso]) {
+                    d.faltasDiasInteiro = 0;
+                    d.faltaDiaInteiro = 0;
+                    if (!temPresenca) d.horasFaltaAtraso = 0;
+                    if (!d.folga && !d.isFerias) {
+                        d.isAtestadoProntuario = true;
+                        if (!d.idJustification) d.idJustification = -1;
+                        d.nomeJustificativa = d.nomeJustificativa || 'Atestado Médico';
+                        d.abreviationJustification = d.abreviationJustification || 'ATEST';
+                        d.toolTipAlert = d.toolTipAlert || 'Atestado Médico (Prontuário)';
+                    }
+                }
+
+                // 4d. Falta sem justificativa: APENAS dia inteiro sem horas trabalhadas (nunca algumas horas)
+                if ((parseInt(d.faltasDiasInteiro) || parseInt(d.faltaDiaInteiro) || 0) > 0) {
+                    if (temPresenca || d.isFerias || d.isHoliday || d.folga || d.idJustification || d.isAtestadoProntuario
+                        || (dtIso && dtIso > hojeIso) || (admIso && dtIso && dtIso < admIso)) {
+                        d.faltasDiasInteiro = 0;
+                        d.faltaDiaInteiro = 0;
+                    }
+                }
+            });
+        }
+
         // IMPORTANTE: calcular diasFerias ANTES de processarApuracao.
         // Dentro de processarApuracao ha um JSON.parse que reconstroi os objetos,
         // perdendo as propriedades isFerias setadas por referencia no bloco acima.
@@ -524,10 +714,11 @@ router.get('/ponto-colaborador', async (req, res) => {
         // Dias de falta JUSTIFICADA inteira (atestado/justificativa sem trabalho no dia): contam no desconto de dias
         // da insalubridade, mas NAO geram DSR. Ferias e feriados ficam de fora; faltas injustificadas tambem.
         resultado.diasJustificados = Array.isArray(apuracaoData)
-            ? apuracaoData.filter(d => !d.isFerias && !d.isHoliday && d.idJustification
+            ? apuracaoData.filter(d => !d.isFerias && !d.isHoliday && !d.folga && d.idJustification
                 && (parseInt(d.faltasDiasInteiro) || 0) === 0
                 && (parseInt(d.diasTrabalhados) || 0) === 0
                 && (parseInt(d.totalHorasTrabalhadas) || 0) === 0
+                && (parseInt(d.horasTotalNoturno) || 0) === 0
                 && (parseInt(d.horasUteis) || 0) > 0).length
             : 0;
 
@@ -582,23 +773,35 @@ router.get('/ponto-colaborador', async (req, res) => {
 
 // ─── Helper: extrai horas trabalhadas de um registro diário do RHID ─────────────
 function parsearHorasDia(d) {
-    // Tenta vários nomes de campo que a API RHID pode usar
+    // Tenta vários nomes de campo que a API RHID pode usar (inclui horasTotalNoturno p/ 12x36 noturno)
     const candidatos = [
         d.horasTrabalhadas, d.horas_trabalhadas, d.totalHoras, d.total_horas,
         d.hrsTrab, d.horasLiquidas, d.horas_liquidas, d.workedHours,
         d.horasNormais, d.horas_normais, d.horasApuradas, d.horas_apuradas,
-        d.totalHorasTrabalhadas, d.horasTotalNaoExtra
+        d.totalHorasTrabalhadas, d.horasTotalNoturno, d.horasTotalNaoExtra
     ];
+    let viuZero = false;
     for (const v of candidatos) {
         if (v == null || v === '') continue;
-        if (typeof v === 'number') return v > 60 ? v / 60 : v; // minutos ou horas
+        if (typeof v === 'number') {
+            if (v === 0) { viuZero = true; continue; }
+            return v > 60 ? v / 60 : v; // minutos ou horas
+        }
         if (typeof v === 'string') {
             const m = v.match(/^(\d+):(\d+)/);
-            if (m) return parseInt(m[1]) + parseInt(m[2]) / 60; // "08:30"
+            if (m) {
+                const hDec = parseInt(m[1]) + parseInt(m[2]) / 60;
+                if (hDec === 0) { viuZero = true; continue; }
+                return hDec;
+            }
             const n = parseFloat(v);
-            if (!isNaN(n)) return n > 60 ? n / 60 : n;
+            if (!isNaN(n)) {
+                if (n === 0) { viuZero = true; continue; }
+                return n > 60 ? n / 60 : n;
+            }
         }
     }
+    if (viuZero) return 0;
     // Fallback: calcular por entrada/saída se disponíveis
     if (d.entrada && d.saida) {
         try {
@@ -659,11 +862,27 @@ function processarApuracao(data, mes, ano, idPerson, nomeRHID) {
 
     // ── Caso seja um array de registros diários ──────────────────────────────
     if (Array.isArray(data)) {
+        const _temBatidaRealApur = (d) => {
+            if ((parseInt(d.diasTrabalhados) || 0) > 0) return true;
+            if ((parseInt(d.totalHorasTrabalhadas) || 0) > 0) return true;
+            if ((parseInt(d.horasTotalNoturno) || 0) > 0) return true;
+            if ((parseInt(d.horasTotalNaoExtra) || 0) > 0) return true;
+            if (Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(m => (parseInt(m && m.hora) || 0) > 0)) return true;
+            return false;
+        };
+        const _ehFaltaDiaInteiroSemJust = (d) => {
+            const fi = (parseInt(d.faltasDiasInteiro) || parseInt(d.faltaDiaInteiro) || 0);
+            if (fi <= 0) return false;
+            if (d.isFerias || d.isHoliday || d.folga || d.idJustification || d.isAtestadoProntuario) return false;
+            if (_temBatidaRealApur(d)) return false;
+            return true;
+        };
+
         const diasComPresenca = data.filter(d => {
             const status = (d.status || d.situacao || d.tipo || '').toString().toLowerCase();
             return status === 'normal' || status === 'trabalhado' || status === '1' ||
                    (d.entrada && d.saida) || (d.marcacoes && d.marcacoes.length >= 2) ||
-                   (d.totalHorasTrabalhadas > 0) || (d.horasTotalNaoExtra > 0) || (d.diasTrabalhados > 0);
+                   _temBatidaRealApur(d);
         });
 
         diasTrabalhados = diasComPresenca.length; // VT: todos os dias com presença
@@ -697,11 +916,10 @@ function processarApuracao(data, mes, ano, idPerson, nomeRHID) {
         // Atrasos = "Falta e Atraso" do RHID MENOS as horas dos dias de FALTA INTEIRA
         // (esses dias ja entram na coluna Faltas). Em dia de falta inteira desconta-se a jornada
         // do dia (horasUteis; se nao vier, horasApenasFalta), limitada ao que o RHID lancou no dia.
-        // Mesmo criterio da coluna Faltas: faltasDiasInteiro > 0.
         data.forEach(function(d) {
             const fa = parseInt(d.horasFaltaAtraso) || 0; // FALTA E ATRASO do PDF
             minutosFaltaAtrasoBruto += fa;
-            if ((parseInt(d.faltasDiasInteiro) || 0) > 0 && fa > 0) {
+            if (_ehFaltaDiaInteiroSemJust(d) && fa > 0) {
                 const jornadaDia = (parseInt(d.horasUteis) || 0) || (parseInt(d.horasApenasFalta) || 0) || fa;
                 minutosFaltaDescontados += Math.min(fa, jornadaDia);
             }
@@ -738,7 +956,7 @@ function processarApuracao(data, mes, ano, idPerson, nomeRHID) {
         }).length;
 
         
-        dataFaltas = data.filter(d => (parseInt(d.faltasDiasInteiro) || 0) > 0).map(d => {
+        dataFaltas = data.filter(d => _ehFaltaDiaInteiroSemJust(d)).map(d => {
             const str = String(d.date || d.dateTimeStr || '').substring(0, 10);
             if (!str) return null;
             const parts = str.split('-');
@@ -756,9 +974,7 @@ function processarApuracao(data, mes, ano, idPerson, nomeRHID) {
             diasDsrFalta = semanas.size;
         })();
 
-        faltas = data.reduce(function(acc, d) {
-            return acc + (parseInt(d.faltasDiasInteiro) || 0); // DIA FALTA do PDF
-        }, 0);
+        faltas = dataFaltas.length;
 
         diasComHoraExtra = data.filter(d => {
             const he    = parseFloat(d.horasExtras || d.horas_extras || d.extra || d.overtime || 0);

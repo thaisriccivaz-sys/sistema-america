@@ -208,9 +208,10 @@ module.exports = function registerAppLiderancaRoutes(app, db, authenticateToken,
         const dow = d.getDay();
         if (escalaStr.includes('12x36')) {
             if (!c.escala_ciclo_inicio) return false;
-            const diff = d - new Date(c.escala_ciclo_inicio + 'T12:00:00');
-            if (diff < 0) return false;
-            return Math.round(diff / dayMs) % 2 === 1;
+            const rawCiclo = String(c.escala_ciclo_inicio).trim();
+            const isoCiclo = rawCiclo.includes('/') ? rawCiclo.split('/').reverse().join('-') : rawCiclo.substring(0, 10);
+            const diff = d - new Date(isoCiclo + 'T12:00:00');
+            return ((Math.round(diff / dayMs) % 2) + 2) % 2 === 1;
         }
         if (dow === 0 && isDomingoDeLei(dateStr)) return true;
         if (ultimoFolgaDow !== null && dow === ultimoFolgaDow) {

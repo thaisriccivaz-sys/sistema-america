@@ -5611,21 +5611,50 @@ app.get('/api/colaboradores', authenticateToken, (req, res) => {
         LEFT JOIN (
             SELECT f.colaborador_id, COUNT(*) as faltas_ano
             FROM faltas f
-            WHERE strftime('%Y', f.data_falta) = strftime('%Y', 'now')
+            LEFT JOIN colaboradores cf ON cf.id = f.colaborador_id
+            WHERE substr(f.data_falta, 1, 4) = strftime('%Y', 'now', 'localtime')
+              AND COALESCE(LOWER(TRIM(f.turno)), 'dia todo') IN ('dia todo', 'integral', '')
               AND NOT EXISTS (
                   SELECT 1 FROM documentos d2
                   WHERE d2.colaborador_id = f.colaborador_id
-                    AND (d2.tab_name LIKE '%ATESTADO%' OR d2.document_type LIKE '%Atestado%')
-                    AND f.data_falta >= d2.atestado_inicio
-                    AND f.data_falta <= d2.atestado_fim
+                    AND (LOWER(COALESCE(d2.tab_name, '')) LIKE '%atestado%' OR LOWER(COALESCE(d2.document_type, '')) LIKE '%atestado%')
+                    AND COALESCE(LOWER(TRIM(d2.atestado_tipo)), 'dias') != 'horas'
+                    AND d2.atestado_inicio GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                    AND substr(f.data_falta, 1, 10) >= substr(d2.atestado_inicio, 1, 10)
+                    AND substr(f.data_falta, 1, 10) <= substr(COALESCE(NULLIF(TRIM(d2.atestado_fim), ''), d2.atestado_inicio), 1, 10)
+              )
+              AND NOT (
+                  cf.ferias_programadas_inicio GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                  AND cf.ferias_programadas_fim GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                  AND substr(f.data_falta, 1, 10) >= substr(cf.ferias_programadas_inicio, 1, 10)
+                  AND substr(f.data_falta, 1, 10) <= substr(cf.ferias_programadas_fim, 1, 10)
+              )
+              AND NOT (
+                  cf.ferias_fracionadas_inicio2 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                  AND cf.ferias_fracionadas_fim2 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                  AND substr(f.data_falta, 1, 10) >= substr(cf.ferias_fracionadas_inicio2, 1, 10)
+                  AND substr(f.data_falta, 1, 10) <= substr(cf.ferias_fracionadas_fim2, 1, 10)
               )
             GROUP BY f.colaborador_id
         ) fa ON fa.colaborador_id = c.id
         LEFT JOIN (
             SELECT colaborador_id, COUNT(*) as punicoes
-            FROM documentos
-            WHERE (document_type LIKE '%Advertência%' OR document_type LIKE '%Suspensão%'
-                OR tab_name LIKE '%Advertência%' OR tab_name LIKE '%Suspensão%')
+            FROM (
+                SELECT colaborador_id,
+                       LOWER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+                           CASE
+                               WHEN INSTR(COALESCE(document_type, ''), '###') > 0
+                               THEN SUBSTR(document_type, INSTR(document_type, '###') + 3)
+                               ELSE COALESCE(document_type, '')
+                           END,
+                       'ê', 'e'), 'Ê', 'e'), 'ã', 'a'), 'Ã', 'a'), 'ç', 'c'), 'Ç', 'c')) AS tipo_norm,
+                       LOWER(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(tab_name, ''), 'ê', 'e'), 'Ê', 'e'), 'ã', 'a'), 'Ã', 'a')) AS tab_norm
+                FROM documentos
+            ) docs_pun
+            WHERE (tab_norm LIKE '%advert%' OR tab_norm LIKE '%suspens%' OR tipo_norm LIKE '%advert%' OR tipo_norm LIKE '%suspens%')
+              AND ((tipo_norm LIKE '%advert%' AND tipo_norm LIKE '%escrita%') OR tipo_norm LIKE '%suspens%')
+              AND tipo_norm NOT LIKE '%verbal%'
+              AND tipo_norm NOT LIKE '%ocorr%'
             GROUP BY colaborador_id
         ) pu ON pu.colaborador_id = c.id
         ${incluirServico ? '' : "WHERE COALESCE(LOWER(TRIM(c.tipo_contrato)), '') NOT IN ('serviço', 'servico')"}
@@ -13397,11 +13426,11 @@ app.get('/api/fechamento/:ano(\\d+)/:mes(\\d+)', authenticateToken, (req, res) =
                 c.folha_pensao_tipo, c.folha_pensao_pct,
                 c.folha_plr, c.folha_plr_valor, c.folha_plr_meses,
                 c.folha_pts, c.folha_pts_valor,
-                c.data_admissao, c.cpf, c.escala_tipo
+                c.data_admissao, c.cpf, c.escala_tipo, c.escala_ciclo_inicio, c.escala_folgas, c.horario_entrada, c.horario_saida
          FROM colaboradores c
          LEFT JOIN fechamento_mensal fm ON fm.colaborador_id = c.id AND fm.mes = ? AND fm.ano = ?
          LEFT JOIN fechamento_mensal fmant ON fmant.colaborador_id = c.id AND fmant.mes = ? AND fmant.ano = ?
-         WHERE (c.status != 'Desligado' OR (fm.apuracao_ponto IS NOT NULL AND fm.apuracao_ponto != ''))
+         WHERE LOWER(TRIM(COALESCE(c.status, ''))) != 'desligado'
          ORDER BY c.nome_completo ASC`,
         [mes, ano, mesAnt, anoAnt],
         (err, rows) => {
@@ -13420,7 +13449,22 @@ app.get('/api/fechamento/faltas-prontuario', authenticateToken, (req, res) => {
     const ini = ano + '-' + mm + '-01';
     const fim = ano + '-' + mm + '-31';
     db.all(
-        'SELECT f.id, f.colaborador_id, f.data_falta, f.turno, f.observacao, c.nome_completo, c.status AS colab_status FROM faltas f LEFT JOIN colaboradores c ON c.id = f.colaborador_id WHERE substr(f.data_falta,1,10) >= ? AND substr(f.data_falta,1,10) <= ?',
+        `SELECT f.id, f.colaborador_id, f.data_falta, f.turno, f.observacao, c.nome_completo, c.status AS colab_status
+         FROM faltas f
+         LEFT JOIN colaboradores c ON c.id = f.colaborador_id
+         WHERE substr(f.data_falta, 1, 10) >= ?
+           AND substr(f.data_falta, 1, 10) <= ?
+           AND LOWER(TRIM(COALESCE(c.status, ''))) != 'desligado'
+           AND COALESCE(LOWER(TRIM(f.turno)), 'dia todo') IN ('dia todo', 'integral', '')
+           AND NOT EXISTS (
+               SELECT 1 FROM documentos d2
+               WHERE d2.colaborador_id = f.colaborador_id
+                 AND (LOWER(COALESCE(d2.tab_name, '')) LIKE '%atestado%' OR LOWER(COALESCE(d2.document_type, '')) LIKE '%atestado%')
+                 AND COALESCE(LOWER(TRIM(d2.atestado_tipo)), 'dias') != 'horas'
+                 AND d2.atestado_inicio GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                 AND substr(f.data_falta, 1, 10) >= substr(d2.atestado_inicio, 1, 10)
+                 AND substr(f.data_falta, 1, 10) <= substr(COALESCE(NULLIF(TRIM(d2.atestado_fim), ''), d2.atestado_inicio), 1, 10)
+           )`,
         [ini, fim],
         (err, rows) => {
             if (err) return res.status(500).json({ error: err.message });
