@@ -5612,28 +5612,28 @@ app.get('/api/colaboradores', authenticateToken, (req, res) => {
             SELECT f.colaborador_id, COUNT(*) as faltas_ano
             FROM faltas f
             LEFT JOIN colaboradores cf ON cf.id = f.colaborador_id
-            WHERE substr(f.data_falta, 1, 4) = strftime('%Y', 'now', 'localtime')
+            WHERE substr(TRIM(COALESCE(f.data_falta, '')), 1, 4) = strftime('%Y', 'now', 'localtime')
               AND COALESCE(LOWER(TRIM(f.turno)), 'dia todo') IN ('dia todo', 'integral', '')
               AND NOT EXISTS (
                   SELECT 1 FROM documentos d2
                   WHERE d2.colaborador_id = f.colaborador_id
                     AND (LOWER(COALESCE(d2.tab_name, '')) LIKE '%atestado%' OR LOWER(COALESCE(d2.document_type, '')) LIKE '%atestado%')
                     AND COALESCE(LOWER(TRIM(d2.atestado_tipo)), 'dias') != 'horas'
-                    AND d2.atestado_inicio GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
-                    AND substr(f.data_falta, 1, 10) >= substr(d2.atestado_inicio, 1, 10)
-                    AND substr(f.data_falta, 1, 10) <= substr(COALESCE(NULLIF(TRIM(d2.atestado_fim), ''), d2.atestado_inicio), 1, 10)
+                    AND COALESCE(d2.atestado_inicio, '') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                    AND substr(TRIM(COALESCE(f.data_falta, '')), 1, 10) >= substr(TRIM(COALESCE(d2.atestado_inicio, '')), 1, 10)
+                    AND substr(TRIM(COALESCE(f.data_falta, '')), 1, 10) <= substr(COALESCE(NULLIF(TRIM(d2.atestado_fim), ''), TRIM(COALESCE(d2.atestado_inicio, ''))), 1, 10)
               )
               AND NOT (
-                  cf.ferias_programadas_inicio GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
-                  AND cf.ferias_programadas_fim GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
-                  AND substr(f.data_falta, 1, 10) >= substr(cf.ferias_programadas_inicio, 1, 10)
-                  AND substr(f.data_falta, 1, 10) <= substr(cf.ferias_programadas_fim, 1, 10)
+                  COALESCE(cf.ferias_programadas_inicio, '') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                  AND COALESCE(cf.ferias_programadas_fim, '') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                  AND substr(TRIM(COALESCE(f.data_falta, '')), 1, 10) >= substr(TRIM(COALESCE(cf.ferias_programadas_inicio, '')), 1, 10)
+                  AND substr(TRIM(COALESCE(f.data_falta, '')), 1, 10) <= substr(TRIM(COALESCE(cf.ferias_programadas_fim, '')), 1, 10)
               )
               AND NOT (
-                  cf.ferias_fracionadas_inicio2 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
-                  AND cf.ferias_fracionadas_fim2 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
-                  AND substr(f.data_falta, 1, 10) >= substr(cf.ferias_fracionadas_inicio2, 1, 10)
-                  AND substr(f.data_falta, 1, 10) <= substr(cf.ferias_fracionadas_fim2, 1, 10)
+                  COALESCE(cf.ferias_fracionadas_inicio2, '') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                  AND COALESCE(cf.ferias_fracionadas_fim2, '') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+                  AND substr(TRIM(COALESCE(f.data_falta, '')), 1, 10) >= substr(TRIM(COALESCE(cf.ferias_fracionadas_inicio2, '')), 1, 10)
+                  AND substr(TRIM(COALESCE(f.data_falta, '')), 1, 10) <= substr(TRIM(COALESCE(cf.ferias_fracionadas_fim2, '')), 1, 10)
               )
             GROUP BY f.colaborador_id
         ) fa ON fa.colaborador_id = c.id
