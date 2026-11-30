@@ -12,7 +12,7 @@
         quantidade_ganhadores: 1,
         nao_repetir: true,
         sorteados: [],
-        bg_url: '/assets/sorteio-bg-clean.jpg'
+        bg_url: '/assets/sorteio-bg-4k.jpg'
     };
 
     function _gsEhThaisRicci() {
@@ -57,9 +57,17 @@
     }
 
     function _gsInjetarEstilos() {
-        if (document.getElementById('gs-sorteio-styles')) return;
+        if (document.getElementById('gs-sorteio-styles-v2')) return;
+        // Garantir fontes display para nitidez máxima
+        if (!document.getElementById('gs-sorteio-fonts')) {
+            const lk = document.createElement('link');
+            lk.id = 'gs-sorteio-fonts';
+            lk.rel = 'stylesheet';
+            lk.href = 'https://fonts.googleapis.com/css2?family=Caveat+Brush&family=Fredoka:wght@700&family=Montserrat:ital,wght@0,700;0,800;0,900;1,800;1,900&display=swap';
+            document.head.appendChild(lk);
+        }
         const st = document.createElement('style');
-        st.id = 'gs-sorteio-styles';
+        st.id = 'gs-sorteio-styles-v2';
         st.textContent = `
             .gs-top-bar {
                 display: flex;
@@ -122,48 +130,124 @@
             .gs-btn-sec:hover {
                 background: #e2e8f0;
             }
-            .gs-stage-outer {
-                display: flex;
-                justify-content: center;
-                width: 100%;
-            }
+
+            /* Palco 4K Responsivo 100% largura disponível */
             .gs-stage {
                 position: relative;
-                width: min(100%, calc((100vh - 175px) * 16 / 9));
-                min-width: 680px;
-                aspect-ratio: 16 / 9;
-                background-image: url('/assets/sorteio-bg-clean.jpg');
-                background-size: 100% 100%;
-                background-position: center;
+                width: 100%;
+                min-height: calc(100vh - 185px);
+                background-color: #053b6e;
+                background-image: url('/assets/sorteio-bg-4k.jpg');
+                background-size: cover;
+                background-position: center center;
                 background-repeat: no-repeat;
-                border-radius: 14px;
-                box-shadow: 0 14px 40px rgba(4, 41, 79, 0.25);
+                border-radius: 16px;
+                box-shadow: 0 14px 40px rgba(4, 41, 79, 0.28);
                 overflow: hidden;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 clamp(24px, 7.5%, 120px) 16px;
                 container-type: inline-size;
             }
-            .gs-card-left {
+            .gs-corner-slogan {
                 position: absolute;
-                left: 9.8%;
-                top: 35.0%;
-                width: 22.0%;
-                height: 32.9%;
+                top: 14px;
+                left: 20px;
+                z-index: 6;
+                font-family: 'Caveat Brush', cursive;
+                color: #ffffff;
+                font-size: clamp(0.95rem, 1.9cqw, 1.85rem);
+                line-height: 0.92;
+                transform: rotate(-13deg);
+                text-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+                pointer-events: none;
+            }
+            .gs-top-brand-zone {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                z-index: 12;
+                width: 100%;
+            }
+            .gs-cream-logo-tab {
+                background: linear-gradient(180deg, #fdf6e4 0%, #f9ebd0 100%);
+                padding: 8px 34px 10px;
+                border-radius: 0 0 20px 20px;
+                box-shadow: 0 6px 20px rgba(2, 24, 48, 0.32);
+            }
+            .gs-cream-logo-tab img {
+                height: clamp(28px, 3.8cqw, 52px);
+                width: auto;
+                display: block;
+            }
+            .gs-headline-wrap {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                margin-top: 6px;
+            }
+            .gs-headline-row {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+            }
+            .gs-headline-sorteio {
+                font-family: 'Fredoka', 'Montserrat', sans-serif;
+                font-weight: 700;
+                font-size: clamp(2.0rem, 4.9cqw, 4.3rem);
+                line-height: 0.92;
+                color: #fbbf24;
+                transform: rotate(-1.5deg);
+                text-shadow: 0 3px 0 #04294f, 0 6px 16px rgba(0, 0, 0, 0.35);
+            }
+            .gs-headline-denomes {
+                font-family: 'Montserrat', sans-serif;
+                font-style: italic;
+                font-weight: 900;
+                font-size: clamp(1.3rem, 3.0cqw, 2.7rem);
+                line-height: 0.98;
+                color: #ffffff;
+                margin-top: 2px;
+                text-shadow: 0 3px 0 #04294f;
+            }
+
+            .gs-middle-grid {
+                width: 100%;
+                max-width: 1360px;
+                display: grid;
+                grid-template-columns: minmax(215px, 1fr) minmax(240px, 1.2fr) minmax(215px, 1fr);
+                align-items: center;
+                gap: clamp(14px, 2.2cqw, 36px);
+                z-index: 14;
+                margin: 10px 0;
+            }
+            @media (max-width: 960px) {
+                .gs-middle-grid {
+                    grid-template-columns: 1fr;
+                }
+            }
+
+            .gs-cream-card {
+                background: linear-gradient(180deg, #fdf5e6 0%, #faecd4 100%);
+                border-radius: 18px;
+                padding: 16px 18px;
+                height: clamp(235px, 26cqw, 310px);
+                box-shadow: 0 12px 30px rgba(2, 22, 46, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.85);
                 display: flex;
                 flex-direction: column;
                 justify-content: space-between;
-                padding: 0.45cqw 0.75cqw;
-                z-index: 10;
             }
             .gs-card-title {
                 display: flex;
                 align-items: center;
-                gap: 0.5cqw;
+                gap: 8px;
                 color: #06396b;
+                font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 800;
-                font-size: 1.38cqw;
-                margin-bottom: 0.4cqw;
-            }
-            .gs-card-title i {
-                font-size: 1.6cqw;
+                font-size: clamp(0.98rem, 1.35cqw, 1.25rem);
+                margin-bottom: 6px;
             }
             .gs-textarea {
                 flex: 1;
@@ -172,11 +256,11 @@
                 resize: none;
                 background: #ffffff;
                 border: 1.5px solid #dfd5c5;
-                border-radius: 0.65cqw;
-                padding: 0.55cqw 0.7cqw;
+                border-radius: 10px;
+                padding: 8px 10px;
                 font-family: 'Inter', sans-serif;
-                font-size: 0.98cqw;
-                line-height: 1.42;
+                font-size: 0.9rem;
+                line-height: 1.44;
                 color: #1e293b;
                 text-transform: none !important;
                 outline: none;
@@ -188,9 +272,9 @@
             .gs-total-row {
                 display: flex;
                 align-items: center;
-                gap: 0.45cqw;
-                margin: 0.42cqw 0;
-                font-size: 0.98cqw;
+                gap: 6px;
+                margin: 7px 0;
+                font-size: 0.88rem;
                 font-weight: 700;
                 color: #1e293b;
             }
@@ -198,10 +282,10 @@
                 background: #fbd39a;
                 color: #1e293b;
                 font-weight: 800;
-                font-size: 1.0cqw;
-                padding: 0.1cqw 0.55cqw;
-                border-radius: 0.4cqw;
-                min-width: 1.9cqw;
+                font-size: 0.9rem;
+                padding: 2px 9px;
+                border-radius: 6px;
+                min-width: 28px;
                 text-align: center;
             }
             .gs-btn-limpar {
@@ -209,121 +293,73 @@
                 background: #ffffff;
                 color: #b1064c;
                 border: 1.5px solid #b1064c;
-                border-radius: 0.6cqw;
-                padding: 0.42cqw 0.6cqw;
+                border-radius: 9px;
+                padding: 7px 10px;
                 font-family: 'Inter', sans-serif;
-                font-size: 0.96cqw;
+                font-size: 0.86rem;
                 font-weight: 700;
                 cursor: pointer;
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                gap: 0.4cqw;
-                transition: background 0.18s, color 0.18s;
+                gap: 6px;
+                transition: background 0.18s;
                 text-transform: none;
             }
             .gs-btn-limpar:hover {
                 background: #fdf2f8;
             }
 
-            /* Card Direito — Configurações editáveis */
-            .gs-card-right {
-                position: absolute;
-                left: 69.0%;
-                top: 35.0%;
-                width: 22.1%;
-                height: 32.5%;
+            /* Coluna central: Urna + Botão */
+            .gs-center-col {
                 display: flex;
                 flex-direction: column;
-                justify-content: space-between;
-                padding: 0.5cqw 0.85cqw;
-                z-index: 10;
+                align-items: center;
+                gap: 12px;
             }
-            .gs-cfg-label {
-                font-size: 0.98cqw;
-                font-weight: 700;
-                color: #1e293b;
-                margin-top: 0.25cqw;
+            .gs-urna-wrap {
+                position: relative;
+                width: clamp(195px, 23cqw, 330px);
+                aspect-ratio: 420 / 235;
+                filter: drop-shadow(0 14px 20px rgba(2, 18, 38, 0.48));
             }
-            .gs-stepper-row {
+            .gs-urna-badge {
+                position: absolute;
+                top: 56%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                width: clamp(38px, 4.3cqw, 60px);
+                height: clamp(38px, 4.3cqw, 60px);
+                border-radius: 50%;
+                background: rgba(255, 255, 255, 0.94);
+                padding: 7px;
+                box-shadow: 0 4px 12px rgba(4, 41, 79, 0.3);
                 display: flex;
                 align-items: center;
-                justify-content: flex-start;
-                gap: 0.65cqw;
-                margin: 0.6cqw 0;
+                justify-content: center;
             }
-            .gs-step-btn {
-                width: 2.9cqw;
-                height: 2.9cqw;
-                border-radius: 0.55cqw;
-                border: none;
-                background: #b1064c;
+            .gs-urna-badge img {
+                width: 86%;
+                height: 86%;
+                object-fit: contain;
+            }
+            .gs-btn-sortear {
+                width: clamp(220px, 25cqw, 360px);
+                padding: 12px 22px;
+                border-radius: 999px;
+                border: 2.5px solid #f5a3c0;
+                background: linear-gradient(180deg, #cf0b58 0%, #a50443 100%);
                 color: #ffffff;
-                font-size: 1.45cqw;
-                font-weight: 800;
-                cursor: pointer;
+                font-family: 'Montserrat', 'Inter', sans-serif;
+                font-weight: 900;
+                font-size: clamp(0.95rem, 1.45cqw, 1.35rem);
+                letter-spacing: 0.04em;
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                transition: filter 0.15s, transform 0.12s;
-            }
-            .gs-step-btn:hover {
-                filter: brightness(1.1);
-                transform: scale(1.04);
-            }
-            .gs-step-input {
-                width: 5.4cqw;
-                height: 2.9cqw;
-                border-radius: 0.55cqw;
-                border: 1.5px solid #dfd5c5;
-                background: #ffffff;
-                text-align: center;
-                font-family: 'Inter', sans-serif;
-                font-size: 1.35cqw;
-                font-weight: 800;
-                color: #0f172a;
-                outline: none;
-            }
-            .gs-check-label {
-                display: flex;
-                align-items: center;
-                gap: 0.55cqw;
-                font-size: 0.94cqw;
-                font-weight: 600;
-                color: #1e293b;
-                line-height: 1.3;
+                gap: 10px;
                 cursor: pointer;
-                text-transform: none;
-            }
-            .gs-check-label input[type="checkbox"] {
-                width: 1.55cqw;
-                height: 1.55cqw;
-                accent-color: #b1064c;
-                cursor: pointer;
-                flex-shrink: 0;
-            }
-
-            /* Botão Central Realizar Sorteio */
-            .gs-btn-sortear {
-                position: absolute;
-                left: 35.16%;
-                top: 59.1%;
-                width: 29.69%;
-                height: 7.75%;
-                border-radius: 999px;
-                border: 0.22cqw solid #f19ab8;
-                background: linear-gradient(180deg, #c90a56 0%, #a50443 100%);
-                color: #ffffff;
-                font-weight: 800;
-                font-size: 1.5cqw;
-                letter-spacing: 0.03em;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                gap: 0.75cqw;
-                cursor: pointer;
-                z-index: 15;
-                box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+                box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.3);
                 transition: transform 0.16s ease, filter 0.2s ease;
             }
             .gs-btn-sortear:hover:not(:disabled) {
@@ -337,52 +373,156 @@
             .gs-play-tri {
                 width: 0;
                 height: 0;
-                border-top: 0.65cqw solid transparent;
-                border-bottom: 0.65cqw solid transparent;
-                border-left: 1.08cqw solid #ffffff;
+                border-top: 8px solid transparent;
+                border-bottom: 8px solid transparent;
+                border-left: 14px solid #ffffff;
                 display: inline-block;
             }
 
-            /* Marquee GANHADOR(A) */
-            .gs-marquee {
+            /* Configurações editáveis */
+            .gs-cfg-label {
+                font-size: 0.9rem;
+                font-weight: 700;
+                color: #1e293b;
+                margin-top: 4px;
+            }
+            .gs-stepper-row {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                margin: 14px 0;
+            }
+            .gs-step-btn {
+                width: 40px;
+                height: 40px;
+                border-radius: 9px;
+                border: none;
+                background: #b1064c;
+                color: #ffffff;
+                font-size: 1.35rem;
+                font-weight: 800;
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                transition: filter 0.15s, transform 0.12s;
+            }
+            .gs-step-btn:hover {
+                filter: brightness(1.1);
+                transform: scale(1.04);
+            }
+            .gs-step-input {
+                width: 74px;
+                height: 40px;
+                border-radius: 9px;
+                border: 1.5px solid #dfd5c5;
+                background: #ffffff;
+                text-align: center;
+                font-family: 'Inter', sans-serif;
+                font-size: 1.25rem;
+                font-weight: 800;
+                color: #0f172a;
+                outline: none;
+            }
+            .gs-check-label {
+                display: flex;
+                align-items: center;
+                gap: 9px;
+                font-size: 0.88rem;
+                font-weight: 600;
+                color: #1e293b;
+                line-height: 1.32;
+                cursor: pointer;
+                text-transform: none;
+            }
+            .gs-check-label input[type="checkbox"] {
+                width: 20px;
+                height: 20px;
+                accent-color: #b1064c;
+                cursor: pointer;
+                flex-shrink: 0;
+            }
+
+            /* Letreiro Dourado 3D GANHADOR(A) */
+            .gs-bottom-zone {
+                width: 100%;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                z-index: 15;
+            }
+            .gs-marquee-outer {
+                position: relative;
+                width: min(76%, 820px);
+                min-width: 320px;
+                background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 48%, #d97706 100%);
+                border-radius: 28px;
+                padding: 15px;
+                box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 24px rgba(251, 191, 36, 0.35), inset 0 2px 3px rgba(255, 255, 255, 0.75);
+                margin-top: 18px;
+            }
+            .gs-trophy-svg {
                 position: absolute;
-                left: 24.0%;
-                top: 75.4%;
-                width: 52.0%;
-                height: 13.7%;
+                top: 0;
+                left: 50%;
+                transform: translate(-50%, -56%);
+                width: 58px;
+                height: 58px;
+                z-index: 20;
+                filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.3));
+            }
+            .gs-bulbs-layer {
+                position: absolute;
+                inset: 0;
+                pointer-events: none;
+                z-index: 16;
+            }
+            .gs-bulb {
+                position: absolute;
+                width: 9px;
+                height: 9px;
+                border-radius: 50%;
+                background: radial-gradient(circle, #ffffff 25%, #fef08a 65%, #f59e0b 100%);
+                box-shadow: 0 0 7px 2px rgba(255, 251, 214, 0.95);
+                transform: translate(-50%, -50%);
+            }
+            .gs-marquee-inner {
+                background: linear-gradient(180deg, #fdf6e6 0%, #faedd2 100%);
+                border-radius: 18px;
+                border: 2px solid #d97706;
+                padding: 12px 24px;
+                min-height: 96px;
                 display: flex;
                 flex-direction: column;
                 align-items: center;
                 justify-content: center;
-                z-index: 12;
-                padding: 0.2cqw 1.1cqw;
             }
             .gs-marquee-title {
+                font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: 1.68cqw;
+                font-size: clamp(1.0rem, 1.6cqw, 1.45rem);
                 color: #06396b;
-                letter-spacing: 0.03em;
-                line-height: 1.1;
-                margin-bottom: 0.12cqw;
+                letter-spacing: 0.04em;
+                margin-bottom: 4px;
             }
             .gs-marquee-row {
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                gap: 1.1cqw;
+                gap: 18px;
                 width: 100%;
-                min-height: 4.3cqw;
             }
             .gs-rays {
-                width: 3.0cqw;
-                height: 3.0cqw;
+                width: 34px;
+                height: 34px;
                 flex-shrink: 0;
             }
             .gs-slot {
                 max-width: 82%;
                 text-align: center;
+                font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: 3.2cqw;
+                font-size: clamp(1.8rem, 3.3cqw, 3.0rem);
                 line-height: 1.08;
                 color: #06396b;
                 text-transform: none;
@@ -390,15 +530,24 @@
                 text-overflow: ellipsis;
             }
             .gs-slot.is-name {
-                font-size: 2.25cqw;
+                font-size: clamp(1.3rem, 2.35cqw, 2.25rem);
                 white-space: nowrap;
             }
             .gs-slot.is-multi {
-                font-size: 1.48cqw;
+                font-size: clamp(1.0rem, 1.6cqw, 1.45rem);
                 white-space: normal;
             }
             .gs-slot.winner-final {
                 color: #b1064c;
+            }
+            .gs-footer-party {
+                margin-top: 10px;
+                font-family: 'Montserrat', 'Inter', sans-serif;
+                font-weight: 900;
+                font-size: clamp(0.8rem, 1.2cqw, 1.08rem);
+                letter-spacing: 0.06em;
+                color: #ec297b;
+                text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
             }
 
             /* Comemoração interna */
@@ -414,46 +563,64 @@
                 position: absolute;
                 inset: 0;
                 z-index: 40;
-                background: rgba(4, 30, 62, 0.72);
-                backdrop-filter: blur(4px);
+                background: rgba(4, 30, 62, 0.74);
+                backdrop-filter: blur(5px);
                 display: none;
                 align-items: center;
                 justify-content: center;
-                padding: 2cqw;
+                padding: 20px;
             }
             .gs-celebration.visible {
                 display: flex;
             }
             .gs-celebration-card {
                 background: linear-gradient(180deg, #fffdf7 0%, #fcf1db 100%);
-                border: 0.32cqw solid #fbbf24;
-                border-radius: 2.0cqw;
-                padding: 2.2cqw 3.2cqw;
-                max-width: 68%;
-                min-width: 42%;
+                border: 4px solid #fbbf24;
+                border-radius: 24px;
+                padding: 28px 40px;
+                max-width: 72%;
+                min-width: 340px;
                 text-align: center;
-                box-shadow: 0 22px 60px rgba(0, 0, 0, 0.5);
+                box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
             }
             .gs-celebration-badge {
                 display: inline-block;
                 background: linear-gradient(90deg, #c90a56 0%, #e11d48 50%, #c90a56 100%);
                 color: #ffffff;
+                font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: 2.15cqw;
-                padding: 0.4cqw 1.8cqw;
+                font-size: clamp(1.25rem, 2.2cqw, 2.0rem);
+                padding: 6px 24px;
                 border-radius: 999px;
-                margin: 0.4cqw 0 1.0cqw 0;
+                margin: 8px 0 14px 0;
             }
             .gs-celebration-name {
+                font-family: 'Montserrat', 'Inter', sans-serif;
                 font-weight: 900;
-                font-size: 2.7cqw;
+                font-size: clamp(1.5rem, 2.8cqw, 2.5rem);
                 color: #06396b;
-                margin-bottom: 1.3cqw;
+                margin-bottom: 18px;
                 line-height: 1.2;
                 text-transform: none;
             }
         `;
         document.head.appendChild(st);
+    }
+
+    function _gsMontarLampadas() {
+        const layer = document.getElementById('gs-bulbs-layer');
+        if (!layer) return;
+        const pts = [];
+        for (let i = 0; i <= 14; i++) {
+            const x = 4 + (i * 92 / 14);
+            if (x > 44 && x < 56) continue;
+            pts.push([x, 6]);
+        }
+        for (let i = 0; i <= 14; i++) {
+            pts.push([4 + (i * 92 / 14), 94]);
+        }
+        [28, 50, 72].forEach(y => { pts.push([1.5, y]); pts.push([98.5, y]); });
+        layer.innerHTML = pts.map(([x, y]) => `<span class="gs-bulb" style="left:${x}%; top:${y}%;"></span>`).join('');
     }
 
     function _gsAtualizarContadoresLocais() {
@@ -653,7 +820,7 @@
         canvas.width = canvas.offsetWidth;
         canvas.height = canvas.offsetHeight;
         const cores = ['#fbbf24', '#e11d48', '#10b981', '#38bdf8', '#f97316', '#ffffff', '#a855f7'];
-        const pecas = Array.from({ length: 130 }, () => ({
+        const pecas = Array.from({ length: 140 }, () => ({
             x: Math.random() * canvas.width,
             y: -20 - Math.random() * canvas.height * 0.5,
             w: 6 + Math.random() * 7,
@@ -748,7 +915,6 @@
                 _gsAtualizarContadoresLocais();
             }
 
-            // Exibir animação "Você ganhou!"
             const ov = document.getElementById('gs-celebration-overlay');
             const badge = document.getElementById('gs-celebration-badge');
             const nameEl = document.getElementById('gs-celebration-name');
@@ -818,12 +984,40 @@
                     </div>
                 </div>
 
-                <div class="gs-stage-outer">
-                    <div class="gs-stage" id="gs-stage-el">
-                        <!-- Card Esquerdo: Participantes (editável com Ctrl+C / Ctrl+V + botão Limpar Lista) -->
-                        <div class="gs-card-left">
+                <div class="gs-stage" id="gs-stage-el">
+                    <div class="gs-corner-slogan">GENTE<br>QUE<br>FAZ<br>ACONTECER</div>
+
+                    <!-- Topo Vetorial + Logo Oficial -->
+                    <div class="gs-top-brand-zone">
+                        <div class="gs-cream-logo-tab">
+                            <img src="/assets/sorteio-logo-america.png" alt="América Rental desde 1999">
+                        </div>
+                        <div class="gs-headline-wrap">
+                            <div class="gs-headline-row">
+                                <svg width="42" height="42" viewBox="0 0 56 56" fill="none">
+                                    <path d="M46 14L14 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                    <path d="M44 28L6 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                    <path d="M46 42L14 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                </svg>
+                                <div class="gs-headline-sorteio">SORTEIO</div>
+                                <svg width="42" height="42" viewBox="0 0 56 56" fill="none">
+                                    <path d="M10 14L42 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                    <path d="M12 28L50 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                    <path d="M10 42L42 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                </svg>
+                            </div>
+                            <div class="gs-headline-denomes">DE NOMES</div>
+                            <svg width="210" height="16" viewBox="0 0 260 20" fill="none" style="margin-top:3px;">
+                                <path d="M8 15C78 4 182 3 252 12" stroke="#EC1368" stroke-width="7" stroke-linecap="round"/>
+                            </svg>
+                        </div>
+                    </div>
+
+                    <!-- Centro: Participantes | Urna 3D + Botão | Configurações -->
+                    <div class="gs-middle-grid">
+                        <div class="gs-cream-card">
                             <div class="gs-card-title">
-                                <i class="ph-fill ph-users-three"></i>
+                                <i class="ph-fill ph-users-three" style="font-size:1.35rem;"></i>
                                 <span>Participantes</span>
                             </div>
                             <textarea id="gs-nomes-textarea" class="gs-textarea"
@@ -838,17 +1032,41 @@
                             </button>
                         </div>
 
-                        <!-- Botão Central: Realizar Sorteio -->
-                        <button type="button" class="gs-btn-sortear" id="gs-btn-sortear" onclick="window._gsRealizarSorteioInterno()">
-                            <span class="gs-play-tri"></span>
-                            <span id="gs-btn-sortear-lbl">REALIZAR SORTEIO</span>
-                        </button>
+                        <div class="gs-center-col">
+                            <div class="gs-urna-wrap">
+                                <svg viewBox="0 0 420 235" width="100%" height="100%" fill="none">
+                                    <ellipse cx="210" cy="224" rx="176" ry="9" fill="#021830" fill-opacity="0.55"/>
+                                    <polygon points="48,14 372,14 348,196 72,196" fill="rgba(255,255,255,0.22)" stroke="rgba(255,255,255,0.65)" stroke-width="2"/>
+                                    <polygon points="18,62 48,14 72,196 46,214" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.6)" stroke-width="2"/>
+                                    <polygon points="402,62 372,14 348,196 374,214" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.6)" stroke-width="2"/>
+                                    <polygon points="72,162 128,132 146,166 88,194" fill="#e5e7eb" stroke="#cbd5e1"/>
+                                    <polygon points="135,145 194,118 210,154 150,180" fill="#ffffff" stroke="#cbd5e1"/>
+                                    <polygon points="222,126 284,152 268,186 206,160" fill="#e5e7eb" stroke="#cbd5e1"/>
+                                    <polygon points="276,134 336,112 350,148 290,172" fill="#ffffff" stroke="#cbd5e1"/>
+                                    <polygon points="56,184 122,164 134,204 66,212" fill="#ffffff" stroke="#d1d5db"/>
+                                    <polygon points="114,176 184,156 196,206 124,213" fill="#f8fafc" stroke="#d1d5db"/>
+                                    <polygon points="172,166 248,176 242,213 166,212" fill="#ffffff" stroke="#cbd5e1"/>
+                                    <polygon points="232,162 304,144 318,194 246,212" fill="#f8fafc" stroke="#d1d5db"/>
+                                    <polygon points="286,174 358,158 366,208 296,213" fill="#ffffff" stroke="#cbd5e1"/>
+                                    <polygon points="18,62 402,62 374,214 46,214" fill="rgba(255,255,255,0.20)" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>
+                                    <polygon points="36,66 76,66 102,210 64,210" fill="rgba(255,255,255,0.22)"/>
+                                    <polygon points="48,14 372,14 402,62 18,62" fill="rgba(255,255,255,0.14)" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>
+                                </svg>
+                                <div class="gs-urna-badge">
+                                    <img src="/logo.png" alt="América Rental">
+                                </div>
+                            </div>
 
-                        <!-- Card Direito: Configurações (editável dentro do sistema) -->
-                        <div class="gs-card-right">
+                            <button type="button" class="gs-btn-sortear" id="gs-btn-sortear" onclick="window._gsRealizarSorteioInterno()">
+                                <span class="gs-play-tri"></span>
+                                <span id="gs-btn-sortear-lbl">REALIZAR SORTEIO</span>
+                            </button>
+                        </div>
+
+                        <div class="gs-cream-card">
                             <div>
                                 <div class="gs-card-title">
-                                    <i class="ph-fill ph-gear-six"></i>
+                                    <i class="ph-fill ph-gear-six" style="font-size:1.35rem;"></i>
                                     <span>Configurações</span>
                                 </div>
                                 <div class="gs-cfg-label">Quantidade de ganhadores:</div>
@@ -864,47 +1082,65 @@
                                 <span>Não permitir o mesmo nome em novos sorteios</span>
                             </label>
                         </div>
+                    </div>
 
-                        <!-- Letreiro GANHADOR(A) -->
-                        <div class="gs-marquee">
-                            <div class="gs-marquee-title" id="gs-marquee-title">GANHADOR(A)</div>
-                            <div class="gs-marquee-row">
-                                <svg class="gs-rays" viewBox="0 0 48 48" fill="none">
-                                    <path d="M40 12L14 4" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                                    <path d="M38 24L8 24" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                                    <path d="M40 36L14 44" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                                </svg>
-                                <div class="gs-slot" id="gs-ganhador-slot">?</div>
-                                <svg class="gs-rays" viewBox="0 0 48 48" fill="none">
-                                    <path d="M8 12L34 4" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                                    <path d="M10 24L40 24" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                                    <path d="M8 36L34 44" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                                </svg>
+                    <!-- Letreiro Dourado GANHADOR(A) + Rodapé -->
+                    <div class="gs-bottom-zone">
+                        <div class="gs-marquee-outer">
+                            <svg class="gs-trophy-svg" viewBox="0 0 80 80" fill="none">
+                                <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" stroke="#FFFFFF" stroke-width="9" stroke-linejoin="round"/>
+                                <path d="M22 18H13C13 30 18 36 25 37" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M58 18H67C67 30 62 36 55 37" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M35 48H45V60H35V48Z" stroke="#FFFFFF" stroke-width="9" stroke-linejoin="round"/>
+                                <rect x="24" y="59" width="32" height="9" rx="4" stroke="#FFFFFF" stroke-width="9"/>
+                                <path d="M22 18H13C13 30 18 36 25 37" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                <path d="M58 18H67C67 30 62 36 55 37" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                <rect x="35" y="47" width="10" height="14" fill="#D97706"/>
+                                <rect x="24" y="59" width="32" height="9" rx="4" fill="#F59E0B"/>
+                                <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" fill="#FBBF24"/>
+                            </svg>
+                            <div class="gs-bulbs-layer" id="gs-bulbs-layer"></div>
+                            <div class="gs-marquee-inner">
+                                <div class="gs-marquee-title" id="gs-marquee-title">GANHADOR(A)</div>
+                                <div class="gs-marquee-row">
+                                    <svg class="gs-rays" viewBox="0 0 48 48" fill="none">
+                                        <path d="M40 12L14 4" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                                        <path d="M38 24L8 24" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                                        <path d="M40 36L14 44" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                                    </svg>
+                                    <div class="gs-slot" id="gs-ganhador-slot">?</div>
+                                    <svg class="gs-rays" viewBox="0 0 48 48" fill="none">
+                                        <path d="M8 12L34 4" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                                        <path d="M10 24L40 24" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                                        <path d="M8 36L34 44" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                                    </svg>
+                                </div>
                             </div>
                         </div>
+                        <div class="gs-footer-party">FESTA DE FIM DE ANO – AMÉRICA RENTAL</div>
+                    </div>
 
-                        <!-- Confetes + Animação Você ganhou! -->
-                        <canvas class="gs-confetti-canvas" id="gs-confetti-canvas"></canvas>
-                        <div class="gs-celebration" id="gs-celebration-overlay" onclick="if(event.target===this) window._gsFecharComemoracao()">
-                            <div class="gs-celebration-card">
-                                <div style="font-size:3.8cqw; line-height:1;">🏆</div>
-                                <div>
-                                    <span class="gs-celebration-badge" id="gs-celebration-badge">🎉 Você ganhou! 🎉</span>
-                                </div>
-                                <div class="gs-celebration-name" id="gs-celebration-name"></div>
-                                <button type="button" class="gs-btn-open-link" style="background:#06396b; border-radius:999px; padding:0.6cqw 1.8cqw; font-size:1.0cqw;" onclick="window._gsFecharComemoracao()">
-                                    Continuar
-                                </button>
+                    <!-- Confetes + Animação Você ganhou! -->
+                    <canvas class="gs-confetti-canvas" id="gs-confetti-canvas"></canvas>
+                    <div class="gs-celebration" id="gs-celebration-overlay" onclick="if(event.target===this) window._gsFecharComemoracao()">
+                        <div class="gs-celebration-card">
+                            <div style="font-size:3.6rem; line-height:1;">🏆</div>
+                            <div>
+                                <span class="gs-celebration-badge" id="gs-celebration-badge">🎉 Você ganhou! 🎉</span>
                             </div>
+                            <div class="gs-celebration-name" id="gs-celebration-name"></div>
+                            <button type="button" class="gs-btn-open-link" style="background:#06396b; border-radius:999px; padding:10px 28px; font-size:0.95rem;" onclick="window._gsFecharComemoracao()">
+                                Continuar
+                            </button>
                         </div>
                     </div>
                 </div>
             `;
+            _gsMontarLampadas();
         }
 
         window._gsOnTextareaInput = _gsAgendarAutoSave;
 
-        // 2. Carregar estado salvo no servidor
         const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
         try {
             const r = await fetch(`${apiBase}/public/sorteio/estado`, { cache: 'no-store' });
@@ -924,7 +1160,7 @@
                 if (stg && est.bg_url) {
                     const img = new Image();
                     img.onload = () => { stg.style.backgroundImage = `url('${est.bg_url}')`; };
-                    img.onerror = () => { stg.style.backgroundImage = `url('${est.bg_fallback_url || '/assets/sorteio-bg-clean.jpg'}')`; };
+                    img.onerror = () => { stg.style.backgroundImage = `url('${est.bg_fallback_url || '/assets/sorteio-bg-4k.jpg'}')`; };
                     img.src = est.bg_url;
                 }
                 _gsAtualizarContadoresLocais();

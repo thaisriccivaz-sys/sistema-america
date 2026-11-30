@@ -7,7 +7,7 @@
     <link rel="icon" type="image/png" href="/favicon-32x32.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Montserrat:wght@700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Caveat+Brush&family=Fredoka:wght@700&family=Inter:wght@500;600;700;800;900&family=Montserrat:ital,wght@0,700;0,800;0,900;1,800;1,900&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
     <style>
         * {
@@ -16,111 +16,216 @@
             padding: 0;
         }
         html, body {
-            width: 100%;
-            height: 100%;
+            width: 100vw;
+            height: 100vh;
             overflow: hidden;
-            background: #04294f;
+            background: #053b6e;
             font-family: 'Inter', sans-serif;
-            display: flex;
-            align-items: center;
-            justify-content: center;
             user-select: none;
+            -webkit-font-smoothing: antialiased;
         }
-        .sorteio-stage {
+
+        /* Palco 100% tela cheia responsivo para qualquer painel/telão */
+        .sorteio-viewport {
             position: relative;
-            width: min(100vw, calc(100vh * 16 / 9));
-            aspect-ratio: 16 / 9;
-            background-image: url('/assets/sorteio-bg-clean.jpg');
-            background-size: 100% 100%;
-            background-position: center;
+            width: 100vw;
+            height: 100vh;
+            background-image: url('/assets/sorteio-bg-4k.jpg');
+            background-size: cover;
+            background-position: center center;
             background-repeat: no-repeat;
-            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 clamp(4vw, 8.5vw, 12vw) clamp(1.2vh, 2.2vh, 3vh);
             overflow: hidden;
-            container-type: inline-size;
+        }
+
+        /* Selo tipográfico vetorial no canto superior esquerdo ("GENTE QUE FAZ ACONTECER") */
+        .corner-slogan {
+            position: absolute;
+            top: clamp(10px, 2.2vh, 28px);
+            left: clamp(14px, 2.2vw, 38px);
+            z-index: 6;
+            font-family: 'Caveat Brush', cursive;
+            color: #ffffff;
+            font-size: clamp(1.1rem, 2.55vmin, 2.4rem);
+            line-height: 0.92;
+            transform: rotate(-13deg);
+            text-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+            pointer-events: none;
+            letter-spacing: 0.02em;
         }
 
         /* Botão discreto de tela cheia no canto superior direito */
         .btn-fullscreen-top {
             position: absolute;
-            top: 1.4%;
-            right: 1.1%;
-            z-index: 30;
-            background: rgba(5, 41, 79, 0.68);
-            color: #fff;
-            border: 1px solid rgba(255, 255, 255, 0.35);
+            top: clamp(10px, 1.8vh, 22px);
+            right: clamp(12px, 1.6vw, 26px);
+            z-index: 35;
+            background: rgba(4, 35, 68, 0.72);
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.38);
             border-radius: 999px;
-            padding: 0.45cqw 0.9cqw;
-            font-size: 0.95cqw;
-            font-weight: 600;
+            padding: clamp(6px, 0.8vmin, 10px) clamp(12px, 1.4vmin, 18px);
+            font-size: clamp(0.75rem, 1.25vmin, 1rem);
+            font-weight: 700;
             cursor: pointer;
             display: inline-flex;
             align-items: center;
-            gap: 0.35cqw;
+            gap: 6px;
             opacity: 0.35;
             transition: opacity 0.2s, transform 0.2s, background 0.2s;
-            backdrop-filter: blur(4px);
+            backdrop-filter: blur(6px);
         }
         .btn-fullscreen-top:hover {
             opacity: 1;
-            background: rgba(5, 41, 79, 0.92);
-            transform: scale(1.03);
+            background: rgba(4, 35, 68, 0.94);
+            transform: scale(1.04);
         }
 
-        /* Card Esquerdo — Participantes (Somente visualização, sem botão Limpar Lista) */
-        .card-participantes {
-            position: absolute;
-            left: 9.8%;
-            top: 35.1%;
-            width: 22.0%;
-            height: 32.7%;
+        /* Bloco Superior: Aba Creme Logo Oficial + Título Vetorial SORTEIO DE NOMES */
+        .top-header-zone {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            z-index: 12;
+            flex-shrink: 0;
+            width: 100%;
+        }
+        .brand-cream-tab {
+            background: linear-gradient(180deg, #fdf6e4 0%, #f9ebd0 100%);
+            padding: clamp(6px, 1.15vh, 16px) clamp(24px, 3.6vw, 56px) clamp(8px, 1.35vh, 18px);
+            border-radius: 0 0 clamp(16px, 2.2vmin, 28px) clamp(16px, 2.2vmin, 28px);
+            box-shadow: 0 8px 24px rgba(2, 24, 48, 0.35);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .brand-cream-tab img {
+            height: clamp(32px, 5.8vh, 68px);
+            width: auto;
+            display: block;
+            object-fit: contain;
+        }
+
+        .headline-wrap {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-top: clamp(4px, 1.0vh, 14px);
+        }
+        .headline-row-top {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: clamp(8px, 1.4vw, 24px);
+        }
+        .headline-rays {
+            width: clamp(28px, 4.6vmin, 58px);
+            height: clamp(28px, 4.6vmin, 58px);
+            flex-shrink: 0;
+        }
+        .headline-sorteio {
+            font-family: 'Fredoka', 'Montserrat', sans-serif;
+            font-weight: 700;
+            font-size: clamp(2.4rem, 7.6vmin, 5.8rem);
+            line-height: 0.92;
+            color: #fbbf24;
+            letter-spacing: 0.02em;
+            transform: rotate(-1.5deg);
+            text-shadow: 0 4px 0 #04294f, 0 8px 20px rgba(0, 0, 0, 0.35);
+        }
+        .headline-denomes {
+            font-family: 'Montserrat', sans-serif;
+            font-style: italic;
+            font-weight: 900;
+            font-size: clamp(1.55rem, 4.7vmin, 3.6rem);
+            line-height: 0.98;
+            color: #ffffff;
+            letter-spacing: 0.03em;
+            margin-top: clamp(1px, 0.3vh, 5px);
+            text-shadow: 0 4px 0 #04294f, 0 6px 16px rgba(0, 0, 0, 0.35);
+        }
+        .headline-underline {
+            width: clamp(150px, 22vmin, 290px);
+            height: clamp(10px, 1.7vmin, 22px);
+            margin-top: clamp(2px, 0.4vh, 6px);
+        }
+
+        /* Grade Central de 3 Colunas (Participantes | Urna + Botão | Configurações) */
+        .middle-grid {
+            width: 100%;
+            max-width: min(84vw, 1680px);
+            flex: 1;
+            min-height: 0;
+            display: grid;
+            grid-template-columns: minmax(210px, 1fr) minmax(260px, 1.25fr) minmax(210px, 1fr);
+            align-items: center;
+            gap: clamp(14px, 2.4vw, 44px);
+            z-index: 14;
+            margin: clamp(4px, 0.9vh, 14px) 0;
+        }
+
+        /* Cards Creme Laterais em Alta Definição */
+        .cream-card {
+            background: linear-gradient(180deg, #fdf5e6 0%, #faecd4 100%);
+            border-radius: clamp(14px, 2.0vmin, 24px);
+            padding: clamp(12px, 2.0vmin, 26px);
+            height: clamp(190px, 34vh, 370px);
+            box-shadow: 0 14px 36px rgba(2, 22, 46, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.85);
             display: flex;
             flex-direction: column;
             justify-content: space-between;
-            padding: 0.6cqw 0.8cqw;
-            z-index: 10;
+            border: 1px solid rgba(255, 255, 255, 0.65);
         }
         .card-header-title {
             display: flex;
             align-items: center;
-            gap: 0.55cqw;
+            gap: clamp(6px, 0.8vmin, 12px);
             color: #06396b;
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 800;
-            font-size: 1.42cqw;
+            font-size: clamp(1.0rem, 2.15vmin, 1.75rem);
             letter-spacing: -0.01em;
-            margin-bottom: 0.55cqw;
+            margin-bottom: clamp(6px, 1.0vh, 12px);
+            flex-shrink: 0;
         }
         .card-header-title i {
-            font-size: 1.65cqw;
+            font-size: clamp(1.15rem, 2.5vmin, 2.0rem);
             color: #06396b;
         }
+
+        /* Participantes (Somente Leitura no Link Público — sem Limpar Lista) */
         .participantes-viewer {
             flex: 1;
             min-height: 0;
             background: #ffffff;
-            border: 1.5px solid #dfd5c5;
-            border-radius: 0.7cqw;
-            padding: 0.65cqw 0.8cqw;
+            border: 2px solid #e5dac8;
+            border-radius: clamp(8px, 1.1vmin, 14px);
+            padding: clamp(8px, 1.2vmin, 14px) clamp(10px, 1.4vmin, 16px);
             overflow-y: auto;
-            font-size: 1.02cqw;
-            line-height: 1.48;
+            font-size: clamp(0.84rem, 1.55vmin, 1.25rem);
+            line-height: 1.5;
             color: #1e293b;
             text-transform: none;
         }
         .participantes-viewer::-webkit-scrollbar {
-            width: 6px;
+            width: 7px;
         }
         .participantes-viewer::-webkit-scrollbar-thumb {
             background: #cbd5e1;
-            border-radius: 6px;
+            border-radius: 8px;
         }
         .participante-item {
-            padding: 0.16cqw 0;
+            padding: 3px 0;
             border-bottom: 1px dashed #f1ece2;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
-            font-weight: 500;
+            font-weight: 600;
         }
         .participante-item:last-child {
             border-bottom: none;
@@ -128,223 +233,299 @@
         .participante-item.ja-sorteado {
             color: #94a3b8;
             text-decoration: line-through;
+            font-weight: 500;
         }
         .participantes-empty {
             color: #94a3b8;
-            font-size: 0.98cqw;
-            line-height: 1.4;
-            padding-top: 0.3cqw;
+            font-size: clamp(0.8rem, 1.4vmin, 1.1rem);
+            line-height: 1.45;
         }
         .total-nomes-row {
             display: flex;
             align-items: center;
-            gap: 0.5cqw;
-            margin-top: 0.65cqw;
-            font-size: 1.05cqw;
+            gap: 8px;
+            margin-top: clamp(8px, 1.1vh, 14px);
+            font-size: clamp(0.88rem, 1.6vmin, 1.3rem);
             font-weight: 700;
             color: #1e293b;
+            flex-shrink: 0;
         }
         .total-badge {
             background: #fbd39a;
             color: #1e293b;
             font-weight: 800;
-            font-size: 1.08cqw;
-            padding: 0.15cqw 0.65cqw;
-            border-radius: 0.45cqw;
-            min-width: 2.1cqw;
+            font-size: clamp(0.9rem, 1.65vmin, 1.35rem);
+            padding: 2px clamp(8px, 1.0vmin, 14px);
+            border-radius: 8px;
+            min-width: 34px;
             text-align: center;
         }
 
-        /* Card Direito — Configurações (Apenas número grande para visualização, sem edição) */
-        .card-config {
-            position: absolute;
-            left: 69.0%;
-            top: 35.1%;
-            width: 22.1%;
-            height: 32.3%;
+        /* Coluna Central: Urna de Acrílico 3D Vetorial + Botão REALIZAR SORTEIO */
+        .center-column {
             display: flex;
             flex-direction: column;
-            justify-content: space-between;
-            padding: 0.6cqw 0.85cqw;
-            z-index: 10;
+            align-items: center;
+            justify-content: center;
+            gap: clamp(8px, 1.5vh, 20px);
         }
-        .config-label {
-            font-size: 1.02cqw;
-            font-weight: 700;
-            color: #1e293b;
-            margin-top: 0.2cqw;
-        }
-        .qtd-big-display-wrap {
+        .urna-wrapper {
+            position: relative;
+            width: clamp(210px, 25vw, 430px);
+            max-height: 23vh;
+            aspect-ratio: 420 / 235;
             display: flex;
             align-items: center;
             justify-content: center;
-            margin: 0.45cqw 0;
+            filter: drop-shadow(0 16px 24px rgba(2, 18, 38, 0.5));
         }
-        .qtd-big-display {
-            background: #ffffff;
-            border: 2px solid #e6dac6;
-            border-radius: 1.0cqw;
-            min-width: 8.6cqw;
-            padding: 0.35cqw 1.5cqw;
-            text-align: center;
-            font-family: 'Montserrat', 'Inter', sans-serif;
-            font-size: 3.45cqw;
-            font-weight: 900;
-            line-height: 1.05;
-            color: #b1064c;
-            box-shadow: 0 4px 12px rgba(177, 6, 76, 0.10);
+        .urna-svg {
+            width: 100%;
+            height: 100%;
+            overflow: visible;
         }
-        .config-readonly-check {
+        .urna-logo-badge {
+            position: absolute;
+            top: 56%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: clamp(42px, 5.4vmin, 78px);
+            height: clamp(42px, 5.4vmin, 78px);
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.94);
+            padding: clamp(6px, 0.75vmin, 11px);
+            box-shadow: 0 4px 14px rgba(4, 41, 79, 0.32);
             display: flex;
             align-items: center;
-            gap: 0.6cqw;
-            font-size: 0.96cqw;
-            font-weight: 600;
-            color: #1e293b;
-            line-height: 1.3;
+            justify-content: center;
             pointer-events: none;
         }
-        .check-pill-icon {
-            width: 1.75cqw;
-            height: 1.75cqw;
-            border-radius: 0.4cqw;
-            background: #b1064c;
+        .urna-logo-badge img {
+            width: 86%;
+            height: 86%;
+            object-fit: contain;
+        }
+        .sorteio-viewport.spinning .urna-wrapper {
+            animation: urnaShake 0.34s ease-in-out infinite alternate;
+        }
+        .sorteio-viewport.spinning .ticket-slip-a {
+            animation: slipBounceA 0.24s ease-in-out infinite alternate;
+            transform-origin: center;
+        }
+        .sorteio-viewport.spinning .ticket-slip-b {
+            animation: slipBounceB 0.29s ease-in-out infinite alternate;
+            transform-origin: center;
+        }
+        @keyframes urnaShake {
+            from { transform: translateY(0) rotate(-0.7deg) scale(1); }
+            to { transform: translateY(-4px) rotate(0.7deg) scale(1.02); }
+        }
+        @keyframes slipBounceA {
+            from { transform: translateY(0) rotate(0deg); }
+            to { transform: translateY(-8px) rotate(-5deg); }
+        }
+        @keyframes slipBounceB {
+            from { transform: translateY(0) rotate(0deg); }
+            to { transform: translateY(-10px) rotate(6deg); }
+        }
+
+        .btn-realizar-sorteio {
+            width: clamp(235px, 26vw, 450px);
+            padding: clamp(11px, 1.75vh, 22px) clamp(20px, 2.4vw, 38px);
+            border-radius: 999px;
+            border: 3px solid #f5a3c0;
+            background: linear-gradient(180deg, #cf0b58 0%, #a50443 100%);
             color: #ffffff;
+            font-family: 'Montserrat', 'Inter', sans-serif;
+            font-weight: 900;
+            font-size: clamp(1.0rem, 2.15vmin, 1.8rem);
+            letter-spacing: 0.04em;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            font-size: 1.1cqw;
-            flex-shrink: 0;
-        }
-        .check-pill-icon.off {
-            background: #e2e8f0;
-            color: transparent;
-            border: 1.5px solid #94a3b8;
-        }
-
-        /* Efeito de vibração sutil sobre a urna durante o sorteio */
-        .urna-glow-zone {
-            position: absolute;
-            left: 36.8%;
-            top: 35.5%;
-            width: 26.4%;
-            height: 22.0%;
-            border-radius: 1.2cqw;
-            pointer-events: none;
-            z-index: 8;
-            transition: box-shadow 0.3s;
-        }
-        .sorteio-stage.spinning .urna-glow-zone {
-            box-shadow: 0 0 38px 8px rgba(255, 214, 68, 0.42);
-            animation: urnaPulse 0.36s ease-in-out infinite alternate;
-        }
-        @keyframes urnaPulse {
-            from { transform: scale(1); }
-            to { transform: scale(1.018); }
-        }
-
-        /* Botão Central — REALIZAR SORTEIO */
-        .btn-realizar-sorteio {
-            position: absolute;
-            left: 35.16%;
-            top: 59.1%;
-            width: 29.69%;
-            height: 7.75%;
-            border-radius: 999px;
-            border: 0.22cqw solid #f19ab8;
-            background: linear-gradient(180deg, #c90a56 0%, #a50443 100%);
-            color: #ffffff;
-            font-family: 'Montserrat', 'Inter', sans-serif;
-            font-weight: 800;
-            font-size: 1.55cqw;
-            letter-spacing: 0.03em;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.8cqw;
+            gap: clamp(10px, 1.1vw, 18px);
             cursor: pointer;
-            z-index: 15;
-            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42), inset 0 2px 0 rgba(255, 255, 255, 0.32);
             transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.2s ease;
         }
         .btn-realizar-sorteio:hover:not(:disabled) {
-            transform: translateY(-2px) scale(1.02);
-            filter: brightness(1.07);
-            box-shadow: 0 12px 28px rgba(201, 10, 86, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+            transform: translateY(-2px) scale(1.025);
+            filter: brightness(1.08);
+            box-shadow: 0 16px 36px rgba(207, 11, 88, 0.55), inset 0 2px 0 rgba(255, 255, 255, 0.4);
         }
         .btn-realizar-sorteio:active:not(:disabled) {
             transform: translateY(1px) scale(0.99);
         }
         .btn-realizar-sorteio:disabled {
             cursor: wait;
-            filter: saturate(0.85) brightness(0.95);
+            filter: saturate(0.85);
         }
         .btn-play-tri {
             width: 0;
             height: 0;
-            border-top: 0.68cqw solid transparent;
-            border-bottom: 0.68cqw solid transparent;
-            border-left: 1.12cqw solid #ffffff;
+            border-top: clamp(7px, 1.0vmin, 12px) solid transparent;
+            border-bottom: clamp(7px, 1.0vmin, 12px) solid transparent;
+            border-left: clamp(12px, 1.65vmin, 20px) solid #ffffff;
             display: inline-block;
             flex-shrink: 0;
         }
 
-        /* Letreiro Inferior — GANHADOR(A) */
-        .marquee-panel {
+        /* Configurações (Somente número grande para visualização) */
+        .config-label {
+            font-size: clamp(0.86rem, 1.55vmin, 1.25rem);
+            font-weight: 700;
+            color: #1e293b;
+        }
+        .qtd-big-display-wrap {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .qtd-big-display {
+            background: #ffffff;
+            border: 2.5px solid #e6dac6;
+            border-radius: clamp(12px, 1.6vmin, 20px);
+            min-width: clamp(92px, 11vmin, 165px);
+            padding: clamp(6px, 1.1vh, 16px) clamp(20px, 2.4vw, 38px);
+            text-align: center;
+            font-family: 'Montserrat', 'Inter', sans-serif;
+            font-size: clamp(2.4rem, 5.8vmin, 4.8rem);
+            font-weight: 900;
+            line-height: 1.05;
+            color: #b1064c;
+            box-shadow: 0 6px 18px rgba(177, 6, 76, 0.12);
+        }
+        .config-readonly-check {
+            display: flex;
+            align-items: center;
+            gap: clamp(8px, 0.9vmin, 12px);
+            font-size: clamp(0.8rem, 1.42vmin, 1.12rem);
+            font-weight: 600;
+            color: #1e293b;
+            line-height: 1.32;
+            pointer-events: none;
+        }
+        .check-pill-icon {
+            width: clamp(22px, 2.5vmin, 32px);
+            height: clamp(22px, 2.5vmin, 32px);
+            border-radius: 7px;
+            background: #b1064c;
+            color: #ffffff;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: clamp(0.85rem, 1.45vmin, 1.15rem);
+            flex-shrink: 0;
+        }
+        .check-pill-icon.off {
+            background: #e2e8f0;
+            color: transparent;
+            border: 2px solid #94a3b8;
+        }
+
+        /* Bloco Inferior: Letreiro Iluminado 3D GANHADOR(A) + Rodapé */
+        .bottom-zone {
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            z-index: 15;
+            flex-shrink: 0;
+        }
+        .marquee-outer {
+            position: relative;
+            width: min(64vw, 1020px);
+            min-width: min(90vw, 480px);
+            background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 48%, #d97706 100%);
+            border-radius: clamp(20px, 3.0vmin, 38px);
+            padding: clamp(12px, 1.9vmin, 22px);
+            box-shadow:
+                0 16px 40px rgba(0, 0, 0, 0.48),
+                0 0 28px rgba(251, 191, 36, 0.38),
+                inset 0 2px 3px rgba(255, 255, 255, 0.75),
+                inset 0 -3px 6px rgba(146, 64, 14, 0.65);
+            margin-top: clamp(12px, 1.8vh, 24px);
+        }
+        .sorteio-viewport.spinning .marquee-outer,
+        .sorteio-viewport.winner-revealed .marquee-outer {
+            box-shadow:
+                0 18px 44px rgba(0, 0, 0, 0.52),
+                0 0 48px 10px rgba(253, 224, 71, 0.72),
+                inset 0 2px 3px rgba(255, 255, 255, 0.85);
+        }
+
+        /* Troféu 3D Vetorial no topo do letreiro */
+        .marquee-trophy-badge {
             position: absolute;
-            left: 24.0%;
-            top: 75.4%;
-            width: 52.0%;
-            height: 13.7%;
+            top: 0;
+            left: 50%;
+            transform: translate(-50%, -56%);
+            width: clamp(46px, 6.2vmin, 82px);
+            height: clamp(46px, 6.2vmin, 82px);
+            z-index: 20;
+            filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.32));
+        }
+
+        /* Lâmpadas LED reais ao redor do letreiro */
+        .marquee-bulbs-layer {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 16;
+        }
+        .marquee-bulb {
+            position: absolute;
+            width: clamp(7px, 0.95vmin, 13px);
+            height: clamp(7px, 0.95vmin, 13px);
+            border-radius: 50%;
+            background: radial-gradient(circle, #ffffff 25%, #fef08a 65%, #f59e0b 100%);
+            box-shadow: 0 0 8px 2px rgba(255, 251, 214, 0.95), 0 0 16px 4px rgba(251, 191, 36, 0.75);
+            transform: translate(-50%, -50%);
+            animation: bulbTwinkle 1.2s ease-in-out infinite alternate;
+        }
+        .marquee-bulb.odd {
+            animation-delay: 0.6s;
+        }
+        .sorteio-viewport.spinning .marquee-bulb {
+            animation-duration: 0.22s;
+        }
+        @keyframes bulbTwinkle {
+            from { opacity: 0.58; transform: translate(-50%, -50%) scale(0.88); }
+            to { opacity: 1; transform: translate(-50%, -50%) scale(1.14); }
+        }
+
+        .marquee-inner {
+            background: linear-gradient(180deg, #fdf6e6 0%, #faedd2 100%);
+            border-radius: clamp(13px, 2.0vmin, 26px);
+            border: 2px solid #d97706;
+            padding: clamp(10px, 1.8vh, 22px) clamp(18px, 2.6vw, 42px);
+            min-height: clamp(82px, 13.5vh, 155px);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            z-index: 12;
-            padding: 0.2cqw 1.2cqw;
-        }
-        .sorteio-stage.spinning .marquee-glow-ring,
-        .sorteio-stage.winner-revealed .marquee-glow-ring {
-            opacity: 1;
-        }
-        .marquee-glow-ring {
-            position: absolute;
-            left: 21.1%;
-            top: 71.8%;
-            width: 57.8%;
-            height: 20.8%;
-            border-radius: 2.3cqw;
-            pointer-events: none;
-            z-index: 11;
-            opacity: 0;
-            box-shadow: 0 0 36px 8px rgba(255, 204, 0, 0.55);
-            transition: opacity 0.25s ease;
-            animation: marqueePulse 0.45s ease-in-out infinite alternate;
-        }
-        @keyframes marqueePulse {
-            from { box-shadow: 0 0 22px 4px rgba(255, 204, 0, 0.38); }
-            to { box-shadow: 0 0 44px 12px rgba(255, 215, 0, 0.78); }
+            box-shadow: inset 0 3px 10px rgba(180, 83, 9, 0.14);
         }
         .marquee-title {
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: 1.72cqw;
+            font-size: clamp(1.05rem, 2.3vmin, 1.95rem);
             color: #06396b;
-            letter-spacing: 0.03em;
+            letter-spacing: 0.04em;
             line-height: 1.1;
-            margin-bottom: 0.15cqw;
+            margin-bottom: clamp(2px, 0.5vh, 8px);
         }
         .marquee-name-row {
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 1.2cqw;
+            gap: clamp(12px, 1.8vw, 30px);
             width: 100%;
-            min-height: 4.5cqw;
         }
         .burst-rays {
-            width: 3.2cqw;
-            height: 3.2cqw;
+            width: clamp(28px, 4.2vmin, 54px);
+            height: clamp(28px, 4.2vmin, 54px);
             flex-shrink: 0;
         }
         .ganhador-slot {
@@ -352,20 +533,19 @@
             text-align: center;
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: 3.35cqw;
+            font-size: clamp(2.1rem, 5.2vmin, 4.4rem);
             line-height: 1.08;
             color: #06396b;
             text-transform: none;
             overflow: hidden;
             text-overflow: ellipsis;
-            transition: transform 0.08s ease, color 0.2s ease;
         }
         .ganhador-slot.is-name {
-            font-size: 2.35cqw;
+            font-size: clamp(1.45rem, 3.6vmin, 3.1rem);
             white-space: nowrap;
         }
         .ganhador-slot.is-multi {
-            font-size: 1.55cqw;
+            font-size: clamp(1.05rem, 2.35vmin, 2.0rem);
             white-space: normal;
             display: -webkit-box;
             -webkit-line-clamp: 2;
@@ -389,25 +569,36 @@
             100% { transform: scale(1); opacity: 1; }
         }
 
-        /* Canvas de Confetes + Modal Animado "Você ganhou!" */
+        .footer-party-title {
+            margin-top: clamp(6px, 1.25vh, 16px);
+            font-family: 'Montserrat', 'Inter', sans-serif;
+            font-weight: 900;
+            font-size: clamp(0.85rem, 1.75vmin, 1.45rem);
+            letter-spacing: 0.06em;
+            color: #ec297b;
+            text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+            text-align: center;
+        }
+
+        /* Confetes + Modal "Você ganhou!" */
         #confetti-canvas {
-            position: absolute;
+            position: fixed;
             inset: 0;
-            width: 100%;
-            height: 100%;
+            width: 100vw;
+            height: 100vh;
             pointer-events: none;
-            z-index: 40;
+            z-index: 50;
         }
         .celebration-overlay {
-            position: absolute;
+            position: fixed;
             inset: 0;
-            z-index: 45;
-            background: rgba(4, 30, 62, 0.72);
-            backdrop-filter: blur(4px);
+            z-index: 55;
+            background: rgba(4, 28, 58, 0.74);
+            backdrop-filter: blur(6px);
             display: none;
             align-items: center;
             justify-content: center;
-            padding: 2cqw;
+            padding: 24px;
             animation: fadeInOverlay 0.28s ease-out;
         }
         .celebration-overlay.visible {
@@ -419,15 +610,14 @@
         }
         .celebration-card {
             background: linear-gradient(180deg, #fffdf7 0%, #fcf1db 100%);
-            border: 0.35cqw solid #fbbf24;
-            border-radius: 2.2cqw;
-            padding: 2.4cqw 3.6cqw;
-            max-width: 68%;
-            min-width: 42%;
+            border: 5px solid #fbbf24;
+            border-radius: 30px;
+            padding: clamp(24px, 4vmin, 48px) clamp(32px, 5.5vmin, 68px);
+            max-width: min(86vw, 880px);
+            min-width: min(80vw, 440px);
             text-align: center;
-            box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 50px rgba(251, 191, 36, 0.55);
+            box-shadow: 0 28px 80px rgba(0, 0, 0, 0.6), 0 0 60px rgba(251, 191, 36, 0.55);
             animation: cardCelebratePop 0.55s cubic-bezier(0.2, 1.35, 0.35, 1);
-            position: relative;
         }
         @keyframes cardCelebratePop {
             0% { transform: scale(0.5) rotate(-3deg); opacity: 0; }
@@ -435,15 +625,15 @@
             100% { transform: scale(1) rotate(0deg); opacity: 1; }
         }
         .celebration-trophy {
-            font-size: 4.6cqw;
+            font-size: clamp(3.2rem, 7vmin, 5.6rem);
             line-height: 1;
-            margin-bottom: 0.5cqw;
+            margin-bottom: 10px;
             display: inline-block;
             animation: trophyBounce 0.9s ease-in-out infinite alternate;
         }
         @keyframes trophyBounce {
             from { transform: translateY(0) scale(1); }
-            to { transform: translateY(-0.5cqw) scale(1.09); }
+            to { transform: translateY(-8px) scale(1.09); }
         }
         .celebration-badge {
             display: inline-block;
@@ -451,34 +641,34 @@
             color: #ffffff;
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: 2.35cqw;
-            padding: 0.45cqw 2.0cqw;
+            font-size: clamp(1.4rem, 3.4vmin, 2.8rem);
+            padding: 8px clamp(20px, 3vmin, 38px);
             border-radius: 999px;
             letter-spacing: 0.02em;
-            box-shadow: 0 8px 22px rgba(201, 10, 86, 0.38);
-            margin-bottom: 1.1cqw;
+            box-shadow: 0 10px 26px rgba(201, 10, 86, 0.4);
+            margin-bottom: 18px;
         }
         .celebration-winner-name {
             font-family: 'Montserrat', 'Inter', sans-serif;
             font-weight: 900;
-            font-size: 2.95cqw;
+            font-size: clamp(1.8rem, 4.6vmin, 3.8rem);
             color: #06396b;
             line-height: 1.2;
-            margin: 0.5cqw 0 1.4cqw 0;
+            margin: 8px 0 24px 0;
             word-break: break-word;
             text-transform: none;
         }
         .celebration-winner-name.multi {
-            font-size: 2.05cqw;
+            font-size: clamp(1.35rem, 3.1vmin, 2.5rem);
         }
         .btn-close-celebration {
             background: #06396b;
             color: #ffffff;
             border: none;
             border-radius: 999px;
-            padding: 0.7cqw 2.2cqw;
+            padding: 12px 34px;
             font-family: 'Inter', sans-serif;
-            font-size: 1.1cqw;
+            font-size: clamp(0.95rem, 1.65vmin, 1.25rem);
             font-weight: 700;
             cursor: pointer;
             transition: background 0.2s, transform 0.15s;
@@ -488,106 +678,229 @@
             transform: scale(1.04);
         }
 
-        /* Toast de aviso rápido */
         .sorteio-toast {
-            position: absolute;
-            top: 3%;
+            position: fixed;
+            top: 22px;
             left: 50%;
             transform: translateX(-50%);
-            z-index: 60;
+            z-index: 70;
             background: #b91c1c;
             color: #ffffff;
-            padding: 0.75cqw 1.6cqw;
+            padding: 12px 24px;
             border-radius: 999px;
-            font-size: 1.05cqw;
+            font-size: clamp(0.9rem, 1.5vmin, 1.15rem);
             font-weight: 700;
-            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
             display: none;
         }
     </style>
 </head>
 <body>
-    <div class="sorteio-stage" id="sorteio-stage">
+    <div class="sorteio-viewport" id="sorteio-stage">
+        <div class="corner-slogan">
+            GENTE<br>QUE<br>FAZ<br>ACONTECER
+        </div>
+
         <button type="button" class="btn-fullscreen-top" onclick="alternarTelaCheia()" title="Alternar tela cheia">
             <i class="ph ph-corners-out"></i> Tela cheia
         </button>
 
         <div id="sorteio-toast" class="sorteio-toast"></div>
 
-        <!-- Card Esquerdo: Participantes (somente leitura, sem botão Limpar Lista) -->
-        <div class="card-participantes">
-            <div class="card-header-title">
-                <i class="ph-fill ph-users-three"></i>
-                <span>Participantes</span>
+        <!-- Topo: Logo Oficial América Rental + Título Vetorial -->
+        <div class="top-header-zone">
+            <div class="brand-cream-tab">
+                <img src="/assets/sorteio-logo-america.png" alt="América Rental desde 1999">
             </div>
-            <div class="participantes-viewer" id="pub-participantes-box">
-                <div class="participantes-empty">Carregando participantes...</div>
-            </div>
-            <div class="total-nomes-row">
-                <span>Total de nomes:</span>
-                <span class="total-badge" id="pub-total-nomes">0</span>
+            <div class="headline-wrap">
+                <div class="headline-row-top">
+                    <svg class="headline-rays" viewBox="0 0 56 56" fill="none">
+                        <path d="M46 14L14 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M44 28L6 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M46 42L14 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                    </svg>
+                    <div class="headline-sorteio">SORTEIO</div>
+                    <svg class="headline-rays" viewBox="0 0 56 56" fill="none">
+                        <path d="M10 14L42 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M12 28L50 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                        <path d="M10 42L42 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                    </svg>
+                </div>
+                <div class="headline-denomes">DE NOMES</div>
+                <svg class="headline-underline" viewBox="0 0 260 20" fill="none">
+                    <path d="M8 15C78 4 182 3 252 12" stroke="#EC1368" stroke-width="7" stroke-linecap="round"/>
+                </svg>
             </div>
         </div>
 
-        <!-- Brilho sobre a urna -->
-        <div class="urna-glow-zone"></div>
-
-        <!-- Botão Central: Realizar Sorteio -->
-        <button type="button" class="btn-realizar-sorteio" id="btn-pub-sortear" onclick="executarSorteioPublico()">
-            <span class="btn-play-tri"></span>
-            <span id="btn-pub-sortear-lbl">REALIZAR SORTEIO</span>
-        </button>
-
-        <!-- Card Direito: Configurações (apenas número grande, sem edição) -->
-        <div class="card-config">
-            <div>
+        <!-- Centro Responsivo: Participantes | Urna 3D + Botão | Configurações -->
+        <div class="middle-grid">
+            <!-- Card Esquerdo: Participantes (somente leitura, sem botão Limpar Lista) -->
+            <div class="cream-card">
                 <div class="card-header-title">
-                    <i class="ph-fill ph-gear-six"></i>
-                    <span>Configurações</span>
+                    <i class="ph-fill ph-users-three"></i>
+                    <span>Participantes</span>
                 </div>
-                <div class="config-label">Quantidade de ganhadores:</div>
-            </div>
-            <div class="qtd-big-display-wrap">
-                <div class="qtd-big-display" id="pub-qtd-ganhadores">1</div>
-            </div>
-            <div class="config-readonly-check">
-                <span class="check-pill-icon" id="pub-nao-repetir-icon"><i class="ph-bold ph-check"></i></span>
-                <span>Não permitir o mesmo nome em novos sorteios</span>
-            </div>
-        </div>
-
-        <!-- Brilho do Letreiro + Painel GANHADOR(A) -->
-        <div class="marquee-glow-ring"></div>
-        <div class="marquee-panel">
-            <div class="marquee-title" id="pub-marquee-title">GANHADOR(A)</div>
-            <div class="marquee-name-row">
-                <svg class="burst-rays" viewBox="0 0 48 48" fill="none">
-                    <path d="M40 12L14 4" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                    <path d="M38 24L8 24" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                    <path d="M40 36L14 44" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                </svg>
-                <div class="ganhador-slot" id="pub-ganhador-slot">?</div>
-                <svg class="burst-rays" viewBox="0 0 48 48" fill="none">
-                    <path d="M8 12L34 4" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                    <path d="M10 24L40 24" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                    <path d="M8 36L34 44" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
-                </svg>
-            </div>
-        </div>
-
-        <!-- Confetes e Comemoração "Você ganhou!" -->
-        <canvas id="confetti-canvas"></canvas>
-        <div class="celebration-overlay" id="celebration-overlay" onclick="if(event.target===this) fecharComemoracao()">
-            <div class="celebration-card">
-                <div class="celebration-trophy">🏆</div>
-                <div>
-                    <span class="celebration-badge" id="celebration-badge-text">🎉 Você ganhou! 🎉</span>
+                <div class="participantes-viewer" id="pub-participantes-box">
+                    <div class="participantes-empty">Carregando participantes...</div>
                 </div>
-                <div class="celebration-winner-name" id="celebration-winner-name"></div>
-                <button type="button" class="btn-close-celebration" onclick="fecharComemoracao()">
-                    Continuar sorteio
+                <div class="total-nomes-row">
+                    <span>Total de nomes:</span>
+                    <span class="total-badge" id="pub-total-nomes">0</span>
+                </div>
+            </div>
+
+            <!-- Coluna Central: Urna de Acrílico 3D Vetorial + Botão REALIZAR SORTEIO -->
+            <div class="center-column">
+                <div class="urna-wrapper">
+                    <svg class="urna-svg" viewBox="0 0 420 235" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <defs>
+                            <linearGradient id="glassBack" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+                                <stop offset="100%" stop-color="#93c5fd" stop-opacity="0.16"/>
+                            </linearGradient>
+                            <linearGradient id="glassFront" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.42"/>
+                                <stop offset="45%" stop-color="#dbeafe" stop-opacity="0.12"/>
+                                <stop offset="100%" stop-color="#ffffff" stop-opacity="0.28"/>
+                            </linearGradient>
+                            <linearGradient id="paperGrad1" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stop-color="#ffffff"/>
+                                <stop offset="100%" stop-color="#e5e7eb"/>
+                            </linearGradient>
+                            <linearGradient id="paperGrad2" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#f8fafc"/>
+                                <stop offset="100%" stop-color="#cbd5e1"/>
+                            </linearGradient>
+                        </defs>
+                        <!-- Sombra base -->
+                        <ellipse cx="210" cy="224" rx="176" ry="9" fill="#021830" fill-opacity="0.55"/>
+                        <!-- Parede traseira acrílica -->
+                        <polygon points="48,14 372,14 348,196 72,196" fill="url(#glassBack)" stroke="rgba(255,255,255,0.65)" stroke-width="2"/>
+                        <!-- Laterais internas em perspectiva -->
+                        <polygon points="18,62 48,14 72,196 46,214" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.6)" stroke-width="2"/>
+                        <polygon points="402,62 372,14 348,196 374,214" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.6)" stroke-width="2"/>
+
+                        <!-- Papeizinhos dobrados dentro da urna -->
+                        <g class="ticket-slip-a">
+                            <polygon points="72,162 128,132 146,166 88,194" fill="url(#paperGrad2)" stroke="#cbd5e1" stroke-width="1"/>
+                            <polygon points="135,145 194,118 210,154 150,180" fill="url(#paperGrad1)" stroke="#cbd5e1" stroke-width="1"/>
+                            <polygon points="222,126 284,152 268,186 206,160" fill="url(#paperGrad2)" stroke="#cbd5e1" stroke-width="1"/>
+                            <polygon points="276,134 336,112 350,148 290,172" fill="url(#paperGrad1)" stroke="#cbd5e1" stroke-width="1"/>
+                            <polygon points="94,126 146,106 160,138 106,158" fill="url(#paperGrad1)" stroke="#cbd5e1" stroke-width="1"/>
+                        </g>
+                        <g class="ticket-slip-b">
+                            <polygon points="56,184 122,164 134,204 66,212" fill="url(#paperGrad1)" stroke="#d1d5db" stroke-width="1"/>
+                            <polygon points="114,176 184,156 196,206 124,213" fill="#ffffff" stroke="#d1d5db" stroke-width="1"/>
+                            <polygon points="172,166 248,176 242,213 166,212" fill="url(#paperGrad2)" stroke="#cbd5e1" stroke-width="1"/>
+                            <polygon points="232,162 304,144 318,194 246,212" fill="#ffffff" stroke="#d1d5db" stroke-width="1"/>
+                            <polygon points="286,174 358,158 366,208 296,213" fill="url(#paperGrad1)" stroke="#cbd5e1" stroke-width="1"/>
+                            <polygon points="154,190 228,184 232,214 156,214" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+                        </g>
+
+                        <!-- Face frontal de acrílico com reflexos diagonais -->
+                        <polygon points="18,62 402,62 374,214 46,214" fill="url(#glassFront)" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>
+                        <!-- Reflexos de vidro -->
+                        <polygon points="36,66 76,66 102,210 64,210" fill="rgba(255,255,255,0.22)"/>
+                        <polygon points="326,66 348,66 326,210 306,210" fill="rgba(255,255,255,0.18)"/>
+                        <!-- Borda superior chanfrada 3D da urna -->
+                        <polygon points="48,14 372,14 402,62 18,62" fill="rgba(255,255,255,0.14)" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>
+                        <line x1="56" y1="22" x2="364" y2="22" stroke="rgba(255,255,255,0.55)" stroke-width="2"/>
+                        <line x1="48" y1="214" x2="372" y2="214" stroke="#ffffff" stroke-width="3.5"/>
+                    </svg>
+                    <div class="urna-logo-badge">
+                        <img src="/logo.png" alt="América Rental">
+                    </div>
+                </div>
+
+                <button type="button" class="btn-realizar-sorteio" id="btn-pub-sortear" onclick="executarSorteioPublico()">
+                    <span class="btn-play-tri"></span>
+                    <span id="btn-pub-sortear-lbl">REALIZAR SORTEIO</span>
                 </button>
             </div>
+
+            <!-- Card Direito: Configurações (somente número grande, sem edição) -->
+            <div class="cream-card">
+                <div>
+                    <div class="card-header-title">
+                        <i class="ph-fill ph-gear-six"></i>
+                        <span>Configurações</span>
+                    </div>
+                    <div class="config-label">Quantidade de ganhadores:</div>
+                </div>
+                <div class="qtd-big-display-wrap">
+                    <div class="qtd-big-display" id="pub-qtd-ganhadores">1</div>
+                </div>
+                <div class="config-readonly-check">
+                    <span class="check-pill-icon" id="pub-nao-repetir-icon"><i class="ph-bold ph-check"></i></span>
+                    <span>Não permitir o mesmo nome em novos sorteios</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Rodapé: Letreiro Iluminado 3D GANHADOR(A) + FESTA DE FIM DE ANO -->
+        <div class="bottom-zone">
+            <div class="marquee-outer">
+                <!-- Troféu Dourado Vetorial -->
+                <svg class="marquee-trophy-badge" viewBox="0 0 80 80" fill="none">
+                    <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" stroke="#FFFFFF" stroke-width="9" stroke-linejoin="round"/>
+                    <path d="M22 18H13C13 30 18 36 25 37" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M58 18H67C67 30 62 36 55 37" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M35 48H45V60H35V48Z" stroke="#FFFFFF" stroke-width="9" stroke-linejoin="round"/>
+                    <rect x="24" y="59" width="32" height="9" rx="4" stroke="#FFFFFF" stroke-width="9"/>
+
+                    <path d="M22 18H13C13 30 18 36 25 37" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M58 18H67C67 30 62 36 55 37" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <rect x="35" y="47" width="10" height="14" fill="#D97706"/>
+                    <rect x="24" y="59" width="32" height="9" rx="4" fill="#F59E0B"/>
+                    <path d="M22 14H58V30C58 41 49.5 49 40 49C30.5 49 22 41 22 30V14Z" fill="url(#trophyGoldPub)"/>
+                    <path d="M28 18H34V36C31 35 28 31 28 26V18Z" fill="#FEF08A" fill-opacity="0.65"/>
+                    <defs>
+                        <linearGradient id="trophyGoldPub" x1="22" y1="14" x2="58" y2="49" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#FDE047"/>
+                            <stop offset="55%" stop-color="#F59E0B"/>
+                            <stop offset="100%" stop-color="#D97706"/>
+                        </linearGradient>
+                    </defs>
+                </svg>
+
+                <!-- Lâmpadas LED geradas via JS -->
+                <div class="marquee-bulbs-layer" id="marquee-bulbs-layer"></div>
+
+                <div class="marquee-inner">
+                    <div class="marquee-title" id="pub-marquee-title">GANHADOR(A)</div>
+                    <div class="marquee-name-row">
+                        <svg class="burst-rays" viewBox="0 0 48 48" fill="none">
+                            <path d="M40 12L14 4" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                            <path d="M38 24L8 24" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                            <path d="M40 36L14 44" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                        </svg>
+                        <div class="ganhador-slot" id="pub-ganhador-slot">?</div>
+                        <svg class="burst-rays" viewBox="0 0 48 48" fill="none">
+                            <path d="M8 12L34 4" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                            <path d="M10 24L40 24" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                            <path d="M8 36L34 44" stroke="#FBBF24" stroke-width="5" stroke-linecap="round"/>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer-party-title">FESTA DE FIM DE ANO – AMÉRICA RENTAL</div>
+        </div>
+    </div>
+
+    <!-- Confetes e Comemoração "Você ganhou!" -->
+    <canvas id="confetti-canvas"></canvas>
+    <div class="celebration-overlay" id="celebration-overlay" onclick="if(event.target===this) fecharComemoracao()">
+        <div class="celebration-card">
+            <div class="celebration-trophy">🏆</div>
+            <div>
+                <span class="celebration-badge" id="celebration-badge-text">🎉 Você ganhou! 🎉</span>
+            </div>
+            <div class="celebration-winner-name" id="celebration-winner-name"></div>
+            <button type="button" class="btn-close-celebration" onclick="fecharComemoracao()">
+                Continuar sorteio
+            </button>
         </div>
     </div>
 
@@ -596,6 +909,31 @@
         let _sorteandoAgora = false;
         let _audioCtx = null;
         let _confettiAnimId = null;
+
+        function montarLampadasMarquee() {
+            const layer = document.getElementById('marquee-bulbs-layer');
+            if (!layer) return;
+            const pts = [];
+            // Topo (pulando o troféu central entre 45% e 55%)
+            for (let i = 0; i <= 14; i++) {
+                const x = 4 + (i * 92 / 14);
+                if (x > 44 && x < 56) continue;
+                pts.push([x, 5.5]);
+            }
+            // Base
+            for (let i = 0; i <= 14; i++) {
+                const x = 4 + (i * 92 / 14);
+                pts.push([x, 94.5]);
+            }
+            // Laterais
+            [26, 50, 74].forEach(y => {
+                pts.push([1.4, y]);
+                pts.push([98.6, y]);
+            });
+            layer.innerHTML = pts.map(([x, y], idx) =>
+                `<span class="marquee-bulb ${idx % 2 === 1 ? 'odd' : ''}" style="left:${x}%; top:${y}%;"></span>`
+            ).join('');
+        }
 
         function escHtml(s) {
             return String(s || '')
@@ -668,7 +1006,6 @@
             if (!est) return;
             _estadoSorteio = est;
 
-            // Background R2 com fallback automático
             if (est.bg_url) {
                 const stg = document.getElementById('sorteio-stage');
                 if (stg && stg.dataset.bgLoaded !== est.bg_url) {
@@ -678,13 +1015,12 @@
                         stg.dataset.bgLoaded = est.bg_url;
                     };
                     img.onerror = () => {
-                        stg.style.backgroundImage = `url('${est.bg_fallback_url || '/assets/sorteio-bg-clean.jpg'}')`;
+                        stg.style.backgroundImage = `url('${est.bg_fallback_url || '/assets/sorteio-bg-4k.jpg'}')`;
                     };
                     img.src = est.bg_url;
                 }
             }
 
-            // Participantes
             const box = document.getElementById('pub-participantes-box');
             const totalEl = document.getElementById('pub-total-nomes');
             const participantes = Array.isArray(est.participantes) ? est.participantes : [];
@@ -716,7 +1052,6 @@
                 }
             }
 
-            // Configurações (somente visualização)
             const qtdEl = document.getElementById('pub-qtd-ganhadores');
             const qtd = Math.max(1, parseInt(est.quantidade_ganhadores, 10) || 1);
             if (qtdEl) qtdEl.textContent = String(qtd);
@@ -745,18 +1080,18 @@
             const canvas = document.getElementById('confetti-canvas');
             if (!canvas) return;
             const ctx = canvas.getContext('2d');
-            canvas.width = canvas.offsetWidth;
-            canvas.height = canvas.offsetHeight;
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
 
             const cores = ['#fbbf24', '#e11d48', '#10b981', '#38bdf8', '#f97316', '#ffffff', '#a855f7'];
-            const pecas = Array.from({ length: 150 }, () => ({
+            const pecas = Array.from({ length: 180 }, () => ({
                 x: Math.random() * canvas.width,
                 y: -20 - Math.random() * canvas.height * 0.6,
-                w: 6 + Math.random() * 8,
-                h: 10 + Math.random() * 10,
+                w: 7 + Math.random() * 9,
+                h: 11 + Math.random() * 11,
                 cor: cores[Math.floor(Math.random() * cores.length)],
-                vx: -2.5 + Math.random() * 5,
-                vy: 2.8 + Math.random() * 4.8,
+                vx: -2.8 + Math.random() * 5.6,
+                vy: 3.0 + Math.random() * 5.2,
                 rot: Math.random() * Math.PI * 2,
                 vrot: -0.14 + Math.random() * 0.28
             }));
@@ -817,7 +1152,6 @@
             const slot = document.getElementById('pub-ganhador-slot');
             if (!slot) return;
 
-            // Embaralha todos os nomes para garantir que todos rodem na animação
             const base = Array.isArray(listaNomes) && listaNomes.length > 0 ? [...listaNomes] : [textoFinal];
             const sequencia = [];
             const totalPassos = Math.max(38, Math.min(62, base.length * 2 + 24));
@@ -837,7 +1171,6 @@
 
             for (let i = 0; i < sequencia.length; i++) {
                 const prog = i / (sequencia.length - 1);
-                // Desaceleração progressiva suave (45ms no início até ~340ms nos últimos giros)
                 const delay = Math.round(42 + Math.pow(prog, 3.1) * 305);
                 slot.classList.remove('rolling');
                 void slot.offsetWidth;
@@ -847,7 +1180,6 @@
                 await new Promise(r => setTimeout(r, delay));
             }
 
-            // Pausa dramática curta antes de cravar o ganhador
             await new Promise(r => setTimeout(r, 180));
             slot.classList.remove('rolling');
             if (isMulti) {
@@ -910,6 +1242,7 @@
             }
         }
 
+        montarLampadasMarquee();
         carregarEstadoSorteio();
         setInterval(carregarEstadoSorteio, 3500);
     </script>

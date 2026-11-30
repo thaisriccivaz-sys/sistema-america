@@ -60409,15 +60409,15 @@ db.serialize(() => {
             const r2Sorteio = require('./utils/r2');
             if (r2Sorteio && r2Sorteio.isReady()) {
                 db.get('SELECT id, bg_r2_key FROM sorteio_config WHERE id = 1', [], async (errBg, rowBg) => {
-                    if (errBg || !rowBg || rowBg.bg_r2_key) return;
-                    const localBgPath = path.join(__dirname, '../frontend/assets/sorteio-bg-clean.jpg');
+                    const targetR2Key = 'Sorteio/Assets/sorteio-bg-4k.jpg';
+                    if (errBg || !rowBg || rowBg.bg_r2_key === targetR2Key) return;
+                    const localBgPath = path.join(__dirname, '../frontend/assets/sorteio-bg-4k.jpg');
                     if (fs.existsSync(localBgPath)) {
                         try {
-                            const r2Key = 'Sorteio/Assets/sorteio-bg-clean.jpg';
-                            await r2Sorteio.uploadToR2(r2Key, localBgPath, 'image/jpeg');
-                            db.run('UPDATE sorteio_config SET bg_r2_key = ? WHERE id = 1', [r2Key]);
+                            await r2Sorteio.uploadToR2(targetR2Key, localBgPath, 'image/jpeg');
+                            db.run('UPDATE sorteio_config SET bg_r2_key = ? WHERE id = 1', [targetR2Key]);
                         } catch (upErr) {
-                            console.warn('[SORTEIO R2] Falha ao sincronizar background no R2:', upErr.message);
+                            console.warn('[SORTEIO R2] Falha ao sincronizar background 4K no R2:', upErr.message);
                         }
                     }
                 });
@@ -60477,8 +60477,9 @@ function montarPayloadEstadoSorteio(row) {
     try { ultimoGanhador = JSON.parse(r.ultimo_ganhador_json || '[]'); if (!Array.isArray(ultimoGanhador)) ultimoGanhador = []; } catch (_) { ultimoGanhador = []; }
     const disponiveis = calcularDisponiveisSorteio(participantes, sorteados, naoRepetir);
 
-    let bgUrl = '/assets/sorteio-bg-clean.jpg';
-    if (r.bg_r2_key) {
+    const targetR2Key4k = 'Sorteio/Assets/sorteio-bg-4k.jpg';
+    let bgUrl = '/assets/sorteio-bg-4k.jpg';
+    if (r.bg_r2_key === targetR2Key4k) {
         if (process.env.R2_PUBLIC_URL) {
             bgUrl = `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${r.bg_r2_key}`;
         } else {
@@ -60497,7 +60498,7 @@ function montarPayloadEstadoSorteio(row) {
         total_disponiveis: disponiveis.length,
         ultimo_ganhador: ultimoGanhador,
         bg_url: bgUrl,
-        bg_fallback_url: '/assets/sorteio-bg-clean.jpg',
+        bg_fallback_url: '/assets/sorteio-bg-4k.jpg',
         updated_at: r.updated_at || null
     };
 }
@@ -60506,14 +60507,14 @@ app.get('/api/public/sorteio/bg', async (req, res) => {
     db.get('SELECT bg_r2_key FROM sorteio_config WHERE id = 1', [], async (err, row) => {
         try {
             const r2Sorteio = require('./utils/r2');
-            if (!err && row && row.bg_r2_key && r2Sorteio.isReady()) {
+            if (!err && row && row.bg_r2_key === 'Sorteio/Assets/sorteio-bg-4k.jpg' && r2Sorteio.isReady()) {
                 const { stream, contentType } = await r2Sorteio.downloadStreamFromR2(row.bg_r2_key);
                 res.setHeader('Content-Type', contentType || 'image/jpeg');
                 res.setHeader('Cache-Control', 'public, max-age=86400');
                 return stream.pipe(res);
             }
         } catch (_) {}
-        return res.sendFile(path.join(__dirname, '../frontend/assets/sorteio-bg-clean.jpg'));
+        return res.sendFile(path.join(__dirname, '../frontend/assets/sorteio-bg-4k.jpg'));
     });
 });
 
