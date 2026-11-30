@@ -5804,6 +5804,184 @@ app.post('/api/colaboradores/atualizar-escalas-seg-sexta', authenticateToken, (r
     );
 });
 
+function calcularNovoHorario9h24Colab(c) {
+    const escalaRaw = String(c.escala_tipo || '').trim().toLowerCase();
+    if (escalaRaw.includes('12x36')) {
+        return { is12x36: true };
+    }
+    const entStr = String(c.horario_entrada || '').trim();
+    if (!/^\d{1,2}:\d{2}$/.test(entStr)) {
+        return { semEntrada: true };
+    }
+    const [he, me] = entStr.split(':').map(Number);
+    let novoIntEntrada = c.intervalo_entrada ? String(c.intervalo_entrada).trim() : null;
+    let novoIntSaida = c.intervalo_saida ? String(c.intervalo_saida).trim() : null;
+    let intervaloMins = 60;
+
+    if (novoIntEntrada && novoIntSaida && /^\d{1,2}:\d{2}$/.test(novoIntEntrada) && /^\d{1,2}:\d{2}$/.test(novoIntSaida)) {
+        const [h1, m1] = novoIntEntrada.split(':').map(Number);
+        const [h2, m2] = novoIntSaida.split(':').map(Number);
+        let diff = (h2 * 60 + m2) - (h1 * 60 + m1);
+        if (diff < 0) diff += 24 * 60;
+        if (diff > 0) intervaloMins = diff;
+    } else if (!novoIntEntrada && !novoIntSaida) {
+        const tempEntAlmoco = (he * 60 + me) + (4 * 60);
+        const tempSaiAlmoco = tempEntAlmoco + 60;
+        novoIntEntrada = `${String(Math.floor(tempEntAlmoco / 60) % 24).padStart(2, '0')}:${String(tempEntAlmoco % 60).padStart(2, '0')}`;
+        novoIntSaida = `${String(Math.floor(tempSaiAlmoco / 60) % 24).padStart(2, '0')}:${String(tempSaiAlmoco % 60).padStart(2, '0')}`;
+        intervaloMins = 60;
+    }
+
+    const workMins = 8 * 60 + 24; // 8h24 líquido (+ 1h intervalo = 9h24 por dia)
+    const totalMins = (he * 60 + me) + workMins + intervaloMins;
+    const novoHorSaida = `${String(Math.floor(totalMins / 60) % 24).padStart(2, '0')}:${String(totalMins % 60).padStart(2, '0')}`;
+    const saidaAtual = String(c.horario_saida || '').trim();
+
+    return {
+        is12x36: false,
+        semEntrada: false,
+        horario_entrada: entStr,
+        saida_anterior: saidaAtual,
+        novo_horario_saida: novoHorSaida,
+        novo_intervalo_entrada: novoIntEntrada,
+        novo_intervalo_saida: novoIntSaida,
+        precisaAtualizar: saidaAtual !== novoHorSaida
+    };
+}
+
+app.get('/api/colaboradores/atualizar-horarios-9h24/preview', authenticateToken, (req, res) => {
+    db.all(
+        `/* INCLUIR_SERVICO */ SELECT id, nome_completo, departamento, cargo, status, escala_tipo, horario_entrada, horario_saida, intervalo_entrada, intervalo_saida
+         FROM colaboradores
+         ORDER BY nome_completo ASC`,
+        [],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            const ativos = [];
+            const desligados = [];
+            let ignorados12x36 = 0;
+            let jaAtualizados = 0;
+            let semEntrada = 0;
+
+            (rows || []).forEach(c => {
+                const isDesligado = String(c.status || '').trim().toLowerCase() === 'desligado';
+                const calc = calcularNovoHorario9h24Colab(c);
+                if (calc.is12x36) {
+                    if (!isDesligado) ignorados12x36++;
+                    return;
+                }
+                if (calc.semEntrada) {
+                    if (!isDesligado) semEntrada++;
+                    return;
+                }
+                if (!calc.precisaAtualizar) {
+                    if (!isDesligado) jaAtualizados++;
+                    return;
+                }
+                const item = {
+                    id: c.id,
+                    nome_completo: c.nome_completo,
+                    departamento: c.departamento || '',
+                    cargo: c.cargo || '',
+                    status: c.status || '',
+                    escala_tipo: c.escala_tipo || '',
+                    horario_entrada: calc.horario_entrada,
+                    horario_saida_atual: calc.saida_anterior || '-',
+                    novo_horario_saida: calc.novo_horario_saida
+                };
+                if (isDesligado) {
+                    desligados.push(item);
+                } else {
+                    ativos.push(item);
+                }
+            });
+
+            res.json({
+                ativos,
+                desligados,
+                ignorados_12x36: ignorados12x36,
+                ja_atualizados: jaAtualizados,
+                sem_entrada: semEntrada
+            });
+        }
+    );
+});
+
+app.post('/api/colaboradores/atualizar-horarios-9h24', authenticateToken, (req, res) => {
+    const incluirDesligados = Boolean(req.body && req.body.incluir_desligados);
+    const loggedUser = req.user ? (req.user.username || req.user.nome || 'SYSTEM') : 'SYSTEM';
+
+    db.all(
+        `/* INCLUIR_SERVICO */ SELECT id, nome_completo, status, escala_tipo, horario_entrada, horario_saida, intervalo_entrada, intervalo_saida
+         FROM colaboradores
+         ORDER BY nome_completo ASC`,
+        [],
+        async (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+
+            const alvos = [];
+            (rows || []).forEach(c => {
+                const isDesligado = String(c.status || '').trim().toLowerCase() === 'desligado';
+                if (!incluirDesligados && isDesligado) return;
+                const calc = calcularNovoHorario9h24Colab(c);
+                if (calc.is12x36 || calc.semEntrada || !calc.precisaAtualizar) return;
+                alvos.push({ colab: c, calc });
+            });
+
+            if (alvos.length === 0) {
+                return res.json({ success: true, atualizados: 0, atualizados_map: {} });
+            }
+
+            try {
+                let atualizados = 0;
+                const atualizadosMap = {};
+
+                for (const { colab: c, calc } of alvos) {
+                    await new Promise((resolve, reject) => {
+                        db.run(
+                            `UPDATE colaboradores
+                             SET horario_saida = ?,
+                                 intervalo_entrada = ?,
+                                 intervalo_saida = ?,
+                                 updated_at = CURRENT_TIMESTAMP
+                             WHERE id = ?`,
+                            [calc.novo_horario_saida, calc.novo_intervalo_entrada, calc.novo_intervalo_saida, c.id],
+                            function (errUp) {
+                                if (errUp) return reject(errUp);
+                                resolve();
+                            }
+                        );
+                    });
+
+                    db.run(
+                        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
+                         VALUES (?, 'Colaboradores', 'horario_saida (Atualizar horários 9h24)', ?, ?, ?)`,
+                        [
+                            loggedUser,
+                            `Entrada: ${calc.horario_entrada} | Saída: ${calc.saida_anterior || '-'}`,
+                            `Entrada: ${calc.horario_entrada} | Saída: ${calc.novo_horario_saida}`,
+                            c.id
+                        ],
+                        () => {}
+                    );
+
+                    atualizados++;
+                    atualizadosMap[c.id] = {
+                        horario_saida: calc.novo_horario_saida,
+                        intervalo_entrada: calc.novo_intervalo_entrada,
+                        intervalo_saida: calc.novo_intervalo_saida
+                    };
+                }
+
+                res.json({ success: true, atualizados, atualizados_map: atualizadosMap });
+            } catch (eUp) {
+                console.error('[ATUALIZAR HORARIOS 9H24] Erro:', eUp);
+                res.status(500).json({ error: eUp.message || 'Erro ao atualizar horários em massa.' });
+            }
+        }
+    );
+});
+
 app.get('/api/colaboradores/:id', authenticateToken, (req, res) => {
     db.get('SELECT * FROM colaboradores WHERE id = ?', [req.params.id], (err, row) => {
         if (err || !row) return res.status(err ? 500 : 404).json({ error: err ? err.message : 'Nao encontrado' });

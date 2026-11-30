@@ -1195,6 +1195,12 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                 title="Alterar para Seg à Sexta todos os colaboradores com escala Seg à Sábado (Horas iguais), Seg à Sexta e Sábado 4h ou Seg à Sexta e Sábados Alternados (Compensado)">
                                 <i class="ph ph-arrows-clockwise"></i> Atualizar escalas
                             </button>
+                            <button type="button" id="btn-atualizar-horarios-colab" onclick="window.atualizarHorariosColaboradores9h24()"
+                                style="display:inline-flex; gap:6px; align-items:center; padding:0.5rem 1rem; background:#0284c7; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:600; font-size:0.85rem; transition:background 0.2s;"
+                                onmouseover="this.style.background='#0369a1'" onmouseout="this.style.background='#0284c7'"
+                                title="Atualizar o horário de saída de todos os colaboradores (exceto 12x36) considerando 9h24 por dia">
+                                <i class="ph ph-clock-clockwise"></i> Atualizar horários
+                            </button>
                             <button class="btn btn-primary" id="btn-novo-colab"><i class="ph ph-plus"></i> Novo
                                 Colaborador</button>
                         </div>
@@ -7052,7 +7058,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="rota_redonda.js?v=20261119v1"></script>
-    <script src="app.js?v=20261130v3"></script>
+    <script src="app.js?v=20261130v4"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
     <script src="testes_candidatos.js?v=1787088722966"></script>
     <!-- Global Scroll-to-Top Button -->

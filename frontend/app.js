@@ -3281,9 +3281,9 @@ window.calcularHorarioSaida = function (apenasPreview = false) {
         }
         return; // Encerra: 12x36 não tem cálculo de sábado
     }
-    // ── Demais escalas (42h semanais) ───────────────────────────────────────────
+    // ── Demais escalas (42h semanais — 8h24 líquido + 1h intervalo = 9h24/dia) ──
 
-    if (tipo && entrada) {
+    if (entrada) {
         // Calcula duração do intervalo em minutos
         let intervaloMins = 0;
         if (intEntrada && intSaida) {
@@ -3293,17 +3293,8 @@ window.calcularHorarioSaida = function (apenasPreview = false) {
             if (intervaloMins < 0) intervaloMins += 24 * 60;
         }
 
-        // Tempo líquido de trabalho diário (42h semanais)
-        let workMins = 0;
-        if (tipo === 'padrao_seis_dias' || tipo === 'escala_uma_folga') {
-            workMins = 7 * 60; // 7h 00m (42h / 6)
-        } else if (tipo === 'padrao_sab_4h') {
-            workMins = 7 * 60 + 36; // 7h 36m ((42h - 4h) / 5)
-        } else if (tipo === 'padrao_sab_alternado') {
-            workMins = 8 * 60; // 8h
-        } else if (tipo === 'escala_duas_folgas' || tipo === 'padrao_seg_sexta') {
-            workMins = 8 * 60 + 24; // 8h 24m (42h / 5 -> + 1h intervalo = 9h 24m por dia)
-        }
+        // Tempo líquido de trabalho diário (todos exceto 12x36: 8h 24m)
+        const workMins = 8 * 60 + 24; // 8h 24m (+ 1h intervalo = 9h 24m por dia)
 
         // Definir e preencher intervalo automaticamente se o turno for >= 6 horas (regras da CLT)
         let almoçoPadraoMin = 0;
@@ -4698,6 +4689,152 @@ window.atualizarEscalasParaSegASex = async function () {
             Swal.fire('Erro', err.message || 'Erro ao atualizar escalas.', 'error');
         } else {
             alert('Erro: ' + (err.message || 'Erro ao atualizar escalas.'));
+        }
+    }
+};
+
+window.atualizarHorariosColaboradores9h24 = async function () {
+    const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+    const token = (typeof currentToken !== 'undefined' && currentToken) ? currentToken : (localStorage.getItem('erp_token') || localStorage.getItem('token') || '');
+
+    try {
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                title: 'Verificando horários...',
+                text: 'Calculando horário de saída (9h24) dos colaboradores...',
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading()
+            });
+        }
+
+        const rPrev = await fetch(`${apiBase}/colaboradores/atualizar-horarios-9h24/preview`, {
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+        });
+        const prev = await rPrev.json();
+        if (!rPrev.ok) {
+            throw new Error(prev.error || 'Erro ao consultar horários dos colaboradores.');
+        }
+
+        const ativos = Array.isArray(prev.ativos) ? prev.ativos : [];
+        const desligados = Array.isArray(prev.desligados) ? prev.desligados : [];
+        const ignorados12x36 = Number(prev.ignorados_12x36 || 0);
+        const jaAtualizados = Number(prev.ja_atualizados || 0);
+
+        if (ativos.length === 0 && desligados.length === 0) {
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    icon: 'info',
+                    title: 'Horários já estão atualizados',
+                    html: `Todos os colaboradores com horário de entrada preenchido (exceto escala 12x36) já estão com o horário de saída ajustado para a jornada de <b>9h24</b> por dia.${jaAtualizados > 0 ? `<br><small style="color:#64748b;">(${jaAtualizados} colaborador(es) já atualizados${ignorados12x36 > 0 ? ` • ${ignorados12x36} em escala 12x36 mantidos` : ''})</small>` : ''}`,
+                    confirmButtonColor: '#0284c7'
+                });
+            } else {
+                alert('Todos os horários (exceto 12x36) já estão atualizados para 9h24!');
+            }
+            return;
+        }
+
+        const listaHtml = ativos.length > 0
+            ? `<div style="max-height:220px; overflow-y:auto; margin-top:10px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; padding:8px 10px; text-align:left; font-size:0.81rem;">
+                ${ativos.map(c => `<div style="padding:5px 0; border-bottom:1px dashed #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <span style="font-weight:600; color:#1e293b;">${escHtml(c.nome_completo)}</span>
+                    <span style="white-space:nowrap; font-size:0.79rem; color:#475569;">Ent: <b>${escHtml(c.horario_entrada)}</b> • Saída: <span style="color:#dc2626; text-decoration:line-through;">${escHtml(c.horario_saida_atual)}</span> → <b style="color:#0284c7;">${escHtml(c.novo_horario_saida)}</b></span>
+                </div>`).join('')}
+               </div>`
+            : `<div style="margin-top:10px; padding:8px 10px; border-radius:8px; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; font-size:0.82rem;">Nenhum colaborador ativo pendente de atualização de horário.</div>`;
+
+        const chkDesligadosHtml = desligados.length > 0
+            ? `<label style="display:flex; align-items:center; gap:8px; margin-top:10px; font-size:0.82rem; color:#475569; cursor:pointer; user-select:none; text-align:left;">
+                <input type="checkbox" id="chk-incluir-desligados-horario" ${ativos.length === 0 ? 'checked' : ''} style="width:15px; height:15px; accent-color:#0284c7; cursor:pointer;">
+                <span>Incluir também colaboradores <b>Desligados</b> (${desligados.length})</span>
+               </label>`
+            : '';
+
+        let incluirDesligados = ativos.length === 0 && desligados.length > 0;
+
+        if (typeof Swal !== 'undefined') {
+            const conf = await Swal.fire({
+                icon: 'question',
+                title: 'Atualizar horários para 9h24?',
+                width: '620px',
+                html: `
+                    <div style="text-align:left; font-size:0.88rem; color:#334155; line-height:1.45;">
+                        <div>O sistema irá atualizar o horário de término do trabalho considerando <b>9h24</b> por dia (8h24 trabalhadas + intervalo) para todos os colaboradores, <b>exceto escala 12x36</b>${ignorados12x36 > 0 ? ` (${ignorados12x36} mantido(s) sem alteração)` : ''}.</div>
+                        <div style="margin-top:10px; font-weight:700; color:#0f172a;">Colaboradores ativos para atualizar: ${ativos.length}</div>
+                        ${listaHtml}
+                        ${chkDesligadosHtml}
+                    </div>
+                `,
+                showCancelButton: true,
+                confirmButtonText: 'Sim, atualizar horários',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#0284c7',
+                cancelButtonColor: '#64748b',
+                preConfirm: () => {
+                    const chk = document.getElementById('chk-incluir-desligados-horario');
+                    return { incluirDesligados: chk ? Boolean(chk.checked) : false };
+                }
+            });
+            if (!conf.isConfirmed) return;
+            incluirDesligados = Boolean(conf.value && conf.value.incluirDesligados);
+            if (ativos.length === 0 && !incluirDesligados) return;
+
+            Swal.fire({
+                title: 'Atualizando horários...',
+                text: 'Por favor, aguarde.',
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading()
+            });
+        } else {
+            if (!window.confirm(`Deseja atualizar os horários de saída de ${ativos.length} colaborador(es) para 9h24 (exceto 12x36)?`)) return;
+        }
+
+        const rExec = await fetch(`${apiBase}/colaboradores/atualizar-horarios-9h24`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({ incluir_desligados: incluirDesligados })
+        });
+        const res = await rExec.json();
+        if (!rExec.ok || !res.success) {
+            throw new Error(res.error || 'Falha ao atualizar horários.');
+        }
+
+        // Se houver colaborador aberto no formulário, sincroniza o campo de saída na tela
+        const openIdEl = document.getElementById('colab-id');
+        const openId = openIdEl ? String(openIdEl.value || '').trim() : '';
+        if (openId && res.atualizados_map && res.atualizados_map[openId]) {
+            const up = res.atualizados_map[openId];
+            if (document.getElementById('colab-saida')) document.getElementById('colab-saida').value = up.horario_saida || '';
+            if (up.intervalo_entrada && document.getElementById('colab-intervalo-entrada')) {
+                document.getElementById('colab-intervalo-entrada').value = up.intervalo_entrada;
+            }
+            if (up.intervalo_saida && document.getElementById('colab-intervalo-saida')) {
+                document.getElementById('colab-intervalo-saida').value = up.intervalo_saida;
+            }
+        }
+
+        await loadColaboradores();
+
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                icon: 'success',
+                title: 'Horários atualizados!',
+                html: `<b>${res.atualizados}</b> colaborador(es) tiveram o horário de saída atualizado considerando <b>9h24</b> por dia (escala 12x36 mantida inalterada).`,
+                confirmButtonColor: '#16a34a'
+            });
+        } else {
+            alert(`${res.atualizados} colaborador(es) tiveram o horário atualizado!`);
+        }
+    } catch (err) {
+        console.error('[ATUALIZAR HORARIOS]', err);
+        if (typeof Swal !== 'undefined') {
+            Swal.fire('Erro', err.message || 'Erro ao atualizar horários.', 'error');
+        } else {
+            alert('Erro: ' + (err.message || 'Erro ao atualizar horários.'));
         }
     }
 };
@@ -25578,7 +25715,7 @@ window._retFeriasCalcularSaida = function (apenasPreview = false) {
         return;
     }
 
-    if (tipo && entrada) {
+    if (entrada) {
         let intervaloMins = 0;
         if (intEntrada && intSaida) {
             const [h1, m1] = intEntrada.split(':').map(Number);
@@ -25586,11 +25723,7 @@ window._retFeriasCalcularSaida = function (apenasPreview = false) {
             intervaloMins = (h2 * 60 + m2) - (h1 * 60 + m1);
             if (intervaloMins < 0) intervaloMins += 24 * 60;
         }
-        let workMins = 0;
-        if (tipo === 'padrao_seis_dias' || tipo === 'escala_uma_folga') workMins = 7 * 60;
-        else if (tipo === 'padrao_sab_4h') workMins = 7 * 60 + 36;
-        else if (tipo === 'padrao_sab_alternado') workMins = 8 * 60;
-        else if (tipo === 'escala_duas_folgas' || tipo === 'padrao_seg_sexta') workMins = 8 * 60 + 24;
+        const workMins = 8 * 60 + 24; // 8h24m (+ 1h intervalo = 9h24m por dia)
 
         if (workMins >= 360) {
             if (!intEntrada && !intSaida) {
