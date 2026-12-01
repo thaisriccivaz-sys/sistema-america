@@ -3724,8 +3724,8 @@ function abrirLegenda() {
                 status = '<span style="color:#c2410c;font-weight:700;">ℹ️ Só no prontuário</span>';
                 acao = '<input type="checkbox" class="fech-falta-chk fech-falta-excluir" checked data-tipo="excluir" data-id="' + _escF(item.colaborador_id) + '" data-data="' + item.data + '" data-falta-id="' + _escF(item.falta_id || '') + '" title="Marcar para retirar do prontuário">';
             } else {
-                status = '<span style="color:#15803d;font-weight:700;">✅ Já registrada</span>';
-                acao = '<input type="checkbox" class="fech-falta-chk fech-falta-atualizar" checked data-tipo="atualizar" data-id="' + _escF(item.colaborador_id) + '" data-data="' + item.data + '" data-falta-id="' + _escF(item.falta_id || '') + '" title="Marcar para atualizar falta já registrada no prontuário">';
+                status = '<span class="fech-status-jareg" style="color:#15803d;font-weight:700;">✅ Já registrada</span>';
+                acao = '<input type="checkbox" class="fech-falta-chk fech-falta-atualizar" checked data-tipo="atualizar" data-id="' + _escF(item.colaborador_id) + '" data-data="' + item.data + '" data-falta-id="' + _escF(item.falta_id || '') + '" title="Desmarque para retirar esta falta do prontuário">';
             }
 
             var nomeCompleto = String(item.nome || '').trim();
@@ -3761,8 +3761,8 @@ function abrirLegenda() {
             + '<th style="padding:8px;text-align:center;font-size:11px;" title="Marcar / desmarcar para atualizar no prontuário">Atualizar?<br>' + (temAtualizacao ? '<input type="checkbox" id="fech-falta-chk-todas" checked title="Marcar/desmarcar todas">' : '') + '</th>'
             + '</tr></thead><tbody>' + linhasHtml + '</tbody></table></div>';
         var perguntaHtml = temDivergencia
-            ? '<p style="margin:12px 0 0;font-size:14px;color:#0f172a;"><b>Deseja incluir, atualizar ou retirar alguma falta no prontuário?</b><br><span style="font-size:12px;color:#64748b;">Desmarque as que não deseja atualizar.</span></p>'
-            : '<p style="margin:12px 0 0;font-size:14px;color:#15803d;"><b>Todas as faltas do ponto conferem com o prontuário.</b><br><span style="font-size:12px;color:#64748b;font-weight:400;">Você também pode regravar/atualizar as faltas selecionadas acima.</span></p>';
+            ? '<p style="margin:12px 0 0;font-size:14px;color:#0f172a;"><b>Deseja incluir, atualizar ou retirar alguma falta no prontuário?</b><br><span style="font-size:12px;color:#64748b;">Desmarque uma falta já registrada caso queira retirá-la do prontuário.</span></p>'
+            : '<p style="margin:12px 0 0;font-size:14px;color:#15803d;"><b>Todas as faltas do ponto conferem com o prontuário.</b><br><span style="font-size:12px;color:#64748b;font-weight:400;">Desmarque qualquer falta acima para retirá-la do prontuário e clique em Atualizar o prontuário.</span></p>';
 
         var r = await Swal.fire({
             title: 'Faltas: Ponto × Prontuário — ' + mm + '/' + _ano,
@@ -3774,20 +3774,41 @@ function abrirLegenda() {
             cancelButtonText: 'Agora não',
             confirmButtonColor: temAtualizacao ? '#16a34a' : '#2563eb',
             didOpen: function() {
+                var _syncStatusJaReg = function(chk) {
+                    var tr = chk.closest('tr');
+                    var stEl = tr ? tr.querySelector('.fech-status-jareg') : null;
+                    if (!stEl) return;
+                    if (chk.checked) {
+                        stEl.style.color = '#15803d';
+                        stEl.textContent = '✅ Já registrada';
+                    } else {
+                        stEl.style.color = '#dc2626';
+                        stEl.textContent = '🗑️ Retirar do prontuário';
+                    }
+                };
+                document.querySelectorAll('.fech-falta-atualizar').forEach(function(c) {
+                    c.addEventListener('change', function() { _syncStatusJaReg(c); });
+                });
                 var todas = document.getElementById('fech-falta-chk-todas');
                 if (todas) todas.addEventListener('change', function() {
-                    document.querySelectorAll('.fech-falta-chk').forEach(function(c) { c.checked = todas.checked; });
+                    document.querySelectorAll('.fech-falta-chk').forEach(function(c) {
+                        c.checked = todas.checked;
+                        if (c.classList.contains('fech-falta-atualizar')) _syncStatusJaReg(c);
+                    });
                 });
             },
             preConfirm: function() {
-                var chks = Array.from(document.querySelectorAll('.fech-falta-chk')).filter(function(c) { return c.checked; });
-                var incluir = chks.filter(function(c) { return c.getAttribute('data-tipo') === 'incluir'; })
+                var todosChks = Array.from(document.querySelectorAll('.fech-falta-chk'));
+                var incluir = todosChks.filter(function(c) { return c.getAttribute('data-tipo') === 'incluir' && c.checked; })
                     .map(function(c) { return { colaborador_id: c.getAttribute('data-id'), data_falta: c.getAttribute('data-data') }; });
-                var atualizar = chks.filter(function(c) { return c.getAttribute('data-tipo') === 'atualizar'; })
+                var atualizar = todosChks.filter(function(c) { return c.getAttribute('data-tipo') === 'atualizar' && c.checked; })
                     .map(function(c) { return { colaborador_id: c.getAttribute('data-id'), data_falta: c.getAttribute('data-data'), falta_id: c.getAttribute('data-falta-id') }; });
-                var excluir = chks.filter(function(c) { return c.getAttribute('data-tipo') === 'excluir'; })
+                var excluirSoPront = todosChks.filter(function(c) { return c.getAttribute('data-tipo') === 'excluir' && c.checked; })
                     .map(function(c) { return { colaborador_id: c.getAttribute('data-id'), data_falta: c.getAttribute('data-data'), falta_id: c.getAttribute('data-falta-id') }; });
-                return { incluir: incluir, atualizar: atualizar, excluir: excluir };
+                // Quando desmarca uma falta já registrada no prontuário, ela sai (é excluída) do prontuário
+                var excluirDesmarcadas = todosChks.filter(function(c) { return c.getAttribute('data-tipo') === 'atualizar' && !c.checked; })
+                    .map(function(c) { return { colaborador_id: c.getAttribute('data-id'), data_falta: c.getAttribute('data-data'), falta_id: c.getAttribute('data-falta-id') }; });
+                return { incluir: incluir, atualizar: atualizar, excluir: excluirSoPront.concat(excluirDesmarcadas) };
             }
         });
         if (!r.isConfirmed || !temAtualizacao) return true;
