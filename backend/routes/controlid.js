@@ -30,9 +30,33 @@ function rhidSanitize(d) {
 const DEFAULT_EMAIL    = process.env.RHID_EMAIL     || 'thais.ricci@americarental.com.br';
 const DEFAULT_PASSWORD = process.env.RHID_PASSWORD  || 'g@31DOMt';
 
-// Cache do token em memória
+// Cache do token e listas auxiliares em memória (evita rajada simultânea de 80 logins e 320 GET /person)
 let currentToken = null;
 let tokenExpiresAt = null;
+let tokenInFlightPromise = null;
+
+let personsMapCache = null;
+let personsCacheFetchedAt = 0;
+let personsCacheExpiresAt = 0;
+let personsInFlightPromise = null;
+
+let justMapCache = null;
+let justCacheExpiresAt = 0;
+let justInFlightPromise = null;
+
+function _sleepMs(ms) {
+    return new Promise(r => setTimeout(r, ms));
+}
+
+function invalidarCachesRHID() {
+    currentToken = null;
+    tokenExpiresAt = null;
+    personsMapCache = null;
+    personsCacheFetchedAt = 0;
+    personsCacheExpiresAt = 0;
+    justMapCache = null;
+    justCacheExpiresAt = 0;
+}
 
 /**
  * Busca as credenciais salvas no banco de dados.
@@ -60,34 +84,170 @@ function getCredentialsFromDB(db) {
 
 /**
  * Autentica no RHID e retorna o Bearer token.
- * Faz cache em memória por 3h50m.
+ * Faz cache em memória por 3h50m e usa single-flight para evitar 80 logins paralelos.
  */
-async function getRHIDToken(db) {
-    if (currentToken && tokenExpiresAt && Date.now() < tokenExpiresAt) {
+async function getRHIDToken(db, forceRefresh = false) {
+    if (!forceRefresh && currentToken && tokenExpiresAt && Date.now() < tokenExpiresAt) {
         return currentToken;
     }
+    if (tokenInFlightPromise) {
+        return tokenInFlightPromise;
+    }
 
-    const { email, password } = await getCredentialsFromDB(db);
+    tokenInFlightPromise = (async () => {
+        const { email, password } = await getCredentialsFromDB(db);
+        let lastErr = null;
+        for (let tent = 1; tent <= 2; tent++) {
+            try {
+                const response = await axios.post(`${RHID_BASE_URL}/login`, {
+                    email,
+                    password
+                }, {
+                    headers: RHID_POST_HEADERS,
+                    timeout: 20000
+                });
+
+                if (response.data && response.data.accessToken) {
+                    currentToken = response.data.accessToken;
+                    tokenExpiresAt = Date.now() + (3 * 60 * 60 * 1000) + (50 * 60 * 1000);
+                    console.log('[ControlID] Novo token RHID gerado com sucesso.');
+                    return currentToken;
+                }
+                throw new Error('Falha ao obter accessToken na resposta.');
+            } catch (error) {
+                lastErr = error;
+                if (tent < 2) await _sleepMs(750);
+            }
+        }
+        console.error('[ControlID] Erro ao autenticar no RHID:', lastErr?.response?.data || lastErr?.message);
+        throw new Error('Não foi possível autenticar na API do RHID. Verifique as credenciais ou tente novamente em instantes.');
+    })();
 
     try {
-        const response = await axios.post(`${RHID_BASE_URL}/login`, {
-            email,
-            password
-        }, {
-            headers: RHID_POST_HEADERS
-        });
+        return await tokenInFlightPromise;
+    } finally {
+        tokenInFlightPromise = null;
+    }
+}
 
-        if (response.data && response.data.accessToken) {
-            currentToken = response.data.accessToken;
-            tokenExpiresAt = Date.now() + (3 * 60 * 60 * 1000) + (50 * 60 * 1000);
-            console.log('[ControlID] Novo token RHID gerado com sucesso.');
-            return currentToken;
-        } else {
-            throw new Error('Falha ao obter accessToken na resposta.');
+async function carregarMapaPessoasRHID(db, forceReload = false) {
+    const agora = Date.now();
+    if (!forceReload && personsMapCache && agora < personsCacheExpiresAt) {
+        return personsMapCache;
+    }
+    if (personsInFlightPromise) {
+        return personsInFlightPromise;
+    }
+
+    personsInFlightPromise = (async () => {
+        let token = await getRHIDToken(db);
+        const novoMapa = new Map();
+        let start = 0;
+        const pageSize = 50;
+        const maxPaginas = 100;
+        let pagina = 0;
+
+        while (pagina < maxPaginas) {
+            pagina++;
+            let pessoasRes = null;
+            let lastErr = null;
+            for (let tent = 1; tent <= 2; tent++) {
+                try {
+                    pessoasRes = await axios.get(`${RHID_BASE_URL}/person`, {
+                        headers: { ...RHID_GET_HEADERS, Authorization: `Bearer ${token}` },
+                        params: { start, length: pageSize },
+                        timeout: 20000
+                    });
+                    lastErr = null;
+                    break;
+                } catch (personErr) {
+                    lastErr = personErr;
+                    if (personErr?.response?.status === 401 && tent === 1) {
+                        token = await getRHIDToken(db, true);
+                    } else if (tent < 2) {
+                        await _sleepMs(650);
+                    }
+                }
+            }
+            if (lastErr) {
+                const msg = rhidSanitize(lastErr.response?.data) || lastErr.message;
+                throw new Error(`Falha ao buscar pessoas no RHID (pág ${pagina}): ${msg}`);
+            }
+
+            const registros = pessoasRes.data?.records || (Array.isArray(pessoasRes.data) ? pessoasRes.data : []);
+            if (!Array.isArray(registros) || registros.length === 0) break;
+
+            registros.forEach(p => {
+                const cpfRHID = String(p.cpf || '').replace(/\D/g, '').replace(/^0+/, '') || '0';
+                if (cpfRHID && cpfRHID !== '0') {
+                    novoMapa.set(cpfRHID, { id: p.id, name: p.name });
+                }
+            });
+
+            if (registros.length < pageSize) break;
+            start += pageSize;
         }
-    } catch (error) {
-        console.error('[ControlID] Erro ao autenticar no RHID:', error.response?.data || error.message);
-        throw new Error('Não foi possível autenticar na API do RHID. Verifique as credenciais.');
+
+        personsMapCache = novoMapa;
+        personsCacheFetchedAt = Date.now();
+        personsCacheExpiresAt = personsCacheFetchedAt + (15 * 60 * 1000); // 15 min de cache
+        console.log(`[ControlID] Lista de pessoas RHID em cache: ${novoMapa.size} CPFs.`);
+        return personsMapCache;
+    })();
+
+    try {
+        return await personsInFlightPromise;
+    } finally {
+        personsInFlightPromise = null;
+    }
+}
+
+async function encontrarPessoaPorCPFRHID(db, cpfLimpo) {
+    const chave = String(cpfLimpo || '').replace(/\D/g, '').replace(/^0+/, '') || '0';
+    let mapa = await carregarMapaPessoasRHID(db, false);
+    if (mapa.has(chave)) return mapa.get(chave);
+    // Se não achou e o cache tem mais de 45s, recarrega 1 vez (caso o colaborador tenha acabado de ser cadastrado no RHID)
+    if (Date.now() - personsCacheFetchedAt > 45000) {
+        mapa = await carregarMapaPessoasRHID(db, true);
+        if (mapa.has(chave)) return mapa.get(chave);
+    }
+    return null;
+}
+
+async function obterMapaJustificativasRHID(authHeader) {
+    if (justMapCache && Date.now() < justCacheExpiresAt) {
+        return justMapCache;
+    }
+    if (justInFlightPromise) {
+        return justInFlightPromise;
+    }
+    justInFlightPromise = (async () => {
+        const justMap = {};
+        try {
+            const justRes = await axios.get(`${RHID_BASE_URL}/justification`, {
+                headers: { ...RHID_GET_HEADERS, Authorization: authHeader },
+                params: { start: 0, length: 2000 },
+                timeout: 15000
+            });
+            const justList = Array.isArray(justRes.data) ? justRes.data
+                : (justRes.data?.data || justRes.data?.list || justRes.data?.items || []);
+            justList.forEach(j => {
+                if (j.id != null) {
+                    justMap[j.id] = (j.name || j.nome || j.descricao || j.description || '');
+                }
+            });
+            console.log(`[ControlID] Justificativas mapeadas: ${Object.keys(justMap).length} IDs.`);
+        } catch (jErr) {
+            // Cacheia mapa vazio por 30min quando o endpoint /justification retorna 404 para não disparar 80x por busca
+        }
+        justMapCache = justMap;
+        justCacheExpiresAt = Date.now() + (30 * 60 * 1000);
+        return justMapCache;
+    })();
+    try {
+        return await justInFlightPromise;
+    } finally {
+        justInFlightPromise = null;
     }
 }
 
@@ -193,8 +353,7 @@ router.post('/credenciais', (req, res) => {
     Promise.all(updates)
         .then(() => {
             // Invalida o cache para forçar nova autenticação com as novas credenciais
-            currentToken = null;
-            tokenExpiresAt = null;
+            invalidarCachesRHID();
             console.log('[ControlID] Credenciais atualizadas. Cache de token invalidado.');
             res.json({ success: true, message: 'Credenciais salvas com sucesso!' });
         })
@@ -227,9 +386,8 @@ router.get('/status', async (req, res) => {
 router.post('/login', async (req, res) => {
     const db = req.app.get('db');
     try {
-        currentToken = null;
-        tokenExpiresAt = null;
-        await getRHIDToken(db);
+        invalidarCachesRHID();
+        await getRHIDToken(db, true);
         res.json({ success: true, message: 'Autenticado com sucesso na Control iD (RHID).' });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -294,60 +452,19 @@ router.get('/ponto-colaborador', async (req, res) => {
 
 
     try {
-        const token = await getRHIDToken(db);
-        const authHeader = `Bearer ${token}`;
+        let token = await getRHIDToken(db);
+        let authHeader = `Bearer ${token}`;
 
-        // ── PASSO 1: Encontrar o idPerson pelo CPF ─────────────────────────────────
+        // ── PASSO 1: Encontrar o idPerson pelo CPF (usando cache compartilhado de 15 min) ──
         let idPerson = null;
         let nomeRHID = null;
-
-        const getHeaders = { ...RHID_GET_HEADERS, Authorization: authHeader };
-
-        // Busca paginada pelo CPF
-        // NOTA: /person sem parâmetros retorna 500; /person?cpf=x também retorna 500.
-        // Só funciona com start + length (máx ~50 por página).
-        // O CPF no RHID é armazenado como NÚMERO, então pode perder zeros à esquerda.
-        {
-            let start = 0;
-            const pageSize = 50; // valor seguro conforme testado no /diagnostico
-            let encontrado = false;
-            const maxPaginas = 100; // limite de segurança (5000 pessoas)
-            let pagina = 0;
-
-            while (!encontrado && pagina < maxPaginas) {
-                pagina++;
-                let pessoasRes;
-                try {
-                    pessoasRes = await axios.get(`${RHID_BASE_URL}/person`, {
-                        headers: getHeaders,
-                        params: { start, length: pageSize }
-                    });
-                } catch (personErr) {
-                    const msg = rhidSanitize(personErr.response?.data) || personErr.message;
-                    throw new Error(`Falha ao buscar pessoas no RHID (pág ${pagina}): ${msg}`);
-                }
-
-                const registros = pessoasRes.data?.records || (Array.isArray(pessoasRes.data) ? pessoasRes.data : []);
-                if (!Array.isArray(registros) || registros.length === 0) break;
-
-                const pessoa = registros.find(p => {
-                    // RHID armazena CPF como número — pode perder zero à esquerda.
-                    // Normalizamos ambos: string só com dígitos, sem padding.
-                    const cpfRHID = String(p.cpf || '').replace(/\D/g, '').replace(/^0+/, '') || '0';
-                    const cpfBusca = cpfLimpo.replace(/^0+/, '') || '0';
-                    return cpfRHID === cpfBusca;
-                });
-
-                if (pessoa) {
-                    idPerson = pessoa.id;
-                    nomeRHID = pessoa.name;
-                    encontrado = true;
-                } else if (registros.length < pageSize) {
-                    break; // última página
-                } else {
-                    start += pageSize;
-                }
-            }
+        const pessoa = await encontrarPessoaPorCPFRHID(db, cpfLimpo);
+        if (pessoa) {
+            idPerson = pessoa.id;
+            nomeRHID = pessoa.name;
+            // Caso getRHIDToken tenha sido renovado internamente durante carregarMapaPessoasRHID
+            token = await getRHIDToken(db);
+            authHeader = `Bearer ${token}`;
         }
 
         if (!idPerson) {
@@ -365,19 +482,34 @@ router.get('/ponto-colaborador', async (req, res) => {
         const ultimoDia = new Date(anoNum, mesNum, 0).getDate(); // último dia real do mês (28, 29, 30 ou 31)
         const dataFinal = `${anoNum}-${String(mesNum).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}`;
 
-        // ── PASSO 3: Buscar apuração do ponto ────────────────────────────────
+        // ── PASSO 3: Buscar apuração do ponto (com retry automático contra oscilação/rate-limit) ──
         let apuracaoData = null;
         let apuracaoErro = null;
-        try {
-            const apuracaoRes = await axios.get(`${RHID_BASE_URL}/apuracao_ponto`, {
-                headers: { ...RHID_GET_HEADERS, Authorization: authHeader },
-                params: { dataIni, dataFinal, idPerson }
-            });
-            apuracaoData = apuracaoRes.data;
-        } catch (apErr) {
+        let lastApErr = null;
+        for (let tentAp = 1; tentAp <= 2; tentAp++) {
+            try {
+                const apuracaoRes = await axios.get(`${RHID_BASE_URL}/apuracao_ponto`, {
+                    headers: { ...RHID_GET_HEADERS, Authorization: authHeader },
+                    params: { dataIni, dataFinal, idPerson },
+                    timeout: 25000
+                });
+                apuracaoData = apuracaoRes.data;
+                lastApErr = null;
+                break;
+            } catch (apErr) {
+                lastApErr = apErr;
+                if (apErr?.response?.status === 401 && tentAp === 1) {
+                    token = await getRHIDToken(db, true);
+                    authHeader = `Bearer ${token}`;
+                } else if (tentAp < 2) {
+                    await _sleepMs(650);
+                }
+            }
+        }
+        if (lastApErr) {
             // Captura o erro da apuração mas NÃO deixa derrubar toda a resposta.
             // O colaborador foi encontrado no RHID; só a apuração falhou.
-            const rhidMsg = apErr.response?.data?.message || apErr.response?.data || apErr.message;
+            const rhidMsg = lastApErr.response?.data?.message || lastApErr.response?.data || lastApErr.message;
             apuracaoErro = `Apuração indisponível no RHID para ${dataIni} a ${dataFinal}: ${rhidMsg}`;
             console.warn('[ControlID] Erro ao buscar apuracao_ponto:', rhidMsg);
         }
@@ -396,23 +528,11 @@ router.get('/ponto-colaborador', async (req, res) => {
 
         // ── PASSO 3b: Enriquecer dias de férias com nome da justificativa ────
         // O ControlID não retorna toolTipAlert preenchido nos dias de férias.
-        // Tentamos buscar o nome via API de justificativas; se funcionar, ótimo.
+        // Tentamos buscar o nome via cache de justificativas (30 min); se funcionar, ótimo.
         // Independentemente, sempre rodamos a detecção por padrão de campos.
         if (Array.isArray(apuracaoData) && apuracaoData.length > 0) {
-            // Tentativa 1: lookup de nome da justificativa via API
             try {
-                const justRes = await axios.get(`${RHID_BASE_URL}/justification`, {
-                    headers: { ...RHID_GET_HEADERS, Authorization: authHeader },
-                    params: { start: 0, length: 2000 }
-                });
-                const justList = Array.isArray(justRes.data) ? justRes.data
-                    : (justRes.data?.data || justRes.data?.list || justRes.data?.items || []);
-                const justMap = {};
-                justList.forEach(j => {
-                    if (j.id != null) {
-                        justMap[j.id] = (j.name || j.nome || j.descricao || j.description || '');
-                    }
-                });
+                const justMap = await obterMapaJustificativasRHID(authHeader);
                 apuracaoData.forEach(d => {
                     if (d.idJustification && justMap[d.idJustification]) {
                         d.nomeJustificativa = justMap[d.idJustification];
@@ -423,7 +543,6 @@ router.get('/ponto-colaborador', async (req, res) => {
                         }
                     }
                 });
-                console.log(`[ControlID] Justificativas mapeadas: ${Object.keys(justMap).length} IDs.`);
             } catch (jErr) {
                 console.warn('[ControlID] Não foi possível buscar lista de justificativas:', jErr.message);
             }

@@ -13549,6 +13549,53 @@ function fechamentoColabOculto(nome) {
     return /\bteste\b/.test(n);
 }
 
+function fechamentoDiaPertenceAoMes(dateStr, anoNum, mesNum) {
+    const str = String(dateStr || '').substring(0, 10);
+    const p = str.split(/[-\/]/);
+    if (p.length !== 3) return false;
+    const y = parseInt(p[0].length === 4 ? p[0] : p[2], 10);
+    const m = parseInt(p[1], 10);
+    return y === parseInt(anoNum, 10) && m === parseInt(mesNum, 10);
+}
+
+function fechamentoApuracaoTemPontoRealNoMes(apuracaoJson, anoNum, mesNum) {
+    if (!apuracaoJson) return false;
+    let arr = apuracaoJson;
+    if (typeof arr === 'string') {
+        try { arr = JSON.parse(arr); } catch (_) { return false; }
+    }
+    if (!Array.isArray(arr) || arr.length === 0) return false;
+    return arr.some(d => {
+        if (!d || d.isFerias === true) return false;
+        if (!fechamentoDiaPertenceAoMes(d.date || d.dateTimeStr, anoNum, mesNum)) return false;
+        if ((parseInt(d.totalHorasTrabalhadas, 10) || 0) > 0) return true;
+        if ((parseInt(d.horasTotalNoturno, 10) || 0) > 0) return true;
+        if (Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(m => {
+            if (!m) return false;
+            if (m._typeClassification === 'F' || m._typeEntradaSaida === 'D') return false;
+            if (m._typeRegister === 'P' || m.isPreAssigned || m.preAssigned || m.oculto === true) return false;
+            if (/^falta\b/i.test(String(m.reason || '').trim())) return false;
+            return (parseInt(m.hora, 10) || 0) > 0;
+        })) return true;
+        if (Array.isArray(d.marcacoes) && d.marcacoes.some(m => {
+            if (m && typeof m === 'object' && (m._typeClassification === 'F' || m._typeEntradaSaida === 'D')) return false;
+            const h = typeof m === 'object' ? (m && (m.hora || m.time)) : m;
+            if (typeof h === 'string' && h.toLowerCase().includes('falta')) return false;
+            const dig = String(h || '').replace(/\D/g, '');
+            return dig !== '' && parseInt(dig, 10) > 0;
+        })) return true;
+        return false;
+    });
+}
+
+function fechamentoIncluirLinhaColab(row, anoNum, mesNum) {
+    if (!row || fechamentoColabOculto(row.nome_completo)) return false;
+    if (String(row.colab_status || '').trim().toLowerCase() === 'desligado') {
+        return fechamentoApuracaoTemPontoRealNoMes(row.apuracao_ponto, anoNum, mesNum);
+    }
+    return true;
+}
+
 app.get('/api/fechamento/:ano(\\d+)/:mes(\\d+)', authenticateToken, (req, res) => {
     const { ano, mes } = req.params;
     let m = parseInt(mes, 10);
@@ -13570,12 +13617,12 @@ app.get('/api/fechamento/:ano(\\d+)/:mes(\\d+)', authenticateToken, (req, res) =
          FROM colaboradores c
          LEFT JOIN fechamento_mensal fm ON fm.colaborador_id = c.id AND fm.mes = ? AND fm.ano = ?
          LEFT JOIN fechamento_mensal fmant ON fmant.colaborador_id = c.id AND fmant.mes = ? AND fmant.ano = ?
-         WHERE LOWER(TRIM(COALESCE(c.status, ''))) != 'desligado'
+         WHERE (LOWER(TRIM(COALESCE(c.status, ''))) != 'desligado' OR (fm.apuracao_ponto IS NOT NULL AND TRIM(fm.apuracao_ponto) != ''))
          ORDER BY c.nome_completo ASC`,
         [mes, ano, mesAnt, anoAnt],
         (err, rows) => {
             if (err) return res.status(500).json({ error: err.message });
-            res.json(rows.filter(r => !fechamentoColabOculto(r.nome_completo)));
+            res.json((rows || []).filter(r => fechamentoIncluirLinhaColab(r, a, m)));
         }
     );
 });
@@ -13594,7 +13641,6 @@ app.get('/api/fechamento/faltas-prontuario', authenticateToken, (req, res) => {
          LEFT JOIN colaboradores c ON c.id = f.colaborador_id
          WHERE substr(f.data_falta, 1, 10) >= ?
            AND substr(f.data_falta, 1, 10) <= ?
-           AND LOWER(TRIM(COALESCE(c.status, ''))) != 'desligado'
            AND COALESCE(LOWER(TRIM(f.turno)), 'dia todo') IN ('dia todo', 'integral', '')`,
         [ini, fim],
         (err, rows) => {
@@ -14613,7 +14659,7 @@ async function gerarBufferFechamentoXlsx({ mes, ano, rows }) {
 
     if (!rows || !Array.isArray(rows) || rows.length === 0) {
         rows = await new Promise((resolve, reject) => {
-            db.all(`SELECT c.nome_completo, c.cargo, c.cpf, c.tipo_contrato, c.meio_transporte,
+            db.all(`SELECT c.nome_completo, c.cargo, c.cpf, c.tipo_contrato, c.meio_transporte, c.status as colab_status,
                            c.folha_insalubridade, c.folha_periculosidade,
                            fm.*,
                            fc_com.valor_comissao, fc_com.valor_bonus,
@@ -14622,10 +14668,10 @@ async function gerarBufferFechamentoXlsx({ mes, ano, rows }) {
                     LEFT JOIN fechamento_mensal fm ON fm.colaborador_id = c.id AND fm.mes = ? AND fm.ano = ?
                     LEFT JOIN fechamento_comissao fc_com ON fc_com.colaborador_id = c.id AND fc_com.mes = ? AND fc_com.ano = ?
                     LEFT JOIN fechamento_consignado fcons ON fcons.cpf = c.cpf AND fcons.mes = ? AND fcons.ano = ?
-                    WHERE c.status != 'Desligado'
+                    WHERE (LOWER(TRIM(COALESCE(c.status, ''))) != 'desligado' OR (fm.apuracao_ponto IS NOT NULL AND TRIM(fm.apuracao_ponto) != ''))
                     ORDER BY c.nome_completo ASC`,
                 [mes, ano, mes, ano, mes, ano],
-                (err, rList) => err ? reject(err) : resolve((rList || []).filter(r => !fechamentoColabOculto(r.nome_completo)))
+                (err, rList) => err ? reject(err) : resolve((rList || []).filter(r => fechamentoIncluirLinhaColab(r, ano, mes)))
             );
         });
     }
@@ -15490,14 +15536,14 @@ app.post('/api/fechamento/conferir', authenticateToken, async (req, res) => {
         }
         // Buscar dados do fechamento salvo
         const fech = await new Promise((resolve, reject) => {
-            db.all(`SELECT c.nome_completo, c.salario, c.cpf,
+            db.all(`SELECT c.nome_completo, c.salario, c.cpf, c.status as colab_status, fm.apuracao_ponto,
                            fm.extra_60, fm.extra_100, fm.farmacia, fm.academia,
                            fm.consignado, fm.vt, fm.multas, fm.mercado, fm.outros,
                            fm.dias_falta, fm.horas_atraso, fm.plr, fm.comissao, fm.sindicato
                     FROM colaboradores c
                     LEFT JOIN fechamento_mensal fm ON fm.colaborador_id = c.id AND fm.mes=? AND fm.ano=?
-                    WHERE c.status != 'Desligado'`,
-                [mes, ano], (err, rows) => err ? reject(err) : resolve(rows || [])
+                    WHERE (LOWER(TRIM(COALESCE(c.status, ''))) != 'desligado' OR (fm.apuracao_ponto IS NOT NULL AND TRIM(fm.apuracao_ponto) != ''))`,
+                [mes, ano], (err, rows) => err ? reject(err) : resolve((rows || []).filter(r => fechamentoIncluirLinhaColab(r, ano, mes)))
             );
         });
 

@@ -51,7 +51,7 @@ window._fechamento = (function () {
                 isHoliday: dia.isHoliday, holidayName: dia.holidayName,
                 idJustification: dia.idJustification,
                 faltaDiaInteiro: dia.faltaDiaInteiro, faltasDiasInteiro: dia.faltasDiasInteiro,
-                horasFaltaAtraso: dia.horasFaltaAtraso,
+                horasFaltaAtraso: dia.horasFaltaAtraso, horasUteis: dia.horasUteis, horasApenasFalta: dia.horasApenasFalta,
                 abreviationJustification: dia.abreviationJustification,
                 nomeJustificativa: dia.nomeJustificativa,
                 horasExtra60: dia.horasExtra60, horasExtra100: dia.horasExtra100,
@@ -1035,7 +1035,10 @@ function abrirLegenda() {
             });
             if (!resp.ok) throw new Error((await resp.json()).error || resp.statusText);
             const rawDados = await resp.json();
-            _dados = (Array.isArray(rawDados) ? rawDados : []).filter(r => String(r.colab_status || '').trim().toLowerCase() !== 'desligado');
+            _dados = (Array.isArray(rawDados) ? rawDados : []).filter(r => {
+                if (String(r.colab_status || '').trim().toLowerCase() !== 'desligado') return true;
+                return _ultimoDiaApontamento({ apuracaoRaw: r.apuracao_ponto }) > 0;
+            });
             _ordenarDadosPorNome();
             _dados.forEach(row => {
                 row.edicoes_manuais = (function(em) {
@@ -3609,8 +3612,31 @@ function abrirLegenda() {
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         var pront = await resp.json();
 
+        var idsPresentesFech = {};
+        var ultimoDiaDeslMap = {};
+        (pontos || []).forEach(function(p) {
+            var pid = String(p.id);
+            idsPresentesFech[pid] = true;
+            if (p.ultimoDia) ultimoDiaDeslMap[pid] = parseInt(p.ultimoDia, 10) || 0;
+        });
+        (_dados || []).forEach(function(r) {
+            var rid = String(r.colaborador_id || r.id);
+            idsPresentesFech[rid] = true;
+            if (String(r.colab_status || '').trim().toLowerCase() === 'desligado' && !ultimoDiaDeslMap[rid] && _dadosPonto[rid]) {
+                var u = _ultimoDiaApontamento(_dadosPonto[rid]);
+                if (u > 0) ultimoDiaDeslMap[rid] = u;
+            }
+        });
+
         var prontLista = (Array.isArray(pront) ? pront : []).filter(function(f) {
-            if (String(f.colab_status || '').trim().toLowerCase() === 'desligado') return false;
+            var cid = String(f.colaborador_id);
+            var isDesl = String(f.colab_status || '').trim().toLowerCase() === 'desligado';
+            if (isDesl) {
+                if (!idsPresentesFech[cid]) return false;
+                var uMax = ultimoDiaDeslMap[cid] || 0;
+                var diaNum = parseInt(String(f.data_falta || '').substring(8, 10), 10) || 0;
+                if (uMax > 0 && diaNum > uMax) return false;
+            }
             var t = String(f.turno == null ? 'dia todo' : f.turno).trim().toLowerCase();
             return t === '' || t === 'dia todo' || t === 'integral';
         });
@@ -3632,7 +3658,7 @@ function abrirLegenda() {
 
         pontos.forEach(function(p) {
             var rowRef = _dados.find(function(r) { return String(r.colaborador_id || r.id) === String(p.id); });
-            if (rowRef && String(rowRef.colab_status || '').trim().toLowerCase() === 'desligado') return;
+            if (rowRef && String(rowRef.colab_status || '').trim().toLowerCase() === 'desligado' && !idsPresentesFech[String(p.id)]) return;
             colabsProcessados[String(p.id)] = true;
             var datasPonto = {};
             (p.dias || []).forEach(function(dia) { datasPonto[_ano + '-' + mm + '-' + _pad2(dia)] = true; });
@@ -3664,12 +3690,12 @@ function abrirLegenda() {
             });
         });
 
-        // Caso haja faltas no prontuário de colaboradores ativos não incluídos em pontos
+        // Caso haja faltas no prontuário de colaboradores ativos (ou desligados presentes no fechamento) não incluídos em pontos
         prontLista.forEach(function(f) {
             var cid = String(f.colaborador_id);
             if (colabsProcessados[cid]) return;
             var colabObj = _dados.find(function(r) { return String(r.colaborador_id || r.id) === cid; });
-            if (colabObj && String(colabObj.colab_status || '').trim().toLowerCase() === 'desligado') return;
+            if (String(f.colab_status || '').trim().toLowerCase() === 'desligado' && !colabObj) return;
             var nomeColab = (colabObj && colabObj.nome_completo) || f.nome_completo || ('Colaborador #' + cid);
             var d = String(f.data_falta || '').substring(0, 10);
             tot.soPront++;
@@ -3857,6 +3883,14 @@ function abrirLegenda() {
         if (p.length !== 3) return 0;
         return parseInt(p[0].length === 4 ? p[2] : p[0], 10) || 0;
     }
+    function _diaPertenceAoMesPonto(s, anoAlvo, mesAlvo) {
+        var str = String(s || '').substring(0, 10);
+        var p = str.split(/[-\/]/);
+        if (p.length !== 3) return false;
+        var y = parseInt(p[0].length === 4 ? p[0] : p[2], 10) || 0;
+        var m = parseInt(p[1], 10) || 0;
+        return y === (parseInt(anoAlvo, 10) || _ano) && m === (parseInt(mesAlvo, 10) || _mes);
+    }
     function _diaTemApontamentoPonto(d) {
         if (!d || d.isFerias === true) return false;
         var temMarcReal = Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(function(m) {
@@ -3877,34 +3911,58 @@ function abrirLegenda() {
             || ((parseInt(d.totalHorasTrabalhadas, 10) || 0) > 0)
             || ((parseInt(d.horasTotalNoturno, 10) || 0) > 0);
     }
+    function _ehFaltaDiaInteiroDesligado(d) {
+        if (!d) return false;
+        var fi = d.faltaDiaInteiro === true ? 1 : (parseInt(d.faltasDiasInteiro, 10) || parseInt(d.faltaDiaInteiro, 10) || 0);
+        if (fi <= 0) return false;
+        if (d.isFerias || d.isHoliday || d.folga || d.idJustification || d.isAtestadoProntuario) return false;
+        if (_diaTemApontamentoPonto(d)) return false;
+        return true;
+    }
     function _ultimoDiaApontamento(dadosPonto) {
         var arr = _extrairSlimPonto(dadosPonto) || [];
         var ultimo = 0;
-        arr.forEach(function(d) { var n = _diaDoMesPonto(d.date); if (n > ultimo && _diaTemApontamentoPonto(d)) ultimo = n; });
+        arr.forEach(function(d) {
+            var dtRef = d.date || d.dateTimeStr;
+            if (!_diaPertenceAoMesPonto(dtRef, _ano, _mes)) return;
+            var n = _diaDoMesPonto(dtRef);
+            if (n > ultimo && _diaTemApontamentoPonto(d)) ultimo = n;
+        });
         return ultimo;
     }
     // Retorna copia do ponto considerando apenas ate o ultimo dia com apontamento (dias sem apontamento
-    // apos isso nao contam como falta nem folga). Retorna null se nao houve nenhum apontamento no mes.
+    // apos isso nao contam como falta nem atraso). Retorna null se nao houve nenhum apontamento no mes.
     function _ajustarPontoDesligado(dados) {
         var ultimo = _ultimoDiaApontamento(dados);
         if (!ultimo) return null;
         var arr = Array.isArray(dados.apuracaoRaw) ? dados.apuracaoRaw : (_extrairSlimPonto(dados) || []);
-        var faltasDias = [], faltas = 0, ajusteAtraso = 0;
+        var faltasDias = [], atrasoAteUltimo = 0;
         arr.forEach(function(d) {
-            var n = _diaDoMesPonto(d.date || d.dateTimeStr);
-            var fi = (d.faltaDiaInteiro === true ? 1 : 0) || parseInt(d.faltasDiasInteiro, 10) || parseInt(d.faltaDiaInteiro, 10) || 0;
-            var fa = parseInt(d.horasFaltaAtraso) || 0;
-            if (n && n <= ultimo) {
-                if (fi > 0) { faltas += fi; faltasDias.push(n); }
-            } else if (n) {
-                var jornada = (parseInt(d.horasUteis) || 0) || (parseInt(d.horasApenasFalta) || 0) || fa;
-                ajusteAtraso += fa - (fi > 0 && fa > 0 ? Math.min(fa, jornada) : 0);
+            var dtRef = d.date || d.dateTimeStr;
+            if (!_diaPertenceAoMesPonto(dtRef, _ano, _mes)) return;
+            var n = _diaDoMesPonto(dtRef);
+            if (!n || n > ultimo) return;
+            var ehFaltaInt = _ehFaltaDiaInteiroDesligado(d);
+            if (ehFaltaInt) faltasDias.push(n);
+            var fa = parseInt(d.horasFaltaAtraso, 10) || 0;
+            var desc = 0;
+            if (ehFaltaInt && fa > 0) {
+                var jornada = (parseInt(d.horasUteis, 10) || 0) || (parseInt(d.horasApenasFalta, 10) || 0) || fa;
+                desc = Math.min(fa, jornada);
             }
+            atrasoAteUltimo += Math.max(0, fa - desc);
+        });
+        var semanasDsr = {};
+        faltasDias.forEach(function(dia) {
+            var dt = new Date(_ano, _mes - 1, dia);
+            var offSeg = (dt.getDay() + 6) % 7;
+            semanasDsr[new Date(_ano, _mes - 1, dia - offSeg).getTime()] = true;
         });
         var copia = Object.assign({}, dados);
-        copia.faltas = faltas;
+        copia.faltas = faltasDias.length;
         copia.data_faltas = JSON.stringify(faltasDias);
-        copia.minutosAtraso = Math.max(0, (parseInt(dados.minutosAtraso) || 0) - ajusteAtraso);
+        copia.minutosAtraso = atrasoAteUltimo;
+        copia.diasDsrFalta = Object.keys(semanasDsr).length;
         copia.ultimoDiaApontamento = ultimo;
         return copia;
     }
@@ -3925,6 +3983,25 @@ function abrirLegenda() {
     function _ordenarDadosPorNome() {
         _dados.sort(function(a, b) { return String(a.nome_completo || '').localeCompare(String(b.nome_completo || ''), 'pt-BR', { sensitivity: 'base' }); });
     }
+    function _colabOcultoFechamentoFront(nome) {
+        var n = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        if (n.indexOf('nicolle') !== -1 && n.indexOf('mez') !== -1) return true;
+        return /\bteste\b/.test(n);
+    }
+    async function _executarEmLotesPonto(lista, limite, workerFn) {
+        var idxFila = 0;
+        var nWorkers = Math.min(limite || 6, lista.length);
+        var workers = [];
+        for (var w = 0; w < nWorkers; w++) {
+            workers.push((async function() {
+                while (idxFila < lista.length) {
+                    var atual = idxFila++;
+                    await workerFn(lista[atual], atual);
+                }
+            })());
+        }
+        await Promise.all(workers);
+    }
 
     async function buscarPontoTodos() {
         if (!_mes || !_ano) { Swal.fire({ icon: "warning", text: "Busque um mês antes de carregar o ponto." }); return; }
@@ -3934,45 +4011,197 @@ function abrirLegenda() {
         if (btn) { btn.disabled = true; btn.innerHTML = "<i class=\"ph ph-spinner\"></i> Buscando..."; }
         if (badge) badge.style.display = "none";
 
-        // Colaboradores desligados não entram no Fechamento nem no comparativo de faltas
+        // Guarda desligados que já estavam na tela neste mês (caso dê erro de rede temporário ou precise limpar)
+        var desligadosAtuaisMap = {};
+        _dados.forEach(function(r) {
+            if (String(r.colab_status || '').trim().toLowerCase() === 'desligado') {
+                desligadosAtuaisMap[String(r.colaborador_id || r.id)] = r;
+            }
+        });
+
+        // Mantém em _dados inicialmente apenas os ativos/férias/afastados; desligados entram abaixo se tiverem ponto no mês
         _dados = _dados.filter(function(r) { return String(r.colab_status || '').trim().toLowerCase() !== 'desligado'; });
-        var colabsComCpf = _dados.filter(function(r) { return r.cpf || r.colaborador_id; });
+        var colabsAtivos = _dados.filter(function(r) { return r.cpf || r.colaborador_id; });
+
+        // Busca lista de colaboradores desligados para checar se tiveram apontamento de ponto no mês buscado
+        var colabsDesligados = [];
+        try {
+            var respColabs = await fetch('/api/colaboradores', { headers: { 'Authorization': 'Bearer ' + getToken() } });
+            if (respColabs.ok) {
+                var listaTodos = await respColabs.json();
+                colabsDesligados = (Array.isArray(listaTodos) ? listaTodos : []).filter(function(c) {
+                    if (!c || _colabOcultoFechamentoFront(c.nome_completo)) return false;
+                    if (String(c.status || '').trim().toLowerCase() !== 'desligado') return false;
+                    var cpfLimpo = String(c.cpf || '').replace(/\D/g, '');
+                    return cpfLimpo.length >= 8;
+                });
+            }
+        } catch (eDesl) {
+            console.warn('[fechamento] Não foi possível listar colaboradores desligados:', eDesl);
+        }
+
+        var filaBusca = colabsAtivos.map(function(row) { return { tipo: 'ativo', row: row }; })
+            .concat(colabsDesligados.map(function(c) { return { tipo: 'desligado', colab: c }; }));
+
         var ok = 0, semCadastro = 0, erros = 0;
         var nomesOk = [], nomesSem = [];
-        var pontosCarregados = []; // { id, nome, dias[] } para comparar faltas com o prontuario
+        var pontosCarregados = []; // { id, nome, dias[], ultimoDia? } para comparar faltas com o prontuario
+        var desligadosComPonto = []; // { id, nome, colab, dados }
+        var desligadosComErroRede = [];
+        var desligadosLimparIds = [];
 
-        Swal.fire({ title: "Buscando ponto...", html: "0 / " + colabsComCpf.length + " colaboradores", allowOutsideClick: false, didOpen: function() { Swal.showLoading(); } });
+        Swal.fire({ title: "Buscando ponto...", html: "0 / " + filaBusca.length + " colaboradores", allowOutsideClick: false, didOpen: function() { Swal.showLoading(); } });
 
-        var total = colabsComCpf.length;
+        var total = filaBusca.length;
         var concluidos = 0;
 
-        await Promise.allSettled(colabsComCpf.map(async function(row) {
-            var cpf = (row.cpf || "").replace(/[.\-]/g, "");
-            var idx = _dados.indexOf(row);
-            if (!cpf) { semCadastro++; nomesSem.push(row.nome_completo); concluidos++; return; }
-            try {
-                var resp = await fetch("/api/diretoria/controlid/ponto-colaborador?cpf=" + encodeURIComponent(cpf) + "&mes=" + _mes + "&ano=" + _ano,
-                    { headers: { "Authorization": "Bearer " + getToken() } });
-                var dados = await resp.json();
-                if (dados.success && dados.encontrado) {
-                    _dadosPonto[row.colaborador_id || row.id] = dados;
-                    aplicarPontoNaTabela(idx, dados);
-                    ok++;
-                    nomesOk.push(row.nome_completo);
-                    var _diasFaltaPonto = [];
-                    try { _diasFaltaPonto = JSON.parse(dados.data_faltas || '[]'); } catch (eDf) { _diasFaltaPonto = []; }
-                    pontosCarregados.push({ id: row.colaborador_id || row.id, nome: row.nome_completo, dias: Array.isArray(_diasFaltaPonto) ? _diasFaltaPonto : [] });
-                } else {
+        await _executarEmLotesPonto(filaBusca, 6, async function(item) {
+            if (item.tipo === 'ativo') {
+                var row = item.row;
+                var cpf = (row.cpf || "").replace(/[.\-]/g, "");
+                var idx = _dados.indexOf(row);
+                if (!cpf) {
                     semCadastro++;
-                    nomesSem.push(row.nome_completo + (dados.aviso ? ' (sem apuração)' : ''));
-                    if (dados.success) zerarColunasPonto(idx); // sem ponto no RHID: nao manter valor antigo
+                    nomesSem.push(row.nome_completo);
+                    concluidos++;
+                    Swal.update({ html: concluidos + " / " + total + " colaboradores" });
+                    return;
                 }
-            } catch(e) {
-                erros++;
+                try {
+                    var resp = await fetch("/api/diretoria/controlid/ponto-colaborador?cpf=" + encodeURIComponent(cpf) + "&mes=" + _mes + "&ano=" + _ano,
+                        { headers: { "Authorization": "Bearer " + getToken() } });
+                    if (!resp.ok) {
+                        erros++;
+                    } else {
+                        var dados = await resp.json();
+                        if (dados.success && dados.encontrado) {
+                            _dadosPonto[row.colaborador_id || row.id] = dados;
+                            aplicarPontoNaTabela(idx, dados);
+                            ok++;
+                            nomesOk.push(row.nome_completo);
+                            var _diasFaltaPonto = [];
+                            try { _diasFaltaPonto = JSON.parse(dados.data_faltas || '[]'); } catch (eDf) { _diasFaltaPonto = []; }
+                            pontosCarregados.push({ id: row.colaborador_id || row.id, nome: row.nome_completo, dias: Array.isArray(_diasFaltaPonto) ? _diasFaltaPonto : [] });
+                        } else if (dados.encontrado === false) {
+                            semCadastro++;
+                            nomesSem.push(row.nome_completo + (dados.aviso ? ' (sem apuração)' : ''));
+                            zerarColunasPonto(idx);
+                        } else {
+                            erros++;
+                        }
+                    }
+                } catch (e) {
+                    erros++;
+                }
+            } else {
+                var cDesl = item.colab;
+                var cidDesl = String(cDesl.id);
+                var cpfDesl = String(cDesl.cpf || '').replace(/\D/g, '');
+                try {
+                    var respD = await fetch("/api/diretoria/controlid/ponto-colaborador?cpf=" + encodeURIComponent(cpfDesl) + "&mes=" + _mes + "&ano=" + _ano,
+                        { headers: { "Authorization": "Bearer " + getToken() } });
+                    if (!respD.ok) {
+                        erros++;
+                        if (desligadosAtuaisMap[cidDesl]) desligadosComErroRede.push(desligadosAtuaisMap[cidDesl]);
+                    } else {
+                        var dadosD = await respD.json();
+                        if (dadosD.success && dadosD.encontrado) {
+                            var ajustado = _ajustarPontoDesligado(dadosD);
+                            if (ajustado && ajustado.ultimoDiaApontamento > 0) {
+                                desligadosComPonto.push({ id: cidDesl, nome: cDesl.nome_completo, colab: cDesl, dados: ajustado });
+                            } else {
+                                delete _dadosPonto[cidDesl];
+                                if (desligadosAtuaisMap[cidDesl]) desligadosLimparIds.push(cidDesl);
+                            }
+                        } else {
+                            delete _dadosPonto[cidDesl];
+                            if (desligadosAtuaisMap[cidDesl]) desligadosLimparIds.push(cidDesl);
+                        }
+                    }
+                } catch (eD) {
+                    erros++;
+                    if (desligadosAtuaisMap[cidDesl]) desligadosComErroRede.push(desligadosAtuaisMap[cidDesl]);
+                }
             }
             concluidos++;
             Swal.update({ html: concluidos + " / " + total + " colaboradores" });
-        }));
+        });
+
+        // Se algum desligado já carregado sofreu falha momentânea de rede, preserva a linha anterior sem apagar
+        desligadosComErroRede.forEach(function(rAnt) {
+            var idAnt = String(rAnt.colaborador_id || rAnt.id);
+            if (!_dados.some(function(x) { return String(x.colaborador_id || x.id) === idAnt; })) {
+                _dados.push(rAnt);
+            }
+        });
+
+        // Persiste apuracao_ponto dos desligados com ponto (e limpa eventuais desligados sem ponto no mês)
+        if (desligadosComPonto.length > 0 || desligadosLimparIds.length > 0) {
+            var itensDeslSalvar = [];
+            desligadosComPonto.forEach(function(dp) {
+                var slimD = _extrairSlimPonto(dp.dados);
+                if (slimD) itensDeslSalvar.push({ colaborador_id: dp.id, apuracao_ponto: JSON.stringify(slimD) });
+            });
+            desligadosLimparIds.forEach(function(idLimpar) {
+                itensDeslSalvar.push({ colaborador_id: idLimpar, apuracao_ponto: null });
+            });
+            if (itensDeslSalvar.length > 0) {
+                try {
+                    await fetch('/api/fechamento/salvar-ponto', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
+                        body: JSON.stringify({ mes: _mes, ano: _ano, itens: itensDeslSalvar })
+                    });
+                } catch (eSpD) {
+                    console.warn('[fechamento] Aviso ao salvar ponto de desligados:', eSpD);
+                }
+            }
+        }
+
+        // Carrega as linhas completas do fechamento para os desligados que tiveram apontamento no mês
+        if (desligadosComPonto.length > 0) {
+            var mapaRowsServer = {};
+            try {
+                var respFechDesl = await fetch('/api/fechamento/' + _ano + '/' + _mes, {
+                    headers: { 'Authorization': 'Bearer ' + getToken() }
+                });
+                if (respFechDesl.ok) {
+                    var listaFechDesl = await respFechDesl.json();
+                    (Array.isArray(listaFechDesl) ? listaFechDesl : []).forEach(function(r) {
+                        mapaRowsServer[String(r.colaborador_id || r.id)] = _normalizarRowFechamento(r);
+                    });
+                }
+            } catch (eRf) {
+                console.warn('[fechamento] Aviso ao recarregar linhas de desligados:', eRf);
+            }
+
+            desligadosComPonto.forEach(function(dp) {
+                var rowDesl = desligadosAtuaisMap[dp.id] || mapaRowsServer[dp.id];
+                if (!rowDesl) {
+                    rowDesl = _normalizarRowFechamento(Object.assign({}, dp.colab, {
+                        colaborador_id: dp.colab.id,
+                        colab_status: dp.colab.status || 'Desligado'
+                    }));
+                }
+                var idxD = _dados.findIndex(function(r) { return String(r.colaborador_id || r.id) === dp.id; });
+                if (idxD < 0) {
+                    _dados.push(rowDesl);
+                    idxD = _dados.length - 1;
+                }
+                _dadosPonto[dp.id] = dp.dados;
+                aplicarPontoNaTabela(idxD, dp.dados);
+                ok++;
+                nomesOk.push(dp.nome);
+                var _diasFaltaDesl = [];
+                try { _diasFaltaDesl = JSON.parse(dp.dados.data_faltas || '[]'); } catch (eDfD) { _diasFaltaDesl = []; }
+                pontosCarregados.push({
+                    id: dp.id,
+                    nome: dp.nome,
+                    dias: Array.isArray(_diasFaltaDesl) ? _diasFaltaDesl : [],
+                    ultimoDia: dp.dados.ultimoDiaApontamento
+                });
+            });
+        }
 
         Swal.close();
         _ordenarDadosPorNome();
@@ -4004,9 +4233,9 @@ function abrirLegenda() {
         }
 
         var msgTipo = ok > 0 ? "success" : "warning";
-        var msgTxt = ok + " colaborador(es) com ponto carregado.";
+        var msgTxt = ok + " colaborador(es) com ponto carregado" + (desligadosComPonto.length > 0 ? " (incluindo " + desligadosComPonto.length + " desligado(s) com ponto no mês)." : ".");
         if (semCadastro > 0) msgTxt += "\n" + semCadastro + " sem cadastro no RHID: " + nomesSem.slice(0,3).join(", ") + (nomesSem.length > 3 ? "..." : "");
-        if (erros > 0) msgTxt += "\n" + erros + " erros de conexão.";
+        if (erros > 0) msgTxt += "\n" + erros + " erro(s) de conexão.";
         var _mostrouFaltas = false;
         try { _mostrouFaltas = await compararFaltasPontoProntuario(pontosCarregados, msgTxt); }
         catch (eFalt) { console.warn('[fechamento] Comparativo de faltas falhou:', eFalt); }
