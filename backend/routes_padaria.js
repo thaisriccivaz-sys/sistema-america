@@ -4,20 +4,15 @@
 // Registro no server.js:
 //   require('./routes_padaria')(app, db, authenticateToken, r2, sendMailHelper);
 //
-// - Anexo da imagem (foto) do fechamento manuscrito da padaria
-// - Leitura e análise via IA (Gemini) → linhas: data, quantidade, valor, observação
-// - Tabela editável na tela (conferência da leitura), planilha XLSX
-// - Envio ao financeiro (e-mail editável) com a planilha em anexo e os dados para pagamento
-// - Imagem guardada no Cloudflare R2 (fallback base64 no banco quando o R2 não está configurado)
+// - Geração automática de todos os dias úteis do mês (segunda a sexta, excluindo sábados, domingos e feriados)
+// - Padrão por dia útil: Quantidade = 55 (editável) | Valor = R$ 41,25 (editável) | Observação livre
+// - Suporte a exclusão de linhas e inclusão de linhas avulsas (com Observação obrigatória)
+// - Planilha XLSX e envio ao Financeiro informando pagamento até o 5º dia útil do mês
 // ═══════════════════════════════════════════════════════════════════════════════
 "use strict";
 
 const path = require('path');
-const multer = require('multer');
 const ExcelJS = require('exceljs');
-const { GoogleGenerativeAI } = require('@google/generative-ai');
-let sharp = null;
-try { sharp = require('sharp'); } catch (e) { /* sharp opcional: usa a imagem original */ }
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const pad2 = n => String(n).padStart(2, '0');
@@ -25,168 +20,156 @@ const mesValido = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ''));
 const mesLabel = m => { const [y, mm] = String(m).split('-'); return `${MESES[parseInt(mm, 10) - 1]}/${y}`; };
 const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
 
-// ── Normalização de valores lidos pela IA ───────────────────────────────────
+const QTD_PADRAO_DIA_UTIL = 55;
+const VALOR_PADRAO_DIA_UTIL = 41.25;
+
 function parseNumeroBR(v) {
     if (typeof v === 'number') return isFinite(v) ? v : 0;
     let s = String(v == null ? '' : v).replace(/[^\d.,-]/g, '');
     if (!s) return 0;
-    if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');   // 1.234,56
-    else if (s.includes(',')) s = s.replace(',', '.');                                       // 41,25
+    if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
+    else if (s.includes(',')) s = s.replace(',', '.');
     const n = parseFloat(s);
     return isFinite(n) ? n : 0;
 }
 
-function parseDataDDMM(txt) {
-    const m = String(txt || '').match(/(\d{1,2})\s*[\/.\-]\s*(\d{1,2})(?:\s*[\/.\-]\s*(\d{2,4}))?/);
+function parseDataDDMM(txt, anoPadrao) {
+    const m = String(txt || '').trim().match(/^(\d{1,2})\s*[\/.\-]\s*(\d{1,2})(?:\s*[\/.\-]\s*(\d{2,4}))?$/);
     if (!m) return null;
     const dia = parseInt(m[1], 10), mes = parseInt(m[2], 10);
     if (dia < 1 || dia > 31 || mes < 1 || mes > 12) return null;
-    let ano = null;
-    if (m[3]) { ano = parseInt(m[3], 10); if (ano < 100) ano += 2000; }
+    let ano = anoPadrao ? parseInt(anoPadrao, 10) : new Date().getFullYear();
+    if (m[3]) {
+        ano = parseInt(m[3], 10);
+        if (ano < 100) ano += 2000;
+    }
     return { dia, mes, ano };
 }
 
-// ── Análise da imagem via IA (Gemini) ───────────────────────────────────────
-async function candidatosGemini() {
-    const preferencia = ['models/gemini-3.6-flash', 'models/gemini-3.5-flash', 'models/gemini-3.7-flash', 'models/gemini-flash-latest', 'models/gemini-2.5-flash'];
-    let disponiveis = [];
-    try {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${process.env.GEMINI_API_KEY}`);
-        if (r.ok) { const d = await r.json(); disponiveis = (d.models || []).map(m => m.name); }
-    } catch (e) { console.warn('[PADARIA] Aviso ao listar modelos do Gemini:', e.message); }
-    let lista = [];
-    if (disponiveis.length) {
-        lista = preferencia.filter(m => disponiveis.includes(m)).map(m => m.replace('models/', ''));
-        if (!lista.length) {
-            lista = disponiveis.filter(n => n.includes('flash') && !/lite|preview|tts|image/.test(n)).map(m => m.replace('models/', ''));
+// ── Calendário de Feriados (Nacionais + Estadual SP + Municipal Guarulhos) ───
+function calcularPascoa(ano) {
+    const a = ano % 19;
+    const b = Math.floor(ano / 100);
+    const c = ano % 100;
+    const d = Math.floor(b / 4);
+    const e = b % 4;
+    const f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3);
+    const h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4);
+    const k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const mes = Math.floor((h + l - 7 * m + 114) / 31);
+    const dia = ((h + l - 7 * m + 114) % 31) + 1;
+    return new Date(ano, mes - 1, dia, 12, 0, 0);
+}
+
+function somarDiasData(dtBase, dias) {
+    const d = new Date(dtBase.getTime());
+    d.setDate(d.getDate() + dias);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function obterMapaFeriadosAno(anoInput) {
+    const ano = parseInt(anoInput, 10) || new Date().getFullYear();
+    const pascoa = calcularPascoa(ano);
+    const mapa = new Map();
+
+    // Feriados Nacionais fixos
+    mapa.set(`${ano}-01-01`, 'Confraternização Universal');
+    mapa.set(`${ano}-04-21`, 'Tiradentes');
+    mapa.set(`${ano}-05-01`, 'Dia do Trabalho');
+    mapa.set(`${ano}-09-07`, 'Independência do Brasil');
+    mapa.set(`${ano}-10-12`, 'Nossa Senhora Aparecida');
+    mapa.set(`${ano}-11-02`, 'Finados');
+    mapa.set(`${ano}-11-15`, 'Proclamação da República');
+    if (ano >= 2024) {
+        mapa.set(`${ano}-11-20`, 'Dia da Consciência Negra');
+    }
+    mapa.set(`${ano}-12-25`, 'Natal');
+
+    // Feriados móveis (Carnaval, Sexta-feira Santa e Corpus Christi)
+    mapa.set(somarDiasData(pascoa, -48), 'Carnaval (Segunda-feira)');
+    mapa.set(somarDiasData(pascoa, -47), 'Carnaval');
+    mapa.set(somarDiasData(pascoa, -2),  'Sexta-feira Santa');
+    mapa.set(somarDiasData(pascoa, 60),  'Corpus Christi');
+
+    // Feriados Estaduais SP / Municipais Guarulhos (padrão América Rental)
+    mapa.set(`${ano}-07-09`, 'Revolução Constitucionalista (SP)');
+    mapa.set(`${ano}-12-08`, 'Aniversário de Guarulhos / N. Sra. da Conceição');
+
+    return mapa;
+}
+
+function gerarDiasUteisMesPadaria(mesStr) {
+    const [anoStr, mmStr] = String(mesStr).split('-');
+    const ano = parseInt(anoStr, 10);
+    const mes = parseInt(mmStr, 10);
+    const feriadosAno = obterMapaFeriadosAno(ano);
+    const ultimoDia = new Date(ano, mes, 0).getDate();
+
+    const linhas = [];
+    const feriadosExcluidos = [];
+
+    for (let dia = 1; dia <= ultimoDia; dia++) {
+        const dt = new Date(ano, mes - 1, dia, 12, 0, 0);
+        const dow = dt.getDay(); // 0 = domingo, 6 = sábado
+        if (dow === 0 || dow === 6) continue;
+
+        const iso = `${ano}-${pad2(mes)}-${pad2(dia)}`;
+        if (feriadosAno.has(iso)) {
+            feriadosExcluidos.push({ data: iso, nome: feriadosAno.get(iso) });
+            continue;
         }
+
+        linhas.push({
+            data: iso,
+            quantidade: QTD_PADRAO_DIA_UTIL,
+            valor: VALOR_PADRAO_DIA_UTIL,
+            observacao: '',
+            avulsa: false
+        });
     }
-    if (!lista.length) lista = ['gemini-3.6-flash', 'gemini-2.5-flash'];
-    return lista;
-}
 
-const PROMPT_PADARIA = `Você é um assistente de leitura de documentos manuscritos. A imagem é a foto de uma folha de fechamento mensal de uma padaria (fornecedora de lanches), preenchida à mão, com colunas: DATA, QUANTIDADE, VALOR e NOME. No topo há o nome da firma/empresa e, no rodapé, pode haver um campo "Valor" com o total escrito à mão.
-
-Leia TODAS as linhas preenchidas da tabela, de cima para baixo, e responda SOMENTE com um JSON válido (sem markdown, sem comentários), neste formato exato:
-{
-  "linhas": [
-    { "data": "dd/mm", "quantidade": 55, "valor": 41.25, "observacao": "", "incerto": false }
-  ],
-  "total_escrito": 907.5,
-  "observacao_geral": ""
-}
-
-Regras:
-- "data": exatamente dd/mm (se houver o ano escrito, use dd/mm/aaaa). Zeros à esquerda (ex.: "01/10").
-- "quantidade": número inteiro.
-- "valor": número decimal com ponto (ex.: 41.25). Nunca inclua "R$".
-- "observacao": texto escrito na coluna NOME ou anotação ao lado da linha; use "" quando não houver nada.
-- "incerto": true somente se a leitura daquela linha (data, quantidade ou valor) estiver duvidosa/ilegível; caso contrário false.
-- NÃO invente linhas: ignore as linhas em branco. NÃO corrija nem "complete" valores: transcreva o que está escrito.
-- "total_escrito": o total escrito à mão no campo "Valor" do rodapé (número decimal com ponto). Se houver um número de telefone/PIX ao lado, ignore-o e use apenas o valor monetário. Use null se não houver.
-- "observacao_geral": qualquer outra anotação relevante da folha (ex.: nome da firma, avisos). Use "" se não houver.`;
-
-const esperar = ms => new Promise(r => setTimeout(r, ms));
-const resumoErro = e => String((e && e.message) || e || '')
-    .replace(/\[GoogleGenerativeAI Error\]: Error fetching from \S+: /i, '')
-    .replace(/\s+/g, ' ').trim().slice(0, 140);
-
-async function analisarImagemIA(buffer, mimeType) {
-    if (!process.env.GEMINI_API_KEY) throw new Error('Chave da API do Gemini não configurada no servidor.');
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const candidatos = await candidatosGemini();
-    const parte = { inlineData: { data: buffer.toString('base64'), mimeType: mimeType || 'image/jpeg' } };
-    const tentativas = [];     // relatório de TODAS as falhas (a mensagem final mostra a causa real, não só o último modelo)
-    const MAX_TENTATIVAS_POR_MODELO = 3;
-
-    for (const nome of candidatos) {
-        let pularModelo = false;
-        for (let t = 1; t <= MAX_TENTATIVAS_POR_MODELO && !pularModelo; t++) {
-            try {
-                console.log(`[PADARIA][Gemini] Modelo ${nome} (tentativa ${t}/${MAX_TENTATIVAS_POR_MODELO})`);
-                const model = genAI.getGenerativeModel({ model: nome, generationConfig: { temperature: 0, responseMimeType: 'application/json' } });
-                const result = await model.generateContent([PROMPT_PADARIA, parte]);
-                const json = extrairJson(result.response.text());
-                console.log(`[PADARIA][Gemini] Sucesso com modelo: ${nome}`);
-                return json;
-            } catch (e) {
-                const msg = String((e && e.message) || '');
-                console.warn(`[PADARIA][Gemini] Falha com ${nome} (tentativa ${t}): ${msg.substring(0, 200)}`);
-                tentativas.push(`${nome}: ${resumoErro(e)}`);
-
-                const semCota = /429|quota|RESOURCE_EXHAUSTED/i.test(msg);
-                const cotaZerada = semCota && /limit:\s*0|per day|PerDay/i.test(msg);
-                const modeloIndisponivel = /404|no longer available|not found|not supported/i.test(msg);
-                const transitorio = /503|500|502|504|high demand|overloaded|unavailable|fetch failed|ECONNRESET|ETIMEDOUT|JSON|Unexpected token|Unterminated|truncad/i.test(msg);
-
-                if (cotaZerada || modeloIndisponivel) { pularModelo = true; continue; }          // próximo modelo
-                if (semCota || transitorio) {                                                      // mesmo modelo, após uma pausa
-                    if (t < MAX_TENTATIVAS_POR_MODELO) await esperar(semCota ? 6000 : 2000 * t);
-                    continue;
-                }
-                // Erro inesperado (ex.: chave inválida, imagem recusada): tentar outro modelo não adianta
-                throw new Error('Falha ao analisar a imagem via IA: ' + resumoErro(e));
-            }
-        }
-    }
-    const detalhe = tentativas.slice(0, 6).join(' | ');
-    throw new Error('Não foi possível analisar a imagem agora (serviço de IA indisponível ou sem cota). Tente novamente em instantes. Detalhes: ' + detalhe);
-}
-
-function extrairJson(texto) {
-    let t = String(texto || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-    const ini = t.indexOf('{'), fim = t.lastIndexOf('}');
-    if (ini < 0 || fim < ini) throw new Error('A IA não retornou um JSON válido (JSON ausente).');
-    return JSON.parse(t.slice(ini, fim + 1));
-}
-
-// Converte o JSON da IA em linhas normalizadas + mês de referência
-function normalizarAnalise(json, mesPadrao, hoje) {
-    hoje = hoje || new Date();
-    const brutas = Array.isArray(json && json.linhas) ? json.linhas : [];
-    const parsed = brutas.map(l => ({ l, d: parseDataDDMM(l && l.data) }));
-
-    // Mês de referência: o mês mais frequente entre as datas lidas
-    const cont = {};
-    parsed.forEach(p => { if (p.d) cont[p.d.mes] = (cont[p.d.mes] || 0) + 1; });
-    let mesRef = mesValido(mesPadrao) ? mesPadrao : `${hoje.getFullYear()}-${pad2(hoje.getMonth() + 1)}`;
-    const meses = Object.keys(cont).sort((a, b) => cont[b] - cont[a]);
-    if (meses.length) {
-        const mm = parseInt(meses[0], 10);
-        let ano = hoje.getFullYear();
-        const comAno = parsed.find(p => p.d && p.d.mes === mm && p.d.ano);
-        if (comAno) ano = comAno.d.ano;
-        else if (mm > hoje.getMonth() + 1) ano -= 1;     // ex.: folha de dezembro lida em janeiro
-        mesRef = `${ano}-${pad2(mm)}`;
-    }
-    const anoRef = mesRef.slice(0, 4);
-
-    const linhas = parsed.map(({ l, d }) => ({
-        data: d ? `${d.ano || anoRef}-${pad2(d.mes)}-${pad2(d.dia)}` : '',
-        quantidade: Math.max(0, Math.round(parseNumeroBR(l && l.quantidade))),
-        valor: round2(Math.max(0, parseNumeroBR(l && l.valor))),
-        observacao: String((l && l.observacao) || '').trim().slice(0, 500),
-        incerto: !!(l && l.incerto) || !d
-    }));
-    const totalEscrito = (json && json.total_escrito != null && json.total_escrito !== '') ? round2(parseNumeroBR(json.total_escrito)) : null;
-    return { mesRef, linhas, totalEscrito: totalEscrito && totalEscrito > 0 ? totalEscrito : null, observacaoGeral: String((json && json.observacao_geral) || '').trim().slice(0, 1000) };
+    return { linhas, feriadosExcluidos };
 }
 
 // ── Validação das linhas vindas do frontend ─────────────────────────────────
-function sanitizarLinhas(arr) {
+function sanitizarLinhas(arr, mesContexto) {
     if (!Array.isArray(arr)) throw new Error('Linhas inválidas.');
     if (arr.length > 400) throw new Error('Linhas demais (máximo 400).');
-    return arr.map(l => {
-        const data = /^\d{4}-\d{2}-\d{2}$/.test(String(l && l.data || '')) ? l.data : '';
+    const anoCtx = mesValido(mesContexto) ? parseInt(String(mesContexto).slice(0, 4), 10) : new Date().getFullYear();
+
+    return arr.map((l, idx) => {
+        const rawData = String((l && l.data) || '').trim();
+        let data = '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rawData)) {
+            data = rawData;
+        } else if (rawData) {
+            const p = parseDataDDMM(rawData, anoCtx);
+            if (p) data = `${p.ano}-${pad2(p.mes)}-${pad2(p.dia)}`;
+        }
+        const avulsa = !!(l && l.avulsa);
+        const observacao = String((l && l.observacao) || '').slice(0, 500);
+        if (avulsa && !observacao.trim()) {
+            throw new Error(`Preencha obrigatoriamente o campo de Observação na linha avulsa (${data ? fmtDataCurtaBR(data) : 'linha ' + (idx + 1)}).`);
+        }
         return {
             data,
             quantidade: Math.max(0, Math.round(parseNumeroBR(l && l.quantidade))),
             valor: round2(Math.max(0, parseNumeroBR(l && l.valor))),
-            observacao: String((l && l.observacao) || '').slice(0, 500),
-            incerto: !!(l && l.incerto)
+            observacao,
+            avulsa
         };
     });
 }
+
+const fmtDataCurtaBR = iso => {
+    const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1].slice(-2)}` : '';
+};
+
 const totaisLinhas = linhas => ({
     qtd: linhas.reduce((a, l) => a + (Number(l.quantidade) || 0), 0),
     valor: round2(linhas.reduce((a, l) => a + (Number(l.valor) || 0), 0))
@@ -201,11 +184,6 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
         padaria_pagto_cpf: '454.522.508-08',
         padaria_pagto_pix: '(17) 98170-4008'
     };
-    const uploadMem = multer({
-        storage: multer.memoryStorage(),
-        limits: { fileSize: 20 * 1024 * 1024 },
-        fileFilter: (req, file, cb) => cb(null, /^image\//i.test(file.mimetype))
-    });
 
     // ── Helpers de banco (promises) ────────────────────────────────────────────
     const dbRun = (sql, params = []) => new Promise((resolve, reject) => {
@@ -257,7 +235,6 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
 
     // ── Utilidades ──────────────────────────────────────────────────────────────
     const isoHoje = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
-    const fmtDataBR = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
     const brl = v => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const usuarioReq = req => (req.user && (req.user.username || req.user.nome)) || 'Sistema';
@@ -287,7 +264,7 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
     }
     const guard = [authenticateToken, requirePadaria];
 
-    // ── R2 ──────────────────────────────────────────────────────────────────────
+    // ── R2 (somente leitura para eventuais registros históricos; nunca apagar do R2) ──
     const r2Pronto = () => !!(r2 && typeof r2.isReady === 'function' && r2.isReady());
     async function r2Baixar(key) {
         const f = await r2.downloadStreamFromR2(key);
@@ -295,24 +272,13 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
         if (f && f.stream) { const chunks = []; for await (const c of f.stream) chunks.push(Buffer.from(c)); return Buffer.concat(chunks); }
         throw new Error('Arquivo não encontrado no R2');
     }
-    function r2KeyPadaria(mes, ext) {
-        const [y, m] = mes.split('-');
-        const dd = isoHoje().slice(8, 10);
-        const hash = Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
-        return `Financeiro/Padaria/Fechamentos/${y}/${m}/${dd}_Padaria_${mes}_${hash}.${ext}`;
-    }
-    async function apagarImagemR2(key) {
-        if (key && r2Pronto()) {
-            try { await r2.deleteFromR2(key); } catch (e) { console.warn('[PADARIA] Falha ao apagar imagem do R2:', e.message); }
-        }
-    }
 
     // ── Planilha XLSX ───────────────────────────────────────────────────────────
     async function gerarPlanilhaBuffer(mes, linhas, pagto) {
         const wb = new ExcelJS.Workbook();
         wb.creator = 'América Rental';
         const ws = wb.addWorksheet('Padaria');
-        ws.columns = [{ key: 'data', width: 16 }, { key: 'qtd', width: 14 }, { key: 'valor', width: 16 }, { key: 'obs', width: 50 }];
+        ws.columns = [{ key: 'data', width: 16 }, { key: 'qtd', width: 14 }, { key: 'valor', width: 16 }, { key: 'obs', width: 52 }];
         ws.mergeCells('A1:D1');
         ws.getCell('A1').value = `Padaria — Fechamento — ${mesLabel(mes)}`;
         ws.getCell('A1').font = { bold: true, size: 14 };
@@ -326,14 +292,17 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
         });
         const ordenadas = linhas.slice().sort((a, b) => String(a.data || '9999').localeCompare(String(b.data || '9999')));
         ordenadas.forEach(l => {
-            const r = ws.addRow([fmtDataBR(l.data), l.quantidade, l.valor, l.observacao || '']);
+            const obsTxt = l.avulsa && l.observacao
+                ? `[Avulsa] ${l.observacao}`
+                : (l.observacao || '');
+            const r = ws.addRow([fmtDataCurtaBR(l.data), l.quantidade, l.valor, obsTxt]);
             r.getCell(1).alignment = { horizontal: 'center' };
             r.getCell(2).alignment = { horizontal: 'center' };
             r.getCell(3).numFmt = '"R$" #,##0.00';
             r.getCell(4).alignment = { wrapText: true, vertical: 'top' };
         });
         const t = totaisLinhas(linhas);
-        const tr = ws.addRow([`TOTAL — ${linhas.length} dia(s)`, t.qtd, t.valor, '']);
+        const tr = ws.addRow([`TOTAL — ${linhas.length} item(ns)`, t.qtd, t.valor, '']);
         tr.font = { bold: true };
         tr.getCell(2).alignment = { horizontal: 'center' };
         tr.getCell(3).numFmt = '"R$" #,##0.00';
@@ -342,6 +311,7 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
             ws.addRow([]);
             const h = ws.addRow(['Dados para pagamento']);
             h.font = { bold: true };
+            ws.addRow(['Prazo de pagamento', 'Deve ser pago até o 5º (quinto) dia útil do mês']);
             ws.addRow(['Favorecido', pagto.favorecido || '']);
             ws.addRow(['CPF', pagto.cpf || '']);
             ws.addRow(['Chave PIX (celular)', pagto.pix || '']);
@@ -371,19 +341,34 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
         linhas.map(([k, v]) => `<p style="margin:4px 0;"><strong>${esc(k)}:</strong> ${esc(v)}</p>`).join('')}</div>`;
 
     // ── Serialização de um fechamento para o frontend ──────────────────────────
-    function paraCliente(row) {
+    function paraCliente(row, feriadosExcluidos) {
         if (!row) return null;
         let linhas = [];
         try { linhas = JSON.parse(row.linhas_json || '[]'); } catch (e) { linhas = []; }
+        linhas = linhas.map(l => ({
+            data: l.data || '',
+            quantidade: Number(l.quantidade) || 0,
+            valor: round2(Number(l.valor) || 0),
+            observacao: String(l.observacao || ''),
+            avulsa: !!l.avulsa
+        }));
         const t = totaisLinhas(linhas);
+        const calcFer = feriadosExcluidos || gerarDiasUteisMesPadaria(row.mes_ref).feriadosExcluidos;
         return {
-            id: row.id, mes_ref: row.mes_ref, linhas,
-            qtd_total: t.qtd, valor_total: t.valor,
-            valor_total_escrito: row.valor_total_escrito,
+            id: row.id,
+            mes_ref: row.mes_ref,
+            linhas,
+            feriados_excluidos: calcFer,
+            qtd_total: t.qtd,
+            valor_total: t.valor,
             observacao_geral: row.observacao_geral || '',
-            nome_arquivo: row.nome_arquivo, tem_imagem: !!(row.r2_key || row.imagem_base64),
-            criado_por: row.criado_por, criado_em: row.criado_em, atualizado_em: row.atualizado_em,
-            enviado_em: row.enviado_em, enviado_por: row.enviado_por, email_destino: row.email_destino, enviado_valor: row.enviado_valor,
+            criado_por: row.criado_por,
+            criado_em: row.criado_em,
+            atualizado_em: row.atualizado_em,
+            enviado_em: row.enviado_em,
+            enviado_por: row.enviado_por,
+            email_destino: row.email_destino,
+            enviado_valor: row.enviado_valor,
             alterado_apos_envio: row.enviado_em ? Math.round((row.enviado_valor || 0) * 100) !== Math.round(t.valor * 100) : false
         };
     }
@@ -413,95 +398,84 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
         } catch (e) { res.status(500).json({ error: e.message }); }
     });
 
-    // Fechamento do mês
+    // Fechamento do mês (gera automaticamente os dias úteis Seg–Sex sem feriados quando ainda não existir no mês)
     app.get('/api/padaria/fechamento', guard, async (req, res) => {
         try {
             const mes = mesValido(req.query.mes) ? req.query.mes : isoHoje().slice(0, 7);
-            const row = await dbGet('SELECT id, mes_ref, linhas_json, qtd_total, valor_total, valor_total_escrito, observacao_geral, r2_key, imagem_base64, nome_arquivo, criado_por, criado_em, atualizado_em, enviado_em, enviado_por, email_destino, enviado_valor FROM padaria_fechamentos WHERE mes_ref = ?', [mes]);
-            res.json({ mes, fechamento: paraCliente(row), config: cfgParaCliente(await getConfig()) });
+            let row = await dbGet('SELECT id, mes_ref, linhas_json, qtd_total, valor_total, valor_total_escrito, observacao_geral, r2_key, imagem_base64, nome_arquivo, criado_por, criado_em, atualizado_em, enviado_em, enviado_por, email_destino, enviado_valor FROM padaria_fechamentos WHERE mes_ref = ?', [mes]);
+            const { linhas: linhasGeradas, feriadosExcluidos } = gerarDiasUteisMesPadaria(mes);
+
+            if (!row) {
+                const t = totaisLinhas(linhasGeradas);
+                await dbRun(
+                    `INSERT OR IGNORE INTO padaria_fechamentos (mes_ref, linhas_json, qtd_total, valor_total, criado_por)
+                     VALUES (?, ?, ?, ?, ?)`,
+                    [mes, JSON.stringify(linhasGeradas), t.qtd, t.valor, usuarioReq(req)]
+                );
+                row = await dbGet('SELECT id, mes_ref, linhas_json, qtd_total, valor_total, valor_total_escrito, observacao_geral, r2_key, imagem_base64, nome_arquivo, criado_por, criado_em, atualizado_em, enviado_em, enviado_por, email_destino, enviado_valor FROM padaria_fechamentos WHERE mes_ref = ?', [mes]);
+            }
+
+            res.json({ mes, fechamento: paraCliente(row, feriadosExcluidos), config: cfgParaCliente(await getConfig()) });
         } catch (e) {
             console.error('[PADARIA] GET fechamento:', e);
             res.status(500).json({ error: e.message });
         }
     });
 
-    // Anexar imagem → análise via IA → grava/atualiza o fechamento do mês
-    app.post('/api/padaria/analisar', authenticateToken, requirePadaria, uploadMem.single('imagem'), async (req, res) => {
+    // Restaurar / regerar os dias úteis padrão do mês (Seg–Sex, excluindo sábados, domingos e feriados)
+    app.post('/api/padaria/gerar-mes', guard, async (req, res) => {
         try {
-            if (!req.file || !req.file.buffer) return res.status(400).json({ error: 'Anexe a imagem do fechamento (JPG, PNG ou WEBP).' });
-
-            // Normaliza (rotação EXIF + tamanho máximo) para uma leitura melhor e arquivo menor
-            let buf = req.file.buffer, mime = req.file.mimetype, ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
-            if (sharp) {
-                try {
-                    buf = await sharp(req.file.buffer).rotate().resize({ width: 2200, height: 2200, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
-                    mime = 'image/jpeg'; ext = 'jpg';
-                } catch (eS) { console.warn('[PADARIA] Falha ao normalizar imagem (usando original):', eS.message); }
-            }
-
-            const json = await analisarImagemIA(buf, mime);
-            const an = normalizarAnalise(json, req.body && req.body.mes);
-            if (!an.linhas.length) return res.status(422).json({ error: 'A IA não encontrou linhas preenchidas na imagem. Verifique se a foto está nítida e inteira.' });
-            const mes = an.mesRef;
-            const t = totaisLinhas(an.linhas);
-
-            // Guarda a imagem (R2; fallback base64 no banco)
-            let r2Key = null, b64 = null;
-            if (r2Pronto()) {
-                try { r2Key = r2KeyPadaria(mes, ext); await r2.uploadToR2(r2Key, buf, mime); }
-                catch (eR2) { console.error('[PADARIA] Erro ao enviar imagem ao R2:', eR2.message); r2Key = null; }
-            }
-            if (!r2Key) { console.warn('[R2] Storage não configurado/indisponível — imagem da padaria guardada como base64 no banco.'); b64 = buf.toString('base64'); }
-
-            const nomeArq = String(req.file.originalname || `Padaria_${mes}.${ext}`).replace(/[\\/:*?"<>|]/g, '_');
-            const antigo = await dbGet('SELECT id, r2_key FROM padaria_fechamentos WHERE mes_ref = ?', [mes]);
-            let id;
-            if (antigo) {
-                await dbRun(`UPDATE padaria_fechamentos SET linhas_json = ?, qtd_total = ?, valor_total = ?, valor_total_escrito = ?, observacao_geral = ?,
-                             r2_key = ?, imagem_base64 = ?, mime = ?, nome_arquivo = ?, criado_por = ?, atualizado_em = CURRENT_TIMESTAMP,
-                             enviado_em = NULL, enviado_por = NULL, email_destino = NULL, enviado_valor = NULL WHERE id = ?`,
-                    [JSON.stringify(an.linhas), t.qtd, t.valor, an.totalEscrito, an.observacaoGeral, r2Key, b64, mime, nomeArq, usuarioReq(req), antigo.id]);
-                id = antigo.id;
-                if (antigo.r2_key && antigo.r2_key !== r2Key) await apagarImagemR2(antigo.r2_key);
+            const mes = mesValido(req.body && req.body.mes) ? req.body.mes : isoHoje().slice(0, 7);
+            const { linhas, feriadosExcluidos } = gerarDiasUteisMesPadaria(mes);
+            const t = totaisLinhas(linhas);
+            const existente = await dbGet('SELECT id FROM padaria_fechamentos WHERE mes_ref = ?', [mes]);
+            if (existente) {
+                await dbRun(
+                    `UPDATE padaria_fechamentos
+                     SET linhas_json = ?, qtd_total = ?, valor_total = ?, criado_por = ?, atualizado_em = CURRENT_TIMESTAMP,
+                         enviado_em = NULL, enviado_por = NULL, email_destino = NULL, enviado_valor = NULL
+                     WHERE id = ?`,
+                    [JSON.stringify(linhas), t.qtd, t.valor, usuarioReq(req), existente.id]
+                );
             } else {
-                const ins = await dbRun(`INSERT INTO padaria_fechamentos (mes_ref, linhas_json, qtd_total, valor_total, valor_total_escrito, observacao_geral, r2_key, imagem_base64, mime, nome_arquivo, criado_por)
-                                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [mes, JSON.stringify(an.linhas), t.qtd, t.valor, an.totalEscrito, an.observacaoGeral, r2Key, b64, mime, nomeArq, usuarioReq(req)]);
-                id = ins.lastID;
+                await dbRun(
+                    `INSERT INTO padaria_fechamentos (mes_ref, linhas_json, qtd_total, valor_total, criado_por)
+                     VALUES (?, ?, ?, ?, ?)`,
+                    [mes, JSON.stringify(linhas), t.qtd, t.valor, usuarioReq(req)]
+                );
             }
-            const row = await dbGet('SELECT * FROM padaria_fechamentos WHERE id = ?', [id]);
-            res.json({ success: true, mes, fechamento: paraCliente(row) });
+            const row = await dbGet('SELECT * FROM padaria_fechamentos WHERE mes_ref = ?', [mes]);
+            res.json({ success: true, mes, fechamento: paraCliente(row, feriadosExcluidos) });
         } catch (e) {
-            console.error('[PADARIA] Erro ao analisar imagem:', e);
+            console.error('[PADARIA] Erro ao gerar dias úteis do mês:', e);
             res.status(500).json({ error: e.message });
         }
     });
 
-    // Salvar edição das linhas (conferência da leitura da IA)
+    // Salvar edição das linhas
     app.put('/api/padaria/fechamento/:id', guard, async (req, res) => {
         try {
-            const row = await dbGet('SELECT id FROM padaria_fechamentos WHERE id = ?', [req.params.id]);
+            const row = await dbGet('SELECT id, mes_ref FROM padaria_fechamentos WHERE id = ?', [req.params.id]);
             if (!row) return res.status(404).json({ error: 'Fechamento não encontrado.' });
-            const linhas = sanitizarLinhas(req.body && req.body.linhas);
+            const linhas = sanitizarLinhas(req.body && req.body.linhas, row.mes_ref);
             const t = totaisLinhas(linhas);
             await dbRun('UPDATE padaria_fechamentos SET linhas_json = ?, qtd_total = ?, valor_total = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?',
                 [JSON.stringify(linhas), t.qtd, t.valor, row.id]);
-            res.json({ success: true, qtd_total: t.qtd, valor_total: t.valor });
+            res.json({ success: true, qtd_total: t.qtd, valor_total: t.valor, linhas });
         } catch (e) { res.status(400).json({ error: e.message }); }
     });
 
-    // Remover fechamento (R2 antes do banco)
+    // Remover fechamento no banco (mantendo eventuais arquivos antigos intactos no R2)
     app.delete('/api/padaria/fechamento/:id', guard, async (req, res) => {
         try {
-            const row = await dbGet('SELECT id, r2_key FROM padaria_fechamentos WHERE id = ?', [req.params.id]);
+            const row = await dbGet('SELECT id FROM padaria_fechamentos WHERE id = ?', [req.params.id]);
             if (!row) return res.status(404).json({ error: 'Fechamento não encontrado.' });
-            await apagarImagemR2(row.r2_key);
             await dbRun('DELETE FROM padaria_fechamentos WHERE id = ?', [row.id]);
             res.json({ success: true });
         } catch (e) { res.status(500).json({ error: e.message }); }
     });
 
-    // Imagem anexada (stream privado)
+    // Imagem anexada legada (stream privado para registros antigos)
     app.get('/api/padaria/fechamento/:id/imagem', guard, async (req, res) => {
         try {
             const row = await dbGet('SELECT r2_key, imagem_base64, mime, nome_arquivo FROM padaria_fechamentos WHERE id = ?', [req.params.id]);
@@ -530,7 +504,7 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
         } catch (e) { res.status(500).json({ error: e.message }); }
     });
 
-    // Enviar ao financeiro (planilha em anexo + dados para pagamento no corpo do e-mail)
+    // Enviar ao financeiro (planilha em anexo + dados para pagamento e prazo até o 5º dia útil do mês)
     app.post('/api/padaria/fechamento/:id/enviar', guard, async (req, res) => {
         try {
             const row = await dbGet('SELECT * FROM padaria_fechamentos WHERE id = ?', [req.params.id]);
@@ -539,7 +513,7 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
             const em = parseEmails(b.email_destino);
             if (!em.ok) return res.status(400).json({ error: 'E-mail do financeiro inválido.' });
 
-            const linhas = JSON.parse(row.linhas_json || '[]');
+            const linhas = sanitizarLinhas(JSON.parse(row.linhas_json || '[]'), row.mes_ref);
             if (!linhas.length) return res.status(400).json({ error: 'O fechamento não possui linhas.' });
             const t = totaisLinhas(linhas);
             if (t.valor <= 0) return res.status(400).json({ error: 'O valor total do fechamento é zero.' });
@@ -555,16 +529,22 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
             const buf = await gerarPlanilhaBuffer(mes, linhas, pagto);
             const assunto = String(b.assunto || '').trim() || `Padaria — Fechamento para pagamento — ${mesLabel(mes)}`;
             const mensagem = String(b.mensagem || '').trim()
-                || `Prezados,\n\nSegue em anexo a planilha de fechamento da padaria referente a ${mesLabel(mes)}, para pagamento.\n\nAbaixo seguem o valor total e os dados para pagamento.\n\nAtenciosamente,\nRH — América Rental`;
+                || `Prezados,\n\nSegue em anexo a planilha de fechamento da padaria referente a ${mesLabel(mes)}, para pagamento.\n\nImportante: O pagamento deve ser realizado até o 5º (quinto) dia útil do mês.\n\nAbaixo seguem o valor total e os dados para pagamento.\n\nAtenciosamente,\nRH — América Rental`;
+
+            const avisoPrazoHtml = `<div style="background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;padding:12px 16px;border-radius:8px;margin:16px 0;color:#991b1b;font-size:14px;">
+                <strong>Prazo de pagamento:</strong> Deve ser pago até o <strong>5º (quinto) dia útil do mês</strong>.
+            </div>`;
 
             const html = emailShell('Padaria — Fechamento para Pagamento', paragrafos(mensagem)
+                + avisoPrazoHtml
                 + caixaResumo([
                     ['Mês de referência', mesLabel(mes)],
-                    ['Dias lançados', String(linhas.length)],
+                    ['Lançamentos', String(linhas.length)],
                     ['Quantidade total', String(t.qtd)],
                     ['Valor total', brl(t.valor)]
                 ], 'Resumo do fechamento')
                 + caixaResumo([
+                    ['Prazo de pagamento', 'Até o 5º (quinto) dia útil do mês'],
                     ['Favorecido', pagto.favorecido || '-'],
                     ['CPF', pagto.cpf || '-'],
                     ['Chave PIX (celular)', pagto.pix || '-']
@@ -595,6 +575,5 @@ module.exports = function registerPadariaRoutes(app, db, authenticateToken, r2, 
     console.log('[PADARIA] Rotas registradas com sucesso.');
 };
 
-// Exposto para testes
-module.exports.analisarImagemIA = analisarImagemIA;
-module.exports.normalizarAnalise = normalizarAnalise;
+module.exports.gerarDiasUteisMesPadaria = gerarDiasUteisMesPadaria;
+module.exports.sanitizarLinhas = sanitizarLinhas;
