@@ -268,14 +268,17 @@ router.get('/ponto-colaborador', async (req, res) => {
         return res.status(400).json({ success: false, message: 'CPF inválido.' });
     }
 
-    // Buscar cadastro completo do colaborador + atestados do prontuário no banco
+    // Buscar cadastro do colaborador no banco APENAS para:
+    // - Férias lançadas no Sistema América
+    // - Horário de entrada/saída (para saber se o turno do próprio dia atual ainda está em andamento)
+    // - Salário (cálculo financeiro de adicional noturno) e data de admissão
+    // Faltas, folgas, escalas e atestados consideram exclusivamente o Ponto (RHID).
     let colaborador = null;
-    let atestadosColab = [];
     try {
         colaborador = await new Promise(function(resolve, reject) {
             db.get(
                 `SELECT id, nome_completo, salario, status, tipo_contrato, data_admissao,
-                        escala_tipo, escala_ciclo_inicio, escala_folgas, horario_entrada, horario_saida,
+                        horario_entrada, horario_saida,
                         ferias_programadas_inicio, ferias_programadas_fim,
                         ferias_fracionadas, ferias_fracionadas_tipo, ferias_fracionadas_inicio2, ferias_fracionadas_fim2
                  FROM colaboradores
@@ -286,22 +289,8 @@ router.get('/ponto-colaborador', async (req, res) => {
                 function(err, row) { if (err) reject(err); else resolve(row || null); }
             );
         });
-        if (colaborador && colaborador.id) {
-            atestadosColab = await new Promise(function(resolve) {
-                db.all(
-                    `SELECT id, document_type, cid, atestado_tipo, atestado_inicio, atestado_fim
-                     FROM documentos
-                     WHERE colaborador_id = ?
-                       AND (LOWER(COALESCE(tab_name, '')) LIKE '%atestado%' OR LOWER(COALESCE(document_type, '')) LIKE '%atestado%')
-                       AND COALESCE(LOWER(TRIM(atestado_tipo)), 'dias') != 'horas'
-                       AND atestado_inicio IS NOT NULL AND TRIM(atestado_inicio) != ''`,
-                    [colaborador.id],
-                    function(errA, rowsA) { resolve((!errA && Array.isArray(rowsA)) ? rowsA : []); }
-                );
-            });
-        }
-        console.log('[ControlID] colaborador CPF=' + cpfLimpo + ':', colaborador ? (colaborador.nome_completo + ' | escala=' + colaborador.escala_tipo + ' | atestados=' + atestadosColab.length) : 'NÃO ENCONTRADO');
-    } catch(e) { colaborador = null; atestadosColab = []; console.warn('[ControlID] Erro ao buscar cadastro/atestados:', e.message); }
+        console.log('[ControlID] colaborador CPF=' + cpfLimpo + ':', colaborador ? colaborador.nome_completo : 'NÃO ENCONTRADO');
+    } catch(e) { colaborador = null; console.warn('[ControlID] Erro ao buscar cadastro:', e.message); }
 
 
     try {
@@ -508,7 +497,7 @@ router.get('/ponto-colaborador', async (req, res) => {
             }
         }
 
-        // ── PASSO 4b: Sincronizar Escala 12x36, Férias e Atestados do Prontuário + Regra de Falta Dia Inteiro ──
+        // ── PASSO 4b: Férias do Sistema + Turno do Dia em Andamento pelo Sistema; Faltas/Folgas/Atestados 100% pelo Ponto ──
         if (Array.isArray(apuracaoData) && apuracaoData.length > 0) {
             const _normIsoDate = (raw) => {
                 const s = String(raw || '').trim().substring(0, 10);
@@ -526,6 +515,15 @@ router.get('/ponto-colaborador', async (req, res) => {
                 const dt = new Date(idx * 86400000);
                 return dt.toISOString().substring(0, 10);
             };
+            const _parseHM = (s) => {
+                const m = String(s || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+                if (!m) return null;
+                const hh = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+                if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+                return hh * 60 + mm;
+            };
+            // Em dias encerrados, marcações com _typeEntradaSaida === 'D' (ex.: "Falta" ou "Entrada sem saída" por esquecimento)
+            // seguem estritamente o que o ponto (RHID) apurou.
             const _ehMarcacaoBatidaReal = (m) => {
                 if (!m) return false;
                 if (m._typeClassification === 'F' || m._typeEntradaSaida === 'D') return false;
@@ -550,11 +548,35 @@ router.get('/ponto-colaborador', async (req, res) => {
                 return false;
             };
 
-            const nowLocal = new Date(Date.now() - 3 * 3600 * 1000);
+            const nowLocalMs = Date.now() - 3 * 3600 * 1000;
+            const nowLocal = new Date(nowLocalMs);
             const hojeIso = nowLocal.toISOString().substring(0, 10);
             const admIso = colaborador ? _normIsoDate(colaborador.data_admissao) : '';
 
-            // 1. Mapa de Férias cadastradas no Sistema América
+            const entSisMin = colaborador ? _parseHM(colaborador.horario_entrada) : null;
+            const saiSisMin = colaborador ? _parseHM(colaborador.horario_saida) : null;
+
+            // Verifica pelo Sistema América se o turno referente ao dia dtIso ainda está em andamento (ou é futuro)
+            const _turnoDiaEmAndamentoSistema = (d, dtIso) => {
+                if (!dtIso) return false;
+                if (dtIso > hojeIso) return true;
+                const [yy, mm2, dd] = dtIso.split('-').map(Number);
+                if (entSisMin !== null && saiSisMin !== null) {
+                    const viraNoite = saiSisMin <= entSisMin;
+                    const fimTurnoMs = Date.UTC(yy, mm2 - 1, dd + (viraNoite ? 1 : 0), Math.floor(saiSisMin / 60), saiSisMin % 60, 0) + (30 * 60 * 1000);
+                    return nowLocalMs <= fimTurnoMs;
+                }
+                // Sem horário cadastrado no sistema: se for o próprio dia de hoje (ou madrugada seguinte com "Entrada sem saída"), ainda está aberto
+                if (dtIso === hojeIso) return true;
+                const idxOntem = _epochDayIdx(hojeIso) - 1;
+                if (_epochDayIdx(dtIso) === idxOntem && nowLocal.getUTCHours() < 8) {
+                    const temEntradaAberta = Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.some(m => m && m._typeClassification === 'X');
+                    if (temEntradaAberta) return true;
+                }
+                return false;
+            };
+
+            // 1. Mapa de Férias cadastradas no Sistema América (mantido conforme regra definida)
             const feriasCadastroSet = {};
             const _addRangeSet = (target, rawIni, rawFim, val) => {
                 const ini = _normIsoDate(rawIni);
@@ -573,113 +595,37 @@ router.get('/ponto-colaborador', async (req, res) => {
                 }
             }
 
-            // 2. Mapa de Atestados (dia inteiro) anexados no Prontuário Digital
-            const atestadosPorData = {};
-            (atestadosColab || []).forEach(doc => {
-                _addRangeSet(atestadosPorData, doc.atestado_inicio, doc.atestado_fim || doc.atestado_inicio, doc);
-            });
-
-            // 3. Escala 12x36 (dia sim, dia não): determinar paridade correta de trabalho x folga
-            const isColab12x36 = !!(colaborador && String(colaborador.escala_tipo || '').toLowerCase().includes('12x36'));
-            let paridadeTrabalho12x36 = null;
-            if (isColab12x36) {
-                const isoCiclo = _normIsoDate(colaborador.escala_ciclo_inicio);
-                const idxCiclo = isoCiclo ? _epochDayIdx(isoCiclo) : null;
-                const paridadeCiclo = idxCiclo !== null ? (((idxCiclo % 2) + 2) % 2) : null;
-
-                const presencasPar = [0, 0];
-                apuracaoData.forEach(d => {
-                    const dtIso = _normIsoDate(d.date || d.dateTimeStr);
-                    const idxDia = _epochDayIdx(dtIso);
-                    if (idxDia === null) return;
-                    const minReal = Math.max(
-                        parseInt(d.totalHorasTrabalhadas) || 0,
-                        parseInt(d.horasTotalNoturno) || 0,
-                        parseInt(d.horasTotalNaoExtra) || 0
-                    );
-                    if (_temBatidaRealDia(d) && (minReal >= 180 || (parseInt(d.diasTrabalhados) || 0) > 0)) {
-                        presencasPar[((idxDia % 2) + 2) % 2]++;
-                    }
-                });
-
-                paridadeTrabalho12x36 = paridadeCiclo;
-                if (paridadeTrabalho12x36 === null) {
-                    if (presencasPar[0] >= 2 && presencasPar[0] > presencasPar[1]) paridadeTrabalho12x36 = 0;
-                    else if (presencasPar[1] >= 2 && presencasPar[1] > presencasPar[0]) paridadeTrabalho12x36 = 1;
-                } else {
-                    const outraPar = 1 - paridadeTrabalho12x36;
-                    if (presencasPar[outraPar] >= 4 && presencasPar[paridadeTrabalho12x36] <= 1) {
-                        console.log(`[ControlID 12x36] ${colaborador.nome_completo}: ajustando paridade pelo ponto real (${presencasPar[0]} par vs ${presencasPar[1]} ímpar).`);
-                        paridadeTrabalho12x36 = outraPar;
-                    }
-                }
-            }
-
-            // 4. Aplicar sincronização dia a dia na apuracaoData
+            // 2. Aplicar regras dia a dia (Faltas, Folgas e Atestados vêm 100% do Ponto RHID)
             apuracaoData.forEach(d => {
                 const dtIso = _normIsoDate(d.date || d.dateTimeStr);
                 const temPresenca = _temBatidaRealDia(d);
+                const turnoEmAndamento = _turnoDiaEmAndamentoSistema(d, dtIso);
 
-                // 4a. Ajuste de dia de trabalho x dia de folga para escala 12x36
-                if (isColab12x36 && paridadeTrabalho12x36 !== null && dtIso) {
-                    const idxDia = _epochDayIdx(dtIso);
-                    const ehFolga12x36 = (((idxDia % 2) + 2) % 2) !== paridadeTrabalho12x36;
-                    d.escala12x36 = true;
-                    if (ehFolga12x36) {
-                        d.folga = true;
-                        d.faltasDiasInteiro = 0;
-                        d.faltaDiaInteiro = 0;
-                        if (!temPresenca) {
-                            d.horasFaltaAtraso = 0;
-                            d.horasApenasFalta = 0;
-                            d.horasUteis = 0;
-                            d.strHorarioContratualSimples = '';
-                        }
-                    } else {
-                        d.folga = false;
-                        d.dsrConsideradoMinutos = 0;
-                        if (!(d.strHorarioContratualSimples || '').trim() && colaborador.horario_entrada && colaborador.horario_saida) {
-                            d.strHorarioContratualSimples = `${colaborador.horario_entrada} - ${colaborador.horario_saida}`;
-                        }
-                        if ((parseInt(d.horasUteis) || 0) === 0) {
-                            d.horasUteis = 720;
-                        }
-                        if (!temPresenca && !d.isFerias && !feriasCadastroSet[dtIso] && !atestadosPorData[dtIso]
-                            && !d.idJustification && !d.isHoliday && dtIso <= hojeIso && (!admIso || dtIso >= admIso)) {
-                            d.faltasDiasInteiro = 1;
-                            d.faltaDiaInteiro = 1;
-                        }
-                    }
-                }
-
-                // 4b. Férias cadastradas no Sistema América
+                // 2a. Férias cadastradas no Sistema América
                 if (dtIso && feriasCadastroSet[dtIso]) {
                     d.isFerias = true;
                     d.toolTipAlert = d.toolTipAlert || 'Férias';
                     d.faltasDiasInteiro = 0;
-                    d.faltaDiaInteiro = 0;
+                    d.faltaDiaInteiro = false;
                     if (!temPresenca) d.horasFaltaAtraso = 0;
                 }
 
-                // 4c. Atestado Médico anexado no Prontuário Digital
-                if (dtIso && atestadosPorData[dtIso]) {
+                // 2b. Turno do próprio dia ainda em andamento (pelo Sistema América): não considerar falta/atraso temporário
+                if (turnoEmAndamento) {
                     d.faltasDiasInteiro = 0;
-                    d.faltaDiaInteiro = 0;
-                    if (!temPresenca) d.horasFaltaAtraso = 0;
-                    if (!d.folga && !d.isFerias) {
-                        d.isAtestadoProntuario = true;
-                        if (!d.idJustification) d.idJustification = -1;
-                        d.nomeJustificativa = d.nomeJustificativa || 'Atestado Médico';
-                        d.abreviationJustification = d.abreviationJustification || 'ATEST';
-                        d.toolTipAlert = d.toolTipAlert || 'Atestado Médico (Prontuário)';
+                    d.faltaDiaInteiro = false;
+                    if (!temPresenca) {
+                        d.horasFaltaAtraso = 0;
+                        d.horasApenasFalta = 0;
                     }
+                    return;
                 }
 
-                // 4d. Falta sem justificativa: APENAS dia inteiro sem horas trabalhadas (nunca algumas horas)
+                // 2c. Falta sem justificativa: 100% conforme o Ponto (apenas dia inteiro sem horas trabalhadas)
                 const temFlagFaltaInt = d.faltaDiaInteiro === true || (parseInt(d.faltasDiasInteiro, 10) || 0) > 0 || (parseInt(d.faltaDiaInteiro, 10) || 0) > 0;
                 if (temFlagFaltaInt) {
-                    if (temPresenca || d.isFerias || d.isHoliday || d.folga || d.idJustification || d.isAtestadoProntuario
-                        || (dtIso && dtIso > hojeIso) || (admIso && dtIso && dtIso < admIso)) {
+                    if (temPresenca || d.isFerias || d.isHoliday || d.folga || d.idJustification
+                        || (admIso && dtIso && dtIso < admIso)) {
                         d.faltasDiasInteiro = 0;
                         d.faltaDiaInteiro = false;
                     } else if ((parseInt(d.faltasDiasInteiro, 10) || 0) <= 0) {

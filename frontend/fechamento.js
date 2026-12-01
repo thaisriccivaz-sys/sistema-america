@@ -297,28 +297,18 @@ window._fechamento = (function () {
                 const diaSem = !isNaN(dtObj.getTime()) ? dtObj.getDay() : -1;
                 const diaLabel = diaNum + '/' + mesNum + ' ' + (_DIAS_SEM[diaSem] || '');
 
-                // ── Status do dia (var: sem TDZ) ─────────────────────────────
-                var _stRaw     = (dia.status || dia.situacao || dia.tipo || '').toString().toLowerCase();
+                // ── Status do dia (100% conforme Ponto RHID + Férias do Sistema) ───────────
+                var _stRaw      = (dia.status || dia.situacao || dia.tipo || '').toString().toLowerCase();
                 var _isFolgaSt  = _stRaw.includes('folg') || _stRaw.includes('dsr');
-                var _isRow12x36 = ((row.escala_tipo || '').toLowerCase().includes('12x36') || dia.escala12x36 === true);
                 var _isFolgaFlag = dia.folga === true;
-                if (_isRow12x36 && row.escala_ciclo_inicio && dtStr && !dia.escala12x36) {
-                    var _rawCic12 = String(row.escala_ciclo_inicio).trim();
-                    var _isoCic12 = _rawCic12.includes('/') ? _rawCic12.split('/').reverse().join('-') : _rawCic12.substring(0, 10);
-                    var _dtCic12 = new Date(_isoCic12 + 'T12:00:00');
-                    if (!isNaN(_dtCic12.getTime()) && !isNaN(dtObj.getTime())) {
-                        var _dif12 = Math.round((dtObj - _dtCic12) / 86400000);
-                        _isFolgaFlag = (((_dif12 % 2) + 2) % 2) === 1;
-                    }
-                }
-                var _isDSRMin   = !_isRow12x36 && ((dia.dsrConsideradoMinutos || 0) > 0);
-                var _semHorario  = ((dia.idHorarioContratual || 0) === 0 && (dia.strHorarioContratualSimples || '').trim() === '');
-                var _horasTrab3  = (dia.totalHorasTrabalhadas || 0) + (dia.horasTotalNoturno || 0);
-                var _trabalhou3  = _horasTrab3 > 0 || ((dia.diasTrabalhados || 0) > 0 && dia.faltaDiaInteiro !== true && !(parseInt(dia.faltasDiasInteiro, 10) > 0));
+                var _isDSRMin   = (dia.dsrConsideradoMinutos || 0) > 0;
+                var _semHorario = ((dia.idHorarioContratual || 0) === 0 && (dia.strHorarioContratualSimples || '').trim() === '');
+                var _horasTrab3 = (dia.totalHorasTrabalhadas || 0) + (dia.horasTotalNoturno || 0);
+                var _trabalhou3 = _horasTrab3 > 0 || ((dia.diasTrabalhados || 0) > 0 && dia.faltaDiaInteiro !== true && !(parseInt(dia.faltasDiasInteiro, 10) > 0));
                 var _tipLow     = (dia.toolTipAlert || dia.nomeJustificativa || '').toLowerCase();
                 var _isFerias3  = dia.isFerias === true || _tipLow.includes('férias') || _tipLow.includes('ferias') || _tipLow.includes('vacation');
                 
-                if (!_isFerias3 && !dia.isAtestadoProntuario && !_tipLow.includes('atestado') && !_tipLow.includes('medic')) {
+                if (!_isFerias3 && !_tipLow.includes('atestado') && !_tipLow.includes('medic')) {
                     var _mF3 = dia.listAfdtManutencao || [];
                     var _semTrab3 = (dia.diasTrabalhados || 0) === 0 && (dia.totalHorasTrabalhadas || 0) === 0 && (dia.horasTotalNoturno || 0) === 0;
                     if (_semTrab3 && _mF3.length > 0) {
@@ -327,22 +317,21 @@ window._fechamento = (function () {
                 }
                 
                 var _rawFaltaDiaInt = (dia.faltaDiaInteiro === true ? 1 : 0) || parseInt(dia.faltasDiasInteiro, 10) || parseInt(dia.faltaDiaInteiro, 10) || 0;
-                var diaFalta = (_isFolgaFlag || _trabalhou3 || dia.isAtestadoProntuario || dia.idJustification || _isFerias3 || dia.isHoliday)
+                var diaFalta = (_isFolgaFlag || _trabalhou3 || dia.idJustification || _isFerias3 || dia.isHoliday)
                     ? 0
                     : _rawFaltaDiaInt;
 
-                // Definir Status Baseado nas regras
+                // Definir Status Baseado nas regras do Ponto
                 var _tipo = '';
                 if (_isFerias3)                                                       _tipo = 'ferias';
                 else if (dia.isHoliday)                                               _tipo = 'feriado';
-                else if (dia.isAtestadoProntuario && !_isFolgaFlag)                   _tipo = 'atestado';
                 else if (dia.idJustification && !_isFolgaFlag) {
                     if (_tipLow.includes('atestado') || _tipLow.includes('medic'))    _tipo = 'atestado';
                     else if (_tipLow.includes('externo') || _tipLow.includes('trab. ext')) _tipo = 'trab_externo';
                     else _tipo = 'justificado';
                 }
                 else if ((_isFolgaSt || _isFolgaFlag || _isDSRMin) && _horasTrab3 < 120) _tipo = 'folga';
-                else if (_semHorario && !_trabalhou3 && !_isRow12x36)                 _tipo = 'folga';
+                else if (_semHorario && !_trabalhou3 && diaFalta === 0)               _tipo = 'folga';
                 else if (diaFalta > 0 && !_trabalhou3)                                _tipo = 'falta';
 
                 // Horário Previsto base
