@@ -147,6 +147,208 @@ window.processarFotoVeiculo = async function(inp) {
 };
 
 window._frotaDados = [];
+window._frotaFiltrosSel = {
+  tipo: [],
+  cor: [],
+  rodizio: []
+};
+
+function _normFrotaFiltro(str) {
+  return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+}
+
+function _escFrotaAttr(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+const _FROTA_META_FILTROS = {
+  tipo:    { placeholder: 'Todos os Tipos',   plural: 'Tipos',    minWidth: '165px' },
+  cor:     { placeholder: 'Todas as Cores',   plural: 'Cores',    minWidth: '165px' },
+  rodizio: { placeholder: 'Qualquer Rodízio', plural: 'Rodízios', minWidth: '180px' }
+};
+
+const _FROTA_OPCOES_RODIZIO = [
+  { value: 'Segunda-feira', label: 'Segunda (1 e 2)' },
+  { value: 'Terça-feira',   label: 'Terça (3 e 4)' },
+  { value: 'Quarta-feira',  label: 'Quarta (5 e 6)' },
+  { value: 'Quinta-feira',  label: 'Quinta (7 e 8)' },
+  { value: 'Sexta-feira',   label: 'Sexta (9 e 0)' }
+];
+
+window._frotaOpcoesFiltro = {
+  tipo: [
+    { value: 'caminhão',        label: 'Caminhão' },
+    { value: 'caminhonete',     label: 'Caminhonete' },
+    { value: 'utilitário',      label: 'Utilitário' },
+    { value: 'carretinha',      label: 'Carretinha' },
+    { value: 'caminhão tanque', label: 'Caminhão Tanque' }
+  ],
+  cor: [],
+  rodizio: _FROTA_OPCOES_RODIZIO
+};
+
+if (!window._frotaMultiSelectDocBound) {
+  window._frotaMultiSelectDocBound = true;
+  const _fecharDropdownsFrota = function(e) {
+    document.querySelectorAll('.frota-ms-wrap').forEach(function(wrap) {
+      if (!wrap.contains(e.target)) {
+        const dd = wrap.querySelector('.frota-ms-drop');
+        if (dd) dd.style.display = 'none';
+      }
+    });
+  };
+  document.addEventListener('mousedown', _fecharDropdownsFrota, true);
+  document.addEventListener('focusin', _fecharDropdownsFrota, true);
+}
+
+function _atualizarBotaoMultiSelectFrota(chave) {
+  const meta = _FROTA_META_FILTROS[chave];
+  const btnTxt = document.getElementById('frota-ms-label-' + chave);
+  const btnEl = document.getElementById('frota-ms-btn-' + chave);
+  const clearEl = document.getElementById('frota-ms-clear-' + chave);
+  if (!meta || !btnTxt || !btnEl) return;
+
+  const selecionados = window._frotaFiltrosSel[chave] || [];
+  const opcoes = window._frotaOpcoesFiltro[chave] || [];
+  const labelsSel = selecionados.map(function(val) {
+    const op = opcoes.find(function(o) { return _normFrotaFiltro(o.value) === _normFrotaFiltro(val); });
+    return op ? op.label : val;
+  });
+
+  if (selecionados.length === 0) {
+    btnTxt.textContent = meta.placeholder;
+    btnEl.title = meta.placeholder;
+    btnEl.style.borderColor = '#cbd5e1';
+    btnEl.style.background = '#fff';
+    btnEl.style.color = '#1e293b';
+    btnEl.style.fontWeight = '400';
+    if (clearEl) clearEl.style.display = 'none';
+  } else if (selecionados.length === 1) {
+    btnTxt.textContent = labelsSel[0];
+    btnEl.title = labelsSel[0];
+    btnEl.style.borderColor = '#2d9e5f';
+    btnEl.style.background = '#f0fdf4';
+    btnEl.style.color = '#166534';
+    btnEl.style.fontWeight = '600';
+    if (clearEl) clearEl.style.display = 'inline-flex';
+  } else {
+    btnTxt.textContent = selecionados.length + ' ' + meta.plural;
+    btnEl.title = labelsSel.join(', ');
+    btnEl.style.borderColor = '#2d9e5f';
+    btnEl.style.background = '#f0fdf4';
+    btnEl.style.color = '#166534';
+    btnEl.style.fontWeight = '600';
+    if (clearEl) clearEl.style.display = 'inline-flex';
+  }
+}
+
+function _renderizarListaMultiSelectFrota(chave) {
+  const listEl = document.getElementById('frota-ms-list-' + chave);
+  const searchEl = document.getElementById('frota-ms-search-' + chave);
+  if (!listEl) return;
+
+  const termo = _normFrotaFiltro(searchEl ? searchEl.value : '');
+  const opcoes = window._frotaOpcoesFiltro[chave] || [];
+  const selecionadosNorm = (window._frotaFiltrosSel[chave] || []).map(_normFrotaFiltro);
+
+  const filtradas = opcoes.filter(function(op) {
+    if (!termo) return true;
+    return _normFrotaFiltro(op.label).includes(termo) || _normFrotaFiltro(op.value).includes(termo);
+  });
+
+  if (!filtradas.length) {
+    listEl.innerHTML = '<div style="padding:8px 10px;color:#94a3b8;font-size:0.82rem;text-align:center;">Nenhum item encontrado</div>';
+    return;
+  }
+
+  listEl.innerHTML = filtradas.map(function(op) {
+    const marcado = selecionadosNorm.includes(_normFrotaFiltro(op.value));
+    return '<label style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:0.86rem;color:#1e293b;user-select:none;background:' + (marcado ? '#f0fdf4' : 'transparent') + ';font-weight:' + (marcado ? '600' : '400') + ';" onmouseover="if(!this.querySelector(\'input\').checked)this.style.background=\'#f8fafc\'" onmouseout="this.style.background=this.querySelector(\'input\').checked?\'#f0fdf4\':\'transparent\'">' +
+      '<input type="checkbox" ' + (marcado ? 'checked ' : '') + 'data-val="' + _escFrotaAttr(op.value) + '" onchange="window._toggleOpcaoFiltroFrota(\'' + chave + '\', this.getAttribute(\'data-val\'), this.checked)" style="width:15px;height:15px;accent-color:#2d9e5f;cursor:pointer;margin:0;flex-shrink:0;">' +
+      '<span style="flex:1;line-height:1.25;">' + _escFrotaAttr(op.label) + '</span>' +
+    '</label>';
+  }).join('');
+}
+
+window._toggleDropdownFiltroFrota = function(chave, ev) {
+  if (ev) ev.stopPropagation();
+  const dd = document.getElementById('frota-ms-drop-' + chave);
+  if (!dd) return;
+  const abrir = dd.style.display === 'none' || !dd.style.display;
+  document.querySelectorAll('.frota-ms-drop').forEach(function(el) { el.style.display = 'none'; });
+  if (abrir) {
+    dd.style.display = 'block';
+    const inp = document.getElementById('frota-ms-search-' + chave);
+    if (inp) {
+      inp.value = '';
+      _renderizarListaMultiSelectFrota(chave);
+      setTimeout(function() { inp.focus(); }, 20);
+    } else {
+      _renderizarListaMultiSelectFrota(chave);
+    }
+  }
+};
+
+window._filtrarOpcoesDropdownFrota = function(chave) {
+  _renderizarListaMultiSelectFrota(chave);
+};
+
+window._toggleOpcaoFiltroFrota = function(chave, valor, marcado) {
+  const atual = Array.isArray(window._frotaFiltrosSel[chave]) ? window._frotaFiltrosSel[chave].slice() : [];
+  const normAlvo = _normFrotaFiltro(valor);
+  const semAlvo = atual.filter(function(v) { return _normFrotaFiltro(v) !== normAlvo; });
+  if (marcado) semAlvo.push(valor);
+  window._frotaFiltrosSel[chave] = semAlvo;
+  _atualizarBotaoMultiSelectFrota(chave);
+  _renderizarListaMultiSelectFrota(chave);
+  window.aplicarFiltrosFrota();
+};
+
+window._limparFiltroMultiSelectFrota = function(chave, ev) {
+  if (ev) ev.stopPropagation();
+  window._frotaFiltrosSel[chave] = [];
+  _atualizarBotaoMultiSelectFrota(chave);
+  _renderizarListaMultiSelectFrota(chave);
+  window.aplicarFiltrosFrota();
+};
+
+window._selecionarTodosFiltroFrota = function(chave, ev) {
+  if (ev) ev.stopPropagation();
+  const opcoes = window._frotaOpcoesFiltro[chave] || [];
+  window._frotaFiltrosSel[chave] = opcoes.map(function(o) { return o.value; });
+  _atualizarBotaoMultiSelectFrota(chave);
+  _renderizarListaMultiSelectFrota(chave);
+  window.aplicarFiltrosFrota();
+};
+
+function _montarHtmlMultiSelectFrota(chave) {
+  const meta = _FROTA_META_FILTROS[chave];
+  return `
+    <div class="frota-ms-wrap" id="frota-ms-wrap-${chave}" style="position:relative;min-width:${meta.minWidth};">
+      <button type="button" id="frota-ms-btn-${chave}" onclick="window._toggleDropdownFiltroFrota('${chave}', event)" style="width:100%;padding:0.58rem 0.85rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;outline:none;background:#fff;color:#1e293b;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;transition:0.15s;">
+        <span id="frota-ms-label-${chave}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${meta.placeholder}</span>
+        <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+          <span id="frota-ms-clear-${chave}" onclick="window._limparFiltroMultiSelectFrota('${chave}', event)" title="Limpar seleção" style="display:none;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#dcfce7;color:#15803d;font-size:0.75rem;font-weight:700;">&times;</span>
+          <i class="ph ph-caret-down" style="color:#64748b;font-size:0.9rem;"></i>
+        </span>
+      </button>
+      <div class="frota-ms-drop" id="frota-ms-drop-${chave}" style="display:none;position:absolute;top:calc(100% + 4px);left:0;min-width:230px;width:max-content;max-width:300px;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 12px 28px rgba(15,23,42,0.14);z-index:300;padding:8px;">
+        <div style="position:relative;margin-bottom:6px;">
+          <i class="ph ph-magnifying-glass" style="position:absolute;left:9px;top:50%;transform:translateY(-50%);color:#94a3b8;font-size:0.9rem;"></i>
+          <input type="text" id="frota-ms-search-${chave}" placeholder="Pesquisar..." oninput="window._filtrarOpcoesDropdownFrota('${chave}')" style="width:100%;box-sizing:border-box;padding:6px 8px 6px 28px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.84rem;outline:none;text-transform:none;font-family:inherit;">
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 4px 6px;border-bottom:1px solid #f1f5f9;margin-bottom:4px;font-size:0.76rem;">
+          <button type="button" onclick="window._selecionarTodosFiltroFrota('${chave}', event)" style="background:none;border:none;color:#2d9e5f;font-weight:600;cursor:pointer;padding:2px 4px;">Marcar todos</button>
+          <button type="button" onclick="window._limparFiltroMultiSelectFrota('${chave}', event)" style="background:none;border:none;color:#64748b;font-weight:600;cursor:pointer;padding:2px 4px;">Limpar</button>
+        </div>
+        <div id="frota-ms-list-${chave}" style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;"></div>
+      </div>
+    </div>`;
+}
 
 window.aplicarFiltrosFrota = function() {
   renderCardsFrota();
@@ -156,34 +358,34 @@ function renderCardsFrota() {
   const tb = document.getElementById('frota-grid');
   if (!tb) return;
 
-  const fBusca = (document.getElementById('filtro-busca')?.value || '').trim().toLowerCase();
-  const fTipo = document.getElementById('filtro-tipo')?.value || '';
-  const fCor = document.getElementById('filtro-cor')?.value || '';
-  const fRodizio = document.getElementById('filtro-rodizio')?.value || '';
+  const fBusca = _normFrotaFiltro(document.getElementById('filtro-busca')?.value || '');
+  const selTipos = (window._frotaFiltrosSel.tipo || []).map(_normFrotaFiltro).filter(Boolean);
+  const selCores = (window._frotaFiltrosSel.cor || []).map(_normFrotaFiltro).filter(Boolean);
+  const selRodizios = (window._frotaFiltrosSel.rodizio || []).map(_normFrotaFiltro).filter(Boolean);
 
   let rows = [...window._frotaDados];
 
   rows = rows.filter(v => {
-    // Texto livre: Placa ou Modelo
+    // Texto livre: Placa ou Modelo (sem diferenciar acentos ou caixa)
     if (fBusca) {
-      const p = v.placa || '';
-      const m = v.marca_modelo_versao || '';
-      if (!p.toLowerCase().includes(fBusca) && !m.toLowerCase().includes(fBusca)) return false;
+      const p = _normFrotaFiltro(v.placa || '');
+      const m = _normFrotaFiltro(v.marca_modelo_versao || '');
+      if (!p.includes(fBusca) && !m.includes(fBusca)) return false;
     }
-    // Tipo de Veículo
-    if (fTipo) {
-      const t = v.tipo_veiculo || '';
-      if (t.toLowerCase() !== fTipo.toLowerCase()) return false;
+    // Tipo de Veículo (múltipla escolha)
+    if (selTipos.length > 0) {
+      const t = _normFrotaFiltro(v.tipo_veiculo || '');
+      if (!selTipos.includes(t)) return false;
     }
-    // Cor
-    if (fCor) {
-      const c = v.cor_predominante || '';
-      if (c.toLowerCase() !== fCor.toLowerCase()) return false;
+    // Cor (múltipla escolha)
+    if (selCores.length > 0) {
+      const c = _normFrotaFiltro(v.cor_predominante || '');
+      if (!selCores.includes(c)) return false;
     }
-    // Rodízio
-    if (fRodizio) {
-      const r = getRodizio(v.placa);
-      if (r !== fRodizio) return false;
+    // Rodízio (múltipla escolha)
+    if (selRodizios.length > 0) {
+      const r = _normFrotaFiltro(getRodizio(v.placa));
+      if (!selRodizios.includes(r)) return false;
     }
     return true;
   });
@@ -1286,13 +1488,43 @@ window.exportarFrotaExcel = async function() {
 };
 
 function popularFiltros() {
-    const corSelect = document.getElementById('filtro-cor');
-    if(corSelect) {
-        const cores = [...new Set(window._frotaDados.map(v => (v.cor_predominante||'').trim()).filter(c => c))];
-        cores.sort();
-        const options = cores.map(c => `<option value="${c}">${c}</option>`).join('');
-        corSelect.innerHTML = '<option value="">Todas as Cores</option>' + options;
-    }
+    const tiposFixos = [
+        { value: 'caminhão',        label: 'Caminhão' },
+        { value: 'caminhonete',     label: 'Caminhonete' },
+        { value: 'utilitário',      label: 'Utilitário' },
+        { value: 'carretinha',      label: 'Carretinha' },
+        { value: 'caminhão tanque', label: 'Caminhão Tanque' }
+    ];
+    const mapTipos = new Map();
+    tiposFixos.forEach(t => mapTipos.set(_normFrotaFiltro(t.value), t));
+    (window._frotaDados || []).forEach(v => {
+        const rawT = String(v.tipo_veiculo || '').trim();
+        const kT = _normFrotaFiltro(rawT);
+        if (kT && !mapTipos.has(kT)) {
+            mapTipos.set(kT, { value: rawT, label: rawT.charAt(0).toUpperCase() + rawT.slice(1) });
+        }
+    });
+    window._frotaOpcoesFiltro.tipo = Array.from(mapTipos.values());
+
+    const mapCores = new Map();
+    (window._frotaDados || []).forEach(v => {
+        const rawC = String(v.cor_predominante || '').trim();
+        const kC = _normFrotaFiltro(rawC);
+        if (kC && !mapCores.has(kC)) {
+            mapCores.set(kC, { value: rawC, label: rawC });
+        }
+    });
+    window._frotaOpcoesFiltro.cor = Array.from(mapCores.values())
+        .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR', { sensitivity: 'base' }));
+
+    window._frotaOpcoesFiltro.rodizio = _FROTA_OPCOES_RODIZIO.slice();
+
+    ['tipo', 'cor', 'rodizio'].forEach(function(chave) {
+        const validos = new Set((window._frotaOpcoesFiltro[chave] || []).map(o => _normFrotaFiltro(o.value)));
+        window._frotaFiltrosSel[chave] = (window._frotaFiltrosSel[chave] || []).filter(v => validos.has(_normFrotaFiltro(v)));
+        _atualizarBotaoMultiSelectFrota(chave);
+        _renderizarListaMultiSelectFrota(chave);
+    });
 }
 
 window._frotaAbaAtiva = 'veiculos';
@@ -1405,27 +1637,11 @@ window.initFrotaVeiculos = async function() {
 <div style="background:#fff;padding:1rem;border-radius:12px;border:1px solid #e2e8f0;margin-bottom:1.5rem;display:flex;flex-wrap:wrap;gap:1rem;align-items:center;box-shadow:0 2px 4px rgba(0,0,0,0.02);">
     <div style="position:relative;flex:1;min-width:200px;">
         <i class="ph ph-magnifying-glass" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#94a3b8;font-size:1.1rem;"></i>
-        <input type="text" id="filtro-busca" placeholder="Buscar por placa ou modelo..." onkeyup="window.aplicarFiltrosFrota()" style="padding:0.6rem 1rem 0.6rem 2.4rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;width:100%;box-sizing:border-box;outline:none;transition:0.2s;" onfocus="this.style.borderColor='#2d9e5f';" onblur="this.style.borderColor='#cbd5e1';">
+        <input type="text" id="filtro-busca" placeholder="Buscar por placa ou modelo..." oninput="window.aplicarFiltrosFrota()" style="padding:0.6rem 1rem 0.6rem 2.4rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;width:100%;box-sizing:border-box;outline:none;transition:0.2s;text-transform:none;" onfocus="this.style.borderColor='#2d9e5f';" onblur="this.style.borderColor='#cbd5e1';">
     </div>
-    <select id="filtro-tipo" onchange="window.aplicarFiltrosFrota()" style="padding:0.6rem 1rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;outline:none;background:#fff;cursor:pointer;min-width:140px;">
-        <option value="">Todos os Tipos</option>
-        <option value="caminhão">Caminhão</option>
-        <option value="caminhonete">Caminhonete</option>
-        <option value="utilitário">Utilitário</option>
-        <option value="carretinha">Carretinha</option>
-        <option value="caminhão tanque">Caminhão Tanque</option>
-    </select>
-    <select id="filtro-cor" onchange="window.aplicarFiltrosFrota()" style="padding:0.6rem 1rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;outline:none;background:#fff;cursor:pointer;min-width:140px;">
-        <option value="">Todas as Cores</option>
-    </select>
-    <select id="filtro-rodizio" onchange="window.aplicarFiltrosFrota()" style="padding:0.6rem 1rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;outline:none;background:#fff;cursor:pointer;min-width:160px;">
-        <option value="">Qualquer Rodízio</option>
-        <option value="Segunda-feira">Segunda (1 e 2)</option>
-        <option value="Terça-feira">Terça (3 e 4)</option>
-        <option value="Quarta-feira">Quarta (5 e 6)</option>
-        <option value="Quinta-feira">Quinta (7 e 8)</option>
-        <option value="Sexta-feira">Sexta (9 e 0)</option>
-    </select>
+    ${_montarHtmlMultiSelectFrota('tipo')}
+    ${_montarHtmlMultiSelectFrota('cor')}
+    ${_montarHtmlMultiSelectFrota('rodizio')}
     <div id="frota-contador" style="font-weight:700;color:#2d9e5f;background:#ecfdf5;padding:0.6rem 1rem;border-radius:8px;font-size:0.9rem;border:1px solid #a7f3d0;margin-left:auto;display:flex;align-items:center;gap:6px;">
         <i class="ph ph-truck"></i> Aguarde...
     </div>
