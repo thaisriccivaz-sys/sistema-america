@@ -1258,25 +1258,34 @@ window.usuarioPodeEditarMinMaxEstoque = function() {
     }
     const candidatos = [];
     if (window.currentUser) {
-        candidatos.push(window.currentUser.username, window.currentUser.nome, window.currentUser.email);
+        candidatos.push(window.currentUser.username, window.currentUser.login, window.currentUser.nome, window.currentUser.email);
     }
     if (typeof currentUser !== 'undefined' && currentUser) {
-        candidatos.push(currentUser.username, currentUser.nome, currentUser.email);
+        candidatos.push(currentUser.username, currentUser.login, currentUser.nome, currentUser.email);
     }
     try {
         const u1 = JSON.parse(localStorage.getItem('erp_user') || 'null');
-        if (u1) candidatos.push(u1.username, u1.nome, u1.email);
+        if (u1) candidatos.push(u1.username, u1.login, u1.nome, u1.email);
     } catch (_) {}
     try {
         const u2 = JSON.parse(localStorage.getItem('user') || 'null');
-        if (u2) candidatos.push(u2.username, u2.nome, u2.email);
+        if (u2) candidatos.push(u2.username, u2.login, u2.nome, u2.email);
+    } catch (_) {}
+    try {
+        const tok = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+        const parts = String(tok).split('.');
+        if (parts.length === 3) {
+            const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            const jwtPayload = JSON.parse(decodeURIComponent(escape(atob(b64))));
+            if (jwtPayload) candidatos.push(jwtPayload.username, jwtPayload.login, jwtPayload.nome, jwtPayload.email);
+        }
     } catch (_) {}
     return candidatos.some(c => {
         const raw = String(c || '').trim().toLowerCase();
         if (!raw) return false;
         if (raw === 'thais.ricci' || raw.startsWith('thais.ricci@')) return true;
         const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
-        return norm === 'thais ricci';
+        return norm === 'thais ricci' || norm.startsWith('thais ricci ');
     });
 };
 
@@ -1553,6 +1562,8 @@ window.abrirModalEstoque = async function() {
     if (btnRemRegras) btnRemRegras.style.display = "none";
     const stRegras = document.getElementById("estoque-regras-epi-status");
     if (stRegras) stRegras.textContent = "Nenhuma imagem anexada";
+    const btnSalvarNovo = document.getElementById("btn-salvar-estoque");
+    if (btnSalvarNovo) { btnSalvarNovo.innerHTML = "Salvar Item"; btnSalvarNovo.disabled = false; }
     const modalEl = document.getElementById("modal-estoque");
     if (modalEl && modalEl.parentElement !== document.body) document.body.appendChild(modalEl);
     document.getElementById("modal-estoque-title").innerHTML = '<i class="ph ph-package"></i> Adicionar Item de Estoque';
@@ -1572,12 +1583,16 @@ window.abrirModalEstoque = async function() {
 };
 
 window.fecharModalEstoque = function() {
+    const btnSalvarFec = document.getElementById("btn-salvar-estoque");
+    if (btnSalvarFec) { btnSalvarFec.innerHTML = "Salvar Item"; btnSalvarFec.disabled = false; }
     document.getElementById("modal-estoque").style.display = "none";
 };
 
 // ── Modal Editar ──────────────────────────────────────────────────────────────
 window.editarEstoque = async function(item, tamanhoFoco) {
     if (!item) { console.error("[editarEstoque] item indefinido"); return; }
+    const btnSalvarEd = document.getElementById("btn-salvar-estoque");
+    if (btnSalvarEd) { btnSalvarEd.innerHTML = "Salvar Item"; btnSalvarEd.disabled = false; }
     await _carregarEnderecos();
     document.getElementById("estoque-id").value   = item.id;
     document.getElementById("estoque-nome").value = item.nome;
@@ -1758,35 +1773,56 @@ window.salvarEstoque = async function(e) {
     const url    = id ? API_URL + "/estoque/" + id : API_URL + "/estoque";
     const method = id ? "PUT" : "POST";
     const btn    = document.getElementById("btn-salvar-estoque");
+    const _fetchComTimeout = async function(u, opts, ms) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), ms || 30000);
+        try {
+            return await fetch(u, Object.assign({}, opts, { signal: ctrl.signal }));
+        } catch (errAb) {
+            if (errAb && errAb.name === 'AbortError') {
+                throw new Error('Tempo limite excedido ao salvar no servidor. Tente novamente.');
+            }
+            throw errAb;
+        } finally {
+            clearTimeout(timer);
+        }
+    };
     try {
-        btn.innerHTML = "Salvando..."; btn.disabled = true;
-        const res = await fetch(url, {
+        if (btn) { btn.innerHTML = "Salvando..."; btn.disabled = true; }
+        const res = await _fetchComTimeout(url, {
             method,
             headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
             body: JSON.stringify({ ...payload, skip_history: (method === 'PUT' && linhasValidas.length > 0) })
-        });
-        if (!res.ok) { const err = await res.json(); throw new Error(err.error || "Erro ao salvar"); }
+        }, 30000);
+        if (!res.ok) {
+            let errMsg = "Erro ao salvar";
+            try { const err = await res.json(); errMsg = err.error || errMsg; } catch (_) {}
+            throw new Error(errMsg);
+        }
         const result = await res.json();
         const prodId = id ? parseInt(id) : result.id;
 
-        // Sincronizar endereços/tamanhos
-        try {
-            await fetch(API_URL + "/estoque/" + prodId + "/sync-enderecos", {
-                method: "POST",
-                headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
-                body: JSON.stringify({ 
-                    enderecos: linhasValidas.map(l => ({
-                        endereco_id:       l.endereco_id,
-                        tamanho:           temTam ? String(l.tamanho || '').trim().toUpperCase() : '',
-                        quantidade:        l.quantidade,
-                        quantidade_minima: l.quantidade_minima || 0,
-                        quantidade_maxima: l.quantidade_maxima || 0,
-                        tipo_estoque:      l.tipo_estoque || 'matriz',
-                        rua:               window._ehAlmoxarifado(l.endereco_id) ? String(l.rua || '') : ''
-                    }))
-                })
-            });
-        } catch(es) { console.warn("[ESTOQUE] erro ao sincronizar enderecos:", es.message); }
+        // Sincronizar endereços/tamanhos (incluindo Qtd. Mínima, Qtd. Máxima e Tipo de Estoque)
+        const resSync = await _fetchComTimeout(API_URL + "/estoque/" + prodId + "/sync-enderecos", {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+            body: JSON.stringify({ 
+                enderecos: linhasValidas.map(l => ({
+                    endereco_id:       l.endereco_id,
+                    tamanho:           temTam ? String(l.tamanho || '').trim().toUpperCase() : '',
+                    quantidade:        l.quantidade,
+                    quantidade_minima: l.quantidade_minima || 0,
+                    quantidade_maxima: l.quantidade_maxima || 0,
+                    tipo_estoque:      l.tipo_estoque || 'matriz',
+                    rua:               window._ehAlmoxarifado(l.endereco_id) ? String(l.rua || '') : ''
+                }))
+            })
+        }, 30000);
+        if (!resSync.ok) {
+            let errSyncMsg = "Erro ao sincronizar endereços do produto";
+            try { const errS = await resSync.json(); errSyncMsg = errS.error || errSyncMsg; } catch (_) {}
+            throw new Error(errSyncMsg);
+        }
 
         Swal.fire({ icon: "success", title: "Sucesso", text: "Item salvo com sucesso", timer: 1500, showConfirmButton: false });
         window.fecharModalEstoque();
@@ -1795,9 +1831,14 @@ window.salvarEstoque = async function(e) {
             window.initComprasEstoque();
         }
     } catch (err) {
-        Swal.fire("Erro", err.message, "error");
+        Swal.fire({
+            target: document.getElementById('modal-estoque') || document.body,
+            icon: "error",
+            title: "Erro",
+            text: err.message || "Erro ao salvar item"
+        });
     } finally {
-        btn.innerHTML = "Salvar Item"; btn.disabled = false;
+        if (btn) { btn.innerHTML = "Salvar Item"; btn.disabled = false; }
     }
 };
 

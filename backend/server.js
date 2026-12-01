@@ -34347,13 +34347,21 @@ function _consolidarProdutosComTamanhoEstoque() {
                         db.all('SELECT * FROM estoque_saldo_por_endereco WHERE estoque_id = ?', [v.item.id], (errS, saldosSec) => {
                             if (!errS && saldosSec && saldosSec.length > 0) {
                                 saldosSec.forEach(s => {
-                                    const tamUsar = s.tamanho || v.tamanho;
-                                    db.run(
-                                        `INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, tamanho, quantidade, quantidade_minima, quantidade_maxima, tipo_estoque)
-                                         VALUES (?, ?, ?, ?, ?, ?, ?)
-                                         ON CONFLICT(estoque_id, endereco_id, tamanho) DO UPDATE SET
-                                             quantidade = estoque_saldo_por_endereco.quantidade + EXCLUDED.quantidade`,
-                                        [master.id, s.endereco_id, tamUsar, s.quantidade || 0, s.quantidade_minima || 0, s.quantidade_maxima || 0, s.tipo_estoque || 'matriz']
+                                    const tamUsar = String(s.tamanho || v.tamanho || '').trim().toUpperCase();
+                                    const tipoUsar = String(s.tipo_estoque || 'matriz').trim().toLowerCase() || 'matriz';
+                                    db.get(
+                                        'SELECT id FROM estoque_saldo_por_endereco WHERE estoque_id = ? AND endereco_id = ? AND UPPER(COALESCE(tamanho, "")) = ? AND LOWER(COALESCE(tipo_estoque, "matriz")) = ?',
+                                        [master.id, s.endereco_id, tamUsar, tipoUsar],
+                                        (errEx, rowEx) => {
+                                            if (rowEx && rowEx.id) {
+                                                db.run('UPDATE estoque_saldo_por_endereco SET quantidade = COALESCE(quantidade, 0) + ? WHERE id = ?', [s.quantidade || 0, rowEx.id]);
+                                            } else {
+                                                db.run(
+                                                    'INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, tamanho, quantidade, quantidade_minima, quantidade_maxima, tipo_estoque) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                                                    [master.id, s.endereco_id, tamUsar, s.quantidade || 0, s.quantidade_minima || 0, s.quantidade_maxima || 0, tipoUsar]
+                                                );
+                                            }
+                                        }
                                     );
                                 });
                             }
@@ -34378,7 +34386,7 @@ function _consolidarProdutosComTamanhoEstoque() {
     });
 }
 
-// Tabela de saldo por produto e endereço (com suporte a tamanho)
+// Tabela de saldo por produto, endereço, tamanho e tipo_estoque (matriz / reposicao)
 db.run(`CREATE TABLE IF NOT EXISTS estoque_saldo_por_endereco (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     estoque_id  INTEGER NOT NULL,
@@ -34389,45 +34397,48 @@ db.run(`CREATE TABLE IF NOT EXISTS estoque_saldo_por_endereco (
     quantidade_maxima INTEGER DEFAULT 0,
     tipo_estoque TEXT DEFAULT 'matriz',
     rua         TEXT DEFAULT '',
-    UNIQUE(estoque_id, endereco_id, tamanho)
+    UNIQUE(estoque_id, endereco_id, tamanho, tipo_estoque)
 )`, (err) => {
     if (err && !err.message.includes('already exists')) console.error('[ESTOQUE] Erro ao criar tabela saldo_por_endereco:', err.message);
+    db.run("ALTER TABLE estoque_saldo_por_endereco ADD COLUMN tamanho TEXT DEFAULT ''", () => {});
     db.run("ALTER TABLE estoque_saldo_por_endereco ADD COLUMN quantidade_minima INTEGER DEFAULT 0", () => {});
     db.run("ALTER TABLE estoque_saldo_por_endereco ADD COLUMN quantidade_maxima INTEGER DEFAULT 0", () => {});
     // Rua (1 a 50) do endereco Almoxarifado
     db.run("ALTER TABLE estoque_saldo_por_endereco ADD COLUMN rua TEXT DEFAULT ''", () => {});
-    db.run("ALTER TABLE estoque_saldo_por_endereco ADD COLUMN tipo_estoque TEXT DEFAULT 'matriz'", () => {});
-
-    // Verificar se a coluna tamanho já existe na tabela; se não, recriar tabela com UNIQUE(estoque_id, endereco_id, tamanho)
-    db.all("PRAGMA table_info(estoque_saldo_por_endereco)", [], (errP, cols) => {
-        const hasTamanho = Array.isArray(cols) && cols.some(c => c.name === 'tamanho');
-        if (!hasTamanho) {
-            db.serialize(() => {
-                db.run(`CREATE TABLE IF NOT EXISTS estoque_saldo_por_endereco_v2 (
-                    id                INTEGER PRIMARY KEY AUTOINCREMENT,
-                    estoque_id        INTEGER NOT NULL,
-                    endereco_id       INTEGER NOT NULL,
-                    tamanho           TEXT DEFAULT '',
-                    quantidade        INTEGER DEFAULT 0,
-                    quantidade_minima INTEGER DEFAULT 0,
-                    quantidade_maxima INTEGER DEFAULT 0,
-                    tipo_estoque      TEXT DEFAULT 'matriz',
-                    rua               TEXT DEFAULT '',
-                    UNIQUE(estoque_id, endereco_id, tamanho)
-                )`);
-                db.run(`INSERT OR IGNORE INTO estoque_saldo_por_endereco_v2 (id, estoque_id, endereco_id, tamanho, quantidade, quantidade_minima, quantidade_maxima, tipo_estoque)
-                        SELECT id, estoque_id, endereco_id, '', COALESCE(quantidade, 0), COALESCE(quantidade_minima, 0), COALESCE(quantidade_maxima, 0), COALESCE(tipo_estoque, 'matriz')
-                        FROM estoque_saldo_por_endereco`);
-                db.run("DROP TABLE estoque_saldo_por_endereco");
-                db.run("ALTER TABLE estoque_saldo_por_endereco_v2 RENAME TO estoque_saldo_por_endereco", (errRen) => {
-                    if (errRen) console.error('[ESTOQUE] Erro ao migrar tabela saldo_por_endereco_v2:', errRen.message);
-                    else console.log('[ESTOQUE] Tabela estoque_saldo_por_endereco migrada com suporte a tamanho.');
-                    _consolidarProdutosComTamanhoEstoque();
+    db.run("ALTER TABLE estoque_saldo_por_endereco ADD COLUMN tipo_estoque TEXT DEFAULT 'matriz'", () => {
+        // Garantir que a constraint UNIQUE contemple (estoque_id, endereco_id, tamanho, tipo_estoque)
+        db.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='estoque_saldo_por_endereco'", [], (errM, rowM) => {
+            const sqlNorm = String((rowM && rowM.sql) || '').replace(/\s+/g, '').toLowerCase();
+            const temUniqueV3 = sqlNorm.includes('unique(estoque_id,endereco_id,tamanho,tipo_estoque)');
+            if (!temUniqueV3) {
+                db.serialize(() => {
+                    db.run("DROP TABLE IF EXISTS estoque_saldo_por_endereco_v3");
+                    db.run(`CREATE TABLE estoque_saldo_por_endereco_v3 (
+                        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                        estoque_id        INTEGER NOT NULL,
+                        endereco_id       INTEGER NOT NULL,
+                        tamanho           TEXT DEFAULT '',
+                        quantidade        INTEGER DEFAULT 0,
+                        quantidade_minima INTEGER DEFAULT 0,
+                        quantidade_maxima INTEGER DEFAULT 0,
+                        tipo_estoque      TEXT DEFAULT 'matriz',
+                        rua               TEXT DEFAULT '',
+                        UNIQUE(estoque_id, endereco_id, tamanho, tipo_estoque)
+                    )`);
+                    db.run(`INSERT OR IGNORE INTO estoque_saldo_por_endereco_v3 (id, estoque_id, endereco_id, tamanho, quantidade, quantidade_minima, quantidade_maxima, tipo_estoque, rua)
+                            SELECT id, estoque_id, endereco_id, COALESCE(tamanho, ''), COALESCE(quantidade, 0), COALESCE(quantidade_minima, 0), COALESCE(quantidade_maxima, 0), COALESCE(NULLIF(TRIM(tipo_estoque), ''), 'matriz'), COALESCE(rua, '')
+                            FROM estoque_saldo_por_endereco`);
+                    db.run("DROP TABLE estoque_saldo_por_endereco");
+                    db.run("ALTER TABLE estoque_saldo_por_endereco_v3 RENAME TO estoque_saldo_por_endereco", (errRen) => {
+                        if (errRen) console.error('[ESTOQUE] Erro ao migrar tabela saldo_por_endereco_v3:', errRen.message);
+                        else console.log('[ESTOQUE] Tabela estoque_saldo_por_endereco migrada para UNIQUE(estoque_id, endereco_id, tamanho, tipo_estoque).');
+                        _consolidarProdutosComTamanhoEstoque();
+                    });
                 });
-            });
-        } else {
-            _consolidarProdutosComTamanhoEstoque();
-        }
+            } else {
+                _consolidarProdutosComTamanhoEstoque();
+            }
+        });
     });
 });
 
@@ -35239,23 +35250,37 @@ app.get('/api/estoque/historico', authenticateToken, (req, res) => {
     });
 });
 
+function _ehIdentificadorThaisEstoque(c) {
+    const raw = String(c || '').trim().toLowerCase();
+    if (!raw) return false;
+    if (raw === 'thais.ricci' || raw.startsWith('thais.ricci@')) return true;
+    const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return norm === 'thais ricci' || norm.startsWith('thais ricci ');
+}
+
 function usuarioReqEhThaisEstoque(reqUser) {
     if (!reqUser) return false;
-    const candidatos = [reqUser.username, reqUser.nome, reqUser.email];
-    return candidatos.some(c => {
-        const raw = String(c || '').trim().toLowerCase();
-        if (!raw) return false;
-        if (raw === 'thais.ricci' || raw.startsWith('thais.ricci@')) return true;
-        const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
-        return norm === 'thais ricci';
-    });
+    const candidatos = [reqUser.username, reqUser.login, reqUser.nome, reqUser.email];
+    return candidatos.some(_ehIdentificadorThaisEstoque);
+}
+
+async function usuarioReqEhThaisEstoqueAsync(reqUser) {
+    if (usuarioReqEhThaisEstoque(reqUser)) return true;
+    if (!reqUser || !reqUser.id) return false;
+    try {
+        const uRow = await new Promise((resolve) => {
+            db.get('SELECT username, nome, email FROM usuarios WHERE id = ?', [reqUser.id], (e, r) => resolve(r || null));
+        });
+        if (uRow && [uRow.username, uRow.nome, uRow.email].some(_ehIdentificadorThaisEstoque)) return true;
+    } catch (_) {}
+    return false;
 }
 
 // Adicionar Item
 app.post('/api/estoque', authenticateToken, async (req, res) => {
     try {
         let { nome, departamento, categoria, subcategoria, tem_tamanho, tamanhos_lista, quantidade_atual, quantidade_minima, quantidade_maxima, foto_base64, regras_epi_base64, placas_vinculadas } = req.body;
-        if (!usuarioReqEhThaisEstoque(req.user)) {
+        if (!(await usuarioReqEhThaisEstoqueAsync(req.user))) {
             quantidade_minima = 0;
             quantidade_maxima = 0;
         }
@@ -35348,7 +35373,7 @@ app.put('/api/estoque/:id', authenticateToken, async (req, res) => {
             db.get('SELECT * FROM estoque WHERE id = ?', [id], (err, row) => err ? reject(err) : resolve(row));
         });
         if (!oldRow) return res.status(404).json({ error: 'Item nao encontrado' });
-        if (!usuarioReqEhThaisEstoque(req.user)) {
+        if (!(await usuarioReqEhThaisEstoqueAsync(req.user))) {
             quantidade_minima = oldRow.quantidade_minima || 0;
             quantidade_maxima = oldRow.quantidade_maxima || 0;
         }
@@ -35383,20 +35408,14 @@ app.put('/api/estoque/:id', authenticateToken, async (req, res) => {
             }
         }
 
-        // Gerenciar imagem de Regras EPI no R2
+        // Gerenciar imagem de Regras EPI no R2 (Regra R2: nunca apagar arquivos existentes do R2)
         let regras_epi_r2_key = oldRow.regras_epi_r2_key || null;
         let regras_epi_url = oldRow.regras_epi_url || null;
         if (remover_regras_epi === true || remover_regras_epi === '1' || remover_regras_epi === 1) {
-            if (oldRow.regras_epi_r2_key && r2 && r2.isReady()) {
-                try { await r2.deleteFromR2(oldRow.regras_epi_r2_key); } catch (eDel) { console.warn('[ESTOQUE] Erro ao remover Regras EPI antiga do R2:', eDel.message); }
-            }
             regras_epi_r2_key = null;
             regras_epi_url = null;
         }
         if (regras_epi_base64 && regras_epi_base64.startsWith('data:')) {
-            if (oldRow.regras_epi_r2_key && r2 && r2.isReady()) {
-                try { await r2.deleteFromR2(oldRow.regras_epi_r2_key); } catch (eDel) { console.warn('[ESTOQUE] Erro ao substituir Regras EPI antiga no R2:', eDel.message); }
-            }
             if (r2 && r2.isReady()) {
                 try {
                     const mimeMatchR = regras_epi_base64.match(/^data:([^;]+);base64,/);
@@ -35466,20 +35485,11 @@ app.put('/api/estoque/:id', authenticateToken, async (req, res) => {
 });
 
 
-// Excluir Item
+// Excluir Item (Regra R2: manter arquivos no R2 intactos; excluir apenas os registros do banco)
 app.delete('/api/estoque/:id', authenticateToken, async (req, res) => {
-    try {
-        const rowDel = await new Promise((resolve) => {
-            db.get('SELECT regras_epi_r2_key FROM estoque WHERE id = ?', [req.params.id], (e, r) => resolve(r || null));
-        });
-        if (rowDel && rowDel.regras_epi_r2_key && r2 && r2.isReady()) {
-            await r2.deleteFromR2(rowDel.regras_epi_r2_key).catch(e => console.warn('[ESTOQUE DELETE] Erro ao remover Regras EPI do R2:', e.message));
-        }
-    } catch (eDelR2) {
-        console.warn('[ESTOQUE DELETE] Falha ao verificar R2:', eDelR2.message);
-    }
     db.serialize(() => {
         db.run('BEGIN TRANSACTION');
+        db.run('DELETE FROM estoque_saldo_por_endereco WHERE estoque_id = ?', [req.params.id], () => {});
         db.run('DELETE FROM estoque_historico WHERE estoque_id = ?', [req.params.id], function(err) {
             if (err) {
                 db.run('ROLLBACK');
@@ -35577,107 +35587,149 @@ app.get('/api/estoque/:id/saldo-enderecos', authenticateToken, (req, res) => {
 
 // Adicionar/Atualizar saldo num endereço específico (entrada de estoque por endereço)
 
-// Sincronizar saldos de endereços de um produto (substitui os existentes pelos novos, com suporte a tamanho)
-app.post('/api/estoque/:id/sync-enderecos', authenticateToken, (req, res) => {
+// Sincronizar saldos de endereços de um produto (substitui os existentes pelos novos, com suporte a tamanho e tipo_estoque matriz/reposicao)
+app.post('/api/estoque/:id/sync-enderecos', authenticateToken, async (req, res) => {
+    const runSql = (sql, params = []) => new Promise((resolve, reject) => {
+        db.run(sql, params, function(err) { if (err) reject(err); else resolve(this); });
+    });
+    const allSql = (sql, params = []) => new Promise((resolve, reject) => {
+        db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || []));
+    });
+    const getSql = (sql, params = []) => new Promise((resolve, reject) => {
+        db.get(sql, params, (err, row) => err ? reject(err) : resolve(row || null));
+    });
+
+    let inTx = false;
     try {
         const { id } = req.params;
-        const enderecos = req.body.enderecos || [];
+        const enderecosReq = Array.isArray(req.body.enderecos) ? req.body.enderecos : [];
         const usuario = req.user ? (req.user.nome || req.user.username || 'Sistema') : 'Sistema';
-        
-        const podeEditarMinMax = usuarioReqEhThaisEstoque(req.user);
-        // 1. Busca quantidades antigas ANTES de alterar (chave: endereco_id + '__' + tamanho)
-        db.all('SELECT endereco_id, COALESCE(tamanho, "") as tamanho, quantidade, quantidade_minima, quantidade_maxima FROM estoque_saldo_por_endereco WHERE estoque_id = ?', [id], (errQ, oldSaldos) => {
-            const oldMap = {};
-            const oldMinMaxMap = {};
-            (oldSaldos || []).forEach(s => {
-                const k = String(s.endereco_id) + '__' + String(s.tamanho || '').trim().toUpperCase();
-                oldMap[k] = s.quantidade;
-                oldMinMaxMap[k] = {
-                    min: parseInt(s.quantidade_minima) || 0,
-                    max: parseInt(s.quantidade_maxima) || 0
-                };
-            });
-            
-            db.serialize(() => {
-                db.run('DELETE FROM estoque_saldo_por_endereco WHERE estoque_id = ?', [id], (err) => {
-                    if (err) return res.status(500).json({ error: err.message });
-                    
-                    try {
-                        const stmt = db.prepare(`
-                            INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, tamanho, quantidade, quantidade_minima, quantidade_maxima, tipo_estoque, rua)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(estoque_id, endereco_id, tamanho) DO UPDATE SET
-                                quantidade = EXCLUDED.quantidade,
-                                quantidade_minima = EXCLUDED.quantidade_minima,
-                                quantidade_maxima = EXCLUDED.quantidade_maxima,
-                                tipo_estoque = EXCLUDED.tipo_estoque,
-                                rua = EXCLUDED.rua
-                        `);
-                        
-                        enderecos.forEach(e => {
-                            const tam = String(e.tamanho || '').trim().toUpperCase();
-                            const ruaRaw = String(e.rua || '').trim().toUpperCase();
-                            let ruaVal = '';
-                            if (/^[A-Z]$/.test(ruaRaw)) {
-                                ruaVal = ruaRaw;
-                            } else {
-                                const ruaNum = parseInt(ruaRaw, 10);
-                                if (ruaNum >= 1 && ruaNum <= 26) ruaVal = String.fromCharCode(64 + ruaNum);
-                            }
-                            const kRow = String(e.endereco_id) + '__' + tam;
-                            const minSalvar = podeEditarMinMax ? (parseInt(e.quantidade_minima) || 0) : (oldMinMaxMap[kRow] ? oldMinMaxMap[kRow].min : 0);
-                            const maxSalvar = podeEditarMinMax ? (parseInt(e.quantidade_maxima) || 0) : (oldMinMaxMap[kRow] ? oldMinMaxMap[kRow].max : 0);
-                            e.quantidade_minima = minSalvar;
-                            e.quantidade_maxima = maxSalvar;
-                            stmt.run([id, e.endereco_id, tam, parseInt(e.quantidade) || 0, minSalvar, maxSalvar, e.tipo_estoque || 'matriz', ruaVal]);
-                        });
-                        
-                        stmt.finalize(() => {
-                            // Rua so faz sentido no endereco Almoxarifado
-                            db.run("UPDATE estoque_saldo_por_endereco SET rua = '' WHERE estoque_id = ? AND endereco_id NOT IN (SELECT id FROM estoque_enderecos WHERE LOWER(nome) LIKE '%almoxarifado%')", [id], () => {});
-                            // 2. Grava histórico por endereço/tamanho para quantidades que mudaram e dispara popup se atingiu mínimo
-                            db.get('SELECT nome, departamento, quantidade_minima FROM estoque WHERE id = ?', [id], (errProd, prodRow) => {
-                                enderecos.forEach(e => {
-                                    const tam = String(e.tamanho || '').trim().toUpperCase();
-                                    const k = String(e.endereco_id) + '__' + tam;
-                                    const oldQtd = (oldMap[k] !== undefined) ? (oldMap[k] || 0) : 0;
-                                    const newQtd = parseInt(e.quantidade) || 0;
-                                    const minEnd = (parseInt(e.quantidade_minima) > 0) ? parseInt(e.quantidade_minima) : (!tam && prodRow ? (parseInt(prodRow.quantidade_minima) || 0) : 0);
-                                    const diff = newQtd - oldQtd;
-                                    if (diff !== 0) {
-                                        db.get('SELECT nome FROM estoque_enderecos WHERE id = ?', [e.endereco_id], (errE, rowE) => {
-                                            const endNome = rowE ? rowE.nome : null;
-                                            const motivoHist = tam ? ('Edi\u00e7\u00e3o de Estoque (Tam. ' + tam + ')') : 'Edi\u00e7\u00e3o de Estoque';
-                                            db.run(
-                                                'INSERT INTO estoque_historico (estoque_id, quantidade, tipo, usuario, motivo, endereco_id, endereco_nome) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                                                [id, Math.abs(diff), diff > 0 ? 'Entrada' : 'Saida', usuario, motivoHist, e.endereco_id, endNome],
-                                                () => {}
-                                            );
-                                        });
-                                    }
-                                    if (prodRow && minEnd > 0 && newQtd <= minEnd && (oldMap[k] === undefined || oldQtd > minEnd || newQtd < oldQtd)) {
-                                        const nomeItemNotif = tam ? (prodRow.nome + ' (Tam. ' + tam + ')') : prodRow.nome;
-                                        const tipoNotif = (String(e.tipo_estoque || '').toLowerCase() === 'reposicao') ? 'reposicao' : 'compra';
-                                        notificarEstoqueMinimo(db, parseInt(id, 10) || id, nomeItemNotif, prodRow.departamento || '', e.endereco_id, oldQtd, newQtd, minEnd, tipoNotif, tam);
-                                    }
-                                });
-                            });
-                            res.json({ success: true });
-                        });
-                    } catch (eStmt) {
-                        console.error('[ESTOQUE SYNC] Erro interno:', eStmt.message);
-                        if (!res.headersSent) res.status(500).json({ error: 'Erro ao sincronizar endereços.' });
-                    }
-                });
-            });
+        const podeEditarMinMax = await usuarioReqEhThaisEstoqueAsync(req.user);
+
+        // 1. Busca quantidades e min/max antigos ANTES de alterar
+        const oldSaldos = await allSql(
+            'SELECT endereco_id, COALESCE(tamanho, "") as tamanho, COALESCE(tipo_estoque, "matriz") as tipo_estoque, quantidade, quantidade_minima, quantidade_maxima FROM estoque_saldo_por_endereco WHERE estoque_id = ?',
+            [id]
+        );
+        const oldMap = {};
+        const oldMinMaxMap = {};
+        const oldMinMaxFallback = {};
+        oldSaldos.forEach(s => {
+            const tamK = String(s.tamanho || '').trim().toUpperCase();
+            const tipoK = String(s.tipo_estoque || 'matriz').trim().toLowerCase() === 'reposicao' ? 'reposicao' : 'matriz';
+            const kFull = String(s.endereco_id) + '__' + tamK + '__' + tipoK;
+            const kShort = String(s.endereco_id) + '__' + tamK;
+            oldMap[kFull] = parseInt(s.quantidade, 10) || 0;
+            oldMinMaxMap[kFull] = {
+                min: parseInt(s.quantidade_minima, 10) || 0,
+                max: parseInt(s.quantidade_maxima, 10) || 0
+            };
+            if (!oldMinMaxFallback[kShort]) {
+                oldMinMaxFallback[kShort] = oldMinMaxMap[kFull];
+            }
         });
+
+        // 2. Normaliza e consolida endereços enviados (permite matriz e reposicao separados no mesmo endereço)
+        const consolidadosMap = new Map();
+        enderecosReq.forEach(e => {
+            if (!e || !e.endereco_id) return;
+            const tam = String(e.tamanho || '').trim().toUpperCase();
+            const tipoNorm = String(e.tipo_estoque || 'matriz').trim().toLowerCase() === 'reposicao' ? 'reposicao' : 'matriz';
+            const ruaRaw = String(e.rua || '').trim().toUpperCase();
+            let ruaVal = '';
+            if (/^[A-Z]$/.test(ruaRaw)) {
+                ruaVal = ruaRaw;
+            } else {
+                const ruaNum = parseInt(ruaRaw, 10);
+                if (ruaNum >= 1 && ruaNum <= 26) ruaVal = String.fromCharCode(64 + ruaNum);
+            }
+            const kFull = String(e.endereco_id) + '__' + tam + '__' + tipoNorm;
+            const kShort = String(e.endereco_id) + '__' + tam;
+            const prevMinMax = oldMinMaxMap[kFull] || oldMinMaxFallback[kShort] || { min: 0, max: 0 };
+            const minSalvar = podeEditarMinMax ? (parseInt(e.quantidade_minima, 10) || 0) : prevMinMax.min;
+            const maxSalvar = podeEditarMinMax ? (parseInt(e.quantidade_maxima, 10) || 0) : prevMinMax.max;
+            const qtdSalvar = Math.max(0, parseInt(e.quantidade, 10) || 0);
+
+            if (consolidadosMap.has(kFull)) {
+                const ex = consolidadosMap.get(kFull);
+                ex.quantidade += qtdSalvar;
+                ex.quantidade_minima = minSalvar;
+                ex.quantidade_maxima = maxSalvar;
+                if (ruaVal) ex.rua = ruaVal;
+            } else {
+                consolidadosMap.set(kFull, {
+                    endereco_id: e.endereco_id,
+                    tamanho: tam,
+                    tipo_estoque: tipoNorm,
+                    quantidade: qtdSalvar,
+                    quantidade_minima: minSalvar,
+                    quantidade_maxima: maxSalvar,
+                    rua: ruaVal
+                });
+            }
+        });
+        const linhasFinais = Array.from(consolidadosMap.values());
+
+        // 3. Persiste em transação sem depender de db.prepare nem de ON CONFLICT específico
+        await runSql('BEGIN TRANSACTION');
+        inTx = true;
+        await runSql('DELETE FROM estoque_saldo_por_endereco WHERE estoque_id = ?', [id]);
+        for (const row of linhasFinais) {
+            await runSql(
+                `INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, tamanho, quantidade, quantidade_minima, quantidade_maxima, tipo_estoque, rua)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [id, row.endereco_id, row.tamanho, row.quantidade, row.quantidade_minima, row.quantidade_maxima, row.tipo_estoque, row.rua]
+            );
+        }
+        await runSql(
+            "UPDATE estoque_saldo_por_endereco SET rua = '' WHERE estoque_id = ? AND endereco_id NOT IN (SELECT id FROM estoque_enderecos WHERE LOWER(nome) LIKE '%almoxarifado%')",
+            [id]
+        );
+        const somaTotal = linhasFinais.reduce((acc, r) => acc + (parseInt(r.quantidade, 10) || 0), 0);
+        await runSql('UPDATE estoque SET quantidade_atual = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?', [somaTotal, id]);
+        await runSql('COMMIT');
+        inTx = false;
+
+        // 4. Histórico e notificações de estoque mínimo em background (não bloqueiam a resposta)
+        getSql('SELECT nome, departamento, quantidade_minima FROM estoque WHERE id = ?', [id]).then(prodRow => {
+            linhasFinais.forEach(e => {
+                const tam = e.tamanho;
+                const kFull = String(e.endereco_id) + '__' + tam + '__' + e.tipo_estoque;
+                const temOld = Object.prototype.hasOwnProperty.call(oldMap, kFull);
+                const oldQtd = temOld ? (oldMap[kFull] || 0) : 0;
+                const newQtd = e.quantidade;
+                const minEnd = e.quantidade_minima > 0 ? e.quantidade_minima : (!tam && prodRow ? (parseInt(prodRow.quantidade_minima, 10) || 0) : 0);
+                const diff = newQtd - oldQtd;
+                if (diff !== 0) {
+                    db.get('SELECT nome FROM estoque_enderecos WHERE id = ?', [e.endereco_id], (errE, rowE) => {
+                        const endNome = rowE ? rowE.nome : null;
+                        const motivoHist = tam ? ('Edi\u00e7\u00e3o de Estoque (Tam. ' + tam + ')') : 'Edi\u00e7\u00e3o de Estoque';
+                        db.run(
+                            'INSERT INTO estoque_historico (estoque_id, quantidade, tipo, usuario, motivo, endereco_id, endereco_nome) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                            [id, Math.abs(diff), diff > 0 ? 'Entrada' : 'Saida', usuario, motivoHist, e.endereco_id, endNome],
+                            () => {}
+                        );
+                    });
+                }
+                if (prodRow && minEnd > 0 && newQtd <= minEnd && (!temOld || oldQtd > minEnd || newQtd < oldQtd)) {
+                    const nomeItemNotif = tam ? (prodRow.nome + ' (Tam. ' + tam + ')') : prodRow.nome;
+                    const tipoNotif = e.tipo_estoque === 'reposicao' ? 'reposicao' : 'compra';
+                    notificarEstoqueMinimo(db, parseInt(id, 10) || id, nomeItemNotif, prodRow.departamento || '', e.endereco_id, oldQtd, newQtd, minEnd, tipoNotif, tam);
+                }
+            });
+        }).catch(errBg => console.warn('[ESTOQUE SYNC] Aviso pós-gravação:', errBg.message));
+
+        return res.json({ success: true, quantidade_atual: somaTotal });
     } catch (e) {
-        console.error('[ESTOQUE SYNC] Erro fatal:', e.message);
-        res.status(500).json({ error: e.message });
+        if (inTx) {
+            try { await runSql('ROLLBACK'); } catch (_) {}
+        }
+        console.error('[ESTOQUE SYNC] Erro:', e.message);
+        if (!res.headersSent) return res.status(500).json({ error: e.message || 'Erro ao sincronizar endereços.' });
     }
 });
 
-app.post('/api/estoque/:id/saldo-enderecos', authenticateToken, (req, res) => {
+app.post('/api/estoque/:id/saldo-enderecos', authenticateToken, async (req, res) => {
     const { id } = req.params;
     const { endereco_id, quantidade, quantidade_minima, quantidade_maxima, motivo } = req.body;
     const usuario = req.user ? (req.user.nome || req.user.username || 'Sistema') : 'Sistema';
@@ -35688,45 +35740,45 @@ app.post('/api/estoque/:id/saldo-enderecos', authenticateToken, (req, res) => {
     const qmin = parseInt(quantidade_minima) || 0;
     const qmax = parseInt(quantidade_maxima) || 0;
 
-    const podeEditarMinMaxSaldo = usuarioReqEhThaisEstoque(req.user);
-    // Primeiro busca o saldo atual para calcular a diferenºa no total
-    db.get('SELECT quantidade, quantidade_minima, quantidade_maxima FROM estoque_saldo_por_endereco WHERE estoque_id = ? AND endereco_id = ?', [id, endereco_id], (errS, saldoAtual) => {
+    const podeEditarMinMaxSaldo = await usuarioReqEhThaisEstoqueAsync(req.user);
+    db.get('SELECT id, quantidade, quantidade_minima, quantidade_maxima FROM estoque_saldo_por_endereco WHERE estoque_id = ? AND endereco_id = ? ORDER BY id ASC LIMIT 1', [id, endereco_id], (errS, saldoAtual) => {
+        if (errS) return res.status(500).json({ error: errS.message });
         const qtdAnterior = saldoAtual ? (saldoAtual.quantidade || 0) : 0;
-        const diff = qtd - qtdAnterior; // diferenºa para atualizar o total do produto
+        const diff = qtd - qtdAnterior;
         const qminFinal = podeEditarMinMaxSaldo ? qmin : (saldoAtual ? (parseInt(saldoAtual.quantidade_minima) || 0) : 0);
         const qmaxFinal = podeEditarMinMaxSaldo ? qmax : (saldoAtual ? (parseInt(saldoAtual.quantidade_maxima) || 0) : 0);
 
-        // Upsert no saldo por endereço - SET absoluto (nao soma)
-        db.run(
-            `INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, quantidade, quantidade_minima, quantidade_maxima)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(estoque_id, endereco_id) DO UPDATE SET
-                 quantidade = ?,
-                 quantidade_minima = ?,
-                 quantidade_maxima = ?`,
-            [id, endereco_id, qtd, qminFinal, qmaxFinal, qtd, qminFinal, qmaxFinal],
-            (err) => {
-                if (err) return res.status(500).json({ error: err.message });
+        const posUpsert = (err) => {
+            if (err) return res.status(500).json({ error: err.message });
+            db.run('UPDATE estoque SET quantidade_atual = MAX(0, quantidade_atual + ?), atualizado_em = CURRENT_TIMESTAMP WHERE id = ?', [diff, id], (errU) => {
+                if (errU) return res.status(500).json({ error: errU.message });
+                if (diff !== 0) {
+                    db.get('SELECT nome FROM estoque_enderecos WHERE id = ?', [endereco_id], (errE, rowE) => {
+                        const endNome = rowE ? rowE.nome : null;
+                        db.run(
+                            'INSERT INTO estoque_historico (estoque_id, quantidade, tipo, usuario, motivo, endereco_id, endereco_nome) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                            [id, Math.abs(diff), diff > 0 ? 'Entrada' : 'Saida', usuario, motivo || 'Ajuste por endereço', endereco_id, endNome],
+                            () => {}
+                        );
+                    });
+                }
+                res.json({ success: true });
+            });
+        };
 
-                // Atualiza o total geral do produto pela diferenºa
-                db.run('UPDATE estoque SET quantidade_atual = MAX(0, quantidade_atual + ?), atualizado_em = CURRENT_TIMESTAMP WHERE id = ?', [diff, id], (errU) => {
-                    if (errU) return res.status(500).json({ error: errU.message });
-
-                    // Grava histórico apenas se houve alteração de quantidade
-                    if (diff !== 0) {
-                        db.get('SELECT nome FROM estoque_enderecos WHERE id = ?', [endereco_id], (errE, rowE) => {
-                            const endNome = rowE ? rowE.nome : null;
-                            db.run(
-                                'INSERT INTO estoque_historico (estoque_id, quantidade, tipo, usuario, motivo, endereco_id, endereco_nome) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                                [id, Math.abs(diff), diff > 0 ? 'Entrada' : 'Saida', usuario, motivo || 'Ajuste por endereço', endereco_id, endNome],
-                                () => {}
-                            );
-                        });
-                    }
-                    res.json({ success: true });
-                });
-            }
-        );
+        if (saldoAtual && saldoAtual.id) {
+            db.run(
+                'UPDATE estoque_saldo_por_endereco SET quantidade = ?, quantidade_minima = ?, quantidade_maxima = ? WHERE id = ?',
+                [qtd, qminFinal, qmaxFinal, saldoAtual.id],
+                posUpsert
+            );
+        } else {
+            db.run(
+                'INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, tamanho, quantidade, quantidade_minima, quantidade_maxima, tipo_estoque) VALUES (?, ?, "", ?, ?, ?, "matriz")',
+                [id, endereco_id, qtd, qminFinal, qmaxFinal],
+                posUpsert
+            );
+        }
     });
 });
 
@@ -35809,11 +35861,16 @@ app.post('/api/estoque/:id/movimentar', authenticateToken, (req, res) => {
                 // Atualizar saldo por endereço (e tamanho) se informado
                 if (endereco_id) {
                     if (isEntrada) {
-                        db.run(
-                            `INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, tamanho, quantidade)
-                             VALUES (?, ?, ?, ?)
-                             ON CONFLICT(estoque_id, endereco_id, tamanho) DO UPDATE SET quantidade = quantidade + ?`,
-                            [id, endereco_id, tam, qtdAbs, qtdAbs], () => {}
+                        db.get(
+                            'SELECT id FROM estoque_saldo_por_endereco WHERE estoque_id = ? AND endereco_id = ? AND UPPER(COALESCE(tamanho, "")) = ? ORDER BY CASE WHEN LOWER(COALESCE(tipo_estoque, "matriz")) = "matriz" THEN 0 ELSE 1 END ASC, id ASC LIMIT 1',
+                            [id, endereco_id, tam],
+                            (errEx, rowEx) => {
+                                if (rowEx && rowEx.id) {
+                                    db.run('UPDATE estoque_saldo_por_endereco SET quantidade = COALESCE(quantidade, 0) + ? WHERE id = ?', [qtdAbs, rowEx.id], () => {});
+                                } else {
+                                    db.run('INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, tamanho, quantidade, tipo_estoque) VALUES (?, ?, ?, ?, "matriz")', [id, endereco_id, tam, qtdAbs], () => {});
+                                }
+                            }
                         );
                     } else {
                         db.get(
@@ -35882,25 +35939,31 @@ app.post('/api/estoque/:id/transferir', authenticateToken, (req, res) => {
                 [qtd, id, origem_id], (errD) => {
                     if (errD) return res.status(500).json({ error: errD.message });
                     // Creditar no destino
-                    db.run(
-                        `INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, quantidade)
-                         VALUES (?, ?, ?)
-                         ON CONFLICT(estoque_id, endereco_id) DO UPDATE SET quantidade = quantidade + ?`,
-                        [id, destino_id, qtd, qtd], (errC) => {
-                            if (errC) return res.status(500).json({ error: errC.message });
-                            // Registrar no histórico (origem: sa??da, destino: entrada)
-                            db.get('SELECT nome FROM estoque_enderecos WHERE id = ?', [origem_id], (errN1, rowN1) => {
-                                db.get('SELECT nome FROM estoque_enderecos WHERE id = ?', [destino_id], (errN2, rowN2) => {
-                                    const nomeOrigem = rowN1 ? rowN1.nome : String(origem_id);
-                                    const nomeDestino = rowN2 ? rowN2.nome : String(destino_id);
-                                    const mot = motivo || `Transferência de ${nomeOrigem} - ${nomeDestino}`;
-                                    db.run(
-                                        'INSERT INTO estoque_historico (estoque_id, quantidade, tipo, usuario, motivo, endereco_id, endereco_nome) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                                        [id, qtd, 'Transferência', usuario, mot, destino_id, nomeDestino], () => {}
-                                    );
-                                    res.json({ success: true, de: nomeOrigem, para: nomeDestino, quantidade: qtd });
+                    db.get(
+                        'SELECT id FROM estoque_saldo_por_endereco WHERE estoque_id = ? AND endereco_id = ? ORDER BY CASE WHEN LOWER(COALESCE(tipo_estoque, "matriz")) = "matriz" THEN 0 ELSE 1 END ASC, id ASC LIMIT 1',
+                        [id, destino_id],
+                        (errDest, rowDest) => {
+                            if (errDest) return res.status(500).json({ error: errDest.message });
+                            const posCredito = (errC) => {
+                                if (errC) return res.status(500).json({ error: errC.message });
+                                db.get('SELECT nome FROM estoque_enderecos WHERE id = ?', [origem_id], (errN1, rowN1) => {
+                                    db.get('SELECT nome FROM estoque_enderecos WHERE id = ?', [destino_id], (errN2, rowN2) => {
+                                        const nomeOrigem = rowN1 ? rowN1.nome : String(origem_id);
+                                        const nomeDestino = rowN2 ? rowN2.nome : String(destino_id);
+                                        const mot = motivo || `Transferência de ${nomeOrigem} - ${nomeDestino}`;
+                                        db.run(
+                                            'INSERT INTO estoque_historico (estoque_id, quantidade, tipo, usuario, motivo, endereco_id, endereco_nome) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                                            [id, qtd, 'Transferência', usuario, mot, destino_id, nomeDestino], () => {}
+                                        );
+                                        res.json({ success: true, de: nomeOrigem, para: nomeDestino, quantidade: qtd });
+                                    });
                                 });
-                            });
+                            };
+                            if (rowDest && rowDest.id) {
+                                db.run('UPDATE estoque_saldo_por_endereco SET quantidade = COALESCE(quantidade, 0) + ? WHERE id = ?', [qtd, rowDest.id], posCredito);
+                            } else {
+                                db.run('INSERT INTO estoque_saldo_por_endereco (estoque_id, endereco_id, tamanho, quantidade, tipo_estoque) VALUES (?, ?, "", ?, "matriz")', [id, destino_id, qtd], posCredito);
+                            }
                         }
                     );
                 }
