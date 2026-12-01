@@ -13595,16 +13595,7 @@ app.get('/api/fechamento/faltas-prontuario', authenticateToken, (req, res) => {
          WHERE substr(f.data_falta, 1, 10) >= ?
            AND substr(f.data_falta, 1, 10) <= ?
            AND LOWER(TRIM(COALESCE(c.status, ''))) != 'desligado'
-           AND COALESCE(LOWER(TRIM(f.turno)), 'dia todo') IN ('dia todo', 'integral', '')
-           AND NOT EXISTS (
-               SELECT 1 FROM documentos d2
-               WHERE d2.colaborador_id = f.colaborador_id
-                 AND (LOWER(COALESCE(d2.tab_name, '')) LIKE '%atestado%' OR LOWER(COALESCE(d2.document_type, '')) LIKE '%atestado%')
-                 AND COALESCE(LOWER(TRIM(d2.atestado_tipo)), 'dias') != 'horas'
-                 AND d2.atestado_inicio GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
-                 AND substr(f.data_falta, 1, 10) >= substr(d2.atestado_inicio, 1, 10)
-                 AND substr(f.data_falta, 1, 10) <= substr(COALESCE(NULLIF(TRIM(d2.atestado_fim), ''), d2.atestado_inicio), 1, 10)
-           )`,
+           AND COALESCE(LOWER(TRIM(f.turno)), 'dia todo') IN ('dia todo', 'integral', '')`,
         [ini, fim],
         (err, rows) => {
             if (err) return res.status(500).json({ error: err.message });
@@ -13613,18 +13604,20 @@ app.get('/api/fechamento/faltas-prontuario', authenticateToken, (req, res) => {
     );
 });
 
-// POST: inclui e/ou exclui faltas no prontuario a partir do comparativo do Fechamento
+// POST: inclui, atualiza e/ou exclui faltas no prontuario a partir do comparativo do Fechamento
 const handlerAtualizarFaltasProntuario = async (req, res) => {
-    const { incluir = [], excluir = [], faltas = [], mes, ano } = req.body || {};
+    const { incluir = [], atualizar = [], excluir = [], faltas = [], mes, ano } = req.body || {};
     const listaIncluir = Array.isArray(incluir) && incluir.length ? incluir : (Array.isArray(faltas) ? faltas : []);
+    const listaAtualizar = Array.isArray(atualizar) ? atualizar : [];
     const listaExcluir = Array.isArray(excluir) ? excluir : [];
-    if (!listaIncluir.length && !listaExcluir.length) {
-        return res.status(400).json({ error: 'Nenhuma falta informada para inclusão ou exclusão.' });
+    if (!listaIncluir.length && !listaAtualizar.length && !listaExcluir.length) {
+        return res.status(400).json({ error: 'Nenhuma falta informada para inclusão, atualização ou exclusão.' });
     }
     const usuario = (req.user && (req.user.nome || req.user.username)) || 'Sistema';
     const mm = String(mes || '').padStart(2, '0');
-    const obs = 'Incluída pelo Fechamento (ponto RHID ' + mm + '/' + ano + ') por ' + usuario;
-    let incluidas = 0, jaExistiam = 0, excluidas = 0, erros = 0;
+    const obsIncluir = 'Incluída pelo Fechamento (ponto RHID ' + mm + '/' + ano + ') por ' + usuario;
+    const obsAtualizar = 'Atualizada pelo Fechamento (ponto RHID ' + mm + '/' + ano + ') por ' + usuario;
+    let incluidas = 0, atualizadas = 0, jaExistiam = 0, excluidas = 0, erros = 0;
 
     // 1. Processar inclusões
     for (const f of listaIncluir) {
@@ -13636,10 +13629,18 @@ const handlerAtualizarFaltasProntuario = async (req, res) => {
                 db.get('SELECT id FROM faltas WHERE colaborador_id = ? AND substr(data_falta,1,10) = ?', [colabId, dataFalta],
                     (e, r) => e ? reject(e) : resolve(r));
             });
-            if (existente) { jaExistiam++; continue; }
+            if (existente) {
+                await new Promise((resolve, reject) => {
+                    db.run('UPDATE faltas SET turno = ?, observacao = ? WHERE id = ?',
+                        ['Dia todo', obsAtualizar, existente.id],
+                        function (e) { e ? reject(e) : resolve(); });
+                });
+                atualizadas++;
+                continue;
+            }
             await new Promise((resolve, reject) => {
                 db.run('INSERT INTO faltas (colaborador_id, data_falta, turno, observacao, avisado_previamente) VALUES (?, ?, ?, ?, ?)',
-                    [colabId, dataFalta, 'Dia todo', obs, 'Nao'],
+                    [colabId, dataFalta, 'Dia todo', obsIncluir, 'Nao'],
                     function (e) { e ? reject(e) : resolve(); });
             });
             incluidas++;
@@ -13649,7 +13650,36 @@ const handlerAtualizarFaltasProntuario = async (req, res) => {
         }
     }
 
-    // 2. Processar exclusões (faltas apenas no prontuário retiradas)
+    // 2. Processar atualizações de faltas já registradas no prontuário
+    for (const f of listaAtualizar) {
+        const colabId = parseInt(f && f.colaborador_id, 10);
+        const dataFalta = String((f && f.data_falta) || '').substring(0, 10);
+        const faltaId = parseInt(f && f.falta_id, 10);
+        try {
+            if (faltaId > 0) {
+                const changes = await new Promise((resolve, reject) => {
+                    db.run('UPDATE faltas SET turno = ?, observacao = ? WHERE id = ?',
+                        ['Dia todo', obsAtualizar, faltaId],
+                        function (e) { e ? reject(e) : resolve(this.changes || 0); });
+                });
+                if (changes > 0) atualizadas++;
+            } else if (colabId && /^\d{4}-\d{2}-\d{2}$/.test(dataFalta)) {
+                const changes = await new Promise((resolve, reject) => {
+                    db.run('UPDATE faltas SET turno = ?, observacao = ? WHERE colaborador_id = ? AND substr(data_falta,1,10) = ?',
+                        ['Dia todo', obsAtualizar, colabId, dataFalta],
+                        function (e) { e ? reject(e) : resolve(this.changes || 0); });
+                });
+                if (changes > 0) atualizadas++;
+            } else {
+                erros++;
+            }
+        } catch (e) {
+            erros++;
+            console.error('[FECHAMENTO-FALTAS] Erro ao atualizar falta:', e.message);
+        }
+    }
+
+    // 3. Processar exclusões (faltas apenas no prontuário retiradas)
     for (const f of listaExcluir) {
         const colabId = parseInt(f && f.colaborador_id, 10);
         const dataFalta = String((f && f.data_falta) || '').substring(0, 10);
@@ -13676,8 +13706,8 @@ const handlerAtualizarFaltasProntuario = async (req, res) => {
         }
     }
 
-    console.log('[FECHAMENTO-FALTAS] ' + usuario + ': ' + incluidas + ' incluída(s), ' + excluidas + ' excluída(s) (' + jaExistiam + ' já existiam, ' + erros + ' erros)');
-    res.json({ ok: true, incluidas, excluidas, jaExistiam, erros });
+    console.log('[FECHAMENTO-FALTAS] ' + usuario + ': ' + incluidas + ' incluída(s), ' + atualizadas + ' atualizada(s), ' + excluidas + ' excluída(s) (' + erros + ' erros)');
+    res.json({ ok: true, incluidas, atualizadas, excluidas, jaExistiam, erros });
 };
 
 app.post('/api/fechamento/atualizar-faltas-prontuario', authenticateToken, handlerAtualizarFaltasProntuario);

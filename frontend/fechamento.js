@@ -3725,6 +3725,7 @@ function abrirLegenda() {
                 acao = '<input type="checkbox" class="fech-falta-chk fech-falta-excluir" checked data-tipo="excluir" data-id="' + _escF(item.colaborador_id) + '" data-data="' + item.data + '" data-falta-id="' + _escF(item.falta_id || '') + '" title="Marcar para retirar do prontuário">';
             } else {
                 status = '<span style="color:#15803d;font-weight:700;">✅ Já registrada</span>';
+                acao = '<input type="checkbox" class="fech-falta-chk fech-falta-atualizar" checked data-tipo="atualizar" data-id="' + _escF(item.colaborador_id) + '" data-data="' + item.data + '" data-falta-id="' + _escF(item.falta_id || '') + '" title="Marcar para atualizar falta já registrada no prontuário">';
             }
 
             var nomeCompleto = String(item.nome || '').trim();
@@ -3750,7 +3751,8 @@ function abrirLegenda() {
             + badge(tot.faltam + ' faltando no prontuário', tot.faltam ? '#fee2e2' : '#f1f5f9', tot.faltam ? '#b91c1c' : '#475569')
             + (tot.soPront ? badge(tot.soPront + ' só no prontuário', '#ffedd5', '#c2410c') : '')
             + '</div>';
-        var temAtualizacao = (tot.faltam > 0 || tot.soPront > 0);
+        var temDivergencia = (tot.faltam > 0 || tot.soPront > 0);
+        var temAtualizacao = (tot.faltam > 0 || tot.soPront > 0 || tot.ok > 0);
         var tabelaHtml = '<div style="max-height:50vh;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;">'
             + '<table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">'
             + '<thead style="position:sticky;top:0;background:#f8fafc;"><tr>'
@@ -3758,15 +3760,15 @@ function abrirLegenda() {
             + '<th style="padding:8px;text-align:center;">Prontuário</th><th style="padding:8px;">Situação</th>'
             + '<th style="padding:8px;text-align:center;font-size:11px;" title="Marcar / desmarcar para atualizar no prontuário">Atualizar?<br>' + (temAtualizacao ? '<input type="checkbox" id="fech-falta-chk-todas" checked title="Marcar/desmarcar todas">' : '') + '</th>'
             + '</tr></thead><tbody>' + linhasHtml + '</tbody></table></div>';
-        var perguntaHtml = temAtualizacao
-            ? '<p style="margin:12px 0 0;font-size:14px;color:#0f172a;"><b>Deseja incluir ou retirar alguma falta no prontuário?</b><br><span style="font-size:12px;color:#64748b;">Desmarque as que não deseja atualizar.</span></p>'
-            : '<p style="margin:12px 0 0;font-size:14px;color:#15803d;"><b>Todas as faltas do ponto conferem com o prontuário.</b></p>';
+        var perguntaHtml = temDivergencia
+            ? '<p style="margin:12px 0 0;font-size:14px;color:#0f172a;"><b>Deseja incluir, atualizar ou retirar alguma falta no prontuário?</b><br><span style="font-size:12px;color:#64748b;">Desmarque as que não deseja atualizar.</span></p>'
+            : '<p style="margin:12px 0 0;font-size:14px;color:#15803d;"><b>Todas as faltas do ponto conferem com o prontuário.</b><br><span style="font-size:12px;color:#64748b;font-weight:400;">Você também pode regravar/atualizar as faltas selecionadas acima.</span></p>';
 
         var r = await Swal.fire({
             title: 'Faltas: Ponto × Prontuário — ' + mm + '/' + _ano,
             html: '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">' + _escF(String(msgResumo || '').split('\n')[0]) + '</div>' + resumoHtml + tabelaHtml + perguntaHtml,
             width: 860,
-            icon: temAtualizacao ? 'warning' : 'success',
+            icon: temDivergencia ? 'warning' : 'success',
             showCancelButton: temAtualizacao,
             confirmButtonText: temAtualizacao ? 'Atualizar o prontuário' : 'OK',
             cancelButtonText: 'Agora não',
@@ -3781,15 +3783,17 @@ function abrirLegenda() {
                 var chks = Array.from(document.querySelectorAll('.fech-falta-chk')).filter(function(c) { return c.checked; });
                 var incluir = chks.filter(function(c) { return c.getAttribute('data-tipo') === 'incluir'; })
                     .map(function(c) { return { colaborador_id: c.getAttribute('data-id'), data_falta: c.getAttribute('data-data') }; });
+                var atualizar = chks.filter(function(c) { return c.getAttribute('data-tipo') === 'atualizar'; })
+                    .map(function(c) { return { colaborador_id: c.getAttribute('data-id'), data_falta: c.getAttribute('data-data'), falta_id: c.getAttribute('data-falta-id') }; });
                 var excluir = chks.filter(function(c) { return c.getAttribute('data-tipo') === 'excluir'; })
                     .map(function(c) { return { colaborador_id: c.getAttribute('data-id'), data_falta: c.getAttribute('data-data'), falta_id: c.getAttribute('data-falta-id') }; });
-                return { incluir: incluir, excluir: excluir };
+                return { incluir: incluir, atualizar: atualizar, excluir: excluir };
             }
         });
         if (!r.isConfirmed || !temAtualizacao) return true;
 
-        var dadosAtu = r.value || { incluir: [], excluir: [] };
-        var totalSel = (dadosAtu.incluir ? dadosAtu.incluir.length : 0) + (dadosAtu.excluir ? dadosAtu.excluir.length : 0);
+        var dadosAtu = r.value || { incluir: [], atualizar: [], excluir: [] };
+        var totalSel = (dadosAtu.incluir ? dadosAtu.incluir.length : 0) + (dadosAtu.atualizar ? dadosAtu.atualizar.length : 0) + (dadosAtu.excluir ? dadosAtu.excluir.length : 0);
         if (!totalSel) {
             Swal.fire({ icon: 'info', title: 'Nenhuma falta selecionada para atualizar', timer: 2500, showConfirmButton: false });
             return true;
@@ -3800,15 +3804,16 @@ function abrirLegenda() {
             var rp = await fetch('/api/fechamento/atualizar-faltas-prontuario', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + getToken() },
-                body: JSON.stringify({ mes: _mes, ano: _ano, incluir: dadosAtu.incluir, excluir: dadosAtu.excluir })
+                body: JSON.stringify({ mes: _mes, ano: _ano, incluir: dadosAtu.incluir, atualizar: dadosAtu.atualizar, excluir: dadosAtu.excluir })
             });
             var jp = await rp.json();
             if (!rp.ok) throw new Error(jp.error || ('HTTP ' + rp.status));
 
             var partesMsg = [];
             if (jp.incluidas) partesMsg.push(jp.incluidas + ' incluída(s)');
+            if (jp.atualizadas) partesMsg.push(jp.atualizadas + ' atualizada(s)');
             if (jp.excluidas) partesMsg.push(jp.excluidas + ' retirada(s)');
-            var msgTitulo = partesMsg.length ? ('Prontuário atualizado: ' + partesMsg.join(' e ')) : 'Nenhuma alteração realizada';
+            var msgTitulo = partesMsg.length ? ('Prontuário atualizado: ' + partesMsg.join(', ')) : 'Nenhuma alteração realizada';
             var msgDetalhe = (jp.jaExistiam ? (jp.jaExistiam + ' já existia(m). ') : '') + (jp.erros ? (jp.erros + ' com erro.') : '');
 
             Swal.fire({
