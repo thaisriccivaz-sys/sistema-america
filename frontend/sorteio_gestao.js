@@ -26,11 +26,12 @@
         { ordem: 3,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-3.png' },
         { ordem: 4,  nome: 'Celular',                    img_url: '/assets/sorteio-premio-v5-4.png' },
         { ordem: 5,  nome: 'Fogão',                      img_url: '/assets/sorteio-premio-v5-5.png' },
-        { ordem: 6,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-6.png' },
-        { ordem: 7,  nome: 'Geladeira',                  img_url: '/assets/sorteio-premio-v5-7.png' },
-        { ordem: 8,  nome: 'Caixa de som',               img_url: '/assets/sorteio-premio-v5-8.png' },
-        { ordem: 9,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-9.png' },
-        { ordem: 10, nome: 'Lava e seca',                img_url: '/assets/sorteio-premio-v5-10.png' }
+        { ordem: 6,  nome: 'Notebook',                   img_url: '/assets/sorteio-premio-v6-notebook.png' },
+        { ordem: 7,  nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-6.png' },
+        { ordem: 8,  nome: 'Geladeira',                  img_url: '/assets/sorteio-premio-v5-7.png' },
+        { ordem: 9,  nome: 'Caixa de som',               img_url: '/assets/sorteio-premio-v5-8.png' },
+        { ordem: 10, nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-9.png' },
+        { ordem: 11, nome: 'Lava e seca',                img_url: '/assets/sorteio-premio-v5-10.png' }
     ];
 
     function _gsEhThaisRicci() {
@@ -1057,7 +1058,8 @@
             if (ov && prodImg && nameEl) {
                 const pr = res.premio || {};
                 const ord = pr.ordem || 1;
-                const fallbackUrl = pr.fallback_url || `/assets/sorteio-premio-v5-${ord}.png`;
+                const padraoPr = _CATALOGO_PADRAO.find(p => p.ordem === ord);
+                const fallbackUrl = pr.fallback_url || (padraoPr ? padraoPr.img_url : `/assets/sorteio-premio-v5-1.png`);
                 prodImg.onerror = () => { prodImg.src = fallbackUrl; };
                 prodImg.src = pr.img_url || fallbackUrl;
                 if (pill) pill.textContent = ganhadores.length > 1 ? '🎉 Vocês ganharam! 🎉' : '🎉 Você ganhou! 🎉';

@@ -60714,16 +60714,17 @@ app.post('/api/rh/ferias-retorno-confirmar', authenticateToken, (req, res) => {
 // GESTÃO → SORTEIO (Exclusivo thais.ricci + Link Público /sorteio)
 // ====================================================================
 const PREMIOS_SORTEIO_CATALOGO = [
-    { ordem: 1,  nome: 'Liquidificador',             arquivo: 'sorteio-premio-v5-1.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-1.png' },
-    { ordem: 2,  nome: 'Fritadeira',                 arquivo: 'sorteio-premio-v5-2.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-2.png' },
-    { ordem: 3,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-3.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-3.png' },
-    { ordem: 4,  nome: 'Celular',                    arquivo: 'sorteio-premio-v5-4.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-4.png' },
-    { ordem: 5,  nome: 'Fogão',                      arquivo: 'sorteio-premio-v5-5.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-5.png' },
-    { ordem: 6,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-6.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-6.png' },
-    { ordem: 7,  nome: 'Geladeira',                  arquivo: 'sorteio-premio-v5-7.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-7.png' },
-    { ordem: 8,  nome: 'Caixa de som',               arquivo: 'sorteio-premio-v5-8.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-8.png' },
-    { ordem: 9,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-9.png',  r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-9.png' },
-    { ordem: 10, nome: 'Lava e seca',                arquivo: 'sorteio-premio-v5-10.png', r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-10.png' }
+    { ordem: 1,  nome: 'Liquidificador',             arquivo: 'sorteio-premio-v5-1.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-1.png' },
+    { ordem: 2,  nome: 'Fritadeira',                 arquivo: 'sorteio-premio-v5-2.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-2.png' },
+    { ordem: 3,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-3.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-3.png' },
+    { ordem: 4,  nome: 'Celular',                    arquivo: 'sorteio-premio-v5-4.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-4.png' },
+    { ordem: 5,  nome: 'Fogão',                      arquivo: 'sorteio-premio-v5-5.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-5.png' },
+    { ordem: 6,  nome: 'Notebook',                   arquivo: 'sorteio-premio-v6-notebook.png', r2_key: 'Sorteio/Assets/v6/sorteio-premio-v6-notebook.png' },
+    { ordem: 7,  nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-6.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-6.png' },
+    { ordem: 8,  nome: 'Geladeira',                  arquivo: 'sorteio-premio-v5-7.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-7.png' },
+    { ordem: 9,  nome: 'Caixa de som',               arquivo: 'sorteio-premio-v5-8.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-8.png' },
+    { ordem: 10, nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-9.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-9.png' },
+    { ordem: 11, nome: 'Lava e seca',                arquivo: 'sorteio-premio-v5-10.png',      r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-10.png' }
 ];
 
 const SORTEIO_FRAME_LEFT_R2_KEY = 'Sorteio/Assets/v4/sorteio-frame-left.png';
@@ -60754,8 +60755,13 @@ db.serialize(() => {
             let mapPremios = {};
             try { mapPremios = JSON.parse(rowBg.premios_r2_json || '{}') || {}; } catch (_) { mapPremios = {}; }
 
-            if (mapPremios._schema_v !== 'v5') {
-                mapPremios._schema_v = 'v5';
+            if (mapPremios._schema_v !== 'v6') {
+                mapPremios = {
+                    _schema_v: 'v6',
+                    _frame_left: mapPremios._frame_left,
+                    _frame_right: mapPremios._frame_right,
+                    _logo_v4: mapPremios._logo_v4
+                };
                 db.run(
                     `UPDATE sorteio_config
                      SET premio_atual_ordem = 0,
