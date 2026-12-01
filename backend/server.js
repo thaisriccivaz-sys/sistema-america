@@ -5768,23 +5768,14 @@ app.post('/api/colaboradores/atualizar-escalas-seg-sexta', authenticateToken, (r
                     const entStr = String(c.horario_entrada || '').trim();
 
                     if (/^\d{1,2}:\d{2}$/.test(entStr)) {
-                        const [he, me] = entStr.split(':').map(Number);
-                        let intervaloMins = 0;
-                        if (novoIntEntrada && novoIntSaida && /^\d{1,2}:\d{2}$/.test(String(novoIntEntrada).trim()) && /^\d{1,2}:\d{2}$/.test(String(novoIntSaida).trim())) {
-                            const [h1, m1] = String(novoIntEntrada).trim().split(':').map(Number);
-                            const [h2, m2] = String(novoIntSaida).trim().split(':').map(Number);
-                            intervaloMins = (h2 * 60 + m2) - (h1 * 60 + m1);
-                            if (intervaloMins < 0) intervaloMins += 24 * 60;
-                        } else if (!novoIntEntrada && !novoIntSaida) {
-                            const tempEntAlmoco = (he * 60 + me) + (4 * 60);
-                            const tempSaiAlmoco = tempEntAlmoco + 60;
-                            novoIntEntrada = `${String(Math.floor(tempEntAlmoco / 60) % 24).padStart(2, '0')}:${String(tempEntAlmoco % 60).padStart(2, '0')}`;
-                            novoIntSaida = `${String(Math.floor(tempSaiAlmoco / 60) % 24).padStart(2, '0')}:${String(tempSaiAlmoco % 60).padStart(2, '0')}`;
-                            intervaloMins = 60;
+                        const calcMassa = calcularSaidaComHoraNoturnaBackend('padrao_seg_sexta', entStr, novoIntEntrada, novoIntSaida);
+                        if (calcMassa) {
+                            if (!novoIntEntrada && !novoIntSaida && calcMassa.intervaloPadraoIni && calcMassa.intervaloPadraoFim) {
+                                novoIntEntrada = calcMassa.intervaloPadraoIni;
+                                novoIntSaida = calcMassa.intervaloPadraoFim;
+                            }
+                            novoHorSaida = calcMassa.horarioSaida;
                         }
-                        const workMins = 8 * 60 + 24; // 8h24m (42h / 5 - Seg à Sexta)
-                        const totalMins = (he * 60 + me) + workMins + intervaloMins;
-                        novoHorSaida = `${String(Math.floor(totalMins / 60) % 24).padStart(2, '0')}:${String(totalMins % 60).padStart(2, '0')}`;
                     }
 
                     await new Promise((resolve, reject) => {
@@ -5833,47 +5824,144 @@ app.post('/api/colaboradores/atualizar-escalas-seg-sexta', authenticateToken, (r
     );
 });
 
-function calcularNovoHorario9h24Colab(c) {
-    const escalaRaw = String(c.escala_tipo || '').trim().toLowerCase();
-    if (escalaRaw.includes('12x36')) {
-        return { is12x36: true };
+function calcularSaidaComHoraNoturnaBackend(escalaTipo, entradaStr, intEntradaStr, intSaidaStr, cargaFixaMinOpcional) {
+    const _parseHM = (s) => {
+        const m = String(s || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+        if (!m) return null;
+        const hh = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+        if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+        return hh * 60 + mm;
+    };
+    const _fmtHM = (tot) => {
+        const norm = ((Math.round(tot) % 1440) + 1440) % 1440;
+        return `${String(Math.floor(norm / 60)).padStart(2, '0')}:${String(norm % 60).padStart(2, '0')}`;
+    };
+
+    const entMin = _parseHM(entradaStr);
+    if (entMin === null) return null;
+
+    const t = String(escalaTipo || '').trim().toLowerCase();
+    const is12x36 = t === 'escala_12x36' || t.includes('12x36');
+    let cargaAlvo = 8 * 60 + 24; // 8h24 (42h / 5 dias)
+    if (typeof cargaFixaMinOpcional === 'number' && cargaFixaMinOpcional > 0) {
+        cargaAlvo = cargaFixaMinOpcional;
+    } else if (is12x36) {
+        cargaAlvo = 11 * 60; // 11h00 líquidas (+ 1h intervalo = 12h diurnas)
+    } else if (t === 'padrao_seis_dias' || t === 'escala_uma_folga') {
+        cargaAlvo = 7 * 60; // 7h00 (42h / 6 dias)
+    } else if (t === 'padrao_sab_4h') {
+        cargaAlvo = 7 * 60 + 36; // 7h36 ((42h - 4h) / 5 dias)
+    } else if (t === 'padrao_sab_alternado') {
+        cargaAlvo = 8 * 60; // 8h00
     }
+
+    const intIni = _parseHM(intEntradaStr);
+    const intFim = _parseHM(intSaidaStr);
+    let offsetIntIni = -1;
+    let duracaoInt = 0;
+    let intervaloPadraoIni = '';
+    let intervaloPadraoFim = '';
+    let corrigiuIntervaloForaJanela = false;
+
+    if (intIni !== null && intFim !== null) {
+        duracaoInt = (intFim - intIni + 1440) % 1440;
+        if (duracaoInt > 0) {
+            offsetIntIni = (intIni - entMin + 1440) % 1440;
+            if (offsetIntIni >= cargaAlvo + 60) {
+                offsetIntIni = is12x36 ? 360 : 240;
+                intervaloPadraoIni = _fmtHM(entMin + offsetIntIni);
+                intervaloPadraoFim = _fmtHM(entMin + offsetIntIni + duracaoInt);
+                corrigiuIntervaloForaJanela = true;
+            }
+        }
+    } else if (cargaAlvo >= 360) {
+        duracaoInt = 60;
+        offsetIntIni = is12x36 ? 360 : 240;
+        intervaloPadraoIni = _fmtHM(entMin + offsetIntIni);
+        intervaloPadraoFim = _fmtHM(entMin + offsetIntIni + duracaoInt);
+    }
+
+    // Hora noturna urbana (22:00 às 05:00): arredondada para 52 min de relógio = 60 min computados (1h)
+    const TAXA_NOTURNA = 60 / 52;
+    let computado = 0;
+    let decorridoRelogio = 0;
+    let minNoturnosRelogio = 0;
+    let minDiurnosRelogio = 0;
+
+    while (computado < cargaAlvo - 1e-9 && decorridoRelogio < 2160) {
+        const emIntervalo = duracaoInt > 0 && offsetIntIni >= 0
+            && decorridoRelogio >= offsetIntIni
+            && decorridoRelogio < (offsetIntIni + duracaoInt);
+        if (emIntervalo) {
+            decorridoRelogio += 1;
+            continue;
+        }
+        const minDoDia = ((entMin + Math.floor(decorridoRelogio)) % 1440 + 1440) % 1440;
+        const ehNoturno = (minDoDia >= 1320 || minDoDia < 300);
+        const taxa = ehNoturno ? TAXA_NOTURNA : 1;
+        const faltaComputar = cargaAlvo - computado;
+
+        if (faltaComputar >= taxa - 1e-9) {
+            computado += taxa;
+            decorridoRelogio += 1;
+            if (ehNoturno) minNoturnosRelogio += 1;
+            else minDiurnosRelogio += 1;
+        } else {
+            const fracao = faltaComputar / taxa;
+            computado = cargaAlvo;
+            decorridoRelogio += fracao;
+            if (ehNoturno) minNoturnosRelogio += fracao;
+            else minDiurnosRelogio += fracao;
+            break;
+        }
+    }
+
+    return {
+        horarioSaida: _fmtHM(entMin + Math.round(decorridoRelogio)),
+        decorridoRelogioMin: Math.round(decorridoRelogio),
+        minutosNoturnosRelogio: Math.round(minNoturnosRelogio),
+        minutosDiurnosRelogio: Math.round(minDiurnosRelogio),
+        intervaloMins: duracaoInt,
+        cargaAlvoMins: cargaAlvo,
+        teveReducaoNoturna: minNoturnosRelogio > 0,
+        intervaloPadraoIni,
+        intervaloPadraoFim,
+        corrigiuIntervaloForaJanela,
+        is12x36
+    };
+}
+
+function calcularNovoHorario9h24Colab(c) {
     const entStr = String(c.horario_entrada || '').trim();
     if (!/^\d{1,2}:\d{2}$/.test(entStr)) {
         return { semEntrada: true };
     }
-    const [he, me] = entStr.split(':').map(Number);
     let novoIntEntrada = c.intervalo_entrada ? String(c.intervalo_entrada).trim() : null;
     let novoIntSaida = c.intervalo_saida ? String(c.intervalo_saida).trim() : null;
-    let intervaloMins = 60;
 
-    if (novoIntEntrada && novoIntSaida && /^\d{1,2}:\d{2}$/.test(novoIntEntrada) && /^\d{1,2}:\d{2}$/.test(novoIntSaida)) {
-        const [h1, m1] = novoIntEntrada.split(':').map(Number);
-        const [h2, m2] = novoIntSaida.split(':').map(Number);
-        let diff = (h2 * 60 + m2) - (h1 * 60 + m1);
-        if (diff < 0) diff += 24 * 60;
-        if (diff > 0) intervaloMins = diff;
-    } else if (!novoIntEntrada && !novoIntSaida) {
-        const tempEntAlmoco = (he * 60 + me) + (4 * 60);
-        const tempSaiAlmoco = tempEntAlmoco + 60;
-        novoIntEntrada = `${String(Math.floor(tempEntAlmoco / 60) % 24).padStart(2, '0')}:${String(tempEntAlmoco % 60).padStart(2, '0')}`;
-        novoIntSaida = `${String(Math.floor(tempSaiAlmoco / 60) % 24).padStart(2, '0')}:${String(tempSaiAlmoco % 60).padStart(2, '0')}`;
-        intervaloMins = 60;
+    const calc = calcularSaidaComHoraNoturnaBackend(c.escala_tipo, entStr, novoIntEntrada, novoIntSaida);
+    if (!calc) {
+        return { semEntrada: true };
+    }
+    if ((!novoIntEntrada && !novoIntSaida && calc.intervaloPadraoIni && calc.intervaloPadraoFim)
+        || calc.corrigiuIntervaloForaJanela) {
+        novoIntEntrada = calc.intervaloPadraoIni;
+        novoIntSaida = calc.intervaloPadraoFim;
     }
 
-    const workMins = 8 * 60 + 24; // 8h24 líquido (+ 1h intervalo = 9h24 por dia)
-    const totalMins = (he * 60 + me) + workMins + intervaloMins;
-    const novoHorSaida = `${String(Math.floor(totalMins / 60) % 24).padStart(2, '0')}:${String(totalMins % 60).padStart(2, '0')}`;
+    const novoHorSaida = calc.horarioSaida;
     const saidaAtual = String(c.horario_saida || '').trim();
 
     return {
-        is12x36: false,
+        is12x36: calc.is12x36,
         semEntrada: false,
         horario_entrada: entStr,
         saida_anterior: saidaAtual,
         novo_horario_saida: novoHorSaida,
         novo_intervalo_entrada: novoIntEntrada,
         novo_intervalo_saida: novoIntSaida,
+        teve_reducao_noturna: calc.teveReducaoNoturna,
+        minutos_noturnos_relogio: calc.minutosNoturnosRelogio,
         precisaAtualizar: saidaAtual !== novoHorSaida
     };
 }
@@ -5888,17 +5976,12 @@ app.get('/api/colaboradores/atualizar-horarios-9h24/preview', authenticateToken,
             if (err) return res.status(500).json({ error: err.message });
             const ativos = [];
             const desligados = [];
-            let ignorados12x36 = 0;
             let jaAtualizados = 0;
             let semEntrada = 0;
 
             (rows || []).forEach(c => {
                 const isDesligado = String(c.status || '').trim().toLowerCase() === 'desligado';
                 const calc = calcularNovoHorario9h24Colab(c);
-                if (calc.is12x36) {
-                    if (!isDesligado) ignorados12x36++;
-                    return;
-                }
                 if (calc.semEntrada) {
                     if (!isDesligado) semEntrada++;
                     return;
@@ -5916,7 +5999,8 @@ app.get('/api/colaboradores/atualizar-horarios-9h24/preview', authenticateToken,
                     escala_tipo: c.escala_tipo || '',
                     horario_entrada: calc.horario_entrada,
                     horario_saida_atual: calc.saida_anterior || '-',
-                    novo_horario_saida: calc.novo_horario_saida
+                    novo_horario_saida: calc.novo_horario_saida,
+                    teve_reducao_noturna: Boolean(calc.teve_reducao_noturna)
                 };
                 if (isDesligado) {
                     desligados.push(item);
@@ -5928,7 +6012,7 @@ app.get('/api/colaboradores/atualizar-horarios-9h24/preview', authenticateToken,
             res.json({
                 ativos,
                 desligados,
-                ignorados_12x36: ignorados12x36,
+                ignorados_12x36: 0,
                 ja_atualizados: jaAtualizados,
                 sem_entrada: semEntrada
             });
@@ -5953,7 +6037,7 @@ app.post('/api/colaboradores/atualizar-horarios-9h24', authenticateToken, (req, 
                 const isDesligado = String(c.status || '').trim().toLowerCase() === 'desligado';
                 if (!incluirDesligados && isDesligado) return;
                 const calc = calcularNovoHorario9h24Colab(c);
-                if (calc.is12x36 || calc.semEntrada || !calc.precisaAtualizar) return;
+                if (calc.semEntrada || !calc.precisaAtualizar) return;
                 alvos.push({ colab: c, calc });
             });
 
@@ -5984,7 +6068,7 @@ app.post('/api/colaboradores/atualizar-horarios-9h24', authenticateToken, (req, 
 
                     db.run(
                         `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
-                         VALUES (?, 'Colaboradores', 'horario_saida (Atualizar horários 9h24)', ?, ?, ?)`,
+                         VALUES (?, 'Colaboradores', 'horario_saida (Hora Noturna Reduzida 52m)', ?, ?, ?)`,
                         [
                             loggedUser,
                             `Entrada: ${calc.horario_entrada} | Saída: ${calc.saida_anterior || '-'}`,
@@ -6009,6 +6093,62 @@ app.post('/api/colaboradores/atualizar-horarios-9h24', authenticateToken, (req, 
             }
         }
     );
+});
+
+// Migração única idempotente na subida: atualizar automaticamente os colaboradores ATIVOS noturnos já cadastrados no banco
+db.serialize(() => {
+    db.get("SELECT valor FROM configuracoes_sistema WHERE chave = 'migracao_hora_noturna_52m_v1'", [], (errCfg, rowCfg) => {
+        if (errCfg || (rowCfg && rowCfg.valor === 'done')) return;
+        db.all(
+            `/* INCLUIR_SERVICO */ SELECT id, nome_completo, status, escala_tipo, horario_entrada, horario_saida, intervalo_entrada, intervalo_saida
+             FROM colaboradores
+             WHERE LOWER(TRIM(COALESCE(status, ''))) != 'desligado'
+             ORDER BY nome_completo ASC`,
+            [],
+            async (errRows, rows) => {
+                if (errRows || !Array.isArray(rows)) return;
+                const relatorio = [];
+                for (const c of rows) {
+                    const calc = calcularNovoHorario9h24Colab(c);
+                    if (calc.semEntrada || !calc.teve_reducao_noturna || !calc.precisaAtualizar) continue;
+                    await new Promise((resolve) => {
+                        db.run(
+                            `UPDATE colaboradores
+                             SET horario_saida = ?,
+                                 intervalo_entrada = ?,
+                                 intervalo_saida = ?,
+                                 updated_at = CURRENT_TIMESTAMP
+                             WHERE id = ?`,
+                            [calc.novo_horario_saida, calc.novo_intervalo_entrada, calc.novo_intervalo_saida, c.id],
+                            () => resolve()
+                        );
+                    });
+                    db.run(
+                        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
+                         VALUES ('SYSTEM', 'Colaboradores', 'horario_saida (Migração Hora Noturna 52m)', ?, ?, ?)`,
+                        [
+                            `Escala: ${c.escala_tipo || '-'} | Entrada: ${calc.horario_entrada} | Saída: ${calc.saida_anterior || '-'}`,
+                            `Escala: ${c.escala_tipo || '-'} | Entrada: ${calc.horario_entrada} | Saída: ${calc.novo_horario_saida}`,
+                            c.id
+                        ],
+                        () => {}
+                    );
+                    relatorio.push({
+                        id: c.id,
+                        nome: c.nome_completo,
+                        escala: c.escala_tipo,
+                        entrada: calc.horario_entrada,
+                        intervalo: `${calc.novo_intervalo_entrada || ''}-${calc.novo_intervalo_saida || ''}`,
+                        antes: calc.saida_anterior,
+                        depois: calc.novo_horario_saida
+                    });
+                }
+                console.log(`[HORA NOTURNA 52m] ${relatorio.length} colaborador(es) ativo(s) noturno(s) atualizado(s) no banco.`);
+                db.run("INSERT OR REPLACE INTO configuracoes_sistema (chave, valor) VALUES ('migracao_hora_noturna_52m_v1', 'done')", () => {});
+                db.run("INSERT OR REPLACE INTO configuracoes_sistema (chave, valor) VALUES ('relatorio_hora_noturna_52m_v1', ?)", [JSON.stringify(relatorio)], () => {});
+            }
+        );
+    });
 });
 
 app.get('/api/colaboradores/:id', authenticateToken, (req, res) => {

@@ -1201,7 +1201,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                             <button type="button" id="btn-atualizar-horarios-colab" onclick="window.atualizarHorariosColaboradores9h24()"
                                 style="display:none; gap:6px; align-items:center; padding:0.5rem 1rem; background:#0284c7; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:600; font-size:0.85rem; transition:background 0.2s;"
                                 onmouseover="this.style.background='#0369a1'" onmouseout="this.style.background='#0284c7'"
-                                title="Atualizar o horário de saída de todos os colaboradores (exceto 12x36) considerando 9h24 por dia">
+                                title="Atualizar o horário de saída considerando a carga da escala e a hora noturna reduzida (22h–05h: 1h = 52min)">
                                 <i class="ph ph-clock-clockwise"></i> Atualizar horários
                             </button>
                             <button class="btn btn-primary" id="btn-novo-colab"><i class="ph ph-plus"></i> Novo
@@ -2371,6 +2371,8 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                                     <label>Saída (Seg-Sex) <small>(Automático)</small></label>
                                                     <input type="time" id="colab-saida" readonly
                                                         style="background: #f8f9fa;">
+                                                    <small id="colab-saida-info-noturno"
+                                                        style="display:none; margin-top:4px; font-size:0.75rem; color:#1d4ed8; font-weight:600; line-height:1.25;"></small>
                                                 </div>
                                                 <div class="input-group">
                                                     <label>Início Intervalo</label>
@@ -7067,7 +7069,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="rota_redonda.js?v=20261119v1"></script>
     <script src="sorteio_gestao.js?v=20261130v5"></script>
-    <script src="app.js?v=20261130v6"></script>
+    <script src="app.js?v=20261130v7"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
     <script src="testes_candidatos.js?v=1787088722966"></script>
     <!-- Global Scroll-to-Top Button -->

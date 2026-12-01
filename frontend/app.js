@@ -2951,7 +2951,7 @@ window.toggleFormEscalaTipo = function (preservarSaida = false) {
             outSaida.setAttribute('readonly', 'true');
             outSaida.style.backgroundColor = '#e9ecef';
             outSaida.style.cursor = 'not-allowed';
-            outSaida.title = 'Calculado automaticamente: entrada + 12h';
+            outSaida.title = 'Calculado automaticamente (11h trabalhadas + intervalo, com hora noturna 22h–05h = 52min)';
         } else {
             outSaida.removeAttribute('readonly');
             outSaida.style.backgroundColor = '';
@@ -2962,6 +2962,8 @@ window.toggleFormEscalaTipo = function (preservarSaida = false) {
 
     if (!preservarSaida) {
         calcularHorarioSaida(false);
+    } else if (typeof window.atualizarResumoHoraNoturnaColab === 'function') {
+        window.atualizarResumoHoraNoturnaColab();
     }
 }
 
@@ -3272,105 +3274,172 @@ window.atualizarVTSeSelecionado = function () {
     inputT.value = 'R$ 6,20';
 };
 
+window.calcularSaidaComHoraNoturna = function (escalaTipo, entradaStr, intEntradaStr, intSaidaStr, cargaFixaMinOpcional) {
+    const _parseHM = (s) => {
+        const m = String(s || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+        if (!m) return null;
+        const hh = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+        if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+        return hh * 60 + mm;
+    };
+    const _fmtHM = (tot) => {
+        const norm = ((Math.round(tot) % 1440) + 1440) % 1440;
+        return `${String(Math.floor(norm / 60)).padStart(2, '0')}:${String(norm % 60).padStart(2, '0')}`;
+    };
+
+    const entMin = _parseHM(entradaStr);
+    if (entMin === null) return null;
+
+    const t = String(escalaTipo || '').trim().toLowerCase();
+    const is12x36 = t === 'escala_12x36' || t.includes('12x36');
+    let cargaAlvo = 8 * 60 + 24; // 8h24 (42h / 5 dias: padrao_seg_sexta e escala_duas_folgas)
+    if (typeof cargaFixaMinOpcional === 'number' && cargaFixaMinOpcional > 0) {
+        cargaAlvo = cargaFixaMinOpcional;
+    } else if (is12x36) {
+        cargaAlvo = 11 * 60; // 11h00 líquidas (+ 1h intervalo = 12h diurnas)
+    } else if (t === 'padrao_seis_dias' || t === 'escala_uma_folga') {
+        cargaAlvo = 7 * 60; // 7h00 (42h / 6 dias)
+    } else if (t === 'padrao_sab_4h') {
+        cargaAlvo = 7 * 60 + 36; // 7h36 ((42h - 4h) / 5 dias)
+    } else if (t === 'padrao_sab_alternado') {
+        cargaAlvo = 8 * 60; // 8h00
+    }
+
+    const intIni = _parseHM(intEntradaStr);
+    const intFim = _parseHM(intSaidaStr);
+    let offsetIntIni = -1;
+    let duracaoInt = 0;
+    let intervaloPadraoIni = '';
+    let intervaloPadraoFim = '';
+    let usouIntervaloPadrao = false;
+
+    if (intIni !== null && intFim !== null) {
+        duracaoInt = (intFim - intIni + 1440) % 1440;
+        if (duracaoInt > 0) {
+            offsetIntIni = (intIni - entMin + 1440) % 1440;
+            if (offsetIntIni >= cargaAlvo + 60) {
+                offsetIntIni = is12x36 ? 360 : 240;
+                intervaloPadraoIni = _fmtHM(entMin + offsetIntIni);
+                intervaloPadraoFim = _fmtHM(entMin + offsetIntIni + duracaoInt);
+                usouIntervaloPadrao = true;
+            }
+        }
+    } else if (cargaAlvo >= 360) {
+        duracaoInt = 60;
+        offsetIntIni = is12x36 ? 360 : 240;
+        intervaloPadraoIni = _fmtHM(entMin + offsetIntIni);
+        intervaloPadraoFim = _fmtHM(entMin + offsetIntIni + duracaoInt);
+        usouIntervaloPadrao = true;
+    }
+
+    // Hora noturna urbana (22:00 às 05:00): arredondada para 52 min de relógio = 60 min computados (1h)
+    // Após 05:00 volta a ser diurno (60 min = 1h, sem prorrogação Súmula 60). Intervalo não trabalhado sai da conta.
+    const TAXA_NOTURNA = 60 / 52;
+    let computado = 0;
+    let decorridoRelogio = 0;
+    let minNoturnosRelogio = 0;
+    let minDiurnosRelogio = 0;
+
+    while (computado < cargaAlvo - 1e-9 && decorridoRelogio < 2160) {
+        const emIntervalo = duracaoInt > 0 && offsetIntIni >= 0
+            && decorridoRelogio >= offsetIntIni
+            && decorridoRelogio < (offsetIntIni + duracaoInt);
+        if (emIntervalo) {
+            decorridoRelogio += 1;
+            continue;
+        }
+        const minDoDia = ((entMin + Math.floor(decorridoRelogio)) % 1440 + 1440) % 1440;
+        const ehNoturno = (minDoDia >= 1320 || minDoDia < 300); // 22:00 (1320) às 05:00 (300)
+        const taxa = ehNoturno ? TAXA_NOTURNA : 1;
+        const faltaComputar = cargaAlvo - computado;
+
+        if (faltaComputar >= taxa - 1e-9) {
+            computado += taxa;
+            decorridoRelogio += 1;
+            if (ehNoturno) minNoturnosRelogio += 1;
+            else minDiurnosRelogio += 1;
+        } else {
+            const fracao = faltaComputar / taxa;
+            computado = cargaAlvo;
+            decorridoRelogio += fracao;
+            if (ehNoturno) minNoturnosRelogio += fracao;
+            else minDiurnosRelogio += fracao;
+            break;
+        }
+    }
+
+    return {
+        horarioSaida: _fmtHM(entMin + Math.round(decorridoRelogio)),
+        decorridoRelogioMin: Math.round(decorridoRelogio),
+        minutosNoturnosRelogio: Math.round(minNoturnosRelogio),
+        minutosDiurnosRelogio: Math.round(minDiurnosRelogio),
+        intervaloMins: duracaoInt,
+        cargaAlvoMins: cargaAlvo,
+        teveReducaoNoturna: minNoturnosRelogio > 0,
+        intervaloPadraoIni,
+        intervaloPadraoFim,
+        usouIntervaloPadrao
+    };
+};
+
+window.atualizarResumoHoraNoturnaColab = function (calcInfoOpcional) {
+    const infoEl = document.getElementById('colab-saida-info-noturno');
+    if (!infoEl) return;
+    let info = calcInfoOpcional;
+    if (!info) {
+        const tipo = (document.getElementById('colab-escala-padrao') || {}).value || '';
+        const entrada = (document.getElementById('colab-entrada') || {}).value || '';
+        const intEnt = (document.getElementById('colab-intervalo-entrada') || {}).value || '';
+        const intSai = (document.getElementById('colab-intervalo-saida') || {}).value || '';
+        if (entrada) info = window.calcularSaidaComHoraNoturna(tipo, entrada, intEnt, intSai);
+    }
+    if (info && info.teveReducaoNoturna) {
+        const hNot = Math.floor(info.minutosNoturnosRelogio / 60);
+        const mNot = info.minutosNoturnosRelogio % 60;
+        const txtNot = `${hNot}h${String(mNot).padStart(2, '0')} no relógio`;
+        infoEl.innerHTML = `<i class="ph-fill ph-moon-stars"></i> Hora noturna reduzida (22h–05h: 1h = 52min • ${txtNot})`;
+        infoEl.style.display = 'block';
+    } else {
+        infoEl.textContent = '';
+        infoEl.style.display = 'none';
+    }
+};
+
 window.calcularHorarioSaida = function (apenasPreview = false) {
-    const tipo = document.getElementById('colab-escala-padrao').value;
-    const entrada = document.getElementById('colab-entrada').value;
-    const intEntrada = document.getElementById('colab-intervalo-entrada').value;
-    const intSaida = document.getElementById('colab-intervalo-saida').value;
+    const tipo = (document.getElementById('colab-escala-padrao') || {}).value || '';
+    const entrada = (document.getElementById('colab-entrada') || {}).value || '';
+    const intEntEl = document.getElementById('colab-intervalo-entrada');
+    const intSaiEl = document.getElementById('colab-intervalo-saida');
+    const intEntrada = intEntEl ? intEntEl.value : '';
+    const intSaida = intSaiEl ? intSaiEl.value : '';
     const outSaida = document.getElementById('colab-saida');
 
-    // ── Escala 12x36: lógica especial ──────────────────────────────────────────
-    if (tipo === 'escala_12x36') {
-        if (entrada) {
-            const [he, me] = entrada.split(':').map(Number);
-            const entradaMins = he * 60 + me;
-
-            // Saída = entrada + 12h (não editável)
-            const saidaMins = entradaMins + 12 * 60;
-            const hSaida = Math.floor(saidaMins / 60) % 24;
-            const mSaida = saidaMins % 60;
-            if (outSaida) outSaida.value = `${String(hSaida).padStart(2, '0')}:${String(mSaida).padStart(2, '0')}`;
-
-            // Pausa = 1h a partir de 6h após entrada (editável — só preenche se estiver vazio)
-            if (!apenasPreview && !intEntrada && !intSaida) {
-                const pausaInicioMins = entradaMins + 6 * 60;
-                const pausaFimMins = pausaInicioMins + 60;
-                const hPI = Math.floor(pausaInicioMins / 60) % 24;
-                const mPI = pausaInicioMins % 60;
-                const hPF = Math.floor(pausaFimMins / 60) % 24;
-                const mPF = pausaFimMins % 60;
-                document.getElementById('colab-intervalo-entrada').value = `${String(hPI).padStart(2, '0')}:${String(mPI).padStart(2, '0')}`;
-                document.getElementById('colab-intervalo-saida').value = `${String(hPF).padStart(2, '0')}:${String(mPF).padStart(2, '0')}`;
-            }
-        } else if (outSaida) {
-            outSaida.value = '';
-        }
-        return; // Encerra: 12x36 não tem cálculo de sábado
-    }
-    // ── Demais escalas (42h semanais — 8h24 líquido + 1h intervalo = 9h24/dia) ──
-
     if (entrada) {
-        // Calcula duração do intervalo em minutos
-        let intervaloMins = 0;
-        if (intEntrada && intSaida) {
-            const [h1, m1] = intEntrada.split(':').map(Number);
-            const [h2, m2] = intSaida.split(':').map(Number);
-            intervaloMins = (h2 * 60 + m2) - (h1 * 60 + m1);
-            if (intervaloMins < 0) intervaloMins += 24 * 60;
-        }
-
-        // Tempo líquido de trabalho diário (todos exceto 12x36: 8h 24m)
-        const workMins = 8 * 60 + 24; // 8h 24m (+ 1h intervalo = 9h 24m por dia)
-
-        // Definir e preencher intervalo automaticamente se o turno for >= 6 horas (regras da CLT)
-        let almoçoPadraoMin = 0;
-        if (workMins >= (6 * 60)) {
-            almoçoPadraoMin = 60; // 1 hora de almoço
-
-            // Se os campos de intervalo estiverem em branco, considera 1h no cálculo responsivo e preenche ao confirmar
-            if (!intEntrada && !intSaida) {
-                intervaloMins = almoçoPadraoMin;
-                if (!apenasPreview) {
-                    const [he, me] = entrada.split(':').map(Number);
-                    // Sugere almoço 4 horas após a entrada
-                    let tempEntradaAlmoco = (he * 60 + me) + (4 * 60);
-                    const hEntAlmoco = Math.floor(tempEntradaAlmoco / 60) % 24;
-                    const mEntAlmoco = tempEntradaAlmoco % 60;
-
-                    let tempSaidaAlmoco = tempEntradaAlmoco + almoçoPadraoMin;
-                    const hSaiAlmoco = Math.floor(tempSaidaAlmoco / 60) % 24;
-                    const mSaiAlmoco = tempSaidaAlmoco % 60;
-
-                    document.getElementById('colab-intervalo-entrada').value = `${String(hEntAlmoco).padStart(2, '0')}:${String(mEntAlmoco).padStart(2, '0')}`;
-                    document.getElementById('colab-intervalo-saida').value = `${String(hSaiAlmoco).padStart(2, '0')}:${String(mSaiAlmoco).padStart(2, '0')}`;
-                }
-            } else if (apenasPreview && (!intEntrada || !intSaida)) {
-                intervaloMins = almoçoPadraoMin;
+        const calc = window.calcularSaidaComHoraNoturna(tipo, entrada, intEntrada, intSaida);
+        if (calc) {
+            if (!apenasPreview && !intEntrada && !intSaida && calc.intervaloPadraoIni && calc.intervaloPadraoFim) {
+                if (intEntEl) intEntEl.value = calc.intervaloPadraoIni;
+                if (intSaiEl) intSaiEl.value = calc.intervaloPadraoFim;
             }
+            if (outSaida) outSaida.value = calc.horarioSaida;
+            window.atualizarResumoHoraNoturnaColab(calc);
+        } else {
+            if (outSaida) outSaida.value = '';
+            window.atualizarResumoHoraNoturnaColab(null);
         }
-
-        if (workMins > 0) {
-            const [he, me] = entrada.split(':').map(Number);
-            let totalMins = (he * 60 + me) + workMins + intervaloMins; // O total do dia no relógio é o trabalho + o intervalo
-            const hFinal = Math.floor(totalMins / 60) % 24;
-            const mFinal = totalMins % 60;
-            if (outSaida) outSaida.value = `${String(hFinal).padStart(2, '0')}:${String(mFinal).padStart(2, '0')}`;
-        } else if (outSaida) {
-            outSaida.value = '';
-        }
-    } else if (outSaida) {
-        outSaida.value = '';
+    } else {
+        if (outSaida) outSaida.value = '';
+        window.atualizarResumoHoraNoturnaColab(null);
     }
 
-    // Sábado
-    const sabEntrada = document.getElementById('colab-sabado-entrada').value;
+    if (tipo === 'escala_12x36') return;
+
+    // Sábado (4 horas computadas, respeitando hora noturna reduzida caso ocorra entre 22h e 05h)
+    const sabEntrada = (document.getElementById('colab-sabado-entrada') || {}).value || '';
     const outSabSaida = document.getElementById('colab-sabado-saida');
     if (sabEntrada && outSabSaida) {
-        const [hse, mse] = sabEntrada.split(':').map(Number);
-        let totalSabMins = (hse * 60 + mse) + (4 * 60);
-        const hSabFinal = Math.floor(totalSabMins / 60) % 24;
-        const mSabFinal = totalSabMins % 60;
-        outSabSaida.value = `${String(hSabFinal).padStart(2, '0')}:${String(mSabFinal).padStart(2, '0')}`;
+        const calcSab = window.calcularSaidaComHoraNoturna(tipo, sabEntrada, '', '', 240);
+        outSabSaida.value = calcSab ? calcSab.horarioSaida : '';
     } else if (outSabSaida) {
         outSabSaida.value = '';
     }
@@ -4756,19 +4825,19 @@ window.atualizarHorariosColaboradores9h24 = async function () {
                 Swal.fire({
                     icon: 'info',
                     title: 'Horários já estão atualizados',
-                    html: `Todos os colaboradores com horário de entrada preenchido (exceto escala 12x36) já estão com o horário de saída ajustado para a jornada de <b>9h24</b> por dia.${jaAtualizados > 0 ? `<br><small style="color:#64748b;">(${jaAtualizados} colaborador(es) já atualizados${ignorados12x36 > 0 ? ` • ${ignorados12x36} em escala 12x36 mantidos` : ''})</small>` : ''}`,
+                    html: `Todos os colaboradores com horário de entrada preenchido já estão com o horário de saída ajustado (considerando a carga da escala e a <b>hora noturna reduzida de 52min entre 22h e 05h</b>).${jaAtualizados > 0 ? `<br><small style="color:#64748b;">(${jaAtualizados} colaborador(es) conferidos e atualizados)</small>` : ''}`,
                     confirmButtonColor: '#0284c7'
                 });
             } else {
-                alert('Todos os horários (exceto 12x36) já estão atualizados para 9h24!');
+                alert('Todos os horários já estão atualizados!');
             }
             return;
         }
 
         const listaHtml = ativos.length > 0
-            ? `<div style="max-height:220px; overflow-y:auto; margin-top:10px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; padding:8px 10px; text-align:left; font-size:0.81rem;">
+            ? `<div style="max-height:240px; overflow-y:auto; margin-top:10px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; padding:8px 10px; text-align:left; font-size:0.81rem;">
                 ${ativos.map(c => `<div style="padding:5px 0; border-bottom:1px dashed #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                    <span style="font-weight:600; color:#1e293b;">${escHtml(c.nome_completo)}</span>
+                    <span style="font-weight:600; color:#1e293b;">${escHtml(c.nome_completo)}${c.teve_reducao_noturna ? ' <span style="font-size:0.7rem;background:#dbeafe;color:#1d4ed8;padding:1px 6px;border-radius:999px;">🌙 Noturno</span>' : ''}</span>
                     <span style="white-space:nowrap; font-size:0.79rem; color:#475569;">Ent: <b>${escHtml(c.horario_entrada)}</b> • Saída: <span style="color:#dc2626; text-decoration:line-through;">${escHtml(c.horario_saida_atual)}</span> → <b style="color:#0284c7;">${escHtml(c.novo_horario_saida)}</b></span>
                 </div>`).join('')}
                </div>`
@@ -4786,11 +4855,11 @@ window.atualizarHorariosColaboradores9h24 = async function () {
         if (typeof Swal !== 'undefined') {
             const conf = await Swal.fire({
                 icon: 'question',
-                title: 'Atualizar horários para 9h24?',
-                width: '620px',
+                title: 'Atualizar horários de saída?',
+                width: '640px',
                 html: `
                     <div style="text-align:left; font-size:0.88rem; color:#334155; line-height:1.45;">
-                        <div>O sistema irá atualizar o horário de término do trabalho considerando <b>9h24</b> por dia (8h24 trabalhadas + intervalo) para todos os colaboradores, <b>exceto escala 12x36</b>${ignorados12x36 > 0 ? ` (${ignorados12x36} mantido(s) sem alteração)` : ''}.</div>
+                        <div>O sistema irá atualizar o horário de saída considerando a carga horária da escala e a <b>hora noturna reduzida (22:00 às 05:00 → 1h = 52min, excluindo o intervalo)</b>, incluindo turnos noturnos <b>12x36</b>.</div>
                         <div style="margin-top:10px; font-weight:700; color:#0f172a;">Colaboradores ativos para atualizar: ${ativos.length}</div>
                         ${listaHtml}
                         ${chkDesligadosHtml}
@@ -4853,7 +4922,7 @@ window.atualizarHorariosColaboradores9h24 = async function () {
             Swal.fire({
                 icon: 'success',
                 title: 'Horários atualizados!',
-                html: `<b>${res.atualizados}</b> colaborador(es) tiveram o horário de saída atualizado considerando <b>9h24</b> por dia (escala 12x36 mantida inalterada).`,
+                html: `<b>${res.atualizados}</b> colaborador(es) tiveram o horário de saída atualizado considerando a carga horária da escala e a <b>hora noturna reduzida (22h–05h: 1h = 52min)</b>.`,
                 confirmButtonColor: '#16a34a'
             });
         } else {
@@ -25729,64 +25798,28 @@ window._retFeriasCalcularSaida = function (apenasPreview = false) {
     const intEntrada = intEntEl ? intEntEl.value : '';
     const intSaida = intSaiEl ? intSaiEl.value : '';
 
-    if (tipo === 'escala_12x36') {
-        if (entrada) {
-            const [he, me] = entrada.split(':').map(Number);
-            const entradaMins = he * 60 + me;
-            const saidaMins = entradaMins + 12 * 60;
-            const hSaida = Math.floor(saidaMins / 60) % 24;
-            const mSaida = saidaMins % 60;
-            if (outSaida) outSaida.value = `${String(hSaida).padStart(2, '0')}:${String(mSaida).padStart(2, '0')}`;
-            if (!apenasPreview && !intEntrada && !intSaida && intEntEl && intSaiEl) {
-                const pIni = entradaMins + 6 * 60;
-                const pFim = pIni + 60;
-                intEntEl.value = `${String(Math.floor(pIni / 60) % 24).padStart(2, '0')}:${String(pIni % 60).padStart(2, '0')}`;
-                intSaiEl.value = `${String(Math.floor(pFim / 60) % 24).padStart(2, '0')}:${String(pFim % 60).padStart(2, '0')}`;
+    if (entrada) {
+        const calc = window.calcularSaidaComHoraNoturna(tipo, entrada, intEntrada, intSaida);
+        if (calc) {
+            if (!apenasPreview && !intEntrada && !intSaida && calc.intervaloPadraoIni && calc.intervaloPadraoFim) {
+                if (intEntEl) intEntEl.value = calc.intervaloPadraoIni;
+                if (intSaiEl) intSaiEl.value = calc.intervaloPadraoFim;
             }
+            if (outSaida) outSaida.value = calc.horarioSaida;
         } else if (outSaida) {
             outSaida.value = '';
         }
-        return;
+    } else if (outSaida) {
+        outSaida.value = '';
     }
 
-    if (entrada) {
-        let intervaloMins = 0;
-        if (intEntrada && intSaida) {
-            const [h1, m1] = intEntrada.split(':').map(Number);
-            const [h2, m2] = intSaida.split(':').map(Number);
-            intervaloMins = (h2 * 60 + m2) - (h1 * 60 + m1);
-            if (intervaloMins < 0) intervaloMins += 24 * 60;
-        }
-        const workMins = 8 * 60 + 24; // 8h24m (+ 1h intervalo = 9h24m por dia)
-
-        if (workMins >= 360) {
-            if (!intEntrada && !intSaida) {
-                intervaloMins = 60;
-                if (!apenasPreview && intEntEl && intSaiEl) {
-                    const [he, me] = entrada.split(':').map(Number);
-                    const tEnt = (he * 60 + me) + 240;
-                    const tSai = tEnt + 60;
-                    intEntEl.value = `${String(Math.floor(tEnt / 60) % 24).padStart(2, '0')}:${String(tEnt % 60).padStart(2, '0')}`;
-                    intSaiEl.value = `${String(Math.floor(tSai / 60) % 24).padStart(2, '0')}:${String(tSai % 60).padStart(2, '0')}`;
-                }
-            } else if (apenasPreview && (!intEntrada || !intSaida)) {
-                intervaloMins = 60;
-            }
-        }
-
-        if (workMins > 0 && outSaida) {
-            const [he, me] = entrada.split(':').map(Number);
-            const totalMins = (he * 60 + me) + workMins + intervaloMins;
-            outSaida.value = `${String(Math.floor(totalMins / 60) % 24).padStart(2, '0')}:${String(totalMins % 60).padStart(2, '0')}`;
-        }
-    }
+    if (tipo === 'escala_12x36') return;
 
     const sabEntrada = (document.getElementById('ret-ferias-sab-entrada') || {}).value || '';
     const outSabSaida = document.getElementById('ret-ferias-sab-saida');
     if (sabEntrada && outSabSaida) {
-        const [hse, mse] = sabEntrada.split(':').map(Number);
-        const totalSabMins = (hse * 60 + mse) + 240;
-        outSabSaida.value = `${String(Math.floor(totalSabMins / 60) % 24).padStart(2, '0')}:${String(totalSabMins % 60).padStart(2, '0')}`;
+        const calcSab = window.calcularSaidaComHoraNoturna(tipo, sabEntrada, '', '', 240);
+        outSabSaida.value = calcSab ? calcSab.horarioSaida : '';
     } else if (outSabSaida) {
         outSabSaida.value = '';
     }
