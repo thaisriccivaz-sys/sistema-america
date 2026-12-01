@@ -60978,8 +60978,10 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
         const ganhadores = [];
 
         // Nunca sortear 2 seguidos com a mesma letra inicial (ex.: Abner seguido de Alay)
+        // E nunca começar o sorteio (1º sorteado da rodada / início do sorteio) com a letra 'A'
         const ultArr = Array.isArray(estadoAtual.ultimo_ganhador) ? estadoAtual.ultimo_ganhador : [];
         let ultimaLetra = ultArr.length > 0 ? primeiraLetraSorteio(ultArr[ultArr.length - 1]) : '';
+        const inicioDeSorteio = (ultArr.length === 0) || (estadoAtual.sorteados.length === 0) || (novaOrdemPremio === 1 && !repetirPremio);
 
         for (let i = 0; i < qtdSortear; i++) {
             if (pool.length === 0) {
@@ -60989,8 +60991,13 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
                 pool = calcularDisponiveisSorteio(estadoAtual.participantes, ganhadores, true);
                 if (pool.length === 0) break;
             }
-            const candidatosOutraLetra = ultimaLetra
-                ? pool.filter(nome => primeiraLetraSorteio(nome) !== ultimaLetra)
+            const letrasBloqueadas = new Set();
+            if (ultimaLetra) letrasBloqueadas.add(ultimaLetra);
+            if (i === 0 && (inicioDeSorteio || cicloNomesReiniciado)) {
+                letrasBloqueadas.add('a');
+            }
+            const candidatosOutraLetra = letrasBloqueadas.size > 0
+                ? pool.filter(nome => !letrasBloqueadas.has(primeiraLetraSorteio(nome)))
                 : pool;
             const subPool = candidatosOutraLetra.length > 0 ? candidatosOutraLetra : pool;
             const escolhido = subPool[cryptoSorteio.randomInt(0, subPool.length)];

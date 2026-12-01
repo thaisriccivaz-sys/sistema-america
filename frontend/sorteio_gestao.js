@@ -1020,7 +1020,7 @@
                 return m ? m[0] : '';
             };
             const seq = [];
-            let ultLet = '';
+            let ultLet = 'a';
             for (let p = 0; p < totalPassos; p++) {
                 const dif = ultLet ? base.filter(n => _letraIni(n) !== ultLet) : base;
                 const cand = dif.length > 0 ? dif : base;

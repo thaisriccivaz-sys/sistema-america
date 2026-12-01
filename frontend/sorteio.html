@@ -1147,7 +1147,7 @@
             const base = Array.isArray(listaNomes) && listaNomes.length > 0 ? [...listaNomes] : [textoFinal];
             const sequencia = [];
             const totalPassos = Math.max(38, Math.min(62, base.length * 2 + 24));
-            let ultLetra = '';
+            let ultLetra = 'a';
 
             for (let p = 0; p < totalPassos; p++) {
                 const dif = ultLetra ? base.filter(n => _letraInicialSorteio(n) !== ultLetra) : base;
