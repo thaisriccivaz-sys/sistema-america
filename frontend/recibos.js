@@ -2135,11 +2135,26 @@ function _atualizarContador() {
     el.style.fontWeight = n > 0 ? '700' : '500';
 }
 
+// ─── Colaboradores mantidos na tela de Recibos, mas ignorados na busca de ponto (RHID) ──
+function _ignorarBuscaPontoRecibo(c) {
+    if (!c) return false;
+    const n = _recNome(c).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    return n.includes('nicolle') && n.includes('mez');
+}
+if (typeof window !== 'undefined') {
+    window._ignorarBuscaPontoRecibo = _ignorarBuscaPontoRecibo;
+}
+
 // ─── Buscar VC e VR (RHID) em lote ───────────────────────────────────────────
 window._recBuscarVCVR = async function () {
-    const sels = _recibosFiltrados.filter(c => _recibosSelecoes[c.id]?.selecionado);
-    if (!sels.length) {
+    const selecionadosRaw = _recibosFiltrados.filter(c => _recibosSelecoes[c.id]?.selecionado);
+    if (!selecionadosRaw.length) {
         if (typeof Swal !== 'undefined') Swal.fire('Atenção', 'Selecione ao menos um colaborador antes de buscar o ponto.', 'warning');
+        return;
+    }
+    const sels = selecionadosRaw.filter(c => !_ignorarBuscaPontoRecibo(c));
+    if (!sels.length) {
+        if (typeof Swal !== 'undefined') Swal.fire('Informação', 'A colaboradora selecionada não participa da busca automática de ponto.', 'info');
         return;
     }
 
@@ -2628,9 +2643,14 @@ function _vtIsFolga(c, dateStr) {
 
 // ─── Buscar VT em lote (janela 26→25, baseado na escala) ─────────────────────
 window._recBuscarVT = async function () {
-    const sels = _recibosFiltrados.filter(c => _recibosSelecoes[c.id]?.selecionado && window._isVT((c.meio_transporte||'').toLowerCase()));
-    if (!sels.length) {
+    const selecionadosRaw = _recibosFiltrados.filter(c => _recibosSelecoes[c.id]?.selecionado && window._isVT((c.meio_transporte||'').toLowerCase()));
+    if (!selecionadosRaw.length) {
         if (typeof Swal !== 'undefined') Swal.fire('Atenção', 'Nenhum colaborador VT selecionado para buscar.', 'warning');
+        return;
+    }
+    const sels = selecionadosRaw.filter(c => !_ignorarBuscaPontoRecibo(c));
+    if (!sels.length) {
+        if (typeof Swal !== 'undefined') Swal.fire('Informação', 'A colaboradora selecionada não participa da busca automática de ponto.', 'info');
         return;
     }
 
@@ -3397,9 +3417,14 @@ window.anexarRecibosDocsMassa = async function () {
 
 // ─── Relatório de Conferência ─────────────────────────────────────────────────
 window.baixarConferenciaPonto = async function () {
-    const sels = _recibosFiltrados.filter(c => _recibosSelecoes[c.id]?.selecionado);
-    if (!sels.length) {
+    const selecionadosRaw = _recibosFiltrados.filter(c => _recibosSelecoes[c.id]?.selecionado);
+    if (!selecionadosRaw.length) {
         if (typeof Swal !== 'undefined') Swal.fire('Atenção', 'Selecione ao menos um colaborador.', 'warning');
+        return;
+    }
+    const sels = selecionadosRaw.filter(c => !_ignorarBuscaPontoRecibo(c));
+    if (!sels.length) {
+        if (typeof Swal !== 'undefined') Swal.fire('Informação', 'A colaboradora selecionada não participa da conferência de ponto.', 'info');
         return;
     }
 
@@ -3623,10 +3648,24 @@ window.baixarConferenciaPonto = async function () {
                 let exibirUmFalta = false;
 
                 if (!dentroPeriodoVR) {
-                    // Dias 26 a 31 do mês anterior (exibidos para conferência de VT): cor neutra, sem "1" e sem roxo
-                    bg = isFolgaNaoTrabalhada ? '#e2e8f0' : '#f1f5f9';
-                    fontColor = '#475569';
-                    exibirUmFalta = false;
+                    // Dias 26 a 31 do mês anterior (conferência de VT):
+                    // Destacar apenas Falta (#fe7884 + "1"), Férias (#ede9fe), Atestado/Justificado (#fee2e2),
+                    // Folga/Feriado (#cdd1d4) e Extra 100% (#93c5fd). Sem roxo, laranja, extra 60%, noturno, atraso ou amarelo; normal fica branco (#fff).
+                    if (tipo === 'falta') {
+                        bg = '#fe7884';
+                        exibirUmFalta = true;
+                    } else if (tipo === 'ferias') {
+                        bg = '#ede9fe';
+                    } else if (isJustificado) {
+                        bg = '#fee2e2';
+                        fontColor = '#b91c1c';
+                    } else if (isFolgaNaoTrabalhada) {
+                        bg = '#cdd1d4';
+                    } else if (ex100 > 15) {
+                        bg = '#93c5fd';
+                    } else {
+                        bg = '#fff';
+                    }
                 } else {
                     if (tipo === 'falta') {
                         bg = '#fe7884'; // 1. Falta não justificada — sempre vermelho com "1" e "Falta"
@@ -3655,8 +3694,8 @@ window.baixarConferenciaPonto = async function () {
                     }
                 }
 
-                // Negrito nas inserções manuais (I)
-                const formatManual = (str) => typeof str === 'string' && str.includes('(I)') ? `<b>${str}</b>` : str;
+                // Negrito nas inserções manuais (I) apenas no mês selecionado (não aplicar nos dias 26 a 31 do M-1)
+                const formatManual = (str) => (dentroPeriodoVR && typeof str === 'string' && str.includes('(I)')) ? `<b>${str}</b>` : str;
                 const ent1_td = formatManual(ent1);
                 const sai1_td = formatManual(sai1);
                 const ent2_td = formatManual(ent2);
