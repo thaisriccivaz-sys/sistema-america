@@ -58,7 +58,8 @@ const LICENCAS_CONFIG = {
             'Certidão Estadual de Distribuições Cíveis',
             'Certidão de Ação Trabalhista em Tramitação',
             'CCT Sincoverg',
-            'CCT Seaac'
+            'CCT Seaac',
+            'CCT Sincomércio'
         ]
     }
 };
@@ -632,7 +633,7 @@ window.switchLicencaTab = function(key) {
 function isDocumentoSemValidade(empresa, nome) {
     const regra = getRegraLicenca(empresa, nome);
     if (regra) return false; // Se tem regra especial (ex: Cartão de CNPJ na América Rental ou Cadesp em Outras), TEM validade!
-    const SEM_VALIDADE_NOMES = ['cnpj', 'inscrição estadual', 'inscricao estadual', 'inscrição municipal', 'inscricao municipal', 'ltcat', 'contrato', 'cct sincoverg', 'cct seaac'];
+    const SEM_VALIDADE_NOMES = ['cnpj', 'inscrição estadual', 'inscricao estadual', 'inscrição municipal', 'inscricao municipal', 'ltcat', 'contrato', 'cct sincoverg', 'cct seaac', 'cct sincomércio', 'cct sincomercio'];
     const nLow = String(nome || '').toLowerCase();
     return SEM_VALIDADE_NOMES.some(s => nLow.includes(s));
 }
