@@ -314,13 +314,45 @@ function _filtrarMarcacoesReaisRecibo(d) {
     return out;
 }
 
+function _normStrRecibo(s) {
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+/**
+ * Retorna true quando o departamento do colaborador é do TIPO "Administrativo" (não recebe Jantar),
+ * COM EXCEÇÃO do departamento da Logística (que recebe Jantar mesmo se seu tipo for Administrativo).
+ */
 function _isDeptoAdministrativoRecibo(c) {
     if (!c) return false;
-    const dep = String(c.departamento || '').trim();
-    if (_recibosDeptTipoMap && _recibosDeptTipoMap[dep]) {
-        return _recibosDeptTipoMap[dep] === 'Administrativo';
+    const depRaw = String(c.departamento || '').trim();
+    if (!depRaw) return false;
+    const depNorm = _normStrRecibo(depRaw);
+
+    // Exceção explícita: departamento da Logística SEMPRE pode receber jantar
+    if (depNorm === 'logistica' || depNorm.includes('logistica')) {
+        return false;
     }
-    return /\badministrativ/i.test(dep);
+
+    if (_recibosDeptTipoMap && Object.keys(_recibosDeptTipoMap).length > 0) {
+        if (_recibosDeptTipoMap[depRaw]) {
+            return _normStrRecibo(_recibosDeptTipoMap[depRaw]) === 'administrativo';
+        }
+        const chaveEq = Object.keys(_recibosDeptTipoMap).find(k => _normStrRecibo(k) === depNorm);
+        if (chaveEq) {
+            return _normStrRecibo(_recibosDeptTipoMap[chaveEq]) === 'administrativo';
+        }
+        if (depRaw.includes('/')) {
+            const partes = depRaw.split('/').map(p => _normStrRecibo(p)).filter(Boolean);
+            for (const p of partes) {
+                const kParte = Object.keys(_recibosDeptTipoMap).find(k => _normStrRecibo(k) === p);
+                if (kParte && _normStrRecibo(_recibosDeptTipoMap[kParte]) === 'administrativo') {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return /\b(administrativ|financeir|comercial|recursos humanos|rh|compras|juridic|contabil|marketing|diretoria)\b/.test(depNorm);
 }
 
 /**
@@ -499,11 +531,11 @@ function _classificarDiaRecibo(c, d) {
 /**
  * Regra unificada de elegibilidade ao Jantar (usada pela coluna Jantar e pela cor Roxa da Conferência):
  * - Dias fora de 01/M..fim/M (ex.: 26 a 31 do mês anterior): NUNCA contam e NUNCA ficam roxos.
- * - Departamento Administrativo: NUNCA recebe jantar.
+ * - Departamentos do TIPO Administrativo: NUNCA recebem jantar, COM EXCEÇÃO do departamento da Logística.
  * - Chegada antecipada e saída após o horário contam integralmente (via minTrab = totalHorasTrabalhadas).
- * - Tolerância diária de 10 minutos (CLT) para o gatilho de +3h extras: exige mais de 3h além da tolerância (minTrab > hPrev + 190).
- * - Dia útil normal: minTrab >= 540 (9h) E minTrab > hPrev + 190.
- * - Sábado com jornada curta (<= 5h): minTrab >= 661 (11h01) E minTrab > hPrev + 190.
+ * - Sem desconto de tolerância: 3h00 em ponto além do previsto já libera jantar (minTrab >= hPrev + 180).
+ * - Dia útil normal: minTrab >= 540 (9h) E minTrab >= hPrev + 180.
+ * - Sábado com jornada curta (<= 5h): minTrab >= 661 (11h01) E minTrab >= hPrev + 180.
  * - Domingo sem escala regular, folga, feriado ou Intermitente: minTrab >= 720 (12h00).
  */
 function _elegivelJantarRecibo(c, d, classificacao, dentroPeriodoVR) {
@@ -530,16 +562,15 @@ function _elegivelJantarRecibo(c, d, classificacao, dentroPeriodoVR) {
         return minTrab >= 720;
     }
 
-    const TOLERANCIA_JANTAR_MIN = 10; // 10 min diários (CLT)
-    const limiarExtra = hPrev + 180 + TOLERANCIA_JANTAR_MIN; // > previsto + 3h + 10min
+    const limiarExtra = hPrev + 180; // Previsto + 3h00 em ponto (sem tolerância)
 
     // Sábado com jornada curta (até 5h = 300 min): exige pelo menos 11h01 (661 min)
     if (dow === 6 && hPrev <= 300) {
-        return minTrab >= 661 && minTrab > limiarExtra;
+        return minTrab >= 661 && minTrab >= limiarExtra;
     }
 
-    // Dia normal de escala: mínimo 9h (540 min) E mais de 3h extras além da tolerância de 10 min
-    return minTrab >= 540 && minTrab > limiarExtra;
+    // Dia normal de escala: mínimo 9h (540 min) E pelo menos previsto + 3h00 em ponto
+    return minTrab >= 540 && minTrab >= limiarExtra;
 }
 
 /**
@@ -4552,10 +4583,10 @@ window.mostrarRegrasRecibos = function() {
                     <h4 style="color:#0f172a;">🍽️ 4. Benefício de Jantar</h4>
                     <p>O Jantar e o destaque <span style="background:#cb79ff;padding:2px 6px;border-radius:4px;font-weight:bold;color:#fff;">ROXO</span> da conferência usam exatamente a mesma regra (apenas de 01 até o último dia do mês, tendo prioridade sobre batida manual laranja):</p>
                     <p><strong>Regras para Liberação do Jantar:</strong><br>
-                    1. <strong>Dias Normais (Seg a Sex):</strong> Cumprir a jornada prevista <strong>+ mais de 3 horas extras</strong> (já descontada a tolerância diária de 10 minutos da CLT) E totalizar no mínimo <strong>9 horas</strong> trabalhadas no dia. <strong>Tanto a chegada antecipada quanto a saída após o horário contam.</strong><br>
+                    1. <strong>Dias Normais (Seg a Sex):</strong> Cumprir a jornada prevista <strong>+ 3 horas extras (a partir de 3h00 em ponto)</strong> E totalizar no mínimo <strong>9 horas</strong> trabalhadas no dia. <strong>Tanto a chegada antecipada quanto a saída após o horário contam.</strong><br>
                     2. <strong>Sábados (Jornadas Curtas &le; 5h):</strong> Atingir no mínimo <strong>11 horas e 1 minuto</strong> de trabalho (661 minutos).<br>
                     3. <strong>Domingos, Folgas, Feriados e Intermitentes:</strong> Exige no mínimo <strong>12 horas totais</strong> trabalhadas no dia.</p>
-                    <p><strong>Departamento Administrativo:</strong> <strong>NUNCA recebem jantar</strong>, independentemente de quantas horas extras realizem.</p></div>
+                    <p><strong>Departamentos do Tipo Administrativo:</strong> <strong>NUNCA recebem jantar</strong> (com exceção do departamento de <strong>Logística</strong>).</p></div>
             </div>
         `;
     }
