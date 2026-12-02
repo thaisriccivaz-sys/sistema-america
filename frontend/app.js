@@ -957,6 +957,7 @@ window.carregarPermissoesOnline = async function () {
         // Regra fixa solicitada: Ocultar módulos nunca se aplica a liderança da Diretoria.
         // Eles têm acesso automático e irrestrito a todas as telas visualmente.
         window.estoquePerms = { itens: true, equipamentos: true };
+        window.licencasPerms = { 'america-rental': true, 'attend-ambiental': true, 'brk': true, 'outras-licencas': true };
         window.isAcademiaLideresAdminFull = true;
         window.academiaLideresPerms = { isAdmin: true, isNormal: false };
         window.isUniAmericaAdmin = true;
@@ -972,6 +973,7 @@ window.carregarPermissoesOnline = async function () {
             }
         });
         if (typeof window.aplicarPermissoesAbasEstoque === 'function') window.aplicarPermissoesAbasEstoque();
+        if (typeof window.aplicarPermissoesAbasLicencas === 'function') window.aplicarPermissoesAbasLicencas();
         if (typeof window.verificarRetornoFeriasEscala === 'function') setTimeout(() => window.verificarRetornoFeriasEscala(), 600);
         return; // Retorna cedo ignorando qualquer grupo
     }
@@ -1028,6 +1030,27 @@ window.carregarPermissoesOnline = async function () {
             itens: !!mapPerms['estoque'],
             equipamentos: !!mapPerms['estoque-equipamentos']
         };
+
+        // Licenças (Administrativo): separação de acesso pelas 4 abas (com retrocompatibilidade para 'licencas' legado)
+        const _licKeys = ['licencas-america-rental', 'licencas-attend-ambiental', 'licencas-brk', 'licencas-outras-licencas'];
+        const _temChavesNovasLic = permissoes.some(p => _licKeys.includes(p.pagina_id));
+        if (_temChavesNovasLic) {
+            window.licencasPerms = {
+                'america-rental': !!mapPerms['licencas-america-rental'],
+                'attend-ambiental': !!mapPerms['licencas-attend-ambiental'],
+                'brk': !!mapPerms['licencas-brk'],
+                'outras-licencas': !!mapPerms['licencas-outras-licencas']
+            };
+            mapPerms['licencas'] = Object.values(window.licencasPerms).some(Boolean);
+        } else {
+            const _legadoLic = !!mapPerms['licencas'];
+            window.licencasPerms = {
+                'america-rental': _legadoLic,
+                'attend-ambiental': _legadoLic,
+                'brk': _legadoLic,
+                'outras-licencas': _legadoLic
+            };
+        }
 
         const _hasUaAdmin = !!(mapPerms['uniamerica-gestao-admin'] || mapPerms['uniamerica-gestao']);
         const _hasUaUsuario = !!mapPerms['uniamerica-gestao-usuario'];
@@ -1232,6 +1255,9 @@ window.carregarPermissoesOnline = async function () {
         }
         if (typeof window.aplicarPermissoesAbasEstoque === 'function') {
             window.aplicarPermissoesAbasEstoque();
+        }
+        if (typeof window.aplicarPermissoesAbasLicencas === 'function') {
+            window.aplicarPermissoesAbasLicencas();
         }
 
         // Sempre garantimos que o ícone de SAIR apareça então não há risco.

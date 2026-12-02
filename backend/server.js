@@ -1404,6 +1404,45 @@ db.run(`CREATE TABLE IF NOT EXISTS licencas (
     }
 });
 
+// Tabela de Histórico Completo de Documentos Anexados nas Licenças
+db.run(`CREATE TABLE IF NOT EXISTS licencas_historico (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    licenca_id INTEGER,
+    empresa TEXT NOT NULL,
+    nome TEXT NOT NULL,
+    validade TEXT,
+    data_emissao TEXT,
+    file_name TEXT,
+    file_path TEXT,
+    r2_key TEXT,
+    uploaded_by TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+)`, (errHist) => {
+    if (errHist) {
+        console.error('[MIGRATION] Erro ao criar licencas_historico:', errHist.message);
+    } else {
+        db.run(`CREATE INDEX IF NOT EXISTS idx_licencas_hist_emp_nome ON licencas_historico(empresa, nome)`, () => {});
+        // Backfill automático: garantir que toda licença já anexada apareça no histórico
+        db.all(`SELECT id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, updated_at, created_at
+                FROM licencas
+                WHERE (r2_key IS NOT NULL AND r2_key != '') OR (file_path IS NOT NULL AND file_path != '')`, [], (errAll, rowsLic) => {
+            if (errAll || !Array.isArray(rowsLic)) return;
+            rowsLic.forEach(lic => {
+                db.get(`SELECT id FROM licencas_historico WHERE empresa = ? AND nome = ? LIMIT 1`, [lic.empresa, lic.nome], (errEx, ex) => {
+                    if (!errEx && !ex) {
+                        const dtRef = lic.updated_at || lic.created_at || new Date().toISOString().replace('T', ' ').substring(0, 19);
+                        db.run(
+                            `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, uploaded_by, created_at)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            [lic.id, lic.empresa, lic.nome, lic.validade || null, lic.data_emissao || null, lic.file_name || null, lic.file_path || null, lic.r2_key || null, 'Sistema', dtRef]
+                        );
+                    }
+                });
+            });
+        });
+    }
+});
+
 // MIGRATION: Excluir gerador Ordem de Servico (29/04/2026, substituido pela NR1)
 db.run(`DELETE FROM geradores WHERE UPPER(TRIM(nome)) LIKE '%ORDEM DE SERVI%'`, (err) => {
     if (err) console.error('[MIGRATION] Erro ao excluir gerador Ordem de Servico:', err.message);
@@ -40004,7 +40043,8 @@ app.post('/api/public/cnd/:token', upload.single('file'), (req, res) => {
 
                 const ext = path.extname(req.file.originalname) || '.pdf';
                 const safeName = row.cnd_nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
-                const fileName = safeName + ext;
+                const tsHist = Date.now();
+                const fileName = `${tsHist}_${safeName}${ext}`;
                 const filePath = path.join(empresaDir, fileName);
 
                 let buf = null;
@@ -40017,12 +40057,13 @@ app.post('/api/public/cnd/:token', upload.single('file'), (req, res) => {
                 fs.writeFileSync(filePath, buf);
                 const relPath = path.relative(path.join(BASE_UPLOAD_PATH, '..', '..'), filePath).replace(/\\/g, '/');
 
-                // Cloudflare R2 (persistente)
+                // Cloudflare R2 (persistente — chave única por upload para manter todo o histórico)
                 const r2Pub = require('./utils/r2');
                 let r2Key = null;
+                const empSlug = empresaFinal.toUpperCase().replace(/[^A-Z0-9]/g, '_');
                 if (r2Pub.isReady()) {
                     try {
-                        r2Key = `Licencas/${empresaFinal.toUpperCase().replace(/[^A-Z0-9]/g, '_')}/${fileName}`;
+                        r2Key = `Licencas/${empSlug}/historico/${fileName}`;
                         await r2Pub.uploadToR2(r2Key, buf, 'application/pdf');
                     } catch (eR2) {
                         console.warn('[Public CND] Erro upload R2:', eR2.message);
@@ -40032,19 +40073,24 @@ app.post('/api/public/cnd/:token', upload.single('file'), (req, res) => {
                     console.warn('[R2] Storage não configurado — licença salva apenas localmente.');
                 }
 
-                const finalizar = (errSave) => {
+                const finalizar = (errSave, savedLicId) => {
                     if (errSave) return res.status(500).json({ error: errSave.message });
+                    db.run(
+                        `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, uploaded_by, created_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+                        [savedLicId || null, empresaFinal, row.cnd_nome, dataIso || null, null, fileName, relPath, r2Key, 'Link de Renovação']
+                    );
                     db.run('DELETE FROM cnd_upload_tokens WHERE token = ?', [token]); // apaga token
-                    enviarCopiaLicencaAnexada(empresaFinal, row.cnd_nome, dataIso, buf, fileName);
+                    enviarCopiaLicencaAnexada(empresaFinal, row.cnd_nome, dataIso, buf, `${safeName}${ext}`);
                     res.json({ success: true, message: 'Documento atualizado com sucesso.' });
                 };
 
                 if (licRow) {
                     db.run("UPDATE licencas SET file_name = ?, file_path = ?, r2_key = COALESCE(?, r2_key), validade = ?, last_alert_date = NULL, updated_at = datetime('now') WHERE id = ?",
-                        [fileName, relPath, r2Key, dataIso, licRow.id], function (errUpd) { finalizar(errUpd); });
+                        [fileName, relPath, r2Key, dataIso, licRow.id], function (errUpd) { finalizar(errUpd, licRow.id); });
                 } else {
                     db.run("INSERT INTO licencas (empresa, nome, validade, file_path, file_name, r2_key, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))",
-                        [empresaFinal, row.cnd_nome, dataIso, relPath, fileName, r2Key], function (errIns) { finalizar(errIns); });
+                        [empresaFinal, row.cnd_nome, dataIso, relPath, fileName, r2Key], function (errIns) { finalizar(errIns, this.lastID); });
                 }
             } catch (uploadErr) {
                 console.error('[Public CND] Erro:', uploadErr);
@@ -40899,6 +40945,62 @@ app.put('/api/licencas/email', authenticateToken, (req, res) => {
     );
 });
 
+function registrarHistoricoLicenca({ licenca_id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, uploaded_by }) {
+    db.run(
+        `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, uploaded_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+        [licenca_id || null, empresa, nome, validade || null, data_emissao || null, file_name || null, file_path || null, r2_key || null, uploaded_by || null],
+        (errH) => {
+            if (errH) console.error('[Licencas Historico] Erro ao registrar:', errH.message);
+        }
+    );
+}
+
+async function servirPdfLicencaRow(req, res, row) {
+    if (!row) return res.status(404).send('Licenca nao encontrada.');
+    if (!row.file_path && !row.file_name && !row.r2_key) return res.status(404).send('Arquivo nao anexado.');
+
+    const isDownload = String(req.query.download || '') === '1';
+    const dispType = isDownload ? 'attachment' : 'inline';
+    const safeEmp = String(row.empresa || 'Licenca').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_');
+    const safeNome = String(row.nome || row.file_name || 'licenca').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_');
+    const outFileName = isDownload ? `${safeEmp}_${safeNome}.pdf` : (row.file_name || 'licenca.pdf');
+
+    const r2 = require('./utils/r2');
+    if (row.r2_key && r2.isReady()) {
+        try {
+            const { stream, contentType } = await r2.downloadStreamFromR2(row.r2_key);
+            res.setHeader('Content-Type', contentType || 'application/pdf');
+            res.setHeader('Content-Disposition', dispType + '; filename="' + outFileName + '"');
+            return stream.pipe(res);
+        } catch(eR2) {
+            console.warn('[R2 View] Falha stream R2, tentando disco:', eR2.message);
+        }
+    }
+
+    let absPath = '';
+    if (row.file_path) absPath = path.resolve(__dirname, '..', '..', row.file_path);
+
+    if (!absPath || !fs.existsSync(absPath)) {
+        if (row.file_path) {
+            const altPath = path.join(BASE_UPLOAD_PATH, row.file_path);
+            if (fs.existsSync(altPath)) absPath = altPath;
+        }
+    }
+
+    if (!absPath || !fs.existsSync(absPath)) {
+        const empresaDir = path.join(LICENCAS_UPLOAD_PATH, String(row.empresa || '').toUpperCase().replace(/[^A-Z0-9]/g, '_'));
+        const finalPath = path.join(empresaDir, row.file_name || '');
+        if (row.file_name && fs.existsSync(finalPath)) absPath = finalPath;
+    }
+
+    if (!absPath || !fs.existsSync(absPath)) return res.status(404).send('Arquivo fisico nao encontrado.');
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', dispType + '; filename="' + outFileName + '"');
+    res.sendFile(absPath);
+}
+
 app.get('/api/licencas', authenticateToken, (req, res) => {
     db.all('SELECT * FROM licencas ORDER BY empresa, nome', [], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -40906,15 +41008,37 @@ app.get('/api/licencas', authenticateToken, (req, res) => {
     });
 });
 
+app.get('/api/licencas/historico', authenticateToken, (req, res) => {
+    db.all(
+        `SELECT id, licenca_id, empresa, nome, validade, data_emissao, file_name, r2_key, file_path, uploaded_by, created_at
+         FROM licencas_historico
+         ORDER BY datetime(created_at) DESC, id DESC`,
+        [],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json(rows || []);
+        }
+    );
+});
+
+app.get('/api/licencas/historico/:histId/view', authenticateToken, (req, res) => {
+    db.get('SELECT * FROM licencas_historico WHERE id = ?', [req.params.histId], async (err, row) => {
+        if (err || !row) return res.status(404).send('Documento do historico nao encontrado.');
+        await servirPdfLicencaRow(req, res, row);
+    });
+});
+
 app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, res) => {
     const { empresa, nome, validade, data_emissao } = req.body;
     if (!empresa || !nome) return res.status(400).json({ error: 'Empresa e nome sao obrigatorios.' });
     if (!req.file) return res.status(400).json({ error: 'Arquivo PDF obrigatorio.' });
-    const empresaDir = path.join(LICENCAS_UPLOAD_PATH, empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_'));
+    const empSlug = empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+    const empresaDir = path.join(LICENCAS_UPLOAD_PATH, empSlug);
     if (!fs.existsSync(empresaDir)) fs.mkdirSync(empresaDir, { recursive: true });
     const ext = path.extname(req.file.originalname) || '.pdf';
     const safeName = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
-    const fileName = safeName + ext;
+    const tsHist = Date.now();
+    const fileName = `${tsHist}_${safeName}${ext}`;
     const filePath = path.join(empresaDir, fileName);
     fs.copyFileSync(req.file.path, filePath);
     fs.unlinkSync(req.file.path);
@@ -40925,7 +41049,7 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
     if (r2.isReady()) {
         try {
             const buf = fs.readFileSync(filePath);
-            r2Key = `Licencas/${empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_')}/${fileName}`;
+            r2Key = `Licencas/${empSlug}/historico/${fileName}`;
             await r2.uploadToR2(r2Key, buf, 'application/pdf');
             console.log('[R2] Licenca enviada para R2:', r2Key);
         } catch(eR2) {
@@ -40933,6 +41057,7 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
         }
     }
 
+    const autorUpload = (req.user && (req.user.nome || req.user.username)) || null;
     const regraPost = licencaRegraTipo(empresa, nome);
     const validadeFinalPost = validade || (regraPost === 'dia_01' ? licencaProximoDia01ISO() : (regraPost === 'dia_20' ? licencaProximoDia20ISO(null) : null));
     db.get('SELECT id, data_emissao FROM licencas WHERE empresa = ? AND nome = ?', [empresa, nome], (errExist, existing) => {
@@ -40943,7 +41068,18 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
                 [validadeFinalPost, emissaoFinal || null, relPath, fileName, r2Key, existing.id],
                 function (errUpd) {
                     if (errUpd) return res.status(500).json({ error: errUpd.message });
-                    enviarCopiaLicencaAnexada(empresa, nome, validadeFinalPost, filePath, fileName);
+                    registrarHistoricoLicenca({
+                        licenca_id: existing.id,
+                        empresa,
+                        nome,
+                        validade: validadeFinalPost,
+                        data_emissao: emissaoFinal || null,
+                        file_name: fileName,
+                        file_path: relPath,
+                        r2_key: r2Key,
+                        uploaded_by: autorUpload
+                    });
+                    enviarCopiaLicencaAnexada(empresa, nome, validadeFinalPost, filePath, `${safeName}${ext}`);
                     res.json({ id: existing.id, message: 'Licenca salva.' });
                 }
             );
@@ -40953,8 +41089,20 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
                 [empresa, nome, validadeFinalPost, data_emissao || null, relPath, fileName, r2Key],
                 function (err) {
                     if (err) return res.status(500).json({ error: err.message });
-                    enviarCopiaLicencaAnexada(empresa, nome, validadeFinalPost, filePath, fileName);
-                    res.json({ id: this.lastID, message: 'Licenca salva.' });
+                    const newLicId = this.lastID;
+                    registrarHistoricoLicenca({
+                        licenca_id: newLicId,
+                        empresa,
+                        nome,
+                        validade: validadeFinalPost,
+                        data_emissao: data_emissao || null,
+                        file_name: fileName,
+                        file_path: relPath,
+                        r2_key: r2Key,
+                        uploaded_by: autorUpload
+                    });
+                    enviarCopiaLicencaAnexada(empresa, nome, validadeFinalPost, filePath, `${safeName}${ext}`);
+                    res.json({ id: newLicId, message: 'Licenca salva.' });
                 }
             );
         }
@@ -40969,12 +41117,16 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
         const data_emissao = req.body.data_emissao !== undefined && req.body.data_emissao !== '' ? req.body.data_emissao : row.data_emissao;
         let filePath = row.file_path; let fileName = row.file_name;
         let r2Key = row.r2_key;
+        let safeNameForCopy = '';
+        let extForCopy = '.pdf';
         if (req.file) {
-            const empresaDir = path.join(LICENCAS_UPLOAD_PATH, row.empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_'));
+            const empSlug = row.empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+            const empresaDir = path.join(LICENCAS_UPLOAD_PATH, empSlug);
             if (!fs.existsSync(empresaDir)) fs.mkdirSync(empresaDir, { recursive: true });
-            const ext = path.extname(req.file.originalname) || '.pdf';
-            const safeName = row.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
-            fileName = safeName + ext;
+            extForCopy = path.extname(req.file.originalname) || '.pdf';
+            safeNameForCopy = row.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
+            const tsHist = Date.now();
+            fileName = `${tsHist}_${safeNameForCopy}${extForCopy}`;
             const absolutePath = path.join(empresaDir, fileName);
             fs.copyFileSync(req.file.path, absolutePath);
             fs.unlinkSync(req.file.path);
@@ -40984,7 +41136,7 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
             if (r2.isReady()) {
                 try {
                     const buf = fs.readFileSync(absolutePath);
-                    r2Key = `Licencas/${row.empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_')}/${fileName}`;
+                    r2Key = `Licencas/${empSlug}/historico/${fileName}`;
                     await r2.uploadToR2(r2Key, buf, 'application/pdf');
                     console.log('[R2] Licenca atualizada no R2:', r2Key);
                 } catch(eR2) {
@@ -40994,6 +41146,7 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
         }
         const teveUploadArquivo = !!req.file;
         const absUploadedPath = teveUploadArquivo ? path.join(LICENCAS_UPLOAD_PATH, row.empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_'), fileName) : null;
+        const autorUpload = (req.user && (req.user.nome || req.user.username)) || null;
         // Só limpa last_alert_date se um novo PDF foi anexado ou se a validade foi prorrogada para o futuro
         const hojeIsoPut = licencaHojeMaisDiasISO(0);
         const limparAlerta = teveUploadArquivo || (validade && validade > hojeIsoPut);
@@ -41004,8 +41157,21 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
             [validade || null, data_emissao || null, filePath, fileName, r2Key, id],
             (err2) => {
                 if (err2) return res.status(500).json({ error: err2.message });
-                if (teveUploadArquivo && absUploadedPath) {
-                    enviarCopiaLicencaAnexada(row.empresa, row.nome, validade || row.validade, absUploadedPath, fileName);
+                if (teveUploadArquivo) {
+                    registrarHistoricoLicenca({
+                        licenca_id: row.id,
+                        empresa: row.empresa,
+                        nome: row.nome,
+                        validade: validade || null,
+                        data_emissao: data_emissao || null,
+                        file_name: fileName,
+                        file_path: filePath,
+                        r2_key: r2Key,
+                        uploaded_by: autorUpload
+                    });
+                    if (absUploadedPath) {
+                        enviarCopiaLicencaAnexada(row.empresa, row.nome, validade || row.validade, absUploadedPath, `${safeNameForCopy}${extForCopy}`);
+                    }
                 }
                 res.json({ message: 'Licenca atualizada.' });
             }
@@ -41016,11 +41182,7 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
 app.delete('/api/licencas/:id', authenticateToken, (req, res) => {
     db.get('SELECT * FROM licencas WHERE id = ?', [req.params.id], async (err, row) => {
         if (err || !row) return res.status(404).json({ error: 'Licenca nao encontrada.' });
-        // Regra R2: nunca apagar arquivos do Cloudflare R2 — remover apenas o registro do banco e copia temporaria local
-        if (row.file_path) {
-            const absPath = path.resolve(__dirname, '..', '..', row.file_path);
-            if (fs.existsSync(absPath)) { try { fs.unlinkSync(absPath); } catch (e) { } }
-        }
+        // Regra R2 e Histórico: nunca apagar arquivos do R2 nem de licencas_historico
         db.run('DELETE FROM licencas WHERE id = ?', [req.params.id], (err2) => {
             if (err2) return res.status(500).json({ error: err2.message });
             res.json({ message: 'Licenca excluida.' });
@@ -41031,49 +41193,7 @@ app.delete('/api/licencas/:id', authenticateToken, (req, res) => {
 app.get('/api/licencas/:id/view', authenticateToken, (req, res) => {
     db.get('SELECT * FROM licencas WHERE id = ?', [req.params.id], async (err, row) => {
         if (err || !row) return res.status(404).send('Licenca nao encontrada.');
-        if (!row.file_path && !row.file_name && !row.r2_key) return res.status(404).send('Arquivo nao anexado.');
-
-        const isDownload = String(req.query.download || '') === '1';
-        const dispType = isDownload ? 'attachment' : 'inline';
-        const safeEmp = String(row.empresa || 'Licenca').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_');
-        const safeNome = String(row.nome || row.file_name || 'licenca').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_');
-        const outFileName = isDownload ? `${safeEmp}_${safeNome}.pdf` : (row.file_name || 'licenca.pdf');
-
-        const r2 = require('./utils/r2');
-        if (row.r2_key && r2.isReady()) {
-            try {
-                const { stream, contentType } = await r2.downloadStreamFromR2(row.r2_key);
-                res.setHeader('Content-Type', contentType || 'application/pdf');
-                res.setHeader('Content-Disposition', dispType + '; filename="' + outFileName + '"');
-                return stream.pipe(res);
-            } catch(eR2) {
-                console.warn('[R2 View] Falha stream R2, tentando disco:', eR2.message);
-            }
-        }
-
-        let absPath = '';
-        if (row.file_path) absPath = path.resolve(__dirname, '..', '..', row.file_path);
-
-        if (!absPath || !fs.existsSync(absPath)) {
-            // fallback se o caminho relativo foi gerado de forma diferente
-            if (row.file_path) {
-                const altPath = path.join(BASE_UPLOAD_PATH, row.file_path);
-                if (fs.existsSync(altPath)) absPath = altPath;
-            }
-        }
-
-        if (!absPath || !fs.existsSync(absPath)) {
-            // fallback definitivo construindo o caminho do zero usando empresa e nome do arquivo
-            const empresaDir = path.join(LICENCAS_UPLOAD_PATH, row.empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_'));
-            const finalPath = path.join(empresaDir, row.file_name);
-            if (fs.existsSync(finalPath)) absPath = finalPath;
-        }
-
-        if (!absPath || !fs.existsSync(absPath)) return res.status(404).send('Arquivo fisico nao encontrado.');
-
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', dispType + '; filename="' + outFileName + '"');
-        res.sendFile(absPath);
+        await servirPdfLicencaRow(req, res, row);
     });
 });
 

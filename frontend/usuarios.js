@@ -96,7 +96,10 @@ const TELAS_SISTEMA = [
     { modulo: 'Comercial', pagina_id: 'comercial-eventos', pagina_nome: 'Cadastro de Evento', icone: 'ph-calendar-star' },
     { modulo: 'Comercial', pagina_id: 'comercial-comissao', pagina_nome: 'Comissão', icone: 'ph-currency-circle-dollar' },
     // Módulo Administrativo
-    { modulo: 'Administrativo', pagina_id: 'licencas', pagina_nome: 'Licenças', icone: 'ph-certificate' },
+    { modulo: 'Administrativo', pagina_id: 'licencas-america-rental', pagina_nome: 'Licenças — América Rental', icone: 'ph-building-office' },
+    { modulo: 'Administrativo', pagina_id: 'licencas-attend-ambiental', pagina_nome: 'Licenças — Attend Ambiental', icone: 'ph-leaf' },
+    { modulo: 'Administrativo', pagina_id: 'licencas-brk', pagina_nome: 'Licenças — BRK', icone: 'ph-factory' },
+    { modulo: 'Administrativo', pagina_id: 'licencas-outras-licencas', pagina_nome: 'Licenças — Outras Licenças', icone: 'ph-folders' },
     { modulo: 'Administrativo', pagina_id: 'estoque', pagina_nome: 'Estoque (Itens de Estoque)', icone: 'ph-package' },
 
     { modulo: 'Administrativo', pagina_id: 'celulares-corporativos', pagina_nome: 'Celulares Corporativos', icone: 'ph-device-mobile' },
@@ -706,7 +709,14 @@ const MENU_HIERARQUIA = [
     },
     {
         modulo: 'Administrativo', icone: 'ph-gear', cor: '#e8590c',
-        grupos: [{ titulo: 'Telas', telas: ['licencas', 'estoque', 'celulares-corporativos', 'computadores-corporativos', 'emails-corporativos', 'administrativo-senhas', 'assinaturas-adm', 'administrativo-protocolos'] }]
+        grupos: [
+            {
+                titulo: 'Licenças (Abas)',
+                expandable: true,
+                telas: ['licencas-america-rental', 'licencas-attend-ambiental', 'licencas-brk', 'licencas-outras-licencas']
+            },
+            { titulo: 'Telas', telas: ['estoque', 'celulares-corporativos', 'computadores-corporativos', 'emails-corporativos', 'administrativo-senhas', 'assinaturas-adm', 'administrativo-protocolos'] }
+        ]
     },
     {
         modulo: 'Treinamentos', icone: 'ph-graduation-cap', cor: '#0e7490',
@@ -742,6 +752,13 @@ async function carregarArvorePermissoesUsuario(grupoId) {
         permsExistentes.forEach(p => {
             _permissoesFormAtivas[p.pagina_id] = { visualizar: !!p.visualizar, alterar: !!p.alterar, incluir: !!p.incluir, excluir: !!p.excluir };
         });
+        // Retrocompatibilidade: se o usuário tinha a permissão legada 'licencas' e ainda não possui as 4 chaves por aba no banco, pré-marcar todas as 4
+        const licKeys = ['licencas-america-rental', 'licencas-attend-ambiental', 'licencas-brk', 'licencas-outras-licencas'];
+        const temChaveNovaLic = (permsExistentes || []).some(p => licKeys.includes(p.pagina_id));
+        if (!temChaveNovaLic && _permissoesFormAtivas['licencas'] && _permissoesFormAtivas['licencas'].visualizar) {
+            const leg = _permissoesFormAtivas['licencas'];
+            licKeys.forEach(k => { _permissoesFormAtivas[k] = { ...leg }; });
+        }
     }
     renderArvorePermissoesForm();
 }
@@ -914,11 +931,15 @@ window.selecionarGrupo = async function(id) {
         headers: { Authorization: `Bearer ${currentToken}` }
     });
     const permsExistentes = await res.json();
+    const licKeysGrupo = ['licencas-america-rental', 'licencas-attend-ambiental', 'licencas-brk', 'licencas-outras-licencas'];
+    const temChaveNovaLicGrupo = (permsExistentes || []).some(p => licKeysGrupo.includes(p.pagina_id));
+    const permLegadaLicGrupo = !temChaveNovaLicGrupo ? (permsExistentes || []).find(p => p.pagina_id === 'licencas') : null;
 
     // Montar estado interno mesclando TELAS_SISTEMA com o que está no banco
     _permissoesAtivas = {};
     TELAS_SISTEMA.forEach(t => {
-        const found = permsExistentes.find(p => p.pagina_id === t.pagina_id);
+        const found = permsExistentes.find(p => p.pagina_id === t.pagina_id)
+            || (permLegadaLicGrupo && licKeysGrupo.includes(t.pagina_id) ? permLegadaLicGrupo : null);
         _permissoesAtivas[t.pagina_id] = {
             pagina_nome: t.pagina_nome,
             modulo: t.modulo,

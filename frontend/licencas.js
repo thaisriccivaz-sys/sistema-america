@@ -185,8 +185,44 @@ function getRegraLicenca(empresa, nome) {
 }
 
 let licencasData = {}; // { 'america-rental': [...licencas], ... }
+let licencasHistorico = {}; // { 'empresa|nome': [...itensHistorico] }
 let licencasActiveTab = 'america-rental';
 let licencasFiltro = ''; // texto de busca atual
+
+function getAbasLicencasPermitidas() {
+    const todas = Object.keys(LICENCAS_CONFIG);
+    if (window.isTopAdmin || !window.licencasPerms) return todas;
+    return todas.filter(k => !!window.licencasPerms[k]);
+}
+
+window.aplicarPermissoesAbasLicencas = function() {
+    const permitidas = getAbasLicencasPermitidas();
+    if (permitidas.length > 0 && !permitidas.includes(licencasActiveTab)) {
+        licencasActiveTab = permitidas[0];
+    }
+    renderLicencasTabs();
+    const cont = document.getElementById('licencas-content');
+    if (cont && cont.innerHTML.trim()) renderLicencasContent();
+};
+
+// Fechar histórico aberto ao clicar fora ou focar em outro campo (fase de captura = true)
+if (!window._licHistOutsideBound) {
+    window._licHistOutsideBound = true;
+    const fecharHistFora = (e) => {
+        document.querySelectorAll('.lic-hist-panel[data-open="1"]').forEach(panel => {
+            const card = panel.closest('.licenca-card, .licenca-card-empty');
+            if (!card || !card.contains(e.target)) {
+                panel.style.display = 'none';
+                panel.setAttribute('data-open', '0');
+                if (card) {
+                    card.querySelectorAll('.lic-hist-caret').forEach(ic => { ic.style.transform = 'rotate(0deg)'; });
+                }
+            }
+        });
+    };
+    document.addEventListener('mousedown', fecharHistFora, true);
+    document.addEventListener('focusin', fecharHistFora, true);
+}
 
 // ── Filtro de busca em tempo real ───────────────────────────
 window.filtrarLicencas = function(val) {
@@ -455,11 +491,17 @@ window.editarEmailLicenca = async function(empresa, nome) {
     }
 };
 
-// ── Renderizar abas de empresa ───────────────────────────────
+// ── Renderizar abas de empresa (respeitando permissões por aba) ──
 function renderLicencasTabs() {
     const tabsEl = document.getElementById('licencas-tabs');
     if (!tabsEl) return;
-    tabsEl.innerHTML = Object.entries(LICENCAS_CONFIG).map(([key, cfg]) => `
+    const permitidas = getAbasLicencasPermitidas();
+    if (permitidas.length > 0 && !permitidas.includes(licencasActiveTab)) {
+        licencasActiveTab = permitidas[0];
+    }
+    tabsEl.innerHTML = Object.entries(LICENCAS_CONFIG)
+        .filter(([key]) => permitidas.includes(key))
+        .map(([key, cfg]) => `
         <button class="licenca-tab-btn ${key === licencasActiveTab ? 'active' : ''}"
                 onclick="switchLicencaTab('${key}')"
                 style="--tab-color:${cfg.color}; ${key === licencasActiveTab ? `border-bottom:3px solid ${cfg.color}; color:${cfg.color};` : ''}">
@@ -468,11 +510,14 @@ function renderLicencasTabs() {
     `).join('');
 }
 
-// ── Carregar licenças do backend ─────────────────────────────
+// ── Carregar licenças e histórico do backend ─────────────────
 async function loadLicencas() {
     try {
         const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
-        const res = await fetch('/api/licencas', { headers: { 'Authorization': `Bearer ${token}` } });
+        const [res, resHist] = await Promise.all([
+            fetch('/api/licencas', { headers: { 'Authorization': `Bearer ${token}` } }),
+            fetch('/api/licencas/historico', { headers: { 'Authorization': `Bearer ${token}` } }).catch(() => null)
+        ]);
         if (!res.ok) throw new Error(`Erro ${res.status}`);
         const all = await res.json();
         licencasData = {};
@@ -480,14 +525,104 @@ async function loadLicencas() {
         (all || []).forEach(l => {
             if (licencasData[l.empresa]) licencasData[l.empresa].push(l);
         });
+
+        licencasHistorico = {};
+        if (resHist && resHist.ok) {
+            const rowsHist = await resHist.json();
+            (rowsHist || []).forEach(h => {
+                const nomeKey = (h.empresa === 'america-rental' && h.nome === 'PGR') ? 'PRG' : h.nome;
+                const k = `${h.empresa}|${nomeKey}`;
+                if (!licencasHistorico[k]) licencasHistorico[k] = [];
+                licencasHistorico[k].push(h);
+            });
+        }
     } catch(e) {
         console.error('[Licenças] Erro ao carregar:', e);
         Object.keys(LICENCAS_CONFIG).forEach(k => licencasData[k] = []);
+        licencasHistorico = {};
     }
 }
 
+function getHistoricoDocumento(empresa, nome, licencaAtual) {
+    const k = `${empresa}|${nome}`;
+    const lista = Array.isArray(licencasHistorico[k]) ? [...licencasHistorico[k]] : [];
+    const temArqAtual = !!(licencaAtual && (licencaAtual.file_name || licencaAtual.file_path || licencaAtual.r2_key));
+    if (temArqAtual && lista.length === 0) {
+        lista.push({
+            id: null,
+            licenca_id: licencaAtual.id,
+            empresa,
+            nome,
+            validade: licencaAtual.validade || null,
+            file_name: licencaAtual.file_name || 'Documento atual',
+            created_at: licencaAtual.updated_at || licencaAtual.created_at || ''
+        });
+    }
+    return lista;
+}
+
+function formatarDataHoraHistorico(raw) {
+    if (!raw) return '—';
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+        const [y, m, d] = str.split('-');
+        return `${d}/${m}/${y}`;
+    }
+    const isoUtc = str.includes('T') ? str : (str.replace(' ', 'T') + 'Z');
+    const dt = new Date(isoUtc);
+    if (!isNaN(dt.getTime())) {
+        const dd = String(dt.getDate()).padStart(2, '0');
+        const mm = String(dt.getMonth() + 1).padStart(2, '0');
+        const yy = dt.getFullYear();
+        const hh = String(dt.getHours()).padStart(2, '0');
+        const mi = String(dt.getMinutes()).padStart(2, '0');
+        return `${dd}/${mm}/${yy} às ${hh}:${mi}`;
+    }
+    const m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : str;
+}
+
+window.toggleHistoricoLicenca = function(idSafe, evt) {
+    if (evt) evt.stopPropagation();
+    const panel = document.getElementById('hist-panel-' + idSafe);
+    const card = document.getElementById('card-' + idSafe);
+    if (!panel) return;
+    const isOpen = panel.getAttribute('data-open') === '1';
+
+    // Fecha outros históricos abertos
+    document.querySelectorAll('.lic-hist-panel[data-open="1"]').forEach(p => {
+        if (p !== panel) {
+            p.style.display = 'none';
+            p.setAttribute('data-open', '0');
+            const c = p.closest('.licenca-card, .licenca-card-empty');
+            if (c) c.querySelectorAll('.lic-hist-caret').forEach(ic => { ic.style.transform = 'rotate(0deg)'; });
+        }
+    });
+
+    if (isOpen) {
+        panel.style.display = 'none';
+        panel.setAttribute('data-open', '0');
+        if (card) card.querySelectorAll('.lic-hist-caret').forEach(ic => { ic.style.transform = 'rotate(0deg)'; });
+    } else {
+        panel.style.display = 'block';
+        panel.setAttribute('data-open', '1');
+        if (card) card.querySelectorAll('.lic-hist-caret').forEach(ic => { ic.style.transform = 'rotate(180deg)'; });
+    }
+};
+
+window.viewHistoricoLicenca = function(histId, fallbackLicId) {
+    const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
+    if (histId) {
+        window.open(`/api/licencas/historico/${histId}/view?token=${encodeURIComponent(token)}`, '_blank');
+    } else if (fallbackLicId) {
+        window.viewLicenca(fallbackLicId);
+    }
+};
+
 // ── Trocar aba ───────────────────────────────────────────────
 window.switchLicencaTab = function(key) {
+    const permitidas = getAbasLicencasPermitidas();
+    if (!permitidas.includes(key)) return;
     licencasActiveTab = key;
     renderLicencasTabs();
     renderLicencasContent();
@@ -539,6 +674,20 @@ function getValidadeEfetiva(empresa, nome, licenca) {
 function renderLicencasContent() {
     const container = document.getElementById('licencas-content');
     if (!container) return;
+
+    const permitidas = getAbasLicencasPermitidas();
+    if (!permitidas.length) {
+        container.innerHTML = `
+            <div style="padding:2.5rem 1.5rem; text-align:center; color:#64748b; background:#fff; border-radius:12px; border:1px solid #e2e8f0;">
+                <i class="ph ph-lock-key" style="font-size:2rem; color:#94a3b8;"></i>
+                <p style="margin-top:8px; font-weight:600;">Nenhuma aba de Licenças está liberada para o seu usuário.</p>
+            </div>`;
+        return;
+    }
+    if (!permitidas.includes(licencasActiveTab)) {
+        licencasActiveTab = permitidas[0];
+        renderLicencasTabs();
+    }
 
     const cfg = LICENCAS_CONFIG[licencasActiveTab];
     const docs = licencasData[licencasActiveTab] || [];
@@ -599,6 +748,7 @@ function renderLicencasContent() {
             else if (diffDias >= 0 && diffDias <= diasAlertaAmarelo) proximasCount++;
         }
 
+        const historicoLista = getHistoricoDocumento(licencasActiveTab, nome, licenca);
         const mostrarCardAtivo = !!(licenca || validadeEfetiva);
         const mostrarEmpresaBadge = licencasActiveTab !== 'outras-licencas';
         const textoRegraBadge = (regra && regra.badgeTexto) ? regra.badgeTexto : '';
@@ -663,9 +813,19 @@ function renderLicencasContent() {
                 <!-- Ações -->
                 <div class="licenca-card-actions">
                     ${temArquivo ? `
-                        <button class="licenca-btn licenca-btn-view" onclick="viewLicenca(${licenca.id})" title="Visualizar PDF">
-                            <i class="ph ph-eye"></i> Ver PDF
-                        </button>
+                        <div style="display:inline-flex; align-items:stretch;">
+                            <button type="button" class="licenca-btn licenca-btn-view"
+                                style="border-top-right-radius:0; border-bottom-right-radius:0; border-right:none;"
+                                onclick="viewLicenca(${licenca.id})" title="Visualizar o documento mais atual (último anexado)">
+                                <i class="ph ph-eye"></i> Ver PDF
+                            </button>
+                            <button type="button" class="licenca-btn licenca-btn-view"
+                                style="border-top-left-radius:0; border-bottom-left-radius:0; padding:0.3rem 0.5rem; border-left:1px solid #93c5fd;"
+                                onclick="toggleHistoricoLicenca('${idSafe}', event)"
+                                title="Ver histórico completo de documentos anexados (${historicoLista.length})">
+                                <i class="ph-bold ph-caret-down lic-hist-caret" style="transition:transform 0.2s;"></i>
+                            </button>
+                        </div>
                         <button class="licenca-btn licenca-btn-edit" onclick="editLicencaModal('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', ${licenca.id}, '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}')">
                             <i class="ph ph-pencil"></i> Atualizar
                         </button>
@@ -678,6 +838,13 @@ function renderLicencasContent() {
                             <input type="file" accept=".pdf" style="display:none;"
                                 onchange="uploadLicenca(this, '${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}')">
                         </label>
+                        <button type="button" class="licenca-btn"
+                            style="background:#f8fafc; color:#475569; border:1px solid #cbd5e1; padding:0.3rem 0.55rem;"
+                            onclick="toggleHistoricoLicenca('${idSafe}', event)"
+                            title="Ver histórico de documentos anexados (${historicoLista.length})">
+                            <i class="ph ph-clock-counter-clockwise"></i>
+                            <i class="ph-bold ph-caret-down lic-hist-caret" style="transition:transform 0.2s; font-size:0.72rem;"></i>
+                        </button>
                         ${(licenca && !semVal) ? `
                         <button class="licenca-btn licenca-btn-edit" onclick="editLicencaModal('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', ${licenca.id}, '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}')" title="Alterar data de vencimento">
                             <i class="ph ph-calendar"></i> Data
@@ -694,6 +861,39 @@ function renderLicencasContent() {
                         style="background:${listaCopia.length ? '#ccfbf1' : '#f1f5f9'}; color:${listaCopia.length ? '#0f766e' : '#64748b'}; border:1px solid ${listaCopia.length ? '#5eead4' : '#cbd5e1'};">
                         <i class="ph-bold ph-at"></i>
                     </button>
+                </div>
+
+                <!-- Histórico de documentos anexados -->
+                <div id="hist-panel-${idSafe}" class="lic-hist-panel" data-open="0"
+                     style="display:none; margin-top:8px; padding:8px 10px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; max-height:210px; overflow-y:auto;">
+                    <div style="font-size:0.73rem; font-weight:700; color:#475569; margin-bottom:6px; display:flex; align-items:center; justify-content:space-between;">
+                        <span><i class="ph-bold ph-clock-counter-clockwise"></i> Histórico de documentos anexados (${historicoLista.length})</span>
+                    </div>
+                    ${historicoLista.length ? historicoLista.map((h, idxH) => {
+                        const dtStr = formatarDataHoraHistorico(h.created_at);
+                        const valStr = (!semVal && h.validade) ? ` • Validade: ${formatDate(h.validade)}` : '';
+                        const isAtual = idxH === 0 && temArquivo;
+                        return `
+                        <div onclick="viewHistoricoLicenca(${h.id || 'null'}, ${licenca ? licenca.id : 'null'})"
+                             style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; cursor:pointer; border:1px solid ${isAtual ? '#bfdbfe' : '#e2e8f0'}; background:${isAtual ? '#eff6ff' : '#f8fafc'}; margin-bottom:4px; transition:background 0.15s;"
+                             onmouseover="this.style.background='#dbeafe'"
+                             onmouseout="this.style.background='${isAtual ? '#eff6ff' : '#f8fafc'}'">
+                            <div style="display:flex; align-items:center; gap:6px; min-width:0; flex:1;">
+                                <i class="ph ph-file-pdf" style="color:#dc2626; font-size:1rem; flex-shrink:0;"></i>
+                                <div style="min-width:0; font-size:0.75rem; color:#1e293b; line-height:1.3;">
+                                    <div style="font-weight:600;">Anexado em ${dtStr}${isAtual ? ` <span style="background:#1d4ed8; color:#fff; font-size:0.64rem; padding:1px 6px; border-radius:999px; margin-left:4px;">Mais atual</span>` : ''}</div>
+                                    <div style="color:#64748b; font-size:0.7rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${h.uploaded_by ? `Por ${h.uploaded_by}` : 'Documento PDF'}${valStr}</div>
+                                </div>
+                            </div>
+                            <span style="font-size:0.73rem; font-weight:700; color:#1d4ed8; display:inline-flex; align-items:center; gap:3px; flex-shrink:0;">
+                                <i class="ph ph-eye"></i> Ver
+                            </span>
+                        </div>`;
+                    }).join('') : `
+                        <div style="font-size:0.76rem; color:#94a3b8; text-align:center; padding:8px 4px;">
+                            Nenhum documento foi anexado para esta licença ainda.
+                        </div>
+                    `}
                 </div>
             </div>
         </div>`;
