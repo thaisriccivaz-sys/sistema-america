@@ -114,6 +114,41 @@
         inputEl.addEventListener('copy', (e) => e.preventDefault());
         inputEl.addEventListener('cut', (e) => e.preventDefault());
 
+        const inserirTrechoColado = (textoBruto) => {
+            const textoColado = String(textoBruto || '').replace(/[\r\n]+/g, '');
+            const real = String(inputEl._realSenhaX || '');
+            const start = Math.min(selBefore.start, real.length);
+            const end = Math.min(Math.max(start, selBefore.end), real.length);
+            const novoReal = real.slice(0, start) + textoColado + real.slice(end);
+            const novoCursor = start + textoColado.length;
+            inputEl._realSenhaX = novoReal;
+            inputEl.value = 'x'.repeat(novoReal.length);
+            try { inputEl.setSelectionRange(novoCursor, novoCursor); } catch (_) {}
+            selBefore = { start: novoCursor, end: novoCursor };
+            inputEl.dispatchEvent(new Event('senha-x-change', { bubbles: true }));
+        };
+
+        // Tratamento direto no evento 'paste' (onde e.clipboardData sempre contém o texto no Chrome/Edge/Firefox/Safari)
+        inputEl.addEventListener('paste', (e) => {
+            salvarSelecao();
+            const clip = e.clipboardData || window.clipboardData;
+            if (!clip) return;
+            const raw = clip.getData('text/plain') || clip.getData('text') || '';
+            e.preventDefault();
+            inserirTrechoColado(raw);
+        });
+
+        // Tratamento direto para arrastar e soltar texto no input
+        inputEl.addEventListener('drop', (e) => {
+            salvarSelecao();
+            const dt = e.dataTransfer;
+            if (!dt) return;
+            const raw = dt.getData('text/plain') || dt.getData('text') || '';
+            if (!raw) return;
+            e.preventDefault();
+            inserirTrechoColado(raw);
+        });
+
         inputEl.addEventListener('beforeinput', (e) => {
             salvarSelecao();
             const real = String(inputEl._realSenhaX || '');
@@ -135,16 +170,16 @@
             }
 
             if (it === 'insertFromPaste' || it === 'insertFromDrop') {
-                e.preventDefault();
-                const clip = (e.clipboardData || window.clipboardData);
-                const textoColado = clip ? String(clip.getData('text') || '').replace(/[\r\n]+/g, '') : '';
-                const novoReal = real.slice(0, start) + textoColado + real.slice(end);
-                const novoCursor = start + textoColado.length;
-                inputEl._realSenhaX = novoReal;
-                inputEl.value = 'x'.repeat(novoReal.length);
-                try { inputEl.setSelectionRange(novoCursor, novoCursor); } catch (_) {}
-                selBefore = { start: novoCursor, end: novoCursor };
-                inputEl.dispatchEvent(new Event('senha-x-change', { bubbles: true }));
+                const clip = e.clipboardData || window.clipboardData;
+                const viaClip = clip ? (clip.getData('text/plain') || clip.getData('text') || '') : '';
+                const viaData = typeof e.data === 'string' ? e.data : '';
+                const textoDisp = viaClip || viaData;
+                // Só intercepta no beforeinput se o navegador realmente forneceu o texto aqui;
+                // caso contrário, deixa o evento 'input' nativo capturar e mascarar em seguida.
+                if (textoDisp) {
+                    e.preventDefault();
+                    inserirTrechoColado(textoDisp);
+                }
                 return;
             }
 

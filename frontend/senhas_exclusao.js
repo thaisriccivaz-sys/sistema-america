@@ -94,9 +94,10 @@
                                 onblur="this.style.borderColor='#cbd5e1'; this.style.background='#f8fafc';"
                                 onkeydown="if(event.key==='Enter'){ event.preventDefault(); window.salvarSenhaMenuDiretoria('${esc(item.menu_key)}'); }">
                             <button type="button"
+                                id="dse-copy-${esc(item.menu_key)}"
                                 onclick="window.copiarSenhaMenuDiretoria('${esc(item.menu_key)}')"
                                 title="Copiar senha"
-                                style="padding:0.55rem 0.7rem; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#475569; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">
+                                style="padding:0.55rem 0.7rem; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#475569; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px; font-size:0.78rem; font-weight:600;">
                                 <i class="ph ph-copy" style="font-size:1rem;"></i>
                             </button>
                             <button type="button"
@@ -124,15 +125,21 @@
 
     window.copiarSenhaMenuDiretoria = async function (menuKey) {
         const inp = document.getElementById('dse-inp-' + menuKey);
+        const btnCopy = document.getElementById('dse-copy-' + menuKey);
         if (!inp) return;
+        const val = String(inp.value || '').trim();
         try {
-            await navigator.clipboard.writeText(inp.value || '');
-            if (typeof showToast === 'function') showToast('Senha copiada para a área de transferência!', 'success');
+            await navigator.clipboard.writeText(val);
         } catch (_) {
             inp.select();
             document.execCommand('copy');
-            if (typeof showToast === 'function') showToast('Senha copiada!', 'success');
         }
+        if (btnCopy) {
+            const orig = btnCopy.innerHTML;
+            btnCopy.innerHTML = '<i class="ph-bold ph-check" style="color:#16a34a;font-size:1rem;"></i>';
+            setTimeout(() => { btnCopy.innerHTML = orig; }, 1600);
+        }
+        if (typeof showToast === 'function') showToast('Senha copiada!', 'success');
     };
 
     window.salvarSenhaMenuDiretoria = async function (menuKey) {
