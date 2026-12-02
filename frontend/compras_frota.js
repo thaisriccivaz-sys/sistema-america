@@ -449,15 +449,14 @@
         }
     };
     window.comprasFrotaMarcarRegistrado = async function (tipo, id, btnEl) {
-        const senhaCf = await window.solicitarSenhaAcaoComMascaraX({
+        const senhaCf = await window.solicitarEValidarSenhaMenu('financeiro', {
             titulo: 'Marcar como Registrado',
-            mensagem: 'Digite a senha para marcar como Registrado:',
+            mensagem: 'Digite a senha do Financeiro para marcar como Registrado:',
             icon: 'lock',
             confirmButtonText: 'Confirmar',
             confirmButtonColor: '#16a34a'
         });
-        if (senhaCf === null) return;
-        if (String(senhaCf).trim() !== 'comp123') { alert('Senha incorreta.'); return; }
+        if (!senhaCf) return;
         if (btnEl) {
             btnEl.disabled = true;
             btnEl.innerHTML = '<i class="ph ph-circle-notch ph-spin"></i>';

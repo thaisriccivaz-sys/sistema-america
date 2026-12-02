@@ -1829,15 +1829,12 @@ window.logSinSalvarEdicao = async function() {
 window.logSinExcluirSinistro = async function(sinId, colabId) {
     if (!confirm('Tem certeza que deseja excluir este sinistro permanentemente?')) return;
     
-    const senha = await window.solicitarSenhaAcaoComMascaraX({
+    const senha = await window.solicitarEValidarSenhaMenu('logistica', {
         titulo: 'Excluir Sinistro',
         mensagem: 'Para excluir o sinistro, digite a senha de autorização:',
         confirmButtonText: 'Excluir'
     });
-    if (senha === null) return;
-    if (senha !== 'EXL2499!' && senha !== 'log123') {
-        return alert('Senha incorreta. Exclusão cancelada.');
-    }
+    if (!senha) return;
 
     try {
         const res = await fetch(`${API_URL}/colaboradores/${colabId}/sinistros/${sinId}`, {
@@ -1938,14 +1935,12 @@ if (!window._sinOrcUrl) {
 /* ── Exclusão de anexos com senha ── */
 if (!window._sinExcluirOrc) {
     window._sinPedirSenha = async function() {
-        var s = await window.solicitarSenhaAcaoComMascaraX({
+        var s = await window.solicitarEValidarSenhaMenu(['logistica', 'rh'], {
             titulo: 'Excluir Anexo',
             mensagem: 'Digite a senha para excluir:',
             confirmButtonText: 'Excluir'
         });
-        if (s === null) return null;
-        if (s !== 'log123' && s !== 'EXL2499!') { alert('Senha incorreta. Exclusão cancelada.'); return null; }
-        return s;
+        return s || null;
     };
     window._sinExcluirOrc = async function(btn, p, sinId) {
         if (!sinId) return;

@@ -1405,6 +1405,7 @@ db.run(`CREATE TABLE IF NOT EXISTS licencas (
 });
 
 // Tabela de Histórico Completo de Documentos Anexados nas Licenças
+db.run("ALTER TABLE licencas ADD COLUMN original_name TEXT", () => {});
 db.run(`CREATE TABLE IF NOT EXISTS licencas_historico (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     licenca_id INTEGER,
@@ -1413,6 +1414,7 @@ db.run(`CREATE TABLE IF NOT EXISTS licencas_historico (
     validade TEXT,
     data_emissao TEXT,
     file_name TEXT,
+    original_name TEXT,
     file_path TEXT,
     r2_key TEXT,
     uploaded_by TEXT,
@@ -1421,9 +1423,10 @@ db.run(`CREATE TABLE IF NOT EXISTS licencas_historico (
     if (errHist) {
         console.error('[MIGRATION] Erro ao criar licencas_historico:', errHist.message);
     } else {
+        db.run("ALTER TABLE licencas_historico ADD COLUMN original_name TEXT", () => {});
         db.run(`CREATE INDEX IF NOT EXISTS idx_licencas_hist_emp_nome ON licencas_historico(empresa, nome)`, () => {});
         // Backfill automático: garantir que toda licença já anexada apareça no histórico
-        db.all(`SELECT id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, updated_at, created_at
+        db.all(`SELECT id, empresa, nome, validade, data_emissao, file_name, original_name, file_path, r2_key, updated_at, created_at
                 FROM licencas
                 WHERE (r2_key IS NOT NULL AND r2_key != '') OR (file_path IS NOT NULL AND file_path != '')`, [], (errAll, rowsLic) => {
             if (errAll || !Array.isArray(rowsLic)) return;
@@ -1432,9 +1435,9 @@ db.run(`CREATE TABLE IF NOT EXISTS licencas_historico (
                     if (!errEx && !ex) {
                         const dtRef = lic.updated_at || lic.created_at || new Date().toISOString().replace('T', ' ').substring(0, 19);
                         db.run(
-                            `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, uploaded_by, created_at)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                            [lic.id, lic.empresa, lic.nome, lic.validade || null, lic.data_emissao || null, lic.file_name || null, lic.file_path || null, lic.r2_key || null, 'Sistema', dtRef]
+                            `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, original_name, file_path, r2_key, uploaded_by, created_at)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            [lic.id, lic.empresa, lic.nome, lic.validade || null, lic.data_emissao || null, lic.file_name || null, lic.original_name || lic.file_name || null, lic.file_path || null, lic.r2_key || null, 'Sistema', dtRef]
                         );
                     }
                 });
@@ -1442,6 +1445,61 @@ db.run(`CREATE TABLE IF NOT EXISTS licencas_historico (
         });
     }
 });
+
+// ── Senhas de Exclusão e Autorização por Menu (Diretoria -> Senhas de Exclusão) ──
+const SENHAS_MENUS_PADRAO = [
+    { menu_key: 'gestao',         menu_nome: 'Gestão',     ordem: 1, senha_padrao: '*A)GesT_520', icone: 'ph-users-three',    cor: '#0f172a', descricao: 'Exclusões e autorizações nas telas do menu Gestão' },
+    { menu_key: 'rh',             menu_nome: 'RH',         ordem: 2, senha_padrao: 'S%Rh&741',    icone: 'ph-users',          cor: '#d63384', descricao: 'Atestados, Contratos, Fechamento, EPI e Sinistros (RH)' },
+    { menu_key: 'logistica',      menu_nome: 'Logística',  ordem: 3, senha_padrao: 'Y$Tlh_@520',  icone: 'ph-truck',          cor: '#2d9e5f', descricao: 'Frota, Manutenções, Catálogo, Credenciamento, EPI e Sinistros (Logística)' },
+    { menu_key: 'financeiro',     menu_nome: 'Financeiro', ordem: 4, senha_padrao: 'H#Fna+741',   icone: 'ph-currency-dollar', cor: '#1971c2', descricao: 'Financeiro › Frota (marcar como Registrado) e exclusões do Financeiro' },
+    { menu_key: 'comercial',      menu_nome: 'Comercial',  ordem: 5, senha_padrao: '&Com%Am#520', icone: 'ph-handshake',      cor: '#7048e8', descricao: 'Exclusão de Clientes/Contatos e liberação de Condição de Pagamento em Propostas/Contratos' },
+    { menu_key: 'administrativo', menu_nome: 'Admin.',     ordem: 6, senha_padrao: '#Adn(741',    icone: 'ph-gear',           cor: '#e67700', descricao: 'Exclusão de documentos em Licenças e produtos no Estoque Administrativo' },
+    { menu_key: 'processos',      menu_nome: 'Proces.',    ordem: 7, senha_padrao: '@Proc)520',   icone: 'ph-headset',        cor: '#ef4444', descricao: 'Exclusão de chamados e movimentação de concluídos no SAC' },
+    { menu_key: 'treinamentos',   menu_nome: 'Treina.',    ordem: 8, senha_padrao: 'G$7@4a1',     icone: 'ph-graduation-cap', cor: '#0e7490', descricao: 'Exclusões e autorizações nas telas do menu Treinamentos' },
+    { menu_key: 'app',            menu_nome: 'APP',        ordem: 9, senha_padrao: '#Lid)520',    icone: 'ph-device-mobile',  cor: '#556b2f', descricao: 'Exclusões e autorizações nas telas operacionais do menu APP' }
+];
+
+db.run(`CREATE TABLE IF NOT EXISTS senhas_menus_sistema (
+    menu_key TEXT PRIMARY KEY,
+    menu_nome TEXT NOT NULL,
+    ordem INTEGER DEFAULT 0,
+    senha TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+)`, (errSm) => {
+    if (errSm) {
+        console.error('[MIGRATION] Erro ao criar senhas_menus_sistema:', errSm.message);
+    } else {
+        SENHAS_MENUS_PADRAO.forEach(item => {
+            db.run(
+                `INSERT OR IGNORE INTO senhas_menus_sistema (menu_key, menu_nome, ordem, senha, updated_by, updated_at)
+                 VALUES (?, ?, ?, ?, 'Sistema', datetime('now'))`,
+                [item.menu_key, item.menu_nome, item.ordem, item.senha_padrao]
+            );
+        });
+    }
+});
+
+function validarSenhaMenuSistema(menuKeys, senhaInformada) {
+    return new Promise((resolve) => {
+        const s = String(senhaInformada ?? '').trim();
+        if (!s) return resolve(false);
+        const keys = (Array.isArray(menuKeys) ? menuKeys : [menuKeys])
+            .map(k => String(k || '').trim().toLowerCase())
+            .filter(Boolean);
+        if (!keys.length) return resolve(false);
+        const placeholders = keys.map(() => '?').join(',');
+        db.all(`SELECT menu_key, senha FROM senhas_menus_sistema WHERE menu_key IN (${placeholders})`, keys, (err, rows) => {
+            if (!err && Array.isArray(rows) && rows.length > 0) {
+                const bateu = rows.some(r => String(r.senha || '').trim() === s);
+                return resolve(bateu);
+            }
+            // Fallback seguro caso a tabela esteja inicializando
+            const fallbackOk = SENHAS_MENUS_PADRAO.some(it => keys.includes(it.menu_key) && it.senha_padrao === s);
+            resolve(fallbackOk);
+        });
+    });
+}
 
 // MIGRATION: Excluir gerador Ordem de Servico (29/04/2026, substituido pela NR1)
 db.run(`DELETE FROM geradores WHERE UPPER(TRIM(nome)) LIKE '%ORDEM DE SERVI%'`, (err) => {
@@ -8180,11 +8238,14 @@ app.delete('/api/colaboradores/:id/sinistros/:sinistroId', authenticateToken, (r
 
     // Nao deixamos excluir se ja estiver assinado, por seguranca da assinatura digital, a menos que a senha de exclusao seja fornecida
     const senha = req.headers['x-delete-password'];
-    db.get('SELECT status FROM sinistros WHERE id = ?', [sinistroId], (err, row) => {
+    db.get('SELECT status FROM sinistros WHERE id = ?', [sinistroId], async (err, row) => {
         if (err || !row) return res.status(404).json({ error: 'Sinistro nao encontrado' });
         
-        if ((row.status === 'assinado' || row.status === 'assinado_testemunhas') && senha !== 'EXL2499!') {
-            return res.status(403).json({ error: 'Nao eh possivel excluir um sinistro ja assinado sem a senha de exclusao correta.' });
+        if (row.status === 'assinado' || row.status === 'assinado_testemunhas') {
+            const senhaOkSin = await validarSenhaMenuSistema(['logistica', 'rh'], senha);
+            if (!senhaOkSin) {
+                return res.status(403).json({ error: 'Nao eh possivel excluir um sinistro ja assinado sem a senha de exclusao correta.' });
+            }
         }
 
         db.run('DELETE FROM sinistros WHERE id = ?', [sinistroId], function (err2) {
@@ -8725,7 +8786,7 @@ app.post('/api/sinistros/:id/midia', authenticateToken, uploadMediaFile.single('
 app.delete('/api/sinistros/:id/orcamento', authenticateToken, async (req, res) => {
     try {
         const pw = req.headers['x-delete-password'];
-        if (pw !== 'log123' && pw !== 'EXL2499!') return res.status(403).json({ error: 'Senha de exclusão incorreta.' });
+        if (!(await validarSenhaMenuSistema(['logistica', 'rh'], pw))) return res.status(403).json({ error: 'Senha de exclusão incorreta.' });
         const p = req.query.path;
         if (!p) return res.status(400).json({ error: 'Caminho nao informado.' });
         const sinistro = await new Promise((resolve, reject) => {
@@ -8749,7 +8810,7 @@ app.delete('/api/sinistros/:id/orcamento', authenticateToken, async (req, res) =
 // DELETE: Remove uma média específica do sinistro pelo ??ndice (só se status=pendente)
 app.delete('/api/sinistros/:id/midia/:idx', authenticateToken, async (req, res) => {
     try {
-        { const _pw = req.headers['x-delete-password']; if (_pw !== 'log123' && _pw !== 'EXL2499!') return res.status(403).json({ error: 'Senha de exclusão incorreta.' }); }
+        { const _pw = req.headers['x-delete-password']; if (!(await validarSenhaMenuSistema(['logistica', 'rh'], _pw))) return res.status(403).json({ error: 'Senha de exclusão incorreta.' }); }
         const { id: sinId, idx } = req.params;
         const index = parseInt(idx);
 
@@ -15156,9 +15217,9 @@ app.get('/api/fechamento/comparativo-pdf/:id', authenticateToken, (req, res) => 
 });
 
 // DELETE: exclui um comparativo (exige senha). Apaga do R2 antes de apagar do banco.
-app.delete('/api/fechamento/comparativos/:id', authenticateToken, (req, res) => {
-    const senhaOk = process.env.FECH_COMPARATIVO_SENHA || 'rh123!';
-    if (String((req.body && req.body.senha) || '') !== senhaOk) return res.status(403).json({ error: 'Senha incorreta.' });
+app.delete('/api/fechamento/comparativos/:id', authenticateToken, async (req, res) => {
+    const senhaInformada = String((req.body && req.body.senha) || '');
+    if (!(await validarSenhaMenuSistema('rh', senhaInformada))) return res.status(403).json({ error: 'Senha incorreta.' });
     db.get(`SELECT r2_key FROM fechamento_comparativos WHERE id = ?`, [req.params.id], async (err, row) => {
         if (err) return res.status(500).json({ error: err.message });
         if (!row) return res.status(404).json({ error: 'Comparativo nao encontrado.' });
@@ -19897,9 +19958,9 @@ app.delete('/api/epi-fichas/:id', authenticateToken, (req, res) => {
 });
 
 // DELETE: excluir todas as fichas fechadas no sistema (requer senha)
-app.delete('/api/epi-fichas/excluir-fechadas', authenticateToken, (req, res) => {
+app.delete('/api/epi-fichas/excluir-fechadas', authenticateToken, async (req, res) => {
     const { senha } = req.body;
-    if (senha !== 'EXEPI2499!') {
+    if (!(await validarSenhaMenuSistema(['rh', 'logistica'], senha))) {
         return res.status(403).json({ error: 'Senha incorreta.' });
     }
     
@@ -20591,9 +20652,9 @@ app.get('/api/colaboradores/:id/epi-entregas', authenticateToken, (req, res) => 
 });
 
 // DELETE: remover um EPI específico de uma entrega (ou toda a entrega se for o ??nico)
-app.delete('/api/epi-entregas/:id/epi', authenticateToken, (req, res) => {
+app.delete('/api/epi-entregas/:id/epi', authenticateToken, async (req, res) => {
     const { epi_nome, senha } = req.body;
-    if (senha !== 'EXEPI2499!') return res.status(403).json({ error: 'Senha incorreta.' });
+    if (!(await validarSenhaMenuSistema(['rh', 'logistica'], senha))) return res.status(403).json({ error: 'Senha incorreta.' });
     if (!epi_nome) return res.status(400).json({ error: 'Nome do EPI nao informado.' });
 
     db.get('SELECT * FROM epi_entregas WHERE id = ?', [req.params.id], (err, row) => {
@@ -21213,6 +21274,66 @@ app.get('/api/permissoes/resumo-usuarios-telas', authenticateToken, (req, res) =
             res.json({ usuarios: usuarios || [], permissoes: perms || [] });
         });
     });
+});
+
+// ── ROTAS: SENHAS DE EXCLUSÃO E AUTORIZAÇÃO POR MENU (DIRETORIA) ──
+app.get('/api/diretoria/senhas-menus', authenticateToken, (req, res) => {
+    db.all('SELECT menu_key, menu_nome, ordem, senha, updated_by, updated_at FROM senhas_menus_sistema ORDER BY ordem ASC', [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        const mapDb = {};
+        (rows || []).forEach(r => { mapDb[r.menu_key] = r; });
+        const lista = SENHAS_MENUS_PADRAO.map(pad => {
+            const dbRow = mapDb[pad.menu_key];
+            return {
+                menu_key: pad.menu_key,
+                menu_nome: pad.menu_nome,
+                ordem: pad.ordem,
+                icone: pad.icone,
+                cor: pad.cor,
+                descricao: pad.descricao,
+                senha: dbRow ? dbRow.senha : pad.senha_padrao,
+                updated_by: dbRow ? dbRow.updated_by : 'Sistema',
+                updated_at: dbRow ? dbRow.updated_at : null
+            };
+        });
+        res.json(lista);
+    });
+});
+
+app.put('/api/diretoria/senhas-menus/:menuKey', authenticateToken, (req, res) => {
+    const menuKey = String(req.params.menuKey || '').trim().toLowerCase();
+    const pad = SENHAS_MENUS_PADRAO.find(p => p.menu_key === menuKey);
+    if (!pad) return res.status(404).json({ error: 'Menu inválido.' });
+    const novaSenha = String((req.body && req.body.senha) ?? '').trim();
+    if (!novaSenha) return res.status(400).json({ error: 'A senha não pode ficar vazia.' });
+    const autor = (req.user && (req.user.nome || req.user.username)) || 'Diretoria';
+    db.run(
+        `INSERT INTO senhas_menus_sistema (menu_key, menu_nome, ordem, senha, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(menu_key) DO UPDATE SET
+            menu_nome = excluded.menu_nome,
+            ordem = excluded.ordem,
+            senha = excluded.senha,
+            updated_by = excluded.updated_by,
+            updated_at = datetime('now')`,
+        [pad.menu_key, pad.menu_nome, pad.ordem, novaSenha, autor],
+        function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ ok: true, menu_key: pad.menu_key, updated_by: autor });
+        }
+    );
+});
+
+app.post('/api/senhas-menus/validar', authenticateToken, async (req, res) => {
+    try {
+        const menu = req.body ? (req.body.menu || req.body.menus) : null;
+        const senha = req.body ? req.body.senha : '';
+        const valido = await validarSenhaMenuSistema(menu, senha);
+        if (!valido) return res.status(403).json({ valido: false, error: 'Senha incorreta.' });
+        res.json({ valido: true });
+    } catch (e) {
+        res.status(500).json({ valido: false, error: e.message });
+    }
 });
 
 app.put('/api/grupos-permissao/:id/permissoes', authenticateToken, (req, res) => {
@@ -28748,9 +28869,9 @@ app.delete('/api/frota/manutencoes/:id/sem-nota/:tipo', authenticateToken, async
 });
 
 // DELETE - excluir veiculo (requer senha log123)
-app.delete('/api/frota/veiculos/:id', authenticateToken, (req, res) => {
+app.delete('/api/frota/veiculos/:id', authenticateToken, async (req, res) => {
     const senha = String((req.body && req.body.senha) || req.headers['x-frota-senha'] || (req.query && req.query.senha) || '').trim();
-    if (senha !== 'log123') {
+    if (!(await validarSenhaMenuSistema('logistica', senha))) {
         return res.status(403).json({ error: 'Senha incorreta para exclusão de veículo.' });
     }
     db.run('DELETE FROM frota_veiculos WHERE id = ?', [req.params.id], function (err) {
@@ -29246,7 +29367,7 @@ app.delete('/api/frota/manutencoes/:id', authenticateToken, async (req, res) => 
     try {
         const id = parseInt(req.params.id);
         const senha = (req.body && req.body.senha) || req.query.senha || '';
-        if (senha !== 'log123') {
+        if (!(await validarSenhaMenuSistema('logistica', senha))) {
             return res.status(403).json({ error: 'Senha incorreta para excluir a manutenção.' });
         }
         const row = await _fmGet('SELECT id, veiculo_id FROM frota_manutencoes WHERE id = ?', [id]);
@@ -32480,10 +32601,10 @@ app.post('/api/credenciamentos/:id/reenviar', authenticateToken, (req, res) => {
 });
 
 // DELETE Autenticado: Excluir credenciamento (exige senha 'log123')
-app.delete('/api/logistica/credenciamentos/:id', authenticateToken, (req, res) => {
+app.delete('/api/logistica/credenciamentos/:id', authenticateToken, async (req, res) => {
     const credId = req.params.id;
     const senha = (req.body && req.body.senha) || req.query.senha || req.headers['x-delete-password'];
-    if (senha !== 'log123') {
+    if (!(await validarSenhaMenuSistema('logistica', senha))) {
         return res.status(403).json({ error: 'Senha incorreta para exclusão de credenciamento.' });
     }
 
@@ -40963,11 +41084,11 @@ app.put('/api/licencas/email', authenticateToken, (req, res) => {
     );
 });
 
-function registrarHistoricoLicenca({ licenca_id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, uploaded_by }) {
+function registrarHistoricoLicenca({ licenca_id, empresa, nome, validade, data_emissao, file_name, original_name, file_path, r2_key, uploaded_by }) {
     db.run(
-        `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, file_path, r2_key, uploaded_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
-        [licenca_id || null, empresa, nome, validade || null, data_emissao || null, file_name || null, file_path || null, r2_key || null, uploaded_by || null],
+        `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, original_name, file_path, r2_key, uploaded_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+        [licenca_id || null, empresa, nome, validade || null, data_emissao || null, file_name || null, original_name || file_name || null, file_path || null, r2_key || null, uploaded_by || null],
         (errH) => {
             if (errH) console.error('[Licencas Historico] Erro ao registrar:', errH.message);
         }
@@ -40982,7 +41103,8 @@ async function servirPdfLicencaRow(req, res, row) {
     const dispType = isDownload ? 'attachment' : 'inline';
     const safeEmp = String(row.empresa || 'Licenca').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_');
     const safeNome = String(row.nome || row.file_name || 'licenca').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_');
-    const outFileName = isDownload ? `${safeEmp}_${safeNome}.pdf` : (row.file_name || 'licenca.pdf');
+    const nomeBaseDisp = String(row.original_name || row.file_name || 'licenca.pdf').replace(/["\r\n]/g, '_');
+    const outFileName = isDownload ? `${safeEmp}_${safeNome}.pdf` : nomeBaseDisp;
 
     const r2 = require('./utils/r2');
     if (row.r2_key && r2.isReady()) {
@@ -41028,7 +41150,7 @@ app.get('/api/licencas', authenticateToken, (req, res) => {
 
 app.get('/api/licencas/historico', authenticateToken, (req, res) => {
     db.all(
-        `SELECT id, licenca_id, empresa, nome, validade, data_emissao, file_name, r2_key, file_path, uploaded_by, created_at
+        `SELECT id, licenca_id, empresa, nome, validade, data_emissao, file_name, original_name, r2_key, file_path, uploaded_by, created_at
          FROM licencas_historico
          ORDER BY datetime(created_at) DESC, id DESC`,
         [],
@@ -41046,6 +41168,48 @@ app.get('/api/licencas/historico/:histId/view', authenticateToken, (req, res) =>
     });
 });
 
+app.delete('/api/licencas/historico/:histId', authenticateToken, async (req, res) => {
+    const senha = (req.body && req.body.senha) || req.headers['x-delete-password'] || req.query.senha || '';
+    const senhaOk = await validarSenhaMenuSistema('administrativo', senha);
+    if (!senhaOk) {
+        return res.status(403).json({ error: 'Senha incorreta.' });
+    }
+    db.get('SELECT * FROM licencas_historico WHERE id = ?', [req.params.histId], (err, histRow) => {
+        if (err || !histRow) return res.status(404).json({ error: 'Documento do histórico não encontrado.' });
+        // Regra R2: nunca apagar arquivos do Cloudflare R2 — remover apenas do banco
+        db.run('DELETE FROM licencas_historico WHERE id = ?', [histRow.id], (errDel) => {
+            if (errDel) return res.status(500).json({ error: errDel.message });
+            // Verificar se o documento excluído era o mais atual na tabela licencas e promover o anterior (ou limpar)
+            db.get('SELECT * FROM licencas WHERE empresa = ? AND nome = ?', [histRow.empresa, histRow.nome], (errL, licRow) => {
+                if (errL || !licRow) return res.json({ ok: true });
+                const eraAtual = (histRow.r2_key && licRow.r2_key === histRow.r2_key)
+                    || (histRow.file_name && licRow.file_name === histRow.file_name);
+                if (!eraAtual) return res.json({ ok: true });
+
+                db.get(
+                    `SELECT * FROM licencas_historico WHERE empresa = ? AND nome = ? ORDER BY datetime(created_at) DESC, id DESC LIMIT 1`,
+                    [histRow.empresa, histRow.nome],
+                    (errPrev, prevHist) => {
+                        if (!errPrev && prevHist) {
+                            db.run(
+                                `UPDATE licencas SET file_name = ?, original_name = ?, file_path = ?, r2_key = ?, validade = COALESCE(?, validade), updated_at = ? WHERE id = ?`,
+                                [prevHist.file_name, prevHist.original_name || prevHist.file_name, prevHist.file_path, prevHist.r2_key, prevHist.validade, prevHist.created_at, licRow.id],
+                                () => res.json({ ok: true, promovido: prevHist.id })
+                            );
+                        } else {
+                            db.run(
+                                `UPDATE licencas SET file_name = NULL, original_name = NULL, file_path = NULL, r2_key = NULL WHERE id = ?`,
+                                [licRow.id],
+                                () => res.json({ ok: true, sem_arquivo: true })
+                            );
+                        }
+                    }
+                );
+            });
+        });
+    });
+});
+
 app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, res) => {
     const { empresa, nome, validade, data_emissao } = req.body;
     if (!empresa || !nome) return res.status(400).json({ error: 'Empresa e nome sao obrigatorios.' });
@@ -41053,7 +41217,8 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
     const empSlug = empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_');
     const empresaDir = path.join(LICENCAS_UPLOAD_PATH, empSlug);
     if (!fs.existsSync(empresaDir)) fs.mkdirSync(empresaDir, { recursive: true });
-    const ext = path.extname(req.file.originalname) || '.pdf';
+    const originalName = req.file.originalname || `${nome}.pdf`;
+    const ext = path.extname(originalName) || '.pdf';
     const safeName = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
     const tsHist = Date.now();
     const fileName = `${tsHist}_${safeName}${ext}`;
@@ -41082,8 +41247,8 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
         if (!errExist && existing) {
             const emissaoFinal = data_emissao !== undefined && data_emissao !== '' ? data_emissao : existing.data_emissao;
             db.run(
-                'UPDATE licencas SET validade = ?, data_emissao = ?, file_path = ?, file_name = ?, r2_key = ?, last_alert_date = NULL, updated_at = datetime("now") WHERE id = ?',
-                [validadeFinalPost, emissaoFinal || null, relPath, fileName, r2Key, existing.id],
+                'UPDATE licencas SET validade = ?, data_emissao = ?, file_path = ?, file_name = ?, original_name = ?, r2_key = ?, last_alert_date = NULL, updated_at = datetime("now") WHERE id = ?',
+                [validadeFinalPost, emissaoFinal || null, relPath, fileName, originalName, r2Key, existing.id],
                 function (errUpd) {
                     if (errUpd) return res.status(500).json({ error: errUpd.message });
                     registrarHistoricoLicenca({
@@ -41093,6 +41258,7 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
                         validade: validadeFinalPost,
                         data_emissao: emissaoFinal || null,
                         file_name: fileName,
+                        original_name: originalName,
                         file_path: relPath,
                         r2_key: r2Key,
                         uploaded_by: autorUpload
@@ -41103,8 +41269,8 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
             );
         } else {
             db.run(
-                'INSERT INTO licencas (empresa, nome, validade, data_emissao, file_path, file_name, r2_key, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, datetime("now"), datetime("now"))',
-                [empresa, nome, validadeFinalPost, data_emissao || null, relPath, fileName, r2Key],
+                'INSERT INTO licencas (empresa, nome, validade, data_emissao, file_path, file_name, original_name, r2_key, updated_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime("now"), datetime("now"))',
+                [empresa, nome, validadeFinalPost, data_emissao || null, relPath, fileName, originalName, r2Key],
                 function (err) {
                     if (err) return res.status(500).json({ error: err.message });
                     const newLicId = this.lastID;
@@ -41115,6 +41281,7 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
                         validade: validadeFinalPost,
                         data_emissao: data_emissao || null,
                         file_name: fileName,
+                        original_name: originalName,
                         file_path: relPath,
                         r2_key: r2Key,
                         uploaded_by: autorUpload
@@ -41134,6 +41301,7 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
         const validade = req.body.validade !== undefined ? req.body.validade : row.validade;
         const data_emissao = req.body.data_emissao !== undefined && req.body.data_emissao !== '' ? req.body.data_emissao : row.data_emissao;
         let filePath = row.file_path; let fileName = row.file_name;
+        let originalName = row.original_name || row.file_name;
         let r2Key = row.r2_key;
         let safeNameForCopy = '';
         let extForCopy = '.pdf';
@@ -41141,7 +41309,8 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
             const empSlug = row.empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_');
             const empresaDir = path.join(LICENCAS_UPLOAD_PATH, empSlug);
             if (!fs.existsSync(empresaDir)) fs.mkdirSync(empresaDir, { recursive: true });
-            extForCopy = path.extname(req.file.originalname) || '.pdf';
+            originalName = req.file.originalname || `${row.nome}.pdf`;
+            extForCopy = path.extname(originalName) || '.pdf';
             safeNameForCopy = row.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
             const tsHist = Date.now();
             fileName = `${tsHist}_${safeNameForCopy}${extForCopy}`;
@@ -41169,10 +41338,10 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
         const hojeIsoPut = licencaHojeMaisDiasISO(0);
         const limparAlerta = teveUploadArquivo || (validade && validade > hojeIsoPut);
         const sqlPut = limparAlerta
-            ? 'UPDATE licencas SET validade = ?, data_emissao = ?, file_path = ?, file_name = ?, r2_key = ?, last_alert_date = NULL, updated_at = datetime("now") WHERE id = ?'
-            : 'UPDATE licencas SET validade = ?, data_emissao = ?, file_path = ?, file_name = ?, r2_key = ? WHERE id = ?';
+            ? 'UPDATE licencas SET validade = ?, data_emissao = ?, file_path = ?, file_name = ?, original_name = ?, r2_key = ?, last_alert_date = NULL, updated_at = datetime("now") WHERE id = ?'
+            : 'UPDATE licencas SET validade = ?, data_emissao = ?, file_path = ?, file_name = ?, original_name = ?, r2_key = ? WHERE id = ?';
         db.run(sqlPut,
-            [validade || null, data_emissao || null, filePath, fileName, r2Key, id],
+            [validade || null, data_emissao || null, filePath, fileName, originalName || null, r2Key, id],
             (err2) => {
                 if (err2) return res.status(500).json({ error: err2.message });
                 if (teveUploadArquivo) {
@@ -41183,6 +41352,7 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
                         validade: validade || null,
                         data_emissao: data_emissao || null,
                         file_name: fileName,
+                        original_name: originalName,
                         file_path: filePath,
                         r2_key: r2Key,
                         uploaded_by: autorUpload
@@ -41197,7 +41367,12 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
     });
 });
 
-app.delete('/api/licencas/:id', authenticateToken, (req, res) => {
+app.delete('/api/licencas/:id', authenticateToken, async (req, res) => {
+    const senha = (req.body && req.body.senha) || req.headers['x-delete-password'] || req.query.senha || '';
+    const senhaOk = await validarSenhaMenuSistema('administrativo', senha);
+    if (!senhaOk) {
+        return res.status(403).json({ error: 'Senha incorreta.' });
+    }
     db.get('SELECT * FROM licencas WHERE id = ?', [req.params.id], async (err, row) => {
         if (err || !row) return res.status(404).json({ error: 'Licenca nao encontrada.' });
         // Regra R2 e Histórico: nunca apagar arquivos do R2 nem de licencas_historico

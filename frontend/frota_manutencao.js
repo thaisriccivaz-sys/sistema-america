@@ -3934,9 +3934,10 @@ window._mnPedirSenhaExclusao = function(titulo, cb) {
     if (inp && typeof window.aplicarMascaraSenhaX === 'function') window.aplicarMascaraSenhaX(inp, '');
     var err = document.getElementById('mned-senha-err');
     setTimeout(function() { if (inp) inp.focus(); }, 50);
-    var confirmar = function() {
+    var confirmar = async function() {
         var val = inp ? (typeof window.obterValorRealSenhaX === 'function' ? window.obterValorRealSenhaX(inp) : inp.value).trim() : '';
-        if (val !== 'log123') {
+        var okSenha = await window.validarSenhaMenu('logistica', val);
+        if (!okSenha) {
             if (err) err.style.display = 'block';
             if (inp) { inp.style.borderColor = '#dc2626'; inp.focus(); inp.select(); }
             return;
@@ -8815,15 +8816,12 @@ window.mnEditarIntervaloObsSelecionados = function() {
 
 
 window.mnExcluirServicoModal = async function(id, idx) {
-    const s = await window.solicitarSenhaAcaoComMascaraX({
+    const s = await window.solicitarEValidarSenhaMenu('logistica', {
         titulo: 'Excluir Serviço do Catálogo',
         mensagem: 'Digite a senha para confirmar a exclusão:',
         confirmButtonText: 'Continuar'
     });
-    if (s !== 'EXu2499!') {
-        if (s !== null) alert('Senha incorreta!');
-        return;
-    }
+    if (!s) return;
     
     if (!confirm('Tem certeza que deseja excluir este serviço do Catálogo Geral? Isso afetará todos os veículos.')) return;
     

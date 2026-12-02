@@ -753,6 +753,7 @@ const BREADCRUMB_MAP = {
     'terapias-rh': { path: 'RH → Avaliações → Terapias', code: 'RHTER01' },
     'palestras-rh': { path: 'RH → Avaliações → Palestras', code: 'RHPAL01' },
     'usuarios-permissoes': { path: 'Diretoria → Usuários e Permissões', code: 'DIR001' },
+    'diretoria-senhas-exclusao': { path: 'Diretoria → Senhas de Exclusão', code: 'DIR013' },
     'cargos': { path: 'Diretoria → Cargos', code: 'DIR004' },
     'form-usuario': { path: 'Diretoria → Usuários e Permissões → Cadastro', code: 'DIR002' },
     'certificado-digital': { path: 'Diretoria → Certificado Digital', code: 'DIR003' },
@@ -1004,6 +1005,7 @@ window.carregarPermissoesOnline = async function () {
         // Auto-liberar certificado-digital para quem já tem acesso a usuarios-permissoes
         if (mapPerms['usuarios-permissoes']) {
             mapPerms['certificado-digital'] = true;
+            if (mapPerms['diretoria-senhas-exclusao'] === undefined) mapPerms['diretoria-senhas-exclusao'] = true;
         }
 
         // Unificar colaboradores-total e colaboradores-parcial:
@@ -1304,7 +1306,7 @@ function updateBreadcrumb(key) {
     const starBtn = document.getElementById('btn-star-page');
     if (starBtn && entryObj) {
         starBtn.style.color = pageColor;
-        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
+        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
         if (isSimplePage) {
             starBtn.style.display = 'flex';
         } else {
@@ -1376,6 +1378,7 @@ const TAB_META = {
     'treinamento-presenca-terapia': { color: '#0e7490', icon: 'ph-list-numbers', title: 'Presença Palestras' },
     // Diretoria - Laranja
     'usuarios-permissoes': { color: '#d9480f', icon: 'ph-users-three', title: 'Usuários e Permissões' },
+    'diretoria-senhas-exclusao': { color: '#d9480f', icon: 'ph-lock-key', title: 'Senhas de Exclusão' },
     'auditoria': { color: '#d9480f', icon: 'ph-shield-check', title: 'Trilha de Auditoria' },
     'notificacoes': { color: '#d9480f', icon: 'ph-bell-ringing', title: 'Notificações' },
     'cargos': { color: '#d9480f', icon: 'ph-briefcase', title: 'Cargos' },
@@ -1715,6 +1718,9 @@ window.navigateToTab = function (tabId) {
     if (tab.target === 'gestao-sorteio' && typeof window.renderGestaoSorteio === 'function') {
         setTimeout(() => window.renderGestaoSorteio(), 80);
     }
+    if (tab.target === 'diretoria-senhas-exclusao' && typeof window.initSenhasExclusaoDiretoria === 'function') {
+        setTimeout(() => window.initSenhasExclusaoDiretoria(), 80);
+    }
     if (tab.target === 'comercial-aprovacao' && typeof window.renderTelaAprovacaoComercial === 'function') {
         setTimeout(() => window.renderTelaAprovacaoComercial(), 50);
     }
@@ -2002,6 +2008,8 @@ function navigateTo(target) {
         if (typeof window.initEpiModule === 'function') window.initEpiModule();
     } else if (target === 'usuarios-permissoes') {
         if (typeof window.initUsuariosPermissoes === 'function') window.initUsuariosPermissoes();
+    } else if (target === 'diretoria-senhas-exclusao') {
+        if (typeof window.initSenhasExclusaoDiretoria === 'function') setTimeout(() => window.initSenhasExclusaoDiretoria(), 80);
     } else if (target === 'form-usuario') {
         if (typeof window.abrirFormUsuario === 'function') {
             window.abrirFormUsuario(window._editarUserId || null);
@@ -10375,16 +10383,12 @@ window.deleteDoc = async function (docId, btnEl) {
     const isAtestadoList = btnEl && btnEl.closest('#atestados-list-container');
     
     if (isAtestadosTab || isAtestadoList) {
-        const pwd = await window.solicitarSenhaAcaoComMascaraX({
+        const pwd = await window.solicitarEValidarSenhaMenu('rh', {
             titulo: 'Excluir Atestado',
             mensagem: 'Para excluir este atestado, informe a senha:',
             confirmButtonText: 'Excluir'
         });
-        if (pwd === null) return;
-        if (pwd !== 'cba') {
-            alert("Senha incorreta.");
-            return;
-        }
+        if (!pwd) return;
     } else {
         if (!confirm("Tem certeza que deseja excluir esse anexo?")) {
             return;
@@ -14569,17 +14573,12 @@ window.buildContratosSignatureRows = function (assinaturas, docs, colab) {
 
 // Excluir contrato com proteção por senha (funciona para assinados e não-assinados)
 window.excluirContratoComSenha = async function (docId, tipo) {
-    const senha = await window.solicitarSenhaAcaoComMascaraX({
+    const senha = await window.solicitarEValidarSenhaMenu('rh', {
         titulo: 'Excluir Contrato',
         mensagem: '⚠️ Esta ação é irreversível.\n\nDigite a senha para excluir o contrato:',
         confirmButtonText: 'Continuar'
     });
-    if (senha === null) return; // cancelado
-    const s = senha ? senha.trim() : '';
-    if (s !== 'rh123!' && s !== 'EXc2499!') {
-        alert('Senha incorreta. Exclusão cancelada.');
-        return;
-    }
+    if (!senha) return; // cancelado
     if (!confirm('Confirmar exclusão do contrato? Esta ação não pode ser desfeita.')) return;
 
     try {

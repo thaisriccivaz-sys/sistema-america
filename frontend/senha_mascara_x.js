@@ -386,4 +386,50 @@
             setTimeout(() => inp.focus(), 40);
         });
     };
+
+    /**
+     * Valida no servidor a senha digitada contra a senha configurada para o(s) menu(s) na Diretoria.
+     * @param {string|string[]} menuKey Ex: 'administrativo', 'rh', 'logistica', ['rh', 'logistica']
+     * @param {string} senhaDigitada
+     */
+    window.validarSenhaMenu = async function (menuKey, senhaDigitada) {
+        const s = String(senhaDigitada ?? '').trim();
+        if (!s) return false;
+        try {
+            const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+            const token = window.currentToken
+                || (typeof currentToken !== 'undefined' ? currentToken : '')
+                || localStorage.getItem('erp_token')
+                || localStorage.getItem('token')
+                || '';
+            const res = await fetch(`${apiBase}/senhas-menus/validar`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ menu: menuKey, senha: s })
+            });
+            if (!res.ok) return false;
+            const data = await res.json();
+            return !!data.valido;
+        } catch (e) {
+            console.error('[validarSenhaMenu] Erro:', e);
+            return false;
+        }
+    };
+
+    /**
+     * Abre o modal padrão com máscara 'xxxx' e já valida no servidor a senha do menu informado.
+     * Retorna a senha validada (string) ou null se o usuário cancelar.
+     */
+    window.solicitarEValidarSenhaMenu = async function (menuKey, opcoes = {}) {
+        const cfg = typeof opcoes === 'string' ? { mensagem: opcoes } : { ...(opcoes || {}) };
+        cfg.validador = async (valorReal) => {
+            const ok = await window.validarSenhaMenu(menuKey, valorReal);
+            return ok ? true : (cfg.mensagemIncorreta || 'Senha incorreta. Exclusão/ação não autorizada.');
+        };
+        const res = await window.solicitarSenhaAcaoComMascaraX(cfg);
+        return res === null ? null : String(res).trim();
+    };
 })();

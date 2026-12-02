@@ -8148,20 +8148,12 @@ window.modalSalvarContatoInline = function() {
 };
 
 window.modalRemoverContato = async function(idx) {
-    const senha = await window.solicitarSenhaAcaoComMascaraX({
+    const senha = await window.solicitarEValidarSenhaMenu('comercial', {
         titulo: 'Excluir Contato',
         mensagem: 'Digite a senha para excluir o contato:',
         confirmButtonText: 'Excluir'
     });
-    if (senha === null) return;
-    if (senha !== 'comerc123') {
-        if (typeof Swal !== 'undefined') {
-            Swal.fire('Senha Incorreta', 'A senha informada está incorreta. Exclusão cancelada.', 'error');
-        } else {
-            alert('Senha incorreta! Exclusão cancelada.');
-        }
-        return;
-    }
+    if (!senha) return;
 
     const item = window._modalClienteContatos && window._modalClienteContatos[idx];
     if (item && item.id) {
@@ -8809,16 +8801,12 @@ window.modalExcluirCliente = async function(clientId) {
         return;
     }
     
-    const senhaDigitada = await window.solicitarSenhaAcaoComMascaraX({
+    const senhaDigitada = await window.solicitarEValidarSenhaMenu('comercial', {
         titulo: 'Excluir Cliente',
         mensagem: 'Digite a senha para excluir o cliente:',
         confirmButtonText: 'Excluir'
     });
-    if (senhaDigitada === null) return;
-    if (senhaDigitada !== 'comerc123') {
-        Swal.fire('Senha Incorreta', 'A senha informada está incorreta. Exclusão cancelada.', 'error');
-        return;
-    }
+    if (!senhaDigitada) return;
     
     try {
         const res = await apiDelete(`/clientes/${clientId}`);
@@ -16457,20 +16445,12 @@ window.filtrarContatosModal = function(term = '') {
 };
 
 window.removerContato = async function(idx) {
-    const senha = await window.solicitarSenhaAcaoComMascaraX({
+    const senha = await window.solicitarEValidarSenhaMenu('comercial', {
         titulo: 'Excluir Contato',
         mensagem: 'Digite a senha para excluir o contato:',
         confirmButtonText: 'Excluir'
     });
-    if (senha === null) return;
-    if (senha !== 'comerc123') {
-        if (typeof Swal !== 'undefined') {
-            Swal.fire('Senha Incorreta', 'A senha informada está incorreta. Exclusão cancelada.', 'error');
-        } else {
-            alert('Senha incorreta! Exclusão cancelada.');
-        }
-        return;
-    }
+    if (!senha) return;
 
     const item = _clienteContatos && _clienteContatos[idx];
     if (item && item.id) {
@@ -16798,16 +16778,12 @@ window.excluirCliente = async function() {
         alert('Selecione um cliente cadastrado para poder excluir.');
         return;
     }
-    const senha = await window.solicitarSenhaAcaoComMascaraX({
+    const senha = await window.solicitarEValidarSenhaMenu('comercial', {
         titulo: 'Excluir Cliente',
         mensagem: 'Digite a senha para excluir o cliente:',
         confirmButtonText: 'Continuar'
     });
-    if (senha === null) return;
-    if (senha !== 'comerc123') {
-        alert('Senha incorreta! Exclusão cancelada.');
-        return;
-    }
+    if (!senha) return;
     if (!confirm('Deseja realmente excluir este cliente permanentemente?')) {
         return;
     }
@@ -18217,16 +18193,12 @@ window.excluirContato = async function() {
         alert('Selecione um contato cadastrado para poder excluir.');
         return;
     }
-    const senha = await window.solicitarSenhaAcaoComMascaraX({
+    const senha = await window.solicitarEValidarSenhaMenu('comercial', {
         titulo: 'Excluir Contato',
         mensagem: 'Digite a senha para excluir o contato:',
         confirmButtonText: 'Excluir'
     });
-    if (senha === null) return;
-    if (senha !== 'comerc123') {
-        alert('Senha incorreta! Exclusão cancelada.');
-        return;
-    }
+    if (!senha) return;
 
     try {
         const res = await apiDelete('/contatos/' + _contatoEditandoId);
@@ -38212,7 +38184,7 @@ window.consultarScoreCreditHubClienteContrato = async function(forcarNova = fals
     }
 };
 
-window.CREDITHUB_SENHA_GESTOR_COMERCIAL = 'CoMerc2499_';
+// Senha do Gestor Comercial agora é validada dinamicamente pelo menu 'comercial' na Diretoria -> Senhas de Exclusão
 
 window._normalizarCondicaoPagamentoComercial = function(cond) {
     return String(cond || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
@@ -38277,14 +38249,15 @@ window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEsc
                 });
             }
         },
-        preConfirm: () => {
+        preConfirm: async () => {
             const inp = document.getElementById('swal-input-senha-gestor-proposta');
             const digitada = (typeof window.obterValorRealSenhaX === 'function' ? window.obterValorRealSenhaX(inp) : (inp?.value || '')).trim();
             if (!digitada) {
                 Swal.showValidationMessage('Informe a Senha do Gestor para autorizar esta condição de pagamento.');
                 return false;
             }
-            if (digitada !== window.CREDITHUB_SENHA_GESTOR_COMERCIAL) {
+            const okSenha = await window.validarSenhaMenu('comercial', digitada);
+            if (!okSenha) {
                 Swal.showValidationMessage('Senha do Gestor incorreta.');
                 return false;
             }
@@ -38579,14 +38552,15 @@ window.validarRegrasCreditoEEnvioContrato = async function(propIdOpcional = null
                     });
                 }
             },
-            preConfirm: () => {
+            preConfirm: async () => {
                 const inp = document.getElementById('swal-input-senha-gestor-credithub');
                 const digitada = (typeof window.obterValorRealSenhaX === 'function' ? window.obterValorRealSenhaX(inp) : (inp?.value || '')).trim();
                 if (!digitada) {
                     Swal.showValidationMessage('Informe a Senha do Gestor para autorizar o envio nesta condição de pagamento.');
                     return false;
                 }
-                if (digitada !== window.CREDITHUB_SENHA_GESTOR_COMERCIAL) {
+                const okSenha = await window.validarSenhaMenu('comercial', digitada);
+                if (!okSenha) {
                     Swal.showValidationMessage('Senha do Gestor incorreta.');
                     return false;
                 }

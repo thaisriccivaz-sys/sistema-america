@@ -2746,9 +2746,8 @@
     let lastUser = '';
 
     if (src && src.id === 'concluido' && targetStageId !== 'concluido') {
-        const pass = await window.solicitarSenhaAcaoComMascaraX({ titulo: 'Remover de Concluído', mensagem: 'Por segurança, insira a senha para remover o card da coluna "Concluído":', confirmButtonText: 'Confirmar' });
-        if (pass !== 'abc') {
-            if (pass !== null) alert('Senha incorreta.');
+        const pass = await window.solicitarEValidarSenhaMenu('processos', { titulo: 'Remover de Concluído', mensagem: 'Por segurança, insira a senha para remover o card da coluna "Concluído":', confirmButtonText: 'Confirmar' });
+        if (!pass) {
             try { _draggedId = null; } catch(e){}
             document.querySelectorAll('.sac-col').forEach(c => c.classList.remove('drag-over'));
             renderAll();
@@ -3631,9 +3630,8 @@
       }
     },
     async deleteTicket(id) {
-      const pwd = await window.solicitarSenhaAcaoComMascaraX({ titulo: 'Excluir Chamado', mensagem: 'Digite a senha para excluir permanentemente este chamado:', confirmButtonText: 'Excluir' });
-      if (pwd !== 'proc123') {
-          if (pwd !== null) showToast('Senha incorreta.', 'error');
+      const pwd = await window.solicitarEValidarSenhaMenu('processos', { titulo: 'Excluir Chamado', mensagem: 'Digite a senha para excluir permanentemente este chamado:', confirmButtonText: 'Excluir' });
+      if (!pwd) {
           return;
       }
       const token = localStorage.getItem('erp_token')||localStorage.getItem('token');

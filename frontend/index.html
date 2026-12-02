@@ -25,7 +25,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-    <script src="senha_mascara_x.js?v=20261127v1"></script>
+    <script src="senha_mascara_x.js?v=20261202v1"></script>
     <link rel="stylesheet" href="style.css?v=20261126v2">
     <link rel="stylesheet" href="app_mobile.css?v=20261113v5">
     <link rel="manifest" href="/manifest-app-lideranca.webmanifest">
@@ -40,7 +40,7 @@
     <script src="rh_agenda.js?v=1778869020176" defer></script>
     <script src="notificacoes.js?v=20261127v1" defer></script>
     <script src="rota_sucesso.js?v=20260825v9" defer></script>
-    <script src="estoque.js?v=20261201v1" defer></script>
+    <script src="estoque.js?v=20261202v1" defer></script>
     <script src="chamados.js?v=20260730v1" defer></script>
     <script src="controlid.js" defer></script>
     <script src="recibos.js?v=20261202v4" defer></script>
@@ -612,6 +612,8 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                     <a href="#" class="nav-item" data-target="auditoria" onclick="navigateTo('auditoria'); return false;"><i class="ph ph-shield-check"></i> Trilha de Auditoria</a>
                     <a href="#" class="nav-item" data-target="usuarios-permissoes"><i class="ph ph-users-three"></i>
                         Usuários</a>
+                    <a href="#" class="nav-item" data-target="diretoria-senhas-exclusao" onclick="navigateTo('diretoria-senhas-exclusao'); return false;"><i class="ph ph-lock-key"></i>
+                        Senhas de Exclusão</a>
                     <a href="#" class="nav-item" data-target="cargos"><i class="ph ph-briefcase"></i> Cargos</a>
                     <a href="#" class="nav-item" data-target="chaves"><i class="ph ph-key"></i> Chaves</a>
                     <a href="#" class="nav-item" data-target="certificado-digital"><i class="ph ph-certificate"></i>
@@ -5876,6 +5878,11 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                     </div>
                 </section>
 
+                <!-- VIEW: SENHAS DE EXCLUSÃO POR MENU (DIRETORIA) -->
+                <section id="view-diretoria-senhas-exclusao" class="content-view">
+                    <div id="diretoria-senhas-exclusao-root"></div>
+                </section>
+
                 <!-- VIEW: CONTROL ID (DIRETORIA) -->
                 <section id="view-controlid" class="content-view" style="padding:0; background:#f8fafc;">
                     <div id="controlid-container"></div>
@@ -7016,9 +7023,9 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="feedback_gestor.js?v=20261112v4"></script>
     <script src="avaliacoes.js?v=20261112v1"></script>
     <script src="gerenciar_avaliacoes.js?v=20261110v2"></script>
-    <script src="epi.js?v=20261127v2"></script>
-    <script src="sinistros.js?v=20261127v2"></script>
-    <script src="usuarios.js?v=20261202v2"></script>
+    <script src="epi.js?v=20261202v1"></script>
+    <script src="sinistros.js?v=20261202v1"></script>
+    <script src="usuarios.js?v=20261202v3"></script>
     <script src="integracao.js"></script>
     <script src="dissidio.js?v=1778869020176"></script>
     <script src="ferias.js?v=1778869020176"></script>
@@ -7038,14 +7045,14 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="multas_logistica.js?v=20261114v1"></script>
     <script src="multas_monaco.js?v=1778869020176"></script>
     <script src="equipes.js?v=1787064033000"></script>
-    <script src="frota.js?v=20261201v1"></script>
-    <script src="sac.js?v=20261127v3"></script>
+    <script src="frota.js?v=20261202v1"></script>
+    <script src="sac.js?v=20261202v1"></script>
     <script src="logistica_senhas.js?v=20260801v1"></script>
     <script src="administrativo_senhas.js?v=20260731v10"></script>
     <script src="protocolos.js?v=2"></script>
-    <script src="credenciamento.js?v=20261127v3"></script>
+    <script src="credenciamento.js?v=20261202v1"></script>
     <script src="comercial_credenciamento.js?v=20261126v2"></script>
-    <script src="proposta.js?v=20261127v13"></script>
+    <script src="proposta.js?v=20261202v1"></script>
     <script src="proposta_dias_produto.js?v=20261127v16"></script>
     <script src="proposta_zonas.js?v=20261117v2"></script>
     <script src="comercial_eventos.js?v=20261102v1"></script>
@@ -7057,10 +7064,10 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="comercial_os.js?v=20261127v15"></script>
     <script src="comercial_aprovacao.js?v=20261126v7"></script>
     <script src="logistica_dashboard.js?v=1778869020176"></script>
-    <script src="logistica_sinistros.js?v=20261127v3"></script>
+    <script src="logistica_sinistros.js?v=20261202v1"></script>
     <script src="logistica_estoque.js?v=20261126v11"></script>
     <script src="rh_logistica.js?v=1791923000000"></script>
-    <script src="licencas.js?v=20261202v3"></script>
+    <script src="licencas.js?v=20261202v4"></script>
     <script src="celulares.js?v=20261030v1"></script>
     <script src="computadores.js?v=20261117v1"></script>
     <script src="emails.js?v=20261021v1"></script>
@@ -7069,7 +7076,8 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="rota_redonda.js?v=20261119v1"></script>
     <script src="sorteio_gestao.js?v=20261201v1"></script>
-    <script src="app.js?v=20261202v1"></script>
+    <script src="senhas_exclusao.js?v=20261202v1"></script>
+    <script src="app.js?v=20261202v2"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
     <script src="testes_candidatos.js?v=1787088722966"></script>
     <!-- Global Scroll-to-Top Button -->
@@ -7323,8 +7331,8 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="config-sigor.js"></script>
     <script src="/frota_cards.js?v=20261022v3"></script>
     <script src="/estoque_nf_vinculo.js?v=20261023v2"></script>
-<script src="/frota_manutencao.js?v=20261127v2"></script>
-    <script src="/compras_frota.js?v=20261127v12"></script>
+<script src="/frota_manutencao.js?v=20261202v1"></script>
+    <script src="/compras_frota.js?v=20261202v1"></script>
 <script src="/compras_estoque.js?v=20261130v1"></script>
     <script src="/sort_table.js?v=20261023v1"></script>
 

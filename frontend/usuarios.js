@@ -120,6 +120,7 @@ const TELAS_SISTEMA = [
     { modulo: 'Processos', pagina_id: 'sac-atribuidos', pagina_nome: 'SAC (Atribuídos)', icone: 'ph-user-focus' },
     // Módulo Diretoria / Sistema
     { modulo: 'Diretoria', pagina_id: 'usuarios-permissoes',   pagina_nome: 'Usuários e Permissões', icone: 'ph-users-three' },
+    { modulo: 'Diretoria', pagina_id: 'diretoria-senhas-exclusao', pagina_nome: 'Senhas de Exclusão', icone: 'ph-lock-key' },
     { modulo: 'Diretoria', pagina_id: 'cargos',                pagina_nome: 'Cargos', icone: 'ph-briefcase' },
     { modulo: 'Diretoria', pagina_id: 'chaves',                pagina_nome: 'Chaves', icone: 'ph-key' },
     { modulo: 'Diretoria', pagina_id: 'certificado-digital',   pagina_nome: 'Certificado Digital', icone: 'ph-certificate' },
@@ -828,7 +829,7 @@ const MENU_HIERARQUIA = [
             {
                 titulo: 'Telas',
                 telas: [
-                    'usuarios-permissoes', 'cargos', 'chaves', 'certificado-digital',
+                    'usuarios-permissoes', 'diretoria-senhas-exclusao', 'cargos', 'chaves', 'certificado-digital',
                     'homologacao', 'departamentos', 'geradores', 'ficha-epi', 'gerenciar-avaliacoes', 'dissidio', 'comercial-servicos-precificacao', 'gestao-sorteio'
                 ]
             }

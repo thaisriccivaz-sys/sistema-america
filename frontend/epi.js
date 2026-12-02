@@ -919,13 +919,12 @@ window.fecharTodasFichasEpi = async function() {
 };
 
 window.excluirFichasEpiFechadas = async function() {
-    const senha = await window.solicitarSenhaAcaoComMascaraX({
+    const senha = await window.solicitarEValidarSenhaMenu(['rh', 'logistica'], {
         titulo: 'Excluir Fichas Fechadas',
         mensagem: 'Digite a senha para autorizar a exclusão de TODAS as fichas fechadas:',
         confirmButtonText: 'Continuar'
     });
     if (!senha) return;
-    if (senha !== 'EXEPI2499!') return alert('Senha incorreta.');
     if (!confirm('ATENÇÃO: Esta ação é irreversível e excluirá todas as fichas fechadas do sistema. Deseja continuar?')) return;
     try {
         const res = await fetch(`${API_URL}/epi-fichas/excluir-fechadas`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${currentToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ senha }) });

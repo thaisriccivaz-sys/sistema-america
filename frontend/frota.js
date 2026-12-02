@@ -2095,9 +2095,10 @@ window.excluirVeiculoFrota=async function(id,placa){
     const err = document.getElementById('frota-err-senha-excl');
     const fechar = (val) => { ov.remove(); resolve(val); };
     document.getElementById('frota-btn-cancel-excl').onclick = () => fechar(null);
-    const confirmar = () => {
+    const confirmar = async () => {
       const val = (typeof window.obterValorRealSenhaX === 'function' ? window.obterValorRealSenhaX(inp) : (inp.value || '')).trim();
-      if (val !== 'log123') {
+      const okSenha = await window.validarSenhaMenu('logistica', val);
+      if (!okSenha) {
         err.style.display = 'block';
         inp.style.borderColor = '#dc2626';
         inp.focus();

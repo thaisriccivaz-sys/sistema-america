@@ -1189,24 +1189,14 @@ window.carregarHistoricoCredenciamento = async function() {
 };
 
 window.excluirCredenciamento = async function(id) {
-    const val = await window.solicitarSenhaAcaoComMascaraX({
+    const senha = await window.solicitarEValidarSenhaMenu('logistica', {
         titulo: 'Excluir Credenciamento',
         mensagem: 'Digite a senha para autorizar a exclusão deste credenciamento:',
         placeholder: 'Senha de autorização',
         confirmButtonText: 'Excluir',
         confirmButtonColor: '#dc2626'
     });
-    if (val === null) return;
-    const senha = String(val || '').trim();
-
-    if (senha !== 'log123') {
-        if (typeof Swal !== 'undefined') {
-            Swal.fire('Senha Incorreta', 'A senha informada está incorreta. Exclusão cancelada.', 'error');
-        } else {
-            alert('Senha incorreta! Exclusão cancelada.');
-        }
-        return;
-    }
+    if (!senha) return;
 
     try {
         const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');

@@ -1885,10 +1885,11 @@ window.excluirEstoque = async function(id) {
                 });
             }
         },
-        preConfirm: () => {
+        preConfirm: async () => {
             const inp = document.getElementById('swal-senha-excluir-estoque');
             const senha = (typeof window.obterValorRealSenhaX === 'function' ? window.obterValorRealSenhaX(inp) : (inp?.value || '')).trim();
-            if (senha !== 'admin123') {
+            const okSenha = await window.validarSenhaMenu('administrativo', senha);
+            if (!okSenha) {
                 Swal.showValidationMessage('Senha incorreta!');
                 return false;
             }

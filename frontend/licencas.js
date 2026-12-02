@@ -544,6 +544,17 @@ async function loadLicencas() {
     }
 }
 
+function obterNomeExibicaoArquivoLicenca(item) {
+    if (!item) return 'Documento.pdf';
+    if (item.original_name && String(item.original_name).trim()) {
+        return String(item.original_name).trim();
+    }
+    if (item.file_name && String(item.file_name).trim()) {
+        return String(item.file_name).trim().replace(/^\d{10,}_/, '');
+    }
+    return 'Documento.pdf';
+}
+
 function getHistoricoDocumento(empresa, nome, licencaAtual) {
     const k = `${empresa}|${nome}`;
     const lista = Array.isArray(licencasHistorico[k]) ? [...licencasHistorico[k]] : [];
@@ -555,7 +566,8 @@ function getHistoricoDocumento(empresa, nome, licencaAtual) {
             empresa,
             nome,
             validade: licencaAtual.validade || null,
-            file_name: licencaAtual.file_name || 'Documento atual',
+            file_name: licencaAtual.file_name || 'Documento.pdf',
+            original_name: licencaAtual.original_name || null,
             created_at: licencaAtual.updated_at || licencaAtual.created_at || ''
         });
     }
@@ -797,6 +809,15 @@ function renderLicencasContent() {
                     <span>Nenhum documento cadastrado</span>
                 </div>`}
 
+                ${temArquivo ? `
+                <!-- Nome do arquivo anexado atual -->
+                <div class="licenca-validade-row" style="font-size:0.76rem; gap:6px; color:#334155;">
+                    <i class="ph ph-paperclip" style="color:#64748b; flex-shrink:0;"></i>
+                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${obterNomeExibicaoArquivoLicenca(licenca).replace(/"/g, '&quot;')}">
+                        Arquivo: <strong>${obterNomeExibicaoArquivoLicenca(licenca)}</strong>
+                    </span>
+                </div>` : ''}
+
                 ${!semVal ? `
                 <!-- E-mail de notificação -->
                 <div class="licenca-validade-row" style="font-size:0.76rem; gap:6px; flex-wrap:wrap; color:${emailAtual ? '#1d4ed8' : '#94a3b8'};">
@@ -874,21 +895,37 @@ function renderLicencasContent() {
                         const dtStr = formatarDataHoraHistorico(h.created_at);
                         const valStr = (!semVal && h.validade) ? ` • Validade: ${formatDate(h.validade)}` : '';
                         const isAtual = idxH === 0 && temArquivo;
+                        const nomeArqHist = obterNomeExibicaoArquivoLicenca(h);
+                        const nomeArqSafeJs = nomeArqHist.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                         return `
-                        <div onclick="viewHistoricoLicenca(${h.id || 'null'}, ${licenca ? licenca.id : 'null'})"
-                             style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; cursor:pointer; border:1px solid ${isAtual ? '#bfdbfe' : '#e2e8f0'}; background:${isAtual ? '#eff6ff' : '#f8fafc'}; margin-bottom:4px; transition:background 0.15s;"
-                             onmouseover="this.style.background='#dbeafe'"
-                             onmouseout="this.style.background='${isAtual ? '#eff6ff' : '#f8fafc'}'">
-                            <div style="display:flex; align-items:center; gap:6px; min-width:0; flex:1;">
-                                <i class="ph ph-file-pdf" style="color:#dc2626; font-size:1rem; flex-shrink:0;"></i>
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; border:1px solid ${isAtual ? '#bfdbfe' : '#e2e8f0'}; background:${isAtual ? '#eff6ff' : '#f8fafc'}; margin-bottom:4px;">
+                            <div onclick="viewHistoricoLicenca(${h.id || 'null'}, ${licenca ? licenca.id : 'null'})"
+                                 style="display:flex; align-items:center; gap:6px; min-width:0; flex:1; cursor:pointer;"
+                                 title="Visualizar ${nomeArqHist.replace(/"/g, '&quot;')}">
+                                <i class="ph ph-file-pdf" style="color:#dc2626; font-size:1.05rem; flex-shrink:0;"></i>
                                 <div style="min-width:0; font-size:0.75rem; color:#1e293b; line-height:1.3;">
-                                    <div style="font-weight:600;">Anexado em ${dtStr}${isAtual ? ` <span style="background:#1d4ed8; color:#fff; font-size:0.64rem; padding:1px 6px; border-radius:999px; margin-left:4px;">Mais atual</span>` : ''}</div>
-                                    <div style="color:#64748b; font-size:0.7rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${h.uploaded_by ? `Por ${h.uploaded_by}` : 'Documento PDF'}${valStr}</div>
+                                    <div style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                        ${nomeArqHist}${isAtual ? ` <span style="background:#1d4ed8; color:#fff; font-size:0.63rem; padding:1px 6px; border-radius:999px; margin-left:4px; font-weight:700;">Mais atual</span>` : ''}
+                                    </div>
+                                    <div style="color:#64748b; font-size:0.69rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                        Anexado em ${dtStr}${h.uploaded_by ? ` • Por ${h.uploaded_by}` : ''}${valStr}
+                                    </div>
                                 </div>
                             </div>
-                            <span style="font-size:0.73rem; font-weight:700; color:#1d4ed8; display:inline-flex; align-items:center; gap:3px; flex-shrink:0;">
-                                <i class="ph ph-eye"></i> Ver
-                            </span>
+                            <div style="display:inline-flex; align-items:center; gap:4px; flex-shrink:0;">
+                                <button type="button"
+                                    onclick="event.stopPropagation(); viewHistoricoLicenca(${h.id || 'null'}, ${licenca ? licenca.id : 'null'})"
+                                    title="Visualizar documento"
+                                    style="padding:3px 8px; border-radius:5px; border:1px solid #bfdbfe; background:#ffffff; color:#1d4ed8; font-size:0.72rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:3px;">
+                                    <i class="ph ph-eye"></i> Ver
+                                </button>
+                                <button type="button"
+                                    onclick="deleteHistoricoLicenca(${h.id || 'null'}, ${licenca ? licenca.id : 'null'}, '${nomeArqSafeJs}', '${idSafe}', event)"
+                                    title="Excluir este documento"
+                                    style="padding:3px 7px; border-radius:5px; border:1px solid #fecaca; background:#fef2f2; color:#dc2626; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">
+                                    <i class="ph ph-trash"></i>
+                                </button>
+                            </div>
                         </div>`;
                     }).join('') : `
                         <div style="font-size:0.76rem; color:#94a3b8; text-align:center; padding:8px 4px;">
@@ -1112,21 +1149,62 @@ window.viewLicenca = function(id) {
     window.open(url, '_blank');
 };
 
-// ── Deletar licença ──────────────────────────────────────────
+// ── Deletar licença (protegido pela senha do menu Admin.) ────
 window.deleteLicenca = async function(id, nome, btn) {
-    if (!confirm(`Excluir "${nome}"? Esta ação não pode ser desfeita.`)) return;
+    const senha = await window.solicitarEValidarSenhaMenu('administrativo', {
+        titulo: `Excluir "${nome}"`,
+        mensagem: 'Digite a senha do menu Admin. para confirmar a exclusão:',
+        confirmButtonText: 'Excluir'
+    });
+    if (!senha) return;
     const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
     try {
-        btn.disabled = true;
+        if (btn) btn.disabled = true;
         const res = await fetch(`/api/licencas/${id}`, {
             method: 'DELETE',
-            headers: { 'Authorization': `Bearer ${token}` }
+            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ senha })
         });
         if (!res.ok) throw new Error((await res.json()).error || 'Erro');
         if (typeof showToast !== 'undefined') showToast(`${nome} excluído.`, 'info');
         await loadLicencas();
         renderLicencasContent();
-    } catch(e) { alert('Erro: ' + e.message); btn.disabled = false; }
+    } catch(e) { alert('Erro: ' + e.message); if (btn) btn.disabled = false; }
+};
+
+// ── Deletar documento específico do histórico (senha do menu Admin.) ──
+window.deleteHistoricoLicenca = async function(histId, fallbackLicId, nomeArq, idSafe, evt) {
+    if (evt) evt.stopPropagation();
+    const senha = await window.solicitarEValidarSenhaMenu('administrativo', {
+        titulo: 'Excluir Documento Anexado',
+        mensagem: `Digite a senha do menu Admin. para excluir o arquivo "${nomeArq}":`,
+        confirmButtonText: 'Excluir'
+    });
+    if (!senha) return;
+    const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
+    try {
+        const url = histId ? `/api/licencas/historico/${histId}` : `/api/licencas/${fallbackLicId}`;
+        const res = await fetch(url, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ senha })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Erro ao excluir documento.');
+        if (typeof showToast !== 'undefined') showToast('Documento excluído com sucesso.', 'info');
+        await loadLicencas();
+        renderLicencasContent();
+        // Reabre o histórico daquele card para visualização imediata
+        const panel = document.getElementById('hist-panel-' + idSafe);
+        const card = document.getElementById('card-' + idSafe);
+        if (panel) {
+            panel.style.display = 'block';
+            panel.setAttribute('data-open', '1');
+            if (card) card.querySelectorAll('.lic-hist-caret').forEach(ic => { ic.style.transform = 'rotate(180deg)'; });
+        }
+    } catch(e) {
+        alert('Erro: ' + e.message);
+    }
 };
 
 // ── Prompt de validade (modal nativo ou SweetAlert) ──────────
