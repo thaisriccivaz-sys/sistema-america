@@ -153,11 +153,12 @@
             return;
         }
         const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
-        const htmlOrig = btn ? btn.innerHTML : '';
         try {
-            if (btn) {
+            if (btn && typeof window.ativarLoadingBotao === 'function') {
+                window.ativarLoadingBotao(btn, 'Salvando...');
+            } else if (btn) {
                 btn.disabled = true;
-                btn.innerHTML = '<i class="ph ph-spinner"></i> Salvando...';
+                btn.innerHTML = '<i class="ph ph-spinner ph-spin"></i> Salvando...';
             }
             const res = await fetch(`${apiBase}/diretoria/senhas-menus/${encodeURIComponent(menuKey)}`, {
                 method: 'PUT',
@@ -174,11 +175,13 @@
             }
             await carregarListaSenhasMenus();
         } catch (err) {
-            alert('Erro ao salvar senha: ' + err.message);
-            if (btn) {
+            if (btn && typeof window.restaurarLoadingBotao === 'function') {
+                window.restaurarLoadingBotao(btn);
+            } else if (btn) {
                 btn.disabled = false;
-                btn.innerHTML = htmlOrig;
+                btn.innerHTML = '<i class="ph-bold ph-floppy-disk"></i> Salvar';
             }
+            alert('Erro ao salvar senha: ' + err.message);
         }
     };
 
@@ -238,7 +241,7 @@
                 </div>
 
                 <div id="dse-loading-status" style="padding:0.85rem 1rem; margin-bottom:1rem; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; color:#64748b; font-size:0.86rem;">
-                    <i class="ph ph-spinner"></i> Carregando senhas cadastradas...
+                    <i class="ph ph-spinner ph-spin"></i> Carregando senhas cadastradas...
                 </div>
 
                 <div id="dse-cards-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:1rem;"></div>

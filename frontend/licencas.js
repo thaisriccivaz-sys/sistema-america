@@ -307,7 +307,7 @@ function getListaEmailsCopia(empresa, nome) {
 }
 
 // Botão (@) no card da licença → gerenciar (editar, incluir e excluir) e-mails que recebem cópia automática ao anexar
-window.editarEmailsCopiaLicenca = async function(empresa, nome) {
+window.editarEmailsCopiaLicenca = async function(empresa, nome, btnTrigger = null) {
     const key = empresa + '|' + nome;
     const cfg = LICENCAS_CONFIG[empresa] || {};
     const emailOk = (s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s);
@@ -414,6 +414,7 @@ window.editarEmailsCopiaLicenca = async function(empresa, nome) {
     }
 
     try {
+        if (btnTrigger && typeof window.ativarLoadingBotao === 'function') window.ativarLoadingBotao(btnTrigger, '');
         const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
         const res = await fetch('/api/licencas/emails-copia', {
             method: 'PUT',
@@ -426,13 +427,14 @@ window.editarEmailsCopiaLicenca = async function(empresa, nome) {
         if (typeof showToast !== 'undefined') showToast('Lista de destinatários (@) atualizada!', 'success');
         renderLicencasContent();
     } catch (e) {
+        if (btnTrigger && typeof window.restaurarLoadingBotao === 'function') window.restaurarLoadingBotao(btnTrigger);
         if (typeof showToast !== 'undefined') showToast('Erro: ' + e.message, 'error');
         else alert('Erro: ' + e.message);
     }
 };
 
 // Botão (ícone de e-mail) em cada licença → popup para informar quem recebe o aviso de vencimento
-window.editarEmailLicenca = async function(empresa, nome) {
+window.editarEmailLicenca = async function(empresa, nome, btnTrigger = null) {
     const key = empresa + '|' + nome;
     const atual = licencasEmails[key] || '';
     const cfg = LICENCAS_CONFIG[empresa] || {};
@@ -475,6 +477,7 @@ window.editarEmailLicenca = async function(empresa, nome) {
     }
 
     try {
+        if (btnTrigger && typeof window.ativarLoadingBotao === 'function') window.ativarLoadingBotao(btnTrigger, '');
         const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
         const res = await fetch('/api/licencas/email', {
             method: 'PUT',
@@ -487,6 +490,7 @@ window.editarEmailLicenca = async function(empresa, nome) {
         if (typeof showToast !== 'undefined') showToast(data.email ? 'E-mail de notificação salvo!' : 'E-mail de notificação removido.', 'success');
         renderLicencasContent();
     } catch (e) {
+        if (btnTrigger && typeof window.restaurarLoadingBotao === 'function') window.restaurarLoadingBotao(btnTrigger);
         if (typeof showToast !== 'undefined') showToast('Erro: ' + e.message, 'error');
         else alert('Erro: ' + e.message);
     }
@@ -878,7 +882,7 @@ function renderLicencasContent() {
                                 <i class="ph-bold ph-caret-down lic-hist-caret" style="transition:transform 0.2s;"></i>
                             </button>
                         </div>
-                        <button class="licenca-btn licenca-btn-edit" onclick="editLicencaModal('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', ${licenca.id}, '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}')">
+                        <button class="licenca-btn licenca-btn-edit" onclick="editLicencaModal('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', ${licenca.id}, '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}', this)">
                             <i class="ph ph-pencil"></i> Atualizar
                         </button>
                         <button class="licenca-btn licenca-btn-del" onclick="deleteLicenca(${licenca.id}, '${nome.replace(/'/g,"\\'")}', this)" title="Excluir">
@@ -898,17 +902,17 @@ function renderLicencasContent() {
                             <i class="ph-bold ph-caret-down lic-hist-caret" style="transition:transform 0.2s; font-size:0.72rem;"></i>
                         </button>
                         ${(licenca && !semVal) ? `
-                        <button class="licenca-btn licenca-btn-edit" onclick="editLicencaModal('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', ${licenca.id}, '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}')" title="Alterar data de vencimento">
+                        <button class="licenca-btn licenca-btn-edit" onclick="editLicencaModal('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', ${licenca.id}, '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}', this)" title="Alterar data de vencimento">
                             <i class="ph ph-calendar"></i> Data
                         </button>` : ''}
                     `}
                     ${!semVal ? `
-                    <button class="licenca-btn" onclick="editarEmailLicenca('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}')"
+                    <button class="licenca-btn" onclick="editarEmailLicenca('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', this)"
                         title="${emailAtual ? 'E-mail de notificação: ' + emailAtual : 'Definir e-mail de notificação de vencimento'}"
                         style="background:${emailAtual ? '#dbeafe' : '#f1f5f9'}; color:${emailAtual ? '#1d4ed8' : '#64748b'}; border:1px solid ${emailAtual ? '#93c5fd' : '#cbd5e1'};">
                         <i class="ph-bold ph-envelope-simple"></i>
                     </button>` : ''}
-                    <button class="licenca-btn" onclick="editarEmailsCopiaLicenca('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}')"
+                    <button class="licenca-btn" onclick="editarEmailsCopiaLicenca('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', this)"
                         title="${listaCopia.length ? 'E-mails que recebem cópia ao anexar (@): ' + listaCopia.join('; ') : 'Cadastrar e-mails que recebem cópia automática ao anexar (@)'}"
                         style="background:${listaCopia.length ? '#ccfbf1' : '#f1f5f9'}; color:${listaCopia.length ? '#0f766e' : '#64748b'}; border:1px solid ${listaCopia.length ? '#5eead4' : '#cbd5e1'};">
                         <i class="ph-bold ph-at"></i>
@@ -1014,11 +1018,33 @@ function renderLicencasContent() {
     `;
 }
 
+// ── Helpers de estado "Salvando..." nos botões de Licenças ───
+function ativarSpinnerLicenca(btnEl, texto = 'Salvando...') {
+    if (!btnEl) return;
+    if (typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, texto);
+        return;
+    }
+    btnEl.style.opacity = '0.75';
+    btnEl.style.pointerEvents = 'none';
+}
+
+function restaurarSpinnerLicenca(btnEl) {
+    if (!btnEl) return;
+    if (typeof window.restaurarLoadingBotao === 'function') {
+        window.restaurarLoadingBotao(btnEl);
+        return;
+    }
+    btnEl.style.opacity = '';
+    btnEl.style.pointerEvents = '';
+}
+
 // ── Upload de licença ────────────────────────────────────────
 window.uploadLicenca = async function(input, empresa, nome, valSugerida = '', emissaoSugerida = '') {
     const file = input.files[0];
     if (!file) return;
 
+    const btn = input.closest('label');
     const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
     const semValidade = isDocumentoSemValidade(empresa, nome);
     const regra = getRegraLicenca(empresa, nome);
@@ -1042,6 +1068,7 @@ window.uploadLicenca = async function(input, empresa, nome, valSugerida = '', em
         let valAtual = valSugerida || '';
         if (file.type === 'application/pdf' && (!regra || regra.tipo !== '90_dias')) {
             try {
+                ativarSpinnerLicenca(btn, 'Analisando...');
                 if (typeof showToast !== 'undefined') showToast('Analisando documento...', 'info');
                 const extractData = new FormData();
                 extractData.append('file', file);
@@ -1055,7 +1082,11 @@ window.uploadLicenca = async function(input, empresa, nome, valSugerida = '', em
                     const extJson = await extRes.json();
                     if (extJson.validade) valAtual = extJson.validade;
                 }
-            } catch(e) { console.error('Erro na extração:', e); }
+            } catch(e) {
+                console.error('Erro na extração:', e);
+            } finally {
+                restaurarSpinnerLicenca(btn);
+            }
         }
 
         const promptRes = await promptValidade(nome, valAtual, empresa, dataEmissao);
@@ -1074,8 +1105,7 @@ window.uploadLicenca = async function(input, empresa, nome, valSugerida = '', em
     if (dataEmissao) formData.append('data_emissao', dataEmissao);
 
     try {
-        const btn = input.closest('label');
-        if (btn) { btn.style.opacity = '0.5'; btn.style.pointerEvents = 'none'; }
+        ativarSpinnerLicenca(btn, 'Salvando...');
 
         const res = await fetch('/api/licencas', {
             method: 'POST',
@@ -1089,12 +1119,20 @@ window.uploadLicenca = async function(input, empresa, nome, valSugerida = '', em
         await loadLicencas();
         renderLicencasContent();
     } catch(e) {
+        restaurarSpinnerLicenca(btn);
         alert('Erro: ' + e.message);
     }
 };
 
 // ── Modal atualizar licença ──────────────────────────────────
-window.editLicencaModal = async function(empresa, nome, id, valAtual, emissaoAtual = '') {
+window.editLicencaModal = async function(empresa, nome, id, valAtual, emissaoAtual = '', btnTrigger = null) {
+    const idSafeCard = `lic-${empresa}-${String(nome || '').replace(/[^a-zA-Z0-9]/g, '_')}`;
+    const resolverBtnCard = () => {
+        if (btnTrigger && btnTrigger.isConnected) return btnTrigger;
+        const cardEl = document.getElementById('card-' + idSafeCard);
+        return cardEl ? cardEl.querySelector('.licenca-btn-edit') : btnTrigger;
+    };
+
     const semValidade = isDocumentoSemValidade(empresa, nome);
     const regra = getRegraLicenca(empresa, nome);
     let venc = '';
@@ -1122,17 +1160,24 @@ window.editLicencaModal = async function(empresa, nome, id, valAtual, emissaoAtu
     input.accept = '.pdf';
 
     const patchValidade = async () => {
-        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
-        const res = await fetch(`/api/licencas/${id}`, {
-            method: 'PUT',
-            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ validade: venc, data_emissao: dataEmissao })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Erro ao atualizar');
-        if (typeof showToast !== 'undefined') showToast('Validade atualizada!', 'success');
-        await loadLicencas();
-        renderLicencasContent();
+        const btnAlvo = resolverBtnCard();
+        try {
+            ativarSpinnerLicenca(btnAlvo, 'Salvando...');
+            const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
+            const res = await fetch(`/api/licencas/${id}`, {
+                method: 'PUT',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ validade: venc, data_emissao: dataEmissao })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Erro ao atualizar');
+            if (typeof showToast !== 'undefined') showToast('Validade atualizada!', 'success');
+            await loadLicencas();
+            renderLicencasContent();
+        } catch (e) {
+            restaurarSpinnerLicenca(btnAlvo);
+            alert('Erro: ' + e.message);
+        }
     };
 
     input.onchange = async function() {
@@ -1140,6 +1185,7 @@ window.editLicencaModal = async function(empresa, nome, id, valAtual, emissaoAtu
             if (!semValidade) await patchValidade();
             return;
         }
+        const btnAlvo = resolverBtnCard();
         const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
         const formData = new FormData();
         formData.append('file', this.files[0]);
@@ -1149,6 +1195,7 @@ window.editLicencaModal = async function(empresa, nome, id, valAtual, emissaoAtu
         if (dataEmissao) formData.append('data_emissao', dataEmissao);
         formData.append('_method', 'PUT');
         try {
+            ativarSpinnerLicenca(btnAlvo, 'Salvando...');
             const res = await fetch(`/api/licencas/${id}`, {
                 method: 'PUT',
                 headers: { 'Authorization': `Bearer ${token}` },
@@ -1159,7 +1206,10 @@ window.editLicencaModal = async function(empresa, nome, id, valAtual, emissaoAtu
             if (typeof showToast !== 'undefined') showToast(`${nome} atualizado!`, 'success');
             await loadLicencas();
             renderLicencasContent();
-        } catch(e) { alert('Erro: ' + e.message); }
+        } catch(e) {
+            restaurarSpinnerLicenca(btnAlvo);
+            alert('Erro: ' + e.message);
+        }
     };
 
     if (semValidade) {
