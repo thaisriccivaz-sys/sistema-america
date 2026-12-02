@@ -1137,10 +1137,15 @@ function _buildRecibosLayout(mesAt, anoAt) {
         onmouseover="this.style.background='#bbf7d0'" onmouseout="this.style.background='#dcfce7'">
         <i class="ph ph-calculator" style="font-size:1rem;"></i> Total
       </button>
-      <button id="btn-conferencia-ponto" onclick="window.baixarConferenciaPonto()"
+      <button id="btn-conferencia-ponto" onclick="window.baixarConferenciaPonto(false)"
         style="display:flex;align-items:center;gap:6px;padding:.5rem .75rem;background:#f8fafc;color:#475569;border:1px solid #cbd5e1;border-radius:8px;font-size:.8rem;font-weight:700;cursor:pointer;transition:background .2s;"
         onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='#f8fafc'">
         <i class="ph ph-list-numbers" style="font-size:1rem;"></i> Conferência
+      </button>
+      <button id="btn-conferencia-simples" onclick="window.baixarConferenciaSimples()"
+        style="display:flex;align-items:center;gap:6px;padding:.5rem .75rem;background:#f8fafc;color:#475569;border:1px solid #cbd5e1;border-radius:8px;font-size:.8rem;font-weight:700;cursor:pointer;transition:background .2s;"
+        onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='#f8fafc'">
+        <i class="ph ph-list-checks" style="font-size:1rem;"></i> Conferência Simples
       </button>
       <button id="btn-exportar-excel" onclick="window.exportarExcelRecibos()" title="Exportar Excel"
         style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;border-radius:8px;cursor:pointer;transition:background .2s;flex-shrink:0;padding:0;"
@@ -3415,8 +3420,13 @@ window.anexarRecibosDocsMassa = async function () {
     _recLog_renderizarPainel();
 };
 
-// ─── Relatório de Conferência ─────────────────────────────────────────────────
-window.baixarConferenciaPonto = async function () {
+// ─── Relatório de Conferência (Completa e Simples) ───────────────────────────
+window.baixarConferenciaSimples = function () {
+    return window.baixarConferenciaPonto(true);
+};
+
+window.baixarConferenciaPonto = async function (modoSimples = false) {
+    const isSimples = modoSimples === true;
     const selecionadosRaw = _recibosFiltrados.filter(c => _recibosSelecoes[c.id]?.selecionado);
     if (!selecionadosRaw.length) {
         if (typeof Swal !== 'undefined') Swal.fire('Atenção', 'Selecione ao menos um colaborador.', 'warning');
@@ -3666,6 +3676,25 @@ window.baixarConferenciaPonto = async function () {
                     } else {
                         bg = '#fff';
                     }
+                } else if (isSimples) {
+                    // Conferência Simples (01/M até fim/M — VC e VR):
+                    // Mantém apenas Falta (#fe7884 + "1"), Férias (#ede9fe), Atestado/Justificado (#fee2e2),
+                    // Folga/Feriado (#cdd1d4) e Jantar (#cb79ff). Retira laranja, extra 100%, extra 60%, noturno e atraso (ficam brancos).
+                    if (tipo === 'falta') {
+                        bg = '#fe7884';
+                        exibirUmFalta = true;
+                    } else if (tipo === 'ferias') {
+                        bg = '#ede9fe';
+                    } else if (isJustificado) {
+                        bg = '#fee2e2';
+                        fontColor = '#b91c1c';
+                    } else if (isFolgaNaoTrabalhada) {
+                        bg = '#cdd1d4';
+                    } else if (elegivelJantar) {
+                        bg = '#cb79ff';
+                    } else {
+                        bg = '#fff';
+                    }
                 } else {
                     if (tipo === 'falta') {
                         bg = '#fe7884'; // 1. Falta não justificada — sempre vermelho com "1" e "Falta"
@@ -3694,8 +3723,8 @@ window.baixarConferenciaPonto = async function () {
                     }
                 }
 
-                // Negrito nas inserções manuais (I) apenas no mês selecionado (não aplicar nos dias 26 a 31 do M-1)
-                const formatManual = (str) => (dentroPeriodoVR && typeof str === 'string' && str.includes('(I)')) ? `<b>${str}</b>` : str;
+                // Negrito nas inserções manuais (I) apenas na Conferência Completa e no mês selecionado
+                const formatManual = (str) => (!isSimples && dentroPeriodoVR && typeof str === 'string' && str.includes('(I)')) ? `<b>${str}</b>` : str;
                 const ent1_td = formatManual(ent1);
                 const sai1_td = formatManual(sai1);
                 const ent2_td = formatManual(ent2);
@@ -3739,9 +3768,10 @@ window.baixarConferenciaPonto = async function () {
         }
 
         const thSt = 'padding:5px 3px;border:1px solid #1a335a;text-align:left;font-size:9px;white-space:nowrap;';
+        const tituloConf = isSimples ? 'Conferência Simples de Ponto' : 'Conferência de Ponto';
         corpo += `
         <div style="page-break-after:always;padding:12px;">
-          <h2 style="margin:0 0 3px;color:#1e3a5f;font-size:14px;">Conferência de Ponto — ${nome}</h2>
+          <h2 style="margin:0 0 3px;color:#1e3a5f;font-size:14px;">${tituloConf} — ${nome}</h2>
           <p style="margin:0 0 10px;font-size:11px;color:#475569;"><strong>Período de desconto:</strong> ${periodoTexto}</p>
           <div style="overflow-x:auto;">
           <table style="width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed;">
@@ -3776,7 +3806,8 @@ window.baixarConferenciaPonto = async function () {
         </div>`;
     });
 
-    const html = `<!DOCTYPE html><html><head><title>Conferência de Ponto</title>
+    const tituloJanela = isSimples ? 'Conferência Simples de Apuração' : 'Conferência de Apuração';
+    const html = `<!DOCTYPE html><html><head><title>${isSimples ? 'Conferência Simples de Ponto' : 'Conferência de Ponto'}</title>
       <style>
         body{font-family:Arial,sans-serif;font-size:12px;color:#111;margin:0;}
         @media print{.bar{display:none!important;} tr{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
@@ -3789,7 +3820,7 @@ window.baixarConferenciaPonto = async function () {
           window._localOverrides[key] = isNowExt ? 'externo' : 'justificado';
           var tr = document.getElementById(rowId);
           if (tr) {
-            tr.style.background = isNowExt ? '#fffde7' : '#fee2e2';
+            tr.style.background = isNowExt ? '${isSimples ? '#fff' : '#fffde7'}' : '#fee2e2';
             tr.style.color = isNowExt ? '#1e293b' : '#b91c1c';
             var tds = tr.querySelectorAll('td');
             if (tds[2]) {
@@ -3808,7 +3839,7 @@ window.baixarConferenciaPonto = async function () {
       <\/script>
       </head><body>
       <div class="bar" style="background:#1e3a5f;color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;">
-        <span style="font-weight:bold;">Conferência de Apuração - ${mesNome}/${ano}</span>
+        <span style="font-weight:bold;">${tituloJanela} - ${mesNome}/${ano}</span>
         <button onclick="window.print()" style="background:#fff;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;font-weight:bold;">🖨 Imprimir / Salvar PDF</button>
       </div>
       ${corpo}
