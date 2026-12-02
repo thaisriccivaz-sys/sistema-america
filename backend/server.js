@@ -41016,10 +41016,7 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
 app.delete('/api/licencas/:id', authenticateToken, (req, res) => {
     db.get('SELECT * FROM licencas WHERE id = ?', [req.params.id], async (err, row) => {
         if (err || !row) return res.status(404).json({ error: 'Licenca nao encontrada.' });
-        const r2 = require('./utils/r2');
-        if (row.r2_key && r2.isReady()) {
-            try { await r2.deleteFromR2(row.r2_key); } catch (eR2) { console.warn('[R2] Erro ao deletar licenca do R2:', eR2.message); }
-        }
+        // Regra R2: nunca apagar arquivos do Cloudflare R2 — remover apenas o registro do banco e copia temporaria local
         if (row.file_path) {
             const absPath = path.resolve(__dirname, '..', '..', row.file_path);
             if (fs.existsSync(absPath)) { try { fs.unlinkSync(absPath); } catch (e) { } }

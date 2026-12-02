@@ -56,7 +56,9 @@ const LICENCAS_CONFIG = {
             'Certidão de falência',
             'Certidão Estadual de Distribuições Criminais',
             'Certidão Estadual de Distribuições Cíveis',
-            'Certidão de Ação Trabalhista em Tramitação'
+            'Certidão de Ação Trabalhista em Tramitação',
+            'CCT Sincoverg',
+            'CCT Seaac'
         ]
     }
 };
@@ -137,7 +139,7 @@ function getRegraLicenca(empresa, nome) {
         ) {
             return {
                 tipo: 'dia_01',
-                badgeTexto: 'Vencimento fixo: todo dia 01 do mês (notifica dia 01)'
+                badgeTexto: ''
             };
         }
 
@@ -147,7 +149,7 @@ function getRegraLicenca(empresa, nome) {
                 tipo: '90_dias',
                 cicloDias: 90,
                 defaultValidade: '2026-12-16',
-                badgeTexto: 'Vencimento fixo a cada 90 dias'
+                badgeTexto: ''
             };
         }
         if (nNorm.includes('distribuicoes criminais')) {
@@ -155,7 +157,7 @@ function getRegraLicenca(empresa, nome) {
                 tipo: '90_dias',
                 cicloDias: 90,
                 defaultValidade: '2026-12-11',
-                badgeTexto: 'Válida por 3 meses (90 dias)'
+                badgeTexto: ''
             };
         }
         if (nNorm.includes('distribuicoes civeis')) {
@@ -166,7 +168,7 @@ function getRegraLicenca(empresa, nome) {
                 cicloDias: 90,
                 defaultEmissao,
                 defaultValidade,
-                badgeTexto: 'Renovação a cada 90 dias (3 meses)'
+                badgeTexto: ''
             };
         }
         if (nNorm.includes('acao trabalhista')) {
@@ -174,7 +176,7 @@ function getRegraLicenca(empresa, nome) {
                 tipo: '90_dias',
                 cicloDias: 90,
                 defaultValidade: '2026-12-10',
-                badgeTexto: 'Válida por 3 meses (90 dias)'
+                badgeTexto: ''
             };
         }
     }
@@ -188,17 +190,21 @@ let licencasFiltro = ''; // texto de busca atual
 
 // ── Filtro de busca em tempo real ───────────────────────────
 window.filtrarLicencas = function(val) {
-    licencasFiltro = val.toLowerCase().trim();
+    licencasFiltro = String(val || '');
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const termo = norm(licencasFiltro).trim();
     document.querySelectorAll('.licenca-card, .licenca-card-empty').forEach(card => {
         const nomeEl = card.querySelector('.licenca-doc-nome');
         if (!nomeEl) return;
-        const nomeCard = nomeEl.textContent.toLowerCase();
-        card.style.display = (!licencasFiltro || nomeCard.includes(licencasFiltro)) ? '' : 'none';
+        const nomeCard = norm(nomeEl.textContent);
+        card.style.display = (!termo || nomeCard.includes(termo)) ? '' : 'none';
     });
     const grid = document.getElementById('licencas-grid-main');
     if (grid) {
         const visiveis = [...grid.querySelectorAll('.licenca-card, .licenca-card-empty')].filter(c => c.style.display !== 'none');
         const semResultado = grid.querySelector('#licencas-sem-resultado');
+        const lsrTexto = grid.querySelector('#lsr-texto');
+        if (lsrTexto) lsrTexto.textContent = licencasFiltro.trim();
         if (semResultado) semResultado.style.display = visiveis.length === 0 ? '' : 'none';
     }
 };
@@ -491,7 +497,7 @@ window.switchLicencaTab = function(key) {
 function isDocumentoSemValidade(empresa, nome) {
     const regra = getRegraLicenca(empresa, nome);
     if (regra) return false; // Se tem regra especial (ex: Cartão de CNPJ na América Rental ou Cadesp em Outras), TEM validade!
-    const SEM_VALIDADE_NOMES = ['cnpj', 'inscrição estadual', 'inscricao estadual', 'inscrição municipal', 'inscricao municipal', 'ltcat', 'contrato'];
+    const SEM_VALIDADE_NOMES = ['cnpj', 'inscrição estadual', 'inscricao estadual', 'inscrição municipal', 'inscricao municipal', 'ltcat', 'contrato', 'cct sincoverg', 'cct seaac'];
     const nLow = String(nome || '').toLowerCase();
     return SEM_VALIDADE_NOMES.some(s => nLow.includes(s));
 }
@@ -594,6 +600,8 @@ function renderLicencasContent() {
         }
 
         const mostrarCardAtivo = !!(licenca || validadeEfetiva);
+        const mostrarEmpresaBadge = licencasActiveTab !== 'outras-licencas';
+        const textoRegraBadge = (regra && regra.badgeTexto) ? regra.badgeTexto : '';
 
         return `
         <div class="licenca-card ${mostrarCardAtivo ? '' : 'licenca-card-empty'}" id="card-${idSafe}"
@@ -609,12 +617,14 @@ function renderLicencasContent() {
                     </div>
                     <div style="flex:1; min-width:0;">
                         <div class="licenca-doc-nome">${nome}</div>
+                        ${(mostrarEmpresaBadge || textoRegraBadge) ? `
                         <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin-top:2px;">
+                            ${mostrarEmpresaBadge ? `
                             <div class="licenca-empresa-badge" style="background:${cfg.bg}; color:${cfg.color}; border:1px solid ${cfg.border};">
                                 ${cfg.label}
-                            </div>
-                            ${regra ? `<span style="font-size:0.68rem; font-weight:700; padding:2px 7px; border-radius:999px; background:#fff; color:#475569; border:1px solid #cbd5e1;">${regra.badgeTexto}</span>` : ''}
-                        </div>
+                            </div>` : ''}
+                            ${textoRegraBadge ? `<span style="font-size:0.68rem; font-weight:700; padding:2px 7px; border-radius:999px; background:#fff; color:#475569; border:1px solid #cbd5e1;">${textoRegraBadge}</span>` : ''}
+                        </div>` : ''}
                     </div>
                     <!-- Badge status -->
                     <div class="licenca-status-badge" style="background:${status.bg}; color:${status.color}; border:1px solid ${status.color}33;">
@@ -636,11 +646,12 @@ function renderLicencasContent() {
                     <span>Nenhum documento cadastrado</span>
                 </div>`}
 
+                ${!semVal ? `
                 <!-- E-mail de notificação -->
                 <div class="licenca-validade-row" style="font-size:0.76rem; gap:6px; flex-wrap:wrap; color:${emailAtual ? '#1d4ed8' : '#94a3b8'};">
                     <i class="ph ph-envelope-simple"></i>
                     <span>${emailAtual ? `Notifica: <strong>${emailAtual}</strong>` : 'Sem e-mail de notificação definido'}</span>
-                </div>
+                </div>` : ''}
 
                 ${listaCopia.length ? `
                 <!-- E-mails que recebem cópia ao anexar (@) -->
@@ -667,16 +678,17 @@ function renderLicencasContent() {
                             <input type="file" accept=".pdf" style="display:none;"
                                 onchange="uploadLicenca(this, '${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}')">
                         </label>
-                        ${licenca ? `
+                        ${(licenca && !semVal) ? `
                         <button class="licenca-btn licenca-btn-edit" onclick="editLicencaModal('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}', ${licenca.id}, '${validadeEfetiva || ''}', '${emissaoEfetiva || ''}')" title="Alterar data de vencimento">
                             <i class="ph ph-calendar"></i> Data
                         </button>` : ''}
                     `}
+                    ${!semVal ? `
                     <button class="licenca-btn" onclick="editarEmailLicenca('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}')"
                         title="${emailAtual ? 'E-mail de notificação: ' + emailAtual : 'Definir e-mail de notificação de vencimento'}"
                         style="background:${emailAtual ? '#dbeafe' : '#f1f5f9'}; color:${emailAtual ? '#1d4ed8' : '#64748b'}; border:1px solid ${emailAtual ? '#93c5fd' : '#cbd5e1'};">
                         <i class="ph-bold ph-envelope-simple"></i>
-                    </button>
+                    </button>` : ''}
                     <button class="licenca-btn" onclick="editarEmailsCopiaLicenca('${licencasActiveTab}', '${nome.replace(/'/g,"\\'")}')"
                         title="${listaCopia.length ? 'E-mails que recebem cópia ao anexar (@): ' + listaCopia.join('; ') : 'Cadastrar e-mails que recebem cópia automática ao anexar (@)'}"
                         style="background:${listaCopia.length ? '#ccfbf1' : '#f1f5f9'}; color:${listaCopia.length ? '#0f766e' : '#64748b'}; border:1px solid ${listaCopia.length ? '#5eead4' : '#cbd5e1'};">
