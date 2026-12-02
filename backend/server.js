@@ -13463,6 +13463,18 @@ db.run(`CREATE TABLE IF NOT EXISTS recibos_observacoes (
     PRIMARY KEY (colaborador_id, mes, ano)
 )`);
 
+db.run(`CREATE TABLE IF NOT EXISTS recibos_log_acoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mes INTEGER NOT NULL,
+    ano INTEGER NOT NULL,
+    tipo TEXT NOT NULL,
+    data_hora TEXT NOT NULL,
+    usuario TEXT,
+    nomes_json TEXT DEFAULT '[]',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(mes, ano, tipo)
+)`);
+
 
 db.run(`CREATE TABLE IF NOT EXISTS admissao_assinaturas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -13535,6 +13547,60 @@ app.get('/api/recibos/historico/:mes/:ano', authenticateToken, (req, res) => {
         if (err) return res.status(500).json({ error: err.message });
         res.json(rows || []);
     });
+});
+
+// GET: Recupera logs persistentes das ações de Recibos (ponto, vt, recibos, anexo) por mês/ano
+app.get('/api/recibos/logs/:mes/:ano', authenticateToken, (req, res) => {
+    const mesInt = parseInt(req.params.mes, 10);
+    const anoInt = parseInt(req.params.ano, 10);
+    if (!mesInt || !anoInt) return res.status(400).json({ error: 'Mês e ano inválidos' });
+
+    db.all(
+        `SELECT tipo, data_hora, usuario, nomes_json FROM recibos_log_acoes WHERE mes = ? AND ano = ?`,
+        [mesInt, anoInt],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: err.message });
+            const map = {};
+            (rows || []).forEach(r => {
+                let nomes = [];
+                try { nomes = JSON.parse(r.nomes_json || '[]'); } catch (_) { nomes = []; }
+                map[r.tipo] = {
+                    dataHora: r.data_hora,
+                    usuario: r.usuario || null,
+                    nomes: Array.isArray(nomes) ? nomes : []
+                };
+            });
+            res.json(map);
+        }
+    );
+});
+
+// POST: Registra/atualiza log persistente de ação na tela de Recibos
+app.post('/api/recibos/logs', authenticateToken, (req, res) => {
+    const { mes, ano, tipo, dataHora, nomes } = req.body || {};
+    const mesInt = parseInt(mes, 10);
+    const anoInt = parseInt(ano, 10);
+    const tiposPermitidos = ['ponto', 'vt', 'recibos', 'anexo'];
+    if (!mesInt || !anoInt || !tipo || !tiposPermitidos.includes(String(tipo)) || !dataHora) {
+        return res.status(400).json({ error: 'Parâmetros inválidos para log de recibos' });
+    }
+    const usuario = (req.user && (req.user.nome || req.user.username || req.user.email)) || null;
+    const nomesJson = JSON.stringify(Array.isArray(nomes) ? nomes : []);
+
+    db.run(
+        `INSERT INTO recibos_log_acoes (mes, ano, tipo, data_hora, usuario, nomes_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(mes, ano, tipo) DO UPDATE SET
+             data_hora = excluded.data_hora,
+             usuario = COALESCE(excluded.usuario, recibos_log_acoes.usuario),
+             nomes_json = excluded.nomes_json,
+             updated_at = CURRENT_TIMESTAMP`,
+        [mesInt, anoInt, String(tipo), String(dataHora), usuario, nomesJson],
+        (err) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ ok: true });
+        }
+    );
 });
 
 // ═══════════════════════════════════════════════════════════════════

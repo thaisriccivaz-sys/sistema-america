@@ -206,6 +206,474 @@ function _ehDiaFolgaEscala(colab, dateStr) {
     return ds === 0 || ds === 6; // Sábado e Domingo = folga
 }
 
+// ─── CLASSIFICAÇÃO UNIFICADA DO DIA, BATIDAS REAIS E JANTAR ─────────────────
+
+/**
+ * Extrai { diaStr: 'YYYY-MM-DD', dt: Date(12:00) } de um registro diário do RHID.
+ */
+function _parseDataDiaRecibo(d) {
+    if (!d) return null;
+    const raw = String(d.date || d.dateTimeStr || d.data || d.dia || '').trim();
+    if (!raw) return null;
+    let iso = raw.substring(0, 10);
+    if (iso.includes('/')) {
+        const p = iso.split('/');
+        if (p.length === 3) {
+            iso = p[2].length === 4 ? `${p[2]}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}` : `${p[0]}-${p[1].padStart(2,'0')}-${p[2].padStart(2,'0')}`;
+        }
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+    const dt = new Date(iso + 'T12:00:00');
+    if (isNaN(dt.getTime())) return null;
+    return { diaStr: iso, dt };
+}
+
+/**
+ * Retorna os minutos efetivamente trabalhados no dia sem duplicar adicional noturno.
+ * Inclui chegada antecipada e saída após o horário (total apurado pelo RHID).
+ */
+function _getMinutosTrabalhadosDiaRecibo(d) {
+    if (!d) return 0;
+    const norm = parseInt(d.totalHorasTrabalhadas, 10) || 0;
+    if (norm > 0) return norm;
+    return parseInt(d.horasTotalNoturno, 10) || 0;
+}
+
+/**
+ * Calcula os minutos previstos da jornada contratual do dia, suportando múltiplos
+ * intervalos (separados por espaço ou quebra de linha) e turnos que viram a meia-noite.
+ */
+function _calcularHorasPrevistasDiaRecibo(d) {
+    if (!d) return 0;
+    const hu = parseInt(d.horasUteis, 10) || 0;
+    if (hu > 0) return hu;
+    const horStr = String(d.strHorarioContratualSimples || '').trim();
+    if (!horStr) return 0;
+    let total = 0;
+    const regex = /(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/g;
+    let m;
+    while ((m = regex.exec(horStr)) !== null) {
+        const ent = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+        const sai = parseInt(m[3], 10) * 60 + parseInt(m[4], 10);
+        if (sai > ent) {
+            total += (sai - ent);
+        } else if (sai < ent) {
+            // Turno noturno cruzando 00:00 (ex.: 23:00-05:00)
+            total += ((sai + 1440) - ent);
+        }
+    }
+    return total;
+}
+
+/**
+ * Filtra marcações falsas/internas do RHID para exibição e detecção de presença:
+ * - Ignora marcadores internos de ausência (_typeClassification='F', _typeEntradaSaida='D', 'Falta')
+ * - Ignora pré-assinaladas (P) e ocultas
+ * - Ignora 00:00 quando o dia tem 0 minutos trabalhados (preserva 00:00 real em turno noturno trabalhado)
+ */
+function _filtrarMarcacoesReaisRecibo(d) {
+    if (!d) return [];
+    const minTrab = _getMinutosTrabalhadosDiaRecibo(d);
+    const out = [];
+
+    if (Array.isArray(d.listAfdtManutencao) && d.listAfdtManutencao.length > 0) {
+        d.listAfdtManutencao.forEach(m => {
+            if (!m) return;
+            if (m.oculto === true) return;
+            if (m._typeClassification === 'F' || m._typeEntradaSaida === 'D') return;
+            if (m._typeRegister === 'P' || m.isPreAssigned === true || m.preAssigned === true) return;
+            if (typeof m.reason === 'string' && /^falta\b/i.test(m.reason.trim())) return;
+
+            const horaRaw = parseInt(m.hora, 10);
+            const horaNum = isNaN(horaRaw) ? 0 : horaRaw;
+            if (horaNum === 0 && minTrab === 0) return; // 00:00 fantasma em dia sem trabalho
+
+            const h = Math.floor(horaNum / 100).toString().padStart(2, '0');
+            const mn = (horaNum % 100).toString().padStart(2, '0');
+            const isManual = Boolean(m.isManual || m._typeRegister === 'I');
+            out.push({
+                texto: `${h}:${mn}${isManual ? ' (I)' : ''}`,
+                isManual,
+                horaNum
+            });
+        });
+        return out;
+    }
+
+    if (Array.isArray(d.marcacoes) && d.marcacoes.length > 0) {
+        d.marcacoes.forEach(m => {
+            const txt = String((m && (m.hora || m.time)) || m || '').trim();
+            if (!txt) return;
+            if (/^falta\b/i.test(txt)) return;
+            if (txt.includes('(P)')) return;
+            if ((txt === '00:00' || txt === '0:00') && minTrab === 0) return;
+            const isManual = txt.includes('(I)');
+            out.push({ texto: txt, isManual, horaNum: null });
+        });
+    }
+    return out;
+}
+
+function _isDeptoAdministrativoRecibo(c) {
+    if (!c) return false;
+    const dep = String(c.departamento || '').trim();
+    if (_recibosDeptTipoMap && _recibosDeptTipoMap[dep]) {
+        return _recibosDeptTipoMap[dep] === 'Administrativo';
+    }
+    return /\badministrativ/i.test(dep);
+}
+
+/**
+ * Regra única de classificação do dia (usada pela Tabela, Conferência e Cartão PDF).
+ */
+function _classificarDiaRecibo(c, d) {
+    const parsed = _parseDataDiaRecibo(d);
+    const diaStr = parsed ? parsed.diaStr : '';
+    const minTrab = _getMinutosTrabalhadosDiaRecibo(d);
+    const marcReais = _filtrarMarcacoesReaisRecibo(d);
+
+    const stRaw = String((d && (d.status || d.situacao || d.tipo)) || '').toLowerCase().trim();
+    const tipLow = String((d && d.toolTipAlert) || '').toLowerCase();
+    const abrLow = String((d && d.abreviationJustification) || '').toLowerCase().trim();
+    const justNomeRaw = String((d && (d.nomeJustificativa || d.justificativa || d.tipoJustificativa || d.motivoJustificativa || d.ocorrencia || d.descricaoOcorrencia)) || '').trim();
+    const justNomeLow = justNomeRaw.toLowerCase();
+
+    const semHor = (((d && d.idHorarioContratual) || 0) === 0 && String((d && d.strHorarioContratualSimples) || '').trim() === '');
+    const isHoliday = Boolean(d && (d.isHoliday === true || d.isHoliday === 1 || stRaw.includes('feriado')));
+    const isFolgaRHID = Boolean(d && (
+        d.folga === true ||
+        (d.dsrConsideradoMinutos || 0) > 0 ||
+        stRaw.includes('folg') ||
+        stRaw.includes('dsr') ||
+        stRaw.includes('f.c.') ||
+        semHor
+    ));
+    const temJustif = Boolean(d && (
+        (d.idJustification && d.idJustification > 0) ||
+        d.isAtestadoProntuario === true ||
+        stRaw.includes('justif') ||
+        stRaw.includes('atest')
+    ));
+    const isFolgaEscalaJust = temJustif && diaStr && typeof _ehDiaFolgaEscala === 'function'
+        ? _ehDiaFolgaEscala(c || {}, diaStr)
+        : false;
+
+    const ovMap = (typeof window !== 'undefined' && window._pontoTipoOverride) ? window._pontoTipoOverride : {};
+    const ov = (c && diaStr) ? ovMap[String(c.id) + '_' + diaStr] : undefined;
+
+    // 1. Férias
+    const isFerias = Boolean(d && (
+        d.isFerias === true ||
+        tipLow.includes('férias') || tipLow.includes('ferias') || tipLow.includes('vacation') ||
+        justNomeLow.includes('férias') || justNomeLow.includes('ferias') ||
+        stRaw.includes('férias') || stRaw.includes('ferias')
+    ));
+    if (isFerias) {
+        return {
+            tipo: 'ferias',
+            minTrab,
+            marcReais: [],
+            isFolgaOuFeriadoOrigem: true,
+            textoJustificativa: 'Férias'
+        };
+    }
+
+    // 2. Feriado, Folga ou DSR (ignora justificativa quando não houve trabalho >= 2h)
+    if (isHoliday) {
+        if (minTrab >= 120) {
+            return {
+                tipo: 'trabalhado_feriado',
+                minTrab,
+                marcReais,
+                isFolgaOuFeriadoOrigem: true,
+                textoJustificativa: ''
+            };
+        }
+        return {
+            tipo: 'feriado',
+            minTrab,
+            marcReais: [],
+            isFolgaOuFeriadoOrigem: true,
+            textoJustificativa: 'Feriado' + (d && d.holidayName ? ': ' + d.holidayName : '')
+        };
+    }
+
+    if ((isFolgaRHID || isFolgaEscalaJust) && minTrab < 120 && ov !== 'externo') {
+        return {
+            tipo: 'folga',
+            minTrab,
+            marcReais: minTrab > 0 ? marcReais : [],
+            isFolgaOuFeriadoOrigem: true,
+            textoJustificativa: 'Folga'
+        };
+    }
+
+    // 3 e 4. Justificativa em dia de trabalho
+    if (temJustif || ov === 'externo' || ov === 'justificado') {
+        const allMarcJson = ((d && (d.listAfdtManutencao || d.marcacoes)) || [])
+            .map(m => JSON.stringify(m || '')).join(' ').toLowerCase();
+        const isErroPonto = tipLow.includes('erro no ponto') || justNomeLow.includes('erro no ponto');
+        const isExternoAuto = (
+            tipLow.includes('trabalho externo') || tipLow.includes('trab. externo') ||
+            tipLow.includes('trab externo') || tipLow.includes('externo') ||
+            stRaw.includes('externo') || stRaw.includes('trab. ext') || stRaw === 'te' ||
+            abrLow === 'te' || abrLow === 't.e.' || abrLow.startsWith('te ') || abrLow.includes('ext') ||
+            justNomeLow.includes('externo') ||
+            allMarcJson.includes('externo') || allMarcJson.includes('trabalho ext')
+        );
+
+        if (ov === 'externo' || (ov !== 'justificado' && isExternoAuto)) {
+            return {
+                tipo: 'trab_externo',
+                minTrab,
+                marcReais,
+                isFolgaOuFeriadoOrigem: false,
+                textoJustificativa: 'Trab. Externo'
+            };
+        }
+
+        if (isErroPonto || minTrab >= 120) {
+            return {
+                tipo: 'trabalhado',
+                minTrab,
+                marcReais,
+                isFolgaOuFeriadoOrigem: false,
+                textoJustificativa: ''
+            };
+        }
+
+        const ehAtestado = Boolean(
+            (d && d.isAtestadoProntuario === true) ||
+            tipLow.includes('atestado') || tipLow.includes('medic') || tipLow.includes('licen') ||
+            justNomeLow.includes('atestado') || justNomeLow.includes('medic') ||
+            abrLow.includes('atest') || abrLow === 'am'
+        );
+        return {
+            tipo: ehAtestado ? 'atestado' : 'justificado',
+            minTrab,
+            // Quando minTrab === 0, ignora horários (I) espelhados da escala para exibir o texto da justificativa
+            marcReais: minTrab > 0 ? marcReais : [],
+            isFolgaOuFeriadoOrigem: false,
+            textoJustificativa: ehAtestado ? 'Atestado Médico' : 'Justificado'
+        };
+    }
+
+    // 5. Folga ou DSR com horas trabalhadas (>= 2h)
+    if (isFolgaRHID && minTrab >= 120) {
+        return {
+            tipo: 'trabalhado_folga',
+            minTrab,
+            marcReais,
+            isFolgaOuFeriadoOrigem: true,
+            textoJustificativa: ''
+        };
+    }
+
+    // 6. Dia de trabalho sem horas e sem justificativa = Falta injustificada
+    const isEmAndamento = Boolean(d && d.isTurnoEmAndamentoSistema === true);
+    const flagFalta = Boolean(d && (
+        d.faltaDiaInteiro === true ||
+        parseInt(d.faltasDiasInteiro, 10) > 0 ||
+        parseInt(d.faltaDiaInteiro, 10) > 0
+    ));
+    if (!isEmAndamento && minTrab === 0 && marcReais.length === 0 && (flagFalta || !semHor)) {
+        return {
+            tipo: 'falta',
+            minTrab: 0,
+            marcReais: [],
+            isFolgaOuFeriadoOrigem: false,
+            textoJustificativa: 'Falta'
+        };
+    }
+
+    // 7. Demais dias = Trabalhado
+    return {
+        tipo: 'trabalhado',
+        minTrab,
+        marcReais,
+        isFolgaOuFeriadoOrigem: false,
+        textoJustificativa: ''
+    };
+}
+
+/**
+ * Regra unificada de elegibilidade ao Jantar (usada pela coluna Jantar e pela cor Roxa da Conferência):
+ * - Dias fora de 01/M..fim/M (ex.: 26 a 31 do mês anterior): NUNCA contam e NUNCA ficam roxos.
+ * - Departamento Administrativo: NUNCA recebe jantar.
+ * - Chegada antecipada e saída após o horário contam integralmente (via minTrab = totalHorasTrabalhadas).
+ * - Tolerância diária de 10 minutos (CLT) para o gatilho de +3h extras: exige mais de 3h além da tolerância (minTrab > hPrev + 190).
+ * - Dia útil normal: minTrab >= 540 (9h) E minTrab > hPrev + 190.
+ * - Sábado com jornada curta (<= 5h): minTrab >= 661 (11h01) E minTrab > hPrev + 190.
+ * - Domingo sem escala regular, folga, feriado ou Intermitente: minTrab >= 720 (12h00).
+ */
+function _elegivelJantarRecibo(c, d, classificacao, dentroPeriodoVR) {
+    if (!dentroPeriodoVR) return false;
+    if (_isDeptoAdministrativoRecibo(c)) return false;
+
+    const cls = classificacao || _classificarDiaRecibo(c, d);
+    const minTrab = cls.minTrab;
+    if (minTrab <= 0) return false;
+
+    const isIntermitente = String((c && c.tipo_contrato) || '').toLowerCase().includes('intermitente');
+    if (isIntermitente) return minTrab >= 720;
+
+    // Se o dia é originalmente folga, feriado ou DSR trabalhado, exige sempre 12h (720 min)
+    if (cls.isFolgaOuFeriadoOrigem) return minTrab >= 720;
+
+    const parsed = _parseDataDiaRecibo(d);
+    const dow = parsed ? parsed.dt.getDay() : -1;
+    const hPrev = _calcularHorasPrevistasDiaRecibo(d);
+
+    // Domingo sem escala explícita (ou sem horário previsto) exige 12h
+    if (hPrev <= 0) return minTrab >= 720;
+    if (dow === 0 && typeof _ehDiaFolgaEscala === 'function' && parsed && _ehDiaFolgaEscala(c || {}, parsed.diaStr)) {
+        return minTrab >= 720;
+    }
+
+    const TOLERANCIA_JANTAR_MIN = 10; // 10 min diários (CLT)
+    const limiarExtra = hPrev + 180 + TOLERANCIA_JANTAR_MIN; // > previsto + 3h + 10min
+
+    // Sábado com jornada curta (até 5h = 300 min): exige pelo menos 11h01 (661 min)
+    if (dow === 6 && hPrev <= 300) {
+        return minTrab >= 661 && minTrab > limiarExtra;
+    }
+
+    // Dia normal de escala: mínimo 9h (540 min) E mais de 3h extras além da tolerância de 10 min
+    return minTrab >= 540 && minTrab > limiarExtra;
+}
+
+/**
+ * Calcula de forma unificada os contadores do período 01/M..fim/M (Folgas VR, Faltas VR, Faltas VC, Jantar e diasVR)
+ * usando exatamente a mesma classificação da Conferência de Ponto.
+ */
+function _recalcularResumoVRVCDeApuracao(c, apuracaoParaCartao, ano, mes, feriadosNacionaisOpt) {
+    const janelaIniStr = `${ano}-${String(mes).padStart(2,'0')}-01`;
+    const ultimoDia = new Date(ano, mes, 0).getDate();
+    const janelaFimStr = `${ano}-${String(mes).padStart(2,'0')}-${String(ultimoDia).padStart(2,'0')}`;
+    const admissaoIso = (c && c.data_admissao) ? String(c.data_admissao).substring(0, 10) : null;
+
+    const mTr = String((c && c.meio_transporte) || '').toLowerCase();
+    const isVC = typeof _isVC === 'function' ? _isVC(mTr) : false;
+    const isIntermitente = String((c && c.tipo_contrato) || '').toLowerCase().includes('intermitente');
+
+    const deptLow = String((c && c.departamento) || '').toLowerCase();
+    const cargoLow = String((c && c.cargo) || '').toLowerCase();
+    const nomeLow = _recNome(c || {}).toLowerCase();
+    const isCargoSupervisao = deptLow.includes('supervis') || cargoLow.includes('supervis')
+        || cargoLow.includes('sup.') || cargoLow.startsWith('sup ') || nomeLow.includes('thais ricci vaz');
+    const lista = Array.isArray(apuracaoParaCartao) ? apuracaoParaCartao : [];
+    const temBatidaReal = lista.some(d => _getMinutosTrabalhadosDiaRecibo(d) > 0 || _filtrarMarcacoesReaisRecibo(d).length > 0);
+    const isSupervisaoSemPonto = isCargoSupervisao && !temBatidaReal;
+
+    let folgasTotal = 0;
+    let faltasTotal = 0;
+    let folgasVR = 0;
+    let faltasVR = 0;
+    let folgasVT = 0;
+    let faltasVT = 0;
+    let diasExtra = 0;
+    let diasVR = 0;
+
+    const feriadosRHIDNoMes = new Set();
+
+    lista.forEach(d => {
+        const parsed = _parseDataDiaRecibo(d);
+        if (!parsed) return;
+        if (parsed.diaStr < janelaIniStr || parsed.diaStr > janelaFimStr) return; // Dias 26-31 do M-1 não entram em VR/VC/Jantar
+        if (admissaoIso && parsed.diaStr < admissaoIso) return;
+
+        if (d.isHoliday === true || d.isHoliday === 1) {
+            feriadosRHIDNoMes.add(parsed.diaStr);
+        }
+
+        const cls = _classificarDiaRecibo(c, d);
+        d.perdeVRPorHoras = false;
+
+        if (cls.tipo === 'trabalhado' || cls.tipo === 'trabalhado_folga' || cls.tipo === 'trabalhado_feriado' || cls.tipo === 'trab_externo') {
+            diasVR++;
+        } else if (cls.tipo === 'folga' || cls.tipo === 'feriado') {
+            folgasTotal++;
+            folgasVR++;
+            folgasVT++;
+        } else if (cls.tipo === 'ferias') {
+            folgasTotal++;
+            folgasVR++;
+            if (isVC) {
+                faltasVT++; // No VC, férias descontam
+            } else {
+                folgasVT++;
+            }
+        } else if (cls.tipo === 'atestado' || cls.tipo === 'justificado') {
+            // Atestado/justificado sem horas -> soma em Folgas VR (não vai para Faltas VR), mas continua descontando no VC
+            folgasTotal++;
+            folgasVR++;
+            faltasVT++;
+        } else if (cls.tipo === 'falta') {
+            // Apenas faltas sem justificativa vão para Faltas VR (e descontam VC)
+            faltasTotal++;
+            faltasVR++;
+            faltasVT++;
+        }
+
+        if (_elegivelJantarRecibo(c, d, cls, true)) {
+            diasExtra++;
+        }
+    });
+
+    if (isSupervisaoSemPonto) {
+        const feriadosNacSet = new Set(feriadosNacionaisOpt || (_feriadosBrasil && _feriadosBrasil[ano]) || []);
+        let folgasSup = 0;
+        for (let dia = 1; dia <= ultimoDia; dia++) {
+            const iso = `${ano}-${String(mes).padStart(2,'0')}-${String(dia).padStart(2,'0')}`;
+            if (admissaoIso && iso < admissaoIso) continue;
+            const dtIt = new Date(iso + 'T12:00:00');
+            const dow = dtIt.getDay();
+            if (dow === 0 || dow === 6) {
+                folgasSup++;
+            } else if (feriadosNacSet.has(iso) || _isFeriadoSPGru(dtIt) || feriadosRHIDNoMes.has(iso)) {
+                folgasSup++;
+            }
+        }
+        folgasTotal = folgasSup;
+        folgasVR = folgasSup;
+        folgasVT = folgasSup;
+        faltasTotal = 0;
+        faltasVR = 0;
+        faltasVT = 0;
+    }
+
+    if (isIntermitente) {
+        faltasTotal = 0;
+        faltasVR = 0;
+        faltasVT = 0;
+    }
+
+    if (_isDeptoAdministrativoRecibo(c)) {
+        diasExtra = 0;
+    }
+
+    return {
+        folgas: folgasTotal,
+        folgasVR,
+        faltasVR,
+        folgasVT,
+        faltasVT,
+        faltas: faltasTotal,
+        diasExtra,
+        diasVR
+    };
+}
+
+if (typeof window !== 'undefined') {
+    window._parseDataDiaRecibo = _parseDataDiaRecibo;
+    window._getMinutosTrabalhadosDiaRecibo = _getMinutosTrabalhadosDiaRecibo;
+    window._calcularHorasPrevistasDiaRecibo = _calcularHorasPrevistasDiaRecibo;
+    window._filtrarMarcacoesReaisRecibo = _filtrarMarcacoesReaisRecibo;
+    window._classificarDiaRecibo = _classificarDiaRecibo;
+    window._elegivelJantarRecibo = _elegivelJantarRecibo;
+    window._recalcularResumoVRVCDeApuracao = _recalcularResumoVRVCDeApuracao;
+}
+
 /**
  * ─── NOVA REGRA DE CRÉDITO ──────────────────────────────────────────────────
  *
@@ -406,7 +874,8 @@ window.initRecibosView = async function () {
         }
     }
 
-    await Promise.all([_loadDeptsTipo(), _loadColabs()]);
+    await _loadDeptsTipo();
+    await _loadColabs();
 };
 
 // ─── CSS spin ─────────────────────────────────────────────────────────────────
@@ -444,23 +913,91 @@ function _recHideBannerAnexando() {
     document.body.style.paddingTop = '';
 }
 
-// ─── LOG DE AUDITORIA DAS AÇÕES ──────────────────────────────────────────────
-// Salva no localStorage por chave: recibos_log_{mes}_{ano}
-// Tipos: 'ponto', 'recibos', 'anexo'
+// ─── LOG DE AUDITORIA DAS AÇÕES (Persistido no Banco SQLite + cache local) ──
+// Tipos: 'ponto' (VC/VR), 'vt', 'recibos', 'anexo'
+window._recLogsCache = window._recLogsCache || {};
 
 function _recLog_key(mes, ano) {
     return `recibos_log_${String(mes).padStart(2,'0')}_${ano}`;
 }
 
-function _recLog_registrar(tipo, mes, ano, nomes) {
-    if (!nomes || !nomes.length) return;
+function _recLog_obterAtual(mes, ano) {
     const key = _recLog_key(mes, ano);
-    let log = {};
-    try { log = JSON.parse(localStorage.getItem(key) || '{}'); } catch(e) {}
+    let local = {};
+    try { local = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { local = {}; }
+    const mem = (window._recLogsCache && window._recLogsCache[key]) || {};
+    return Object.assign({}, local, mem);
+}
+
+async function _recLog_carregarDoBanco(mes, ano) {
+    if (!mes || !ano) return;
+    const key = _recLog_key(mes, ano);
+    let local = {};
+    try { local = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { local = {}; }
+    window._recLogsCache[key] = Object.assign({}, local, window._recLogsCache[key] || {});
+
+    try {
+        const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
+        const res = await fetch(`${apiBase}/recibos/logs/${parseInt(mes, 10)}/${parseInt(ano, 10)}`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!res.ok) return;
+        const dbLogs = await res.json() || {};
+
+        // Migrar automaticamente para o banco eventuais logs antigos que só existiam no localStorage
+        ['ponto', 'vt', 'recibos', 'anexo'].forEach(tipo => {
+            if (!dbLogs[tipo] && local[tipo] && local[tipo].dataHora) {
+                dbLogs[tipo] = local[tipo];
+                fetch(`${apiBase}/recibos/logs`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify({
+                        mes: parseInt(mes, 10),
+                        ano: parseInt(ano, 10),
+                        tipo,
+                        dataHora: local[tipo].dataHora,
+                        nomes: Array.isArray(local[tipo].nomes) ? local[tipo].nomes : []
+                    })
+                }).catch(() => {});
+            }
+        });
+
+        window._recLogsCache[key] = dbLogs;
+        try { localStorage.setItem(key, JSON.stringify(dbLogs)); } catch (e) {}
+        _recLog_renderizarPainel();
+    } catch (e) {
+        console.warn('[Recibos] Falha ao carregar logs de auditoria:', e.message);
+    }
+}
+
+function _recLog_registrar(tipo, mes, ano, nomes) {
+    if (!nomes || !nomes.length || !mes || !ano) return;
+    const key = _recLog_key(mes, ano);
+    const log = _recLog_obterAtual(mes, ano);
     const agora = new Date();
     const dt = `${String(agora.getDate()).padStart(2,'0')}/${String(agora.getMonth()+1).padStart(2,'0')}/${agora.getFullYear()} ${String(agora.getHours()).padStart(2,'0')}:${String(agora.getMinutes()).padStart(2,'0')}`;
-    log[tipo] = { dataHora: dt, nomes: nomes };
-    try { localStorage.setItem(key, JSON.stringify(log)); } catch(e) {}
+    const entry = { dataHora: dt, nomes: nomes };
+    log[tipo] = entry;
+    window._recLogsCache[key] = log;
+    try { localStorage.setItem(key, JSON.stringify(log)); } catch (e) {}
+
+    // Persistir no banco de dados para todos os usuários e computadores
+    try {
+        const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
+        fetch(`${apiBase}/recibos/logs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({
+                mes: parseInt(mes, 10),
+                ano: parseInt(ano, 10),
+                tipo,
+                dataHora: dt,
+                nomes: Array.isArray(nomes) ? nomes : []
+            })
+        }).catch(err => console.warn('[Recibos] Erro ao persistir log no servidor:', err.message));
+    } catch (e) {}
 }
 
 function _recLog_renderizarPainel() {
@@ -468,9 +1005,7 @@ function _recLog_renderizarPainel() {
     if (!painel) return;
     const mes = parseInt(document.getElementById('rec-mes')?.value || new Date().getMonth()+1);
     const ano = parseInt(document.getElementById('rec-ano')?.value || new Date().getFullYear());
-    const key = _recLog_key(mes, ano);
-    let log = {};
-    try { log = JSON.parse(localStorage.getItem(key) || '{}'); } catch(e) {}
+    const log = _recLog_obterAtual(mes, ano);
 
     const cfg = [
         { tipo: 'ponto',   icon: 'ph-fingerprint',  label: 'VC e VR buscados',  cor: '#475569', bg: '#f1f5f9', borda: '#e2e8f0' },
@@ -489,11 +1024,13 @@ function _recLog_renderizarPainel() {
 
     const badges = cfg.map(c => {
         const entry = log[c.tipo];
-        if (!entry) return null;
-        const nomesCurtos = entry.nomes.slice(0, 5);
-        const extraNum = entry.nomes.length - 5;
+        if (!entry || !entry.dataHora) return null;
+        const listaNomes = Array.isArray(entry.nomes) ? entry.nomes : [];
+        const nomesCurtos = listaNomes.slice(0, 5);
+        const extraNum = listaNomes.length - 5;
         const extra = extraNum > 0 ? `\n+${extraNum} mais... (Clique para ver todos)` : '';
-        const tooltipText = `${c.label}\n${entry.dataHora}\n\n${nomesCurtos.join('\n')}${extra}`;
+        const porUsuario = entry.usuario ? ` (${entry.usuario})` : '';
+        const tooltipText = `${c.label}\n${entry.dataHora}${porUsuario}\n\n${nomesCurtos.join('\n')}${extra}`;
         const html = `<div
             style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;background:${c.bg};border:1px solid ${c.borda};cursor:pointer;transition:filter 0.2s;"
             data-reclog="${encodeURIComponent(tooltipText)}"
@@ -521,9 +1058,7 @@ function _recLog_renderizarPainel() {
 window._recLogShowModal = function(tipo) {
     const mes = parseInt(document.getElementById('rec-mes')?.value || new Date().getMonth()+1);
     const ano = parseInt(document.getElementById('rec-ano')?.value || new Date().getFullYear());
-    const key = _recLog_key(mes, ano);
-    let log = {};
-    try { log = JSON.parse(localStorage.getItem(key) || '{}'); } catch(e) {}
+    const log = _recLog_obterAtual(mes, ano);
     const entry = log[tipo];
     if (!entry) return;
 
@@ -534,13 +1069,15 @@ window._recLogShowModal = function(tipo) {
         'anexo': 'Docs anexados'
     }[tipo] || tipo;
 
-    const listHtml = entry.nomes.map(n => `<div style="padding:6px 0;border-bottom:1px solid #e2e8f0;font-size:0.85rem;color:#333;">${n}</div>`).join('');
+    const listaNomes = Array.isArray(entry.nomes) ? entry.nomes : [];
+    const listHtml = listaNomes.map(n => `<div style="padding:6px 0;border-bottom:1px solid #e2e8f0;font-size:0.85rem;color:#333;">${n}</div>`).join('');
+    const porUsuario = entry.usuario ? ` por <strong>${entry.usuario}</strong>` : '';
 
     if (typeof Swal !== 'undefined') {
         window._recLogHideTip();
         Swal.fire({
             title: lbl,
-            html: `<div style="margin-bottom:10px;font-size:0.8rem;color:#64748b;">${entry.dataHora} — ${entry.nomes.length} colaborador(es)</div>
+            html: `<div style="margin-bottom:10px;font-size:0.8rem;color:#64748b;">${entry.dataHora}${porUsuario} — ${listaNomes.length} colaborador(es)</div>
                    <div style="text-align:left;max-height:300px;overflow-y:auto;padding-right:8px;">${listHtml}</div>`,
             showConfirmButton: true,
             confirmButtonText: 'Fechar',
@@ -1201,16 +1738,14 @@ window._isSupervisao = function(c) {
     const sel = _recibosSelecoes ? _recibosSelecoes[c.id] : null;
     if (sel && sel.apuracaoDiaria && sel.apuracaoDiaria.length > 0) {
         const temPontoReal = sel.apuracaoDiaria.some(d => {
-            const trb = (d.diasTrabalhados || 0) > 0 || (d.totalHorasTrabalhadas || 0) > 0;
-            const batidas = d.marcacoes && d.marcacoes.length > 0;
-            return trb || batidas;
+            return _getMinutosTrabalhadosDiaRecibo(d) > 0 || _filtrarMarcacoesReaisRecibo(d).length > 0;
         });
         if (temPontoReal) return false;
     }
 
     const dept = (c.departamento || '').toLowerCase();
     const cargo = (c.cargo || '').toLowerCase();
-    const nome = (c.nome || '').toLowerCase();
+    const nome = _recNome(c).toLowerCase();
     return dept.includes('supervis') || cargo.includes('supervis') || cargo.includes('sup.') || cargo.startsWith('sup ') || nome.includes('thais ricci vaz');
 };
 
@@ -1690,19 +2225,68 @@ window._recBuscarVCVR = async function () {
         badge.innerHTML = `<i class="ph ph-spinner" style="animation:rec-spin 1s linear infinite;"></i> Buscando VC/VR ${sels.length} colaborador${sels.length>1?'es':''}...`;
     }
 
+    const feriadosAnoAtual = await _getFeriados(ano);
+    const janelaIniStr = `${ano}-${String(mes).padStart(2,'0')}-01`;
+    const ultimoDiaMes = new Date(ano, mes, 0).getDate();
+    const janelaFimStr = `${ano}-${String(mes).padStart(2,'0')}-${String(ultimoDiaMes).padStart(2,'0')}`;
+    const janelaConfIniStr = `${anoPrev}-${String(mesPrev).padStart(2,'0')}-26`;
+    const ultimoDiaMesAnt = new Date(anoPrev, mesPrev, 0).getDate();
+    const fimMesAntStr = `${anoPrev}-${String(mesPrev).padStart(2,'0')}-${String(ultimoDiaMesAnt).padStart(2,'0')}`;
+
     let ok = 0, semCadastro = 0, semApuracao = 0, erroApi = 0;
     const errosDetalhes = [];
     const nomesSemCadastro = [];
     const nomesErroApi = [];
+    const idsParaSalvar = new Set();
 
-    const maxConcurrency = 8;
+    // Concorrência controlada (4 colaboradores × 2 meses = máx. 8 requisições simultâneas) + retry automático
+    const maxConcurrency = 4;
     let i = 0;
+
+    async function _fetchPontoComRetry(cpfLimpo, m, a) {
+        const url = `${API_URL}/diretoria/controlid/ponto-colaborador?cpf=${encodeURIComponent(cpfLimpo)}&mes=${m}&ano=${a}`;
+        for (let tent = 0; tent < 2; tent++) {
+            try {
+                const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } });
+                if (!res.ok) {
+                    if (tent === 0) { await new Promise(r => setTimeout(r, 800)); continue; }
+                    return { okHttp: false, data: null, erroApi: `HTTP ${res.status}` };
+                }
+                const data = await res.json();
+                if (data && (data.error || data.apuracaoErro)) {
+                    if (tent === 0) { await new Promise(r => setTimeout(r, 800)); continue; }
+                    return { okHttp: true, data, erroApi: String(data.error || data.apuracaoErro) };
+                }
+                return { okHttp: true, data, erroApi: null };
+            } catch (err) {
+                if (tent === 0) { await new Promise(r => setTimeout(r, 800)); continue; }
+                return { okHttp: false, data: null, erroApi: err.message || 'Falha de rede' };
+            }
+        }
+        return { okHttp: false, data: null, erroApi: 'Falha desconhecida' };
+    }
+
+    const RHID_ARRAY_FIELDS = ['records','listaDias','lista','itens','dias','data','items','apuracao','result','results'];
+    function extrairDiaria(dataRaw) {
+        if (!dataRaw || !dataRaw.apuracaoRaw) return [];
+        try {
+            const p = typeof dataRaw.apuracaoRaw === 'string' ? JSON.parse(dataRaw.apuracaoRaw) : dataRaw.apuracaoRaw;
+            if (Array.isArray(p)) return p;
+            if (p && typeof p === 'object') {
+                for (const field of RHID_ARRAY_FIELDS) {
+                    if (Array.isArray(p[field]) && p[field].length > 0) return p[field];
+                }
+                const k = Object.keys(p).find(key => Array.isArray(p[key]) && p[key].length > 0);
+                if (k) return p[k];
+                if (p.date || p.dateTimeStr) return [p];
+            }
+        } catch (e) { console.error('[extrairDiaria] erro:', e.message); }
+        return [];
+    }
 
     const worker = async () => {
         while (i < sels.length) {
             const c = sels[i++];
-            // Manter editados: salva snapshot dos campos da tabela antes de buscar o ponto
-            // O ponto (apuracaoDiaria) sempre será atualizado; os campos editados serão restaurados depois
             const _snapshotEditado = (window._recManterEditados && _recibosSelecoes[c.id]?.is_editado)
                 ? {
                     diasTrabalhados: _recibosSelecoes[c.id].diasTrabalhados,
@@ -1719,445 +2303,133 @@ window._recBuscarVCVR = async function () {
                     edited_fields:   Object.assign({}, _recibosSelecoes[c.id].edited_fields),
                 }
                 : null;
+
             const cpf = (c.cpf || '').replace(/\D/g, '');
             if (!cpf || cpf.length < 8) {
                 _recibosSelecoes[c.id].pontoStatus = 'erro';
                 semCadastro++;
                 nomesSemCadastro.push(_recNome(c));
+                errosDetalhes.push(`${_recNome(c)}: CPF inválido ou ausente`);
                 continue;
             }
+
             try {
-                // ── 1. Buscar ponto do MÊS SELECIONADO (M) e do M-1 em paralelo ──────
-                //    A janela 28/M-1 → 28/M abrange dados dos dois meses.
-                const [res1, res2] = await Promise.all([
-                    fetch(`${API_URL}/diretoria/controlid/ponto-colaborador?cpf=${encodeURIComponent(cpf)}&mes=${mes}&ano=${ano}`,
-                          { headers: { 'Authorization': `Bearer ${token}` } }),
-                    fetch(`${API_URL}/diretoria/controlid/ponto-colaborador?cpf=${encodeURIComponent(cpf)}&mes=${mesPrev}&ano=${anoPrev}`,
-                          { headers: { 'Authorization': `Bearer ${token}` } })
+                const admissaoIso = c.data_admissao ? String(c.data_admissao).substring(0, 10) : null;
+                const precisaMesAnt = !admissaoIso || admissaoIso <= fimMesAntStr;
+
+                const [r1, r2] = await Promise.all([
+                    _fetchPontoComRetry(cpf, mes, ano),
+                    precisaMesAnt ? _fetchPontoComRetry(cpf, mesPrev, anoPrev) : Promise.resolve({ okHttp: true, data: { encontrado: false, apuracaoRaw: [] }, erroApi: null })
                 ]);
-                const data1 = res1.ok ? await res1.json() : null; // M (selecionado)
-                const data2 = res2.ok ? await res2.json() : null; // M-1 (anterior)
 
-
-                // ── 2. Combinar apuracao diaria dos dois meses ─────────────────────
-                const RHID_ARRAY_FIELDS = ['records','listaDias','lista','itens','dias','data','items','apuracao','result','results'];
-                function extrairDiaria(dataRaw, label) {
-                    if (!dataRaw) { console.warn('[extrairDiaria] dataRaw nulo', label); return []; }
-                    if (!dataRaw.apuracaoRaw) { console.warn('[extrairDiaria] apuracaoRaw ausente', label); return []; }
-                    try {
-                        let p = typeof dataRaw.apuracaoRaw === 'string'
-                            ? JSON.parse(dataRaw.apuracaoRaw) : dataRaw.apuracaoRaw;
-                        if (Array.isArray(p)) { console.log('[extrairDiaria]', label, '-> array direto, length:', p.length); return p; }
-                        if (p && typeof p === 'object') {
-                            for (const field of RHID_ARRAY_FIELDS) {
-                                if (Array.isArray(p[field]) && p[field].length > 0) { console.log('[extrairDiaria]', label, '-> campo', field); return p[field]; }
-                            }
-                            const k = Object.keys(p).find(key => Array.isArray(p[key]) && p[key].length > 0); if (k) return p[k];
-                            if (p.date || p.dateTimeStr) return [p];
-                        }
-                        return [];
-                    } catch(e) { console.error('[extrairDiaria] erro:', e.message); return []; }
+                // ── Proteção contra erro silencioso do RHID: nunca gravar zeros quando a API falhar ──
+                if (r1.erroApi || (precisaMesAnt && r2.erroApi)) {
+                    const msgErro = r1.erroApi || r2.erroApi;
+                    _recibosSelecoes[c.id].pontoStatus = 'erro';
+                    erroApi++;
+                    nomesErroApi.push(_recNome(c));
+                    errosDetalhes.push(`${_recNome(c)}: erro RHID (${msgErro})`);
+                    continue;
                 }
 
-                const diaria1 = extrairDiaria(data1, 'M='+mes);
-                const diaria2 = extrairDiaria(data2, 'M-1='+mesPrev);
-                const diariaTotal = [...diaria2, ...diaria1];
-                console.log('[ponto] ' + c.nome_completo + ' M=' + diaria1.length + ' M-1=' + diaria2.length);
+                const data1 = r1.data;
+                const data2 = r2.data;
+                const diaria1 = extrairDiaria(data1);
+                const diaria2 = extrairDiaria(data2);
 
-                function parseDia(d) {
-                    let str = String(d.date || d.dateTimeStr || '').substring(0, 10);
-                    if (!str) return null;
-                    let dt = new Date(str + 'T00:00:00');
-                    if (isNaN(dt)) {
-                        const p = str.split('/');
-                        if (p.length === 3) dt = new Date(`${p[2]}-${p[1]}-${p[0]}T00:00:00`);
+                // Deduplicar por dia ISO e ordenar cronologicamente na janela 26/M-1 -> fim/M
+                const mapaDias = new Map();
+                [...diaria2, ...diaria1].forEach(d => {
+                    const parsed = _parseDataDiaRecibo(d);
+                    if (!parsed) return;
+                    if (parsed.diaStr < janelaConfIniStr || parsed.diaStr > janelaFimStr) return;
+                    if (admissaoIso && parsed.diaStr < admissaoIso) return;
+                    mapaDias.set(parsed.diaStr, d);
+                });
+                const apuracaoParaCartao = Array.from(mapaDias.entries())
+                    .sort((a, b) => a[0].localeCompare(b[0]))
+                    .map(entry => entry[1]);
+
+                const deptLow = (c.departamento || '').toLowerCase();
+                const cargoLow = (c.cargo || '').toLowerCase();
+                const nomeLow = _recNome(c).toLowerCase();
+                const isCargoSupervisao = deptLow.includes('supervis') || cargoLow.includes('supervis')
+                    || cargoLow.includes('sup.') || cargoLow.startsWith('sup ') || nomeLow.includes('thais ricci vaz');
+                const temBatidaReal = apuracaoParaCartao.some(d => _getMinutosTrabalhadosDiaRecibo(d) > 0 || _filtrarMarcacoesReaisRecibo(d).length > 0);
+                const isSupervisaoSemPonto = isCargoSupervisao && !temBatidaReal;
+
+                const encontrado = Boolean(data1?.encontrado || data2?.encontrado || apuracaoParaCartao.length > 0);
+
+                if (!encontrado && !isSupervisaoSemPonto) {
+                    // Colaborador comum não encontrado / sem apuração no RHID -> sinaliza erro amarelo e não grava zeros
+                    _recibosSelecoes[c.id].pontoStatus = 'erro';
+                    if (data1?.aviso && String(data1.aviso).toLowerCase().includes('cpf')) {
+                        semCadastro++;
+                        nomesSemCadastro.push(_recNome(c));
+                        errosDetalhes.push(`${_recNome(c)}: não encontrado no RHID`);
+                    } else {
+                        semApuracao++;
+                        errosDetalhes.push(`${_recNome(c)}: sem apuração no período selecionado`);
                     }
-                    return isNaN(dt) ? null : dt;
+                    continue;
                 }
 
-                let faltasJanela = 0;
-                const MIN_VR = 120; // 2 horas em minutos — nova regra: qualquer dia com ≥ 2h trabalhadas gera VR
-                // Cartão de Ponto = mesmos dias da janela de desconto (não mais o mês M-1 completo)
-                const apuracaoParaCartao = [];
+                // ── Contagem unificada (01/M a fim/M) usando a mesma regra da Conferência ──
+                const resumo = _recalcularResumoVRVCDeApuracao(c, apuracaoParaCartao, ano, mes, feriadosAnoAtual);
 
-                // Data de admissão: ignora dias anteriores à entrada do colaborador
-                // nas deduções (folgas, faltas, feriados). O crédito (VR/VT) usa
-                // o mês inteiro normalmente — os dias pré-admissão são tratados no adiantamento.
-                const admissaoColab = c.data_admissao
-                    ? new Date(c.data_admissao + 'T00:00:00')
-                    : null;
-
-                diariaTotal.forEach(d => {
-                    const dt = parseDia(d);
-                    if (!dt) return;
-                    if (dt < janelaConfIni || dt > janelaConfFim) return; // fora da janela MÁXIMA (26 a fim do mês atual)
-                    if (admissaoColab && dt < admissaoColab) return; // antes da admissão → ignora
-
-                    // Inclui no Cartão de Ponto TUDO da janela de conferência
-                    apuracaoParaCartao.push(d);
-
-                    // A partir daqui, cálculo do VR/VC: só aplica para os dias dentro da janela 01/M a Fim/M
-                    if (dt < janelaIni) return;
-
-                    // ── Determinação de FALTA baseada nos dados do RHID (espelha backend) ──
-                    // ORDEM IMPORTANTE: folga/DSR/feriado é verificado ANTES de faltaDiaInteiro
-                    // (ControlID pode retornar faltaDiaInteiro=true em dias de folga atribuída)
-                    const horasTrab = d.totalHorasTrabalhadas || 0;
-                    // IMPORTANTE: usar apenas horas reais — diasTrabalhados pode ser 1 em dias faltosos
-                    const trabalhou = horasTrab > 0;
-                    const statusRHID = (d.status || d.situacao || d.tipo || '').toString().toLowerCase();
-
-                    // 1º: Folga/DSR/Feriado explícito — NUNCA é falta (tratado como folga)
-                    const isFolga = statusRHID.includes('folg') || statusRHID.includes('dsr') ||
-                                    statusRHID.includes('feriado') || statusRHID.includes('f.c.') ||
-                                    d.folga === true || d.isHoliday === true || d.isHoliday === 1;
-
-                    // 2º: DSR via campo específico
-                    const isDSR = (d.dsrConsideradoMinutos || 0) > 0;
-
-                    // 3º: Dia sem horário contratual previsto = folga/DSR implícito
-                    const idHorario = d.idHorarioContratual || 0;
-                    const strHorario = (d.strHorarioContratualSimples || '').trim();
-                    const semHorarioPrevisto = (idHorario === 0 && strHorario === '');
-
-                    // 4º: Justificado — verifica pelo campo idJustification OU pelo status
-                    //     EXCEÇÃO: 'erro no ponto' não é falta — é dia trabalhado corrigido
-                    const toolTipAlertRaw = (d.toolTipAlert || '').toLowerCase();
-                    const erroNoPonto = toolTipAlertRaw.includes('erro no ponto');
-                    const isJustificado = !erroNoPonto && (
-                        statusRHID.includes('justif') ||
-                        (d.idJustification && d.idJustification > 0)
-                    );
-
-                    // ── Classificação unificada — mesma lógica da exibição ──────────
-                    // Isso garante que o que a conferência mostra é exatamente o que é descontado.
-                    // (faltasJanela e folgasJanela serão recalculados abaixo após apuracaoParaCartao estar completo)
-                });
-
-                // ── 3b. Contagem unificada de faltas e folgas ─────────────────────
-                // Usa a MESMA lógica de classificação da conferência de ponto
-                // para garantir consistência total entre exibição e desconto.
-                let faltasTotal = 0;
-                let faltasJustificadasTotal = 0; // Somente dias com idJustification (faltas reais c/ justificativa)
-                let folgasTotal = 0;
-                let folgasVR = 0, faltasVR = 0, folgasVT = 0, faltasVT = 0;
-
-                apuracaoParaCartao.forEach(d => {
-                    // ── Folgas/Faltas de VR/VC: apenas de 01/M em diante ──
-                    // Os dias 26–31 do mês anterior ficam visíveis na conferência de ponto
-                    // mas NÃO são descontados de VR/VC (período de desconto = 01/M a fim/M).
-                    const _dtFiltro2 = parseDia(d);
-                    if (!_dtFiltro2 || _dtFiltro2 < janelaIni) return;
-
-                    // IMPORTANTE: totalHorasTrabalhadas já inclui horas noturnas
-                    // NÃO somar horasTotalNoturno (seria dupla contagem para noturnos)
-                    const hT2 = d.totalHorasTrabalhadas || 0;
-                    const trb2 = (d.diasTrabalhados || 0) > 0 || hT2 > 0;
-                    const st2 = (d.status || d.situacao || d.tipo || '').toString().toLowerCase();
-                    const isFolgaSt2 = st2.includes('folg') || st2.includes('dsr') || st2.includes('feriado');
-                    const isDSR2 = (d.dsrConsideradoMinutos || 0) > 0;
-                    const semHor2 = ((d.idHorarioContratual || 0) === 0
-                                 && (d.strHorarioContratualSimples || '').trim() === '');
-                    const isFolgaFlag2 = d.folga === true || d.isHoliday === true || d.isHoliday === 1;
-
-                    let tipo2 = '';
-                    // ── Férias (ControlID) = folga para fins de recibo ──────────────
-                    // Apenas toolTipAlert e d.isFerias (setado pelo backend) são fontes confiáveis
-                    const _tip2 = (d.toolTipAlert || '').toLowerCase();
-                    const isFerias2 = d.isFerias === true
-                        || _tip2.includes('férias') || _tip2.includes('ferias') || _tip2.includes('vacation');
-                    if (isFerias2) {
-                        tipo2 = 'folga'; // Férias → trata como folga (sem desconto VT/VR, sem falta)
-                    } else if (d.isHoliday) {
-                        tipo2 = hT2 >= 120 ? '' : 'folga'; // Feriado: se trabalhou 6h+ não desconta
-                    } else if (d.idJustification) {
-                        const ob2 = (d.toolTipAlert || '').toLowerCase();
-                        const abr2 = (d.abreviationJustification || '').toLowerCase().trim();
-                        const st2  = (d.status || d.situacao || d.tipo || '').toString().toLowerCase();
-                        const isErroP2  = ob2.includes('erro no ponto');
-                        const isExterno2 = ob2.includes('trabalho externo') || ob2.includes('trab. externo')
-                                        || ob2.includes('trab externo') || ob2.includes('externo')
-                                        || (ob2.includes('servi') && ob2.includes('externo'))
-                                        // Campo status/situacao do RHID
-                                        || st2.includes('externo') || st2.includes('trab. ext')
-                                        || st2 === 'te'
-                                        // Abreviação do RHID (ex: "TE", "T.E.", "TRAB.EXT.")
-                                        || abr2 === 'te' || abr2 === 't.e.' || abr2.startsWith('te ')
-                                        || abr2.includes('ext')
-                                        // ── Texto nas entradas de marcação (listAfdtManutencao) ──────────
-                                        // O RHID escreve "Trabalho Externo" como texto nas marcações
-                                        || (d.listAfdtManutencao || d.marcacoes || []).some(m => {
-                                            const _j = JSON.stringify(m || '').toLowerCase();
-                                            return _j.includes('externo') || _j.includes('trabalho ext');
-                                        });
-                        // ── NOVA REGRA: dia de folga da escala NÃO desconta VR/VT/VC ──
-                        // Se o atestado/justificativa cobre um dia que é folga programada
-                        // pela escala do colaborador, tratar como folga (sem desconto).
-                        const dStr2Just = String(d.date || d.dateTimeStr || '').substring(0, 10);
-                        const isFolgaEscala2 = typeof _ehDiaFolgaEscala === 'function'
-                            && _ehDiaFolgaEscala(c, dStr2Just);
-                        if (isFolgaEscala2 && hT2 < MIN_VR) {
-                            tipo2 = 'folga'; // Folga da escala sem horas suficientes → não desconta
-                        } else if (isErroP2 || isExterno2 || hT2 > 0) {
-                            tipo2 = ''; // Trabalhado (erro de ponto / trabalho externo → não conta falta)
-                        } else {
-                            tipo2 = 'justificado'; // Falta justificada genuína
-                        }
-                    } else if (isFolgaSt2 || isFolgaFlag2 || isDSR2) {
-                        const dStr2 = String(d.date || d.dateTimeStr || '').substring(0, 10);
-                        const dParsed2 = new Date(dStr2 + 'T12:00:00');
-                        const isDom2 = !isNaN(dParsed2) && dParsed2.getDay() === 0;
-                        const limiteDsr = 120; // isDom2 ? 120 : MIN_VR;
-                        tipo2 = hT2 >= limiteDsr ? '' : 'folga';
-                    } else if (semHor2 && trb2) {
-                        // Dia de descanso (sem horário) mas trabalhou:
-                        // SAB: precisa de 6h (360min) para ganhar VR; abaixo disso = ainda é folga descontada
-                        // DOM / outros: precisa de 2h (120min)
-                        const dStr2 = String(d.date || d.dateTimeStr || '').substring(0, 10);
-                        const dParsed2 = new Date(dStr2 + 'T12:00:00');
-                        const isSat2 = !isNaN(dParsed2) && dParsed2.getDay() === 6;
-                        const vrLimite2 = 120;
-                        if (hT2 < vrLimite2) tipo2 = 'folga'; // trabalho insuficiente → folga
-                        // else tipo2 = '' (trabalhou o suficiente → conta como VR)
-                    } else if (semHor2 && !trb2) {
-                        tipo2 = 'folga'; // Dia de descanso sem trabalho
-                    } else if (d.faltaDiaInteiro || (!trb2 && !semHor2)) {
-                        tipo2 = 'falta';
-                    }
-
-                    d.perdeVRPorHoras = false; // Nova regra: ≥ 2h sempre gera VR — sem penalidade por horas
-
-                    const mTr = (c.meio_transporte || '').toLowerCase();
-                    const isVC = typeof _isVC === 'function' ? _isVC(mTr) : false;
-
-                    if (tipo2 === 'justificado' || tipo2 === 'falta') {
-                        faltasTotal++;
-                        if (tipo2 === 'justificado') faltasJustificadasTotal++;
-                        faltasVR++;
-                        faltasVT++;
-                    } else if (tipo2 === 'folga') {
-                        folgasTotal++;
-                        folgasVR++;
-                        folgasVT++;
-                    } else if (tipo2 === 'ferias') {
-                        folgasTotal++; // Global accounts as folga
-                        folgasVR++; // Férias é folga no VR
-                        if (isVC) {
-                            faltasVT++; // Para Vale Combustível, Férias desconta (Falta)
-                        } else {
-                            folgasVT++; // Para Vale Transporte, Férias NÃO desconta (Folga)
-                        }
-                    }
-                });
-
-                faltasJanela = faltasTotal; // será aplicado em s.faltas abaixo
-                const faltasJustificadasJanela = faltasJustificadasTotal; // só justificadas (supervisão)
-
-
-                // ── 4. Calcular CRÉDITO pelo mês SEGUINTE (M+1) ──────────────────
-                //    Selecionando Maio → crédito para Junho
-                //    EXCEÇÃO: Intermitente → crédito = dias trabalhados no próprio período
                 const isIntermitente = (c.tipo_contrato || '').toLowerCase().includes('intermitente');
-
                 let diasCredito;
                 if (isIntermitente) {
-                    // Intermitente: conta apenas os dias efetivamente trabalhados na janela
                     diasCredito = apuracaoParaCartao.filter(d => {
-                        const h = d.totalHorasTrabalhadas || d.horasUteis || 0;
-                        return (d.diasTrabalhados || 0) > 0 || h > 0;
+                        const parsed = _parseDataDiaRecibo(d);
+                        if (!parsed || parsed.diaStr < janelaIniStr || parsed.diaStr > janelaFimStr) return false;
+                        return _getMinutosTrabalhadosDiaRecibo(d) > 0;
                     }).length;
                 } else {
                     diasCredito = await _calcularDiasEscala(c, creditAno, creditMes);
                 }
 
                 const s = _recibosSelecoes[c.id];
-                s.diasTrabalhados = diasCredito; // dias de escala p/ VT/VC
-                s.folgasVR = folgasVR;
-                s.faltasVR = faltasVR;
-                s.folgasVT = folgasVT;
-                s.faltasVT = faltasVT;
+                s.diasTrabalhados = diasCredito;
+                s.diasVR          = apuracaoParaCartao.length > 0 ? resumo.diasVR : diasCredito;
+                s.folgas          = resumo.folgas;
+                s.folgasVR        = resumo.folgasVR;
+                s.faltasVR        = resumo.faltasVR;
+                s.folgasVT        = resumo.folgasVT;
+                s.faltasVT        = resumo.faltasVT;
+                s.faltas          = resumo.faltas;
+                s.diasExtra       = resumo.diasExtra;
+                s.isAutoSupervisao = isSupervisaoSemPonto;
 
-                // ── diasVR = dias com VR na janela RHID ──────────────────────────
-                // Regra VR (nova): todo dia em que o colaborador trabalhou >= 2h (MIN_VR = 120min) conta VR.
-                // Exclui: dias com idJustification e 0h trabalhadas (ausência real sem horas).
-                // Inclui: TRABALHADO qualquer horário ≥ 2h, DSR/Feriado ≥ 2h, dias agendados com horário.
-                // Fallback final: sem dados RHID → usa dias de escala.
                 if (apuracaoParaCartao.length > 0) {
-                    s.diasVR = apuracaoParaCartao.filter(d => {
-                        // Trabalho externo: campo/serviço fora do escritório → sempre conta VR
-                        if (d.idJustification) {
-                            const abrVR = (d.abreviationJustification || '').toLowerCase().trim();
-                            const obVR  = (d.toolTipAlert || '').toLowerCase();
-                            const isExtVR = obVR.includes('externo')
-                                         || abrVR === 'te' || abrVR === 't.e.'
-                                         || abrVR.startsWith('te ') || abrVR.includes('ext');
-                            if (isExtVR) return true; // trab. externo → conta VR
-                            // Nova regra: se trabalhou ≥ 2h mesmo com justificativa → conta VR
-                            if ((d.totalHorasTrabalhadas || 0) >= MIN_VR) return true;
-                            return false; // falta justificada sem horas → não conta VR
-                        }
-
-                        // Dia agendado = tem horário contratual cadastrado no RHID
-                        const temHorario = (d.idHorarioContratual || 0) > 0
-                                        || (d.strHorarioContratualSimples || '').trim() !== '';
-                        if (temHorario) return true; // agendado → conta
-
-                        // FALLBACK: trabalhou >= 2h sem horário cadastrado (nova regra unificada — vale para todos os dias)
-                        const minTrabFallback = d.totalHorasTrabalhadas || 0;
-                        return minTrabFallback >= MIN_VR; // MIN_VR = 120min = 2h
-                    }).length;
-                } else {
-                    s.diasVR = diasCredito; // fallback: sem dados RHID → usa escala
+                    s.apuracaoDiaria = apuracaoParaCartao;
                 }
 
-                // ── Jantar = trabalhou (previsto + 3h) E mínimo 9h totais ──────────────────────────
-                // Regra: colaborador trabalha 3h além do previsto E totaliza pelo menos 9h no dia.
-                // Sem escala prevista (DSR): exige mínimo 12h.
-                // Administrativo nunca recebe jantar.
-                const _parseHorasPrevistas = (d) => {
-                    // Tenta usar horasUteis do RHID primeiro
-                    if (d.horasUteis && d.horasUteis > 0) return d.horasUteis;
-                    // Faz parse do horário contratual
-                    const horStr = (d.strHorarioContratualSimples || '').trim();
-                    if (!horStr) return 0;
-                    let total = 0;
-                    horStr.split(/[\r\n]+/).forEach(p => {
-                        const m = p.trim().match(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/);
-                        if (m) {
-                            const sai = parseInt(m[3])*60 + parseInt(m[4]);
-                            const ent = parseInt(m[1])*60 + parseInt(m[2]);
-                            if (sai > ent) total += (sai - ent);
-                        }
-                    });
-                    return total;
-                };
-                const tipoDepto = _recibosDeptTipoMap[(c.departamento||'').trim()] || '';
-                if (tipoDepto !== 'Administrativo' && apuracaoParaCartao.length > 0) {
-                    s.diasExtra = apuracaoParaCartao.filter(d => {
-                        // Jantar: apenas dias de 01/M em diante (mesma janela de VR/VC)
-                        const _dtJantar = parseDia(d);
-                        if (!_dtJantar || _dtJantar < janelaIni) return false;
-
-                        const minTrab = d.totalHorasTrabalhadas || 0;
-                        // Intermitente: jantar apenas a partir de 12h trabalhadas (não importa o horário previsto)
-                        if (isIntermitente) return minTrab >= 720;
-                        const hPrev = _parseHorasPrevistas(d);
-                        if (hPrev > 0) {
-                            // SAB com jornada curta (≤5h = ≤300min): jantar exige mínimo 11h01 (661min)
-                            // Aplica-se ao SAB meio-dia (ex: "08:00-12:00", 4h)
-                            const dStr = String(d.date || d.dateTimeStr || '').substring(0,10);
-                            const dParsed = new Date(dStr + 'T12:00:00');
-                            const isSatTbl = !isNaN(dParsed) && dParsed.getDay() === 6;
-                            const minJantar = (isSatTbl && hPrev <= 300) ? 661 : 540;
-                            return minTrab >= Math.max(hPrev + 180, minJantar);
-                        }
-                        // Sem escala (DSR, etc.): mínimo 12h (720min)
-                        return minTrab >= 720;
-                    }).length;
-                } else if (tipoDepto === 'Administrativo') {
-                    s.diasExtra = 0;
-                }
-                // (se não há apuração, mantém diasExtra que veio do histórico ou do RHID)
-
-                // ── Calcular FOLGAS da janela ──────────────────────────────────────
-                // Agora usa folgasTotal da contagem unificada acima
-                // Intermitente: nunca tem faltas; Supervisão: sem desconto de faltas
-                const isSupervisaoColab = (() => {
-                    const dept = (c.departamento || '').toLowerCase();
-                    const cargo = (c.cargo || '').toLowerCase();
-                    return dept.includes('supervis') || cargo.includes('supervis')
-                        || cargo.includes('sup.') || cargo.startsWith('sup ');
-                })();
-
-                if (isSupervisaoColab) {
-                    // Supervisão trabalha Seg-Sex:
-                    // Folgas = todos os SAB + DOM no período + feriados em dias úteis
-                    let folgasSup = 0;
-                    // Contar SAB e DOM pelo calendário (independente do RHID)
-                    for (let dtIt = new Date(janelaIni); dtIt <= janelaFim; dtIt.setDate(dtIt.getDate() + 1)) {
-                        const dow = dtIt.getDay();
-                        if (dow === 0 || dow === 6) folgasSup++; // DOM e SAB
-                    }
-                    // Adicionar feriados que caíram em dia útil (Seg-Sex) — apenas do período 01/M em diante
-                    apuracaoParaCartao.forEach(d => {
-                        if (d.isHoliday) {
-                            const dtH = parseDia(d);
-                            if (dtH && dtH >= janelaIni) {
-                                const dow = dtH.getDay();
-                                if (dow >= 1 && dow <= 5) folgasSup++; // Feriado em dia útil
-                            }
-                        }
-                    });
-                    s.folgas = folgasSup;
-                    s.folgasVR = folgasSup;
-                    s.folgasVT = folgasSup;
-                } else {
-                    s.folgas = folgasTotal;
-                    s.folgasVR = folgasVR;
-                    s.folgasVT = folgasVT;
+                if (window._isColabFerias(c, ano, mes)) {
+                    s.faltas = 0;
+                    s.faltasVR = 0;
                 }
 
+                s.pontoStatus = 'ok';
+                ok++;
+                idsParaSalvar.add(c.id);
 
-
-
-                // ── 5. Aplicar faltas da janela + metadados ──────────────────────
-                // "encontrado" = RHID achou dados no mês selecionado OU mês anterior
-                // OU há registros na janela (colaborador novo que só tem dados em M)
-                const encontrado = data1?.encontrado || data2?.encontrado || apuracaoParaCartao.length > 0;
-
-                if (encontrado) {
-                    // Intermitente: sem faltas. Supervisão: conta apenas falta com justificativa
-                    // (não conta ausências simples que o RHID detecta incorretamente)
-                    s.faltas = isIntermitente ? 0
-                             : isSupervisaoColab ? faltasJustificadasJanela
-                             : faltasJanela;
-                             
-                    s.faltasVR = isIntermitente ? 0
-                             : isSupervisaoColab ? faltasJustificadasTotal
-                             : faltasVR;
-                             
-                    s.faltasVT = isIntermitente ? 0
-                             : isSupervisaoColab ? faltasJustificadasTotal
-                             : faltasVT;
-
-                    // Cartão de ponto: período 28/M-1 → 28/M
-                    if (apuracaoParaCartao.length > 0) {
-                        s.apuracaoDiaria = apuracaoParaCartao;
-                    }
-                    // Nota: diasExtra (jantar) já foi calculado acima a partir da apuração diária (> 10h)
-
-                    // Férias: zera faltas
-                    const isFerias = window._isColabFerias(c, ano, mes);
-                    if (isFerias) s.faltas = 0;
-
-                    // Status: erro apenas se M (selecionado) não tem dados E não há registros na janela
-                    // (data2 pode não ter dados para colaboradores recém-admitidos — isso é normal)
-                    const aviso = data1?.aviso && !data1?.encontrado && apuracaoParaCartao.length === 0;
-                    s.pontoStatus = aviso ? 'erro' : 'ok';
-                    if (aviso) { semApuracao++; errosDetalhes.push(`${_recNome(c)}: sem apuração no mês selecionado`); }
-                    else ok++;
-
-                } else {
-                    // Não encontrado em nenhum dos dois meses e sem registros na janela
-                    // Não encontrado em nenhum dos dois meses e sem registros na janela
-                    s.faltas      = 0;
-                    s.folgas      = 0;
-                    s.faltasVR    = 0;
-                    s.faltasVT    = 0;
-                    s.folgasVR    = 0;
-                    s.folgasVT    = 0;
-                    s.pontoStatus = 'ok';
-                    ok++;
-                }
-
-                // Manter editados: restaurar campos da tabela — mas preservar apuracaoDiaria nova do RHID
+                // Manter editados: preserva edições manuais, mas recalcula Jantar (diasExtra) salvo se o próprio Jantar foi editado manualmente
                 if (_snapshotEditado) {
-                    const _novaApuracao = _recibosSelecoes[c.id].apuracaoDiaria; // salva ponto novo ANTES de restaurar
-                    Object.assign(_recibosSelecoes[c.id], _snapshotEditado);
-                    _recibosSelecoes[c.id].apuracaoDiaria = _novaApuracao;        // re-aplica ponto novo
-                    _recibosSelecoes[c.id].is_editado = true;
+                    const _novaApuracao = s.apuracaoDiaria;
+                    const _novoJantar   = s.diasExtra;
+                    Object.assign(s, _snapshotEditado);
+                    s.apuracaoDiaria = _novaApuracao;
+                    if (!_snapshotEditado.edited_fields || !_snapshotEditado.edited_fields.diasExtra) {
+                        s.diasExtra = _novoJantar;
+                    }
+                    s.is_editado = true;
+                } else {
+                    s.is_editado = false;
+                    s.edited_fields = {};
+                    s.valVTEdit = null;
+                    s.valVREdit = null;
                 }
-
             } catch (ex) {
                 _recibosSelecoes[c.id].pontoStatus = 'erro';
                 erroApi++;
@@ -2167,81 +2439,58 @@ window._recBuscarVCVR = async function () {
         }
     };
 
-
-    // ── RECALCULAR supervisores por escala (nova regra) ─────────────────────
-    // Supervisores auto-preenchidos passam a usar o crédito pela escala do mês atual
-    for (const c of sels) {
-        const s = _recibosSelecoes[c.id];
-        if (s && s.isAutoSupervisao) {
-            const diasEscala = await _calcularDiasEscala(c, ano, mes);
-            s.diasTrabalhados = diasEscala;
-            s.diasVR          = diasEscala;
-            s.faltas          = 0;
-            s.pontoStatus     = 'ok';
-        }
-    }
-    // ───────────────────────────────────────────────────────────────────
-
     const workers = Array.from({ length: maxConcurrency }).map(() => worker());
     await Promise.all(workers);
 
+    // ── Consolidação pós-busca (roda DEPOIS dos workers, corrigindo supervisores sem ponto) ──
     for (const c of sels) {
         const s = _recibosSelecoes[c.id];
-        if (s) {
-            if (window._isSupervisao(c)) { 
-                s.faltas = 0; 
-                s.faltasVT = 0;
-                s.faltasVR = 0;
+        if (!s || !idsParaSalvar.has(c.id)) continue;
+        if (window._isSupervisao(c)) {
+            if (!s.diasTrabalhados) {
+                const diasEscala = await _calcularDiasEscala(c, creditAno, creditMes);
+                s.diasTrabalhados = diasEscala;
+                s.diasVR = diasEscala;
             }
-            if (s.folgasVT === undefined) s.folgasVT = s.folgas;
-            if (s.faltasVT === undefined) s.faltasVT = s.faltas;
-            if (s.folgasVR === undefined) s.folgasVR = s.folgas;
-            if (s.faltasVR === undefined) s.faltasVR = s.faltas;
-            
-            if (!(window._recManterEditados && s.is_editado)) {
-                s.is_editado = false;
-                s.edited_fields = {};
-                s.valVTEdit = null;
-                s.valVREdit = null;
-            }
+            s.faltas = 0;
+            s.faltasVT = 0;
+            s.faltasVR = 0;
         }
     }
 
-
-
-
-
     _renderTabela();
 
-    // Salvar apuração automaticamente no backend após a busca
+    // Salvar apuração automaticamente no backend APENAS dos colaboradores importados com sucesso
     try {
-        const itensSalvar = sels.map(c => ({
-            // valorVR is now per-collaborator below
-            colaborador_id: c.id,
-            dias_trabalhados: _recibosSelecoes[c.id].diasTrabalhados,
-            dias_vr: _recibosSelecoes[c.id].diasVR,
-            faltas: _recibosSelecoes[c.id].faltas,
-            folgas: _recibosSelecoes[c.id].folgas || 0,
-            folgas_vt: _recibosSelecoes[c.id].folgasVT || 0,
-            faltas_vt: _recibosSelecoes[c.id].faltasVT || 0,
-            folgas_vr: _recibosSelecoes[c.id].folgasVR || 0,
-            faltas_vr: _recibosSelecoes[c.id].faltasVR || 0,
-            dias_extra: _recibosSelecoes[c.id].diasExtra,
-            valor_vr: (c.folha_vr && parseFloat(c.folha_vr_valor) > 0) ? parseFloat(c.folha_vr_valor) : (window._recibosValorVR || 35.00),
-            dias_uteis_vt: _recibosSelecoes[c.id].diasUteisVT || 0,
-            faltas_vtn: _recibosSelecoes[c.id].faltasVTN || 0,
-            extras_vt: _recibosSelecoes[c.id].extrasVT || 0,
-            valor_vt: _recibosSelecoes[c.id].valorVT || 0,
-            apuracao_diaria: (_recibosSelecoes[c.id].apuracaoDiaria && _recibosSelecoes[c.id].apuracaoDiaria.length > 0) ? JSON.stringify(_recibosSelecoes[c.id].apuracaoDiaria) : null,
-            valor_vr_editado: _recibosSelecoes[c.id].valVREdit !== undefined ? _recibosSelecoes[c.id].valVREdit : null,
-            valor_vt_editado: _recibosSelecoes[c.id].valVTEdit !== undefined ? _recibosSelecoes[c.id].valVTEdit : null,
-            edited_fields: _recibosSelecoes[c.id].edited_fields && Object.keys(_recibosSelecoes[c.id].edited_fields).length > 0 ? JSON.stringify(_recibosSelecoes[c.id].edited_fields) : "{}"
-        }));
-        fetch(`${API_URL}/recibos/salvar`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ mes, ano, itens: itensSalvar })
-        }).catch(e => console.warn('Erro ao auto-salvar histórico após busca do ponto:', e));
+        const colabsSalvar = sels.filter(c => idsParaSalvar.has(c.id));
+        if (colabsSalvar.length > 0) {
+            const itensSalvar = colabsSalvar.map(c => ({
+                colaborador_id: c.id,
+                dias_trabalhados: _recibosSelecoes[c.id].diasTrabalhados,
+                dias_vr: _recibosSelecoes[c.id].diasVR,
+                faltas: _recibosSelecoes[c.id].faltas,
+                folgas: _recibosSelecoes[c.id].folgas || 0,
+                folgas_vt: _recibosSelecoes[c.id].folgasVT || 0,
+                faltas_vt: _recibosSelecoes[c.id].faltasVT || 0,
+                folgas_vr: _recibosSelecoes[c.id].folgasVR || 0,
+                faltas_vr: _recibosSelecoes[c.id].faltasVR || 0,
+                dias_extra: _recibosSelecoes[c.id].diasExtra,
+                valor_vr: (c.folha_vr && parseFloat(c.folha_vr_valor) > 0) ? parseFloat(c.folha_vr_valor) : (window._recibosValorVR || 35.00),
+                dias_uteis_vt: _recibosSelecoes[c.id].diasUteisVT || 0,
+                faltas_vtn: _recibosSelecoes[c.id].faltasVTN || 0,
+                extras_vt: _recibosSelecoes[c.id].extrasVT || 0,
+                valor_vt: _recibosSelecoes[c.id].valorVT || 0,
+                apuracao_diaria: (_recibosSelecoes[c.id].apuracaoDiaria && _recibosSelecoes[c.id].apuracaoDiaria.length > 0) ? JSON.stringify(_recibosSelecoes[c.id].apuracaoDiaria) : null,
+                valor_vr_editado: _recibosSelecoes[c.id].valVREdit !== undefined ? _recibosSelecoes[c.id].valVREdit : null,
+                valor_vt_editado: _recibosSelecoes[c.id].valVTEdit !== undefined ? _recibosSelecoes[c.id].valVTEdit : null,
+                edited_fields: _recibosSelecoes[c.id].edited_fields && Object.keys(_recibosSelecoes[c.id].edited_fields).length > 0 ? JSON.stringify(_recibosSelecoes[c.id].edited_fields) : "{}"
+            }));
+            fetch(`${API_URL}/recibos/salvar`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ mes, ano, itens: itensSalvar })
+            }).catch(e => console.warn('Erro ao auto-salvar histórico após busca do ponto:', e));
+        }
     } catch (e) {
         console.warn('Erro preparatorio ao auto-salvar:', e);
     }
@@ -2435,8 +2684,38 @@ window._recBuscarVT = async function () {
     }
 
     let okVT = 0, erroVT = 0;
-    const maxConcVT = 8;
+    const maxConcVT = 4;
     let iVT = 0;
+    const nomesVTBuscados = [];
+
+    const janelaConfIniVT = `${anoPrevVT}-${String(mesPrevVT).padStart(2,'0')}-26`;
+    const ultimoDiaMesVT = new Date(ano, mes, 0).getDate();
+    const janelaConfFimVT = `${ano}-${String(mes).padStart(2,'0')}-${String(ultimoDiaMesVT).padStart(2,'0')}`;
+    const ultimoDiaMesAntVT = new Date(anoPrevVT, mesPrevVT, 0).getDate();
+    const fimMesAntStrVT = `${anoPrevVT}-${String(mesPrevVT).padStart(2,'0')}-${String(ultimoDiaMesAntVT).padStart(2,'0')}`;
+
+    async function _fetchVTComRetry(cpfLimpo, m, a) {
+        const url = `${API_URL}/diretoria/controlid/ponto-colaborador?cpf=${encodeURIComponent(cpfLimpo)}&mes=${m}&ano=${a}`;
+        for (let tent = 0; tent < 2; tent++) {
+            try {
+                const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } });
+                if (!res.ok) {
+                    if (tent === 0) { await new Promise(r => setTimeout(r, 800)); continue; }
+                    return { okHttp: false, data: null, erroApi: `HTTP ${res.status}` };
+                }
+                const data = await res.json();
+                if (data && (data.error || data.apuracaoErro)) {
+                    if (tent === 0) { await new Promise(r => setTimeout(r, 800)); continue; }
+                    return { okHttp: true, data, erroApi: String(data.error || data.apuracaoErro) };
+                }
+                return { okHttp: true, data, erroApi: null };
+            } catch (err) {
+                if (tent === 0) { await new Promise(r => setTimeout(r, 800)); continue; }
+                return { okHttp: false, data: null, erroApi: err.message || 'Falha de rede' };
+            }
+        }
+        return { okHttp: false, data: null, erroApi: 'Falha desconhecida' };
+    }
 
     const workerVT = async () => {
         while (iVT < sels.length) {
@@ -2465,18 +2744,24 @@ window._recBuscarVT = async function () {
             }
 
             try {
+                const admissaoIso = c.data_admissao ? String(c.data_admissao).substring(0, 10) : null;
+                const precisaMesAnt = !admissaoIso || admissaoIso <= fimMesAntStrVT;
+
                 // Buscar ponto dos dois meses que compõem a janela 26→25
-                const [resMes, resMesAnt] = await Promise.all([
-                    fetch(`${API_URL}/diretoria/controlid/ponto-colaborador?cpf=${encodeURIComponent(cpf)}&mes=${mes}&ano=${ano}`,
-                          { headers: { 'Authorization': `Bearer ${token}` } }),
-                    fetch(`${API_URL}/diretoria/controlid/ponto-colaborador?cpf=${encodeURIComponent(cpf)}&mes=${mesPrevVT}&ano=${anoPrevVT}`,
-                          { headers: { 'Authorization': `Bearer ${token}` } })
+                const [rMes, rMesAnt] = await Promise.all([
+                    _fetchVTComRetry(cpf, mes, ano),
+                    precisaMesAnt ? _fetchVTComRetry(cpf, mesPrevVT, anoPrevVT) : Promise.resolve({ okHttp: true, data: { encontrado: false, apuracaoRaw: [] }, erroApi: null })
                 ]);
 
-                const dataMes    = resMes.ok    ? await resMes.json()    : null;
-                const dataMesAnt = resMesAnt.ok ? await resMesAnt.json() : null;
+                if (rMes.erroApi || (precisaMesAnt && rMesAnt.erroApi)) {
+                    s.vtStatus = 'erro';
+                    erroVT++;
+                    continue;
+                }
 
-                // Unir todos os dias de ambos os meses com extração robusta do apuracaoRaw
+                const dataMes    = rMes.data;
+                const dataMesAnt = rMesAnt.data;
+
                 const extrair = (dataRaw) => {
                     if (!dataRaw || !dataRaw.apuracaoRaw) return [];
                     try {
@@ -2495,31 +2780,31 @@ window._recBuscarVT = async function () {
 
                 const diasMes    = extrair(dataMes);
                 const diasMesAnt = extrair(dataMesAnt);
-                const todosDias  = [...diasMesAnt, ...diasMes];
-
-                // Filtrar apenas dias dentro da janela VT (26/M-1 → 25/M)
-                const parseDt = (d) => {
-                    if (!d) return null;
-                    const ds = d.data || d.date || d.dia || d;
-                    if (typeof ds !== 'string') return null;
-                    const p = ds.split('T')[0];
-                    const dt = new Date(p + 'T12:00:00');
-                    return isNaN(dt) ? null : dt;
-                };
+                const mapaTodos  = new Map();
+                [...diasMesAnt, ...diasMes].forEach(d => {
+                    const parsed = _parseDataDiaRecibo(d);
+                    if (!parsed) return;
+                    mapaTodos.set(parsed.diaStr, d);
+                });
+                const todosDias = Array.from(mapaTodos.entries())
+                    .sort((a, b) => a[0].localeCompare(b[0]))
+                    .map(e => e[1]);
 
                 let diasUteisVT = 0;
                 let faltasVTN   = 0;
                 let extrasVT    = 0;
                 
                 const admissaoColab = c.data_admissao ? new Date(c.data_admissao + 'T00:00:00') : null;
+                const janelaVTIniStr = `${anoPrevVT}-${String(mesPrevVT).padStart(2,'0')}-26`;
+                const janelaVTFimStr = `${ano}-${String(mes).padStart(2,'0')}-25`;
 
                 todosDias.forEach(d => {
-                    const dt = parseDt(d);
-                    if (!dt) return;
-                    if (dt < janelaVTIni || dt > janelaVTFim) return;
-                    if (admissaoColab && dt < admissaoColab) return;
+                    const parsed = _parseDataDiaRecibo(d);
+                    if (!parsed) return;
+                    const dateStr = parsed.diaStr;
+                    if (dateStr < janelaVTIniStr || dateStr > janelaVTFimStr) return;
+                    if (admissaoIso && dateStr < admissaoIso) return;
 
-                    const dateStr = dt.toISOString().split('T')[0];
                     const statusRHID = (d.status || d.situacao || d.tipo || '').toString().toLowerCase();
                     const semHor = ((d.idHorarioContratual||0)===0 && (d.strHorarioContratualSimples||'').trim()==='');
                     const isFolgaRaw = semHor || statusRHID.includes('folg') || statusRHID.includes('dsr') ||
@@ -2527,7 +2812,7 @@ window._recBuscarVT = async function () {
                                     d.folga === true || d.isHoliday === true || d.isHoliday === 1;
                     const isFolga = isFolgaRaw;
 
-                    const horasTrab = d.totalHorasTrabalhadas || 0;
+                    const horasTrab = _getMinutosTrabalhadosDiaRecibo(d);
                     const manualExterno = (window._pontoTipoOverride || {})[String(c.id) + '_' + dateStr] === 'externo';
                     const trabalhou = horasTrab > 0 || manualExterno;
                     
@@ -2535,18 +2820,20 @@ window._recBuscarVT = async function () {
                     const isFalta = !isFolga && !trabalhou;
 
                     if (!isFolga) {
-                        // Era dia de trabalho previsto
                         diasUteisVT++;
                         if (isFalta) faltasVTN++;
                     } else if (isFolga && trabalhou) {
-                        // Trabalhou num dia de folga/feriado = extra VT
                         extrasVT++;
                     }
                 });
 
-                // Se não veio nenhum dado do RHID, usar cálculo de escala puro
+                // Se não veio nenhum dado do RHID, usar cálculo de escala puro apenas se for supervisão sem ponto
                 if (todosDias.length === 0) {
-                    // Calcular apenas com a escala (sem RHID)
+                    if (!window._isSupervisao(c)) {
+                        s.vtStatus = 'erro';
+                        erroVT++;
+                        continue;
+                    }
                     const dt = new Date(janelaVTIni);
                     while (dt <= janelaVTFim) {
                         if (!admissaoColab || dt >= admissaoColab) {
@@ -2575,31 +2862,24 @@ window._recBuscarVT = async function () {
                     delete s.edited_fields.valorVT;
                 }
                 okVT++;
+                nomesVTBuscados.push(_recNome(c));
 
-                // Popular apuracaoDiaria com os dias da janela VT (26→25)
-                // para que a conferência de ponto funcione sem depender do buscar VR/VC
+                // Preservar a conferência completa (26/M-1 até fim/M), NUNCA truncando no dia 25/M
                 if (todosDias.length > 0) {
-                    const diasJanelaVT = todosDias.filter(d => {
-                        const ds = d.data || d.date || d.dia || d;
-                        if (typeof ds !== 'string') return false;
-                        const dt = new Date(ds.split('T')[0] + 'T12:00:00');
-                        if (isNaN(dt)) return false;
-                        if (admissaoColab && dt < admissaoColab) return false;
-                        return dt >= janelaVTIni && dt <= janelaVTFim;
-                    }).sort((a, b) => {
-                        const da = a.data || a.date || a.dia || '';
-                        const db2 = b.data || b.date || b.dia || '';
-                        return String(da).localeCompare(String(db2));
+                    const diasJanelaCompleta = todosDias.filter(d => {
+                        const parsed = _parseDataDiaRecibo(d);
+                        if (!parsed) return false;
+                        if (admissaoIso && parsed.diaStr < admissaoIso) return false;
+                        return parsed.diaStr >= janelaConfIniVT && parsed.diaStr <= janelaConfFimVT;
                     });
-                    if (diasJanelaVT.length > 0) {
-                        s.apuracaoDiaria = diasJanelaVT;
+                    if (diasJanelaCompleta.length > 0) {
+                        s.apuracaoDiaria = diasJanelaCompleta;
                     }
                 }
 
                 // Manter editados VT: restaurar campos da tabela VT — ponto já foi atualizado
                 if (_snapshotVT) Object.assign(s, _snapshotVT);
 
-                // Trigger save — usa valores atuais do s (restaurados se havia snapshot)
                 const itensSalvar = [{
                     colaborador_id: c.id,
                     dias_trabalhados: s.diasTrabalhados,
@@ -2642,13 +2922,13 @@ window._recBuscarVT = async function () {
     if (badgeVT) {
         const partes = [];
         if (okVT   > 0) partes.push(`<span style="color:#be185d;"><i class="ph ph-check-circle"></i> ${okVT} VT calculado${okVT>1?'s':''}</span>`);
-        if (erroVT > 0) partes.push(`<span style="color:#f59e0b;"><i class="ph ph-warning"></i> ${erroVT} sem dados</span>`);
+        if (erroVT > 0) partes.push(`<span style="color:#f59e0b;"><i class="ph ph-warning"></i> ${erroVT} erro/sem dados</span>`);
         badgeVT.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:.78rem;font-weight:600;';
         badgeVT.innerHTML = partes.join(' &nbsp; ');
     }
     
-    if (mes && ano && sels.length > 0) {
-        _recLog_registrar('vt', mes, ano, sels.map(c => _recNome(c)));
+    if (mes && ano && nomesVTBuscados.length > 0) {
+        _recLog_registrar('vt', mes, ano, nomesVTBuscados);
         _recLog_renderizarPainel();
     }
 };
@@ -2783,19 +3063,39 @@ window.carregarHistoricoRecibos = async function () {
             console.warn('Erro ao carregar observações:', e);
         }
 
+        const badgePonto = document.getElementById('rec-ponto-badge');
+        if (badgePonto) badgePonto.innerHTML = '';
+        const badgeVT = document.getElementById('rec-vt-badge');
+        if (badgeVT) badgeVT.innerHTML = '';
+
         const res = await fetch(`${API_URL}/recibos/historico/${mes}/${ano}`, { headers: { 'Authorization': `Bearer ${token}` } });
         if (res.ok) {
             const hist = await res.json();
-            // Reseta seleções para o padrão sem histórico
+            // Reseta TODOS os campos para o padrão sem histórico (impede vazar valores do mês anterior)
             _recibosAllColabs.forEach(c => {
                 if (_recibosSelecoes[c.id]) {
+                    _recibosSelecoes[c.id].selecionado = false;
                     _recibosSelecoes[c.id].diasTrabalhados = 0;
                     _recibosSelecoes[c.id].diasVR = 0;
                     _recibosSelecoes[c.id].faltas = 0;
+                    _recibosSelecoes[c.id].folgas = 0;
+                    _recibosSelecoes[c.id].folgasVR = 0;
+                    _recibosSelecoes[c.id].faltasVR = 0;
+                    _recibosSelecoes[c.id].folgasVT = 0;
+                    _recibosSelecoes[c.id].faltasVT = 0;
                     _recibosSelecoes[c.id].diasExtra = 0;
+                    _recibosSelecoes[c.id].diasUteisVT = 0;
+                    _recibosSelecoes[c.id].faltasVTN = 0;
+                    _recibosSelecoes[c.id].extrasVT = 0;
+                    _recibosSelecoes[c.id].valorVT = null;
+                    _recibosSelecoes[c.id].vtStatus = null;
+                    _recibosSelecoes[c.id].valVTEdit = null;
+                    _recibosSelecoes[c.id].valVREdit = null;
+                    _recibosSelecoes[c.id].is_editado = false;
+                    _recibosSelecoes[c.id].edited_fields = {};
+                    _recibosSelecoes[c.id]._faltasBase = undefined;
                     _recibosSelecoes[c.id].historicoEncontrado = false;
                     _recibosSelecoes[c.id].isAutoSupervisao = false;
-                    // Limpar ponto do mês anterior para não vazar entre meses
                     _recibosSelecoes[c.id].apuracaoDiaria = [];
                     _recibosSelecoes[c.id].pontoStatus = null;
                 }
@@ -2887,8 +3187,9 @@ window.carregarHistoricoRecibos = async function () {
     const sa = document.getElementById('rec-select-all');
     if (sa) sa.checked = _recibosFiltrados.length > 0 && _recibosFiltrados.every(c => _recibosSelecoes[c.id]?.selecionado);
 
-    // Atualiza painel de auditoria ao trocar mês/ano
+    // Atualiza painel de auditoria ao trocar mês/ano (cache imediato + sincronização do banco)
     _recLog_renderizarPainel();
+    await _recLog_carregarDoBanco(mes, ano);
 };
 
 window.anexarRecibosDocsMassa = async function () {
@@ -3214,304 +3515,163 @@ window.baixarConferenciaPonto = async function () {
             let totExtra60=0, totExtra100=0, totExtraDiurna=0, totExtraNoturna=0;
             const DS_CONF = ['DOM','SEG','TER','QUA','QUI','SEX','SAB'];
             const fmtHM = m => m ? Math.floor(m/60).toString().padStart(2,'0')+':'+(m%60).toString().padStart(2,'0') : '';
-            const tdC = (v,st='') => `<td style="padding:4px 3px;border-bottom:1px solid #e2e8f0;font-size:10.5px;${st}">${v||''}</td>`;
+            const mesAnoSelPrefix = `${anoInt}-${String(mesInt).padStart(2,'0')}`;
 
-            const rowsArr = s.apuracaoDiaria.map(d => {
-                // Data + dia da semana
-                let diaStr = String(d.date || d.dateTimeStr || '').substring(0,10);
+            const listaOrdenada = [...s.apuracaoDiaria].sort((a, b) => {
+                const pa = _parseDataDiaRecibo(a);
+                const pb = _parseDataDiaRecibo(b);
+                return (pa ? pa.diaStr : '').localeCompare(pb ? pb.diaStr : '');
+            });
+
+            const rowsArr = listaOrdenada.map((d, idxRow) => {
+                const parsed = _parseDataDiaRecibo(d);
+                const diaStr = parsed ? parsed.diaStr : String(d.date || d.dateTimeStr || '').substring(0, 10);
                 let diaFmt = diaStr, dsStr = '';
-                if (diaStr.includes('-')) {
+                if (parsed) {
                     const p = diaStr.split('-');
-                    if (p.length === 3) {
-                        diaFmt = `${p[2]}/${p[1]}/${p[0]}`;
-                        const dt = new Date(`${p[0]}-${p[1]}-${p[2]}T12:00:00`);
-                        if (!isNaN(dt.getTime())) dsStr = DS_CONF[dt.getDay()];
+                    diaFmt = `${p[2]}/${p[1]}/${p[0]}`;
+                    dsStr = DS_CONF[parsed.dt.getDay()];
+                }
+
+                const dentroPeriodoVR = Boolean(diaStr && diaStr.startsWith(mesAnoSelPrefix));
+                const nextItem = idxRow + 1 < listaOrdenada.length ? listaOrdenada[idxRow + 1] : null;
+                const nextParsed = nextItem ? _parseDataDiaRecibo(nextItem) : null;
+                const nextDentroPeriodoVR = Boolean(nextParsed && nextParsed.diaStr.startsWith(mesAnoSelPrefix));
+                // Linha preta em negrito logo abaixo do último dia do mês anterior (separa período VT de VR/VC)
+                const isUltimoDiaMesAnterior = !dentroPeriodoVR && (nextDentroPeriodoVR || idxRow === listaOrdenada.length - 1);
+                const borderBottomCss = isUltimoDiaMesAnterior ? 'border-bottom:2.5px solid #000 !important;' : 'border-bottom:1px solid #e2e8f0;';
+                const tdC = (v, st='') => `<td style="padding:4px 3px;${borderBottomCss}font-size:10.5px;${st}">${v||''}</td>`;
+
+                // ── Classificação unificada e marcações reais (sem 00:00 fantasma, sem (P), sem marcador interno de Falta) ──
+                const cls = _classificarDiaRecibo(c, d);
+                const tipo = cls.tipo;
+                const marcObjs = cls.marcReais;
+                const marc = marcObjs.map(m => m.texto);
+                const e1 = marc[0] || '', s1 = marc[1] || '', e2 = marc[2] || '', s2 = marc[3] || '';
+                const hasPunches = marc.length > 0;
+
+                const prevStr = (d.strHorarioContratualSimples || '').trim().replace(/[\r\n]+/g, ' ') || c.escala || '';
+                const _rowId = `pconf-${c.id}-${diaStr.replace(/-/g, '')}`;
+                const _isManualExt = ((window._pontoTipoOverride || {})[String(c.id) + '_' + diaStr] === 'externo');
+
+                let previsto = prevStr;
+                let ent1 = e1, sai1 = s1, ent2 = e2, sai2 = s2;
+
+                if (tipo === 'feriado' || tipo === 'folga') {
+                    previsto = cls.textoJustificativa; // 'Folga' ou 'Feriado...'
+                    if (!hasPunches) {
+                        ent1 = ''; sai1 = ''; ent2 = ''; sai2 = '';
+                    }
+                } else if (tipo === 'ferias') {
+                    previsto = 'Férias';
+                    ent1 = ''; sai1 = ''; ent2 = ''; sai2 = '';
+                } else if (tipo === 'falta') {
+                    previsto = prevStr;
+                    ent1 = 'Falta'; sai1 = 'Falta'; ent2 = 'Falta'; sai2 = 'Falta';
+                } else if (tipo === 'atestado') {
+                    previsto = prevStr;
+                    if (!hasPunches) {
+                        ent1 = 'Atestado Médico'; sai1 = 'Atestado Médico'; ent2 = 'Atestado Médico'; sai2 = 'Atestado Médico';
+                    }
+                } else if (tipo === 'justificado') {
+                    previsto = prevStr;
+                    const linkJust = `<span onclick="window._toggleJustExternoPopup('${c.id}','${diaStr}','${_rowId}')" title="Clique para marcar como Trabalho Externo" style="cursor:pointer;border-bottom:1px dashed #b91c1c;padding-bottom:1px;">Justificado ⇕</span>`;
+                    if (!hasPunches) {
+                        ent1 = linkJust; sai1 = 'Justificado'; ent2 = 'Justificado'; sai2 = 'Justificado';
+                    }
+                } else if (tipo === 'trab_externo') {
+                    previsto = prevStr;
+                    const txtExt = _isManualExt
+                        ? `<span onclick="window._toggleJustExternoPopup('${c.id}','${diaStr}','${_rowId}')" title="Clique para marcar como Justificado" style="cursor:pointer;border-bottom:1px dashed #374151;padding-bottom:1px;">Externo ⇕</span>`
+                        : 'Trab. Externo';
+                    if (!hasPunches) {
+                        ent1 = txtExt; sai1 = _isManualExt ? 'Externo' : 'Trab. Externo'; ent2 = ''; sai2 = '';
                     }
                 }
 
-                // ── Classificação do status (JUSTIFICADO antes de DSR/FOLGA) ─────────
-                const stRaw = (d.status||d.situacao||d.tipo||'').toString().toLowerCase();
-                const isDSRMin = (d.dsrConsideradoMinutos||0) > 0;
-                const isFolgaSt = stRaw.includes('folg') || stRaw.includes('dsr');
-                const semHor = ((d.idHorarioContratual||0)===0 && (d.strHorarioContratualSimples||'').trim()==='');
-                // IMPORTANTE: totalHorasTrabalhadas já inclui horas noturnas — não somar horasTotalNoturno
-                const hTrab = d.totalHorasTrabalhadas || 0;
-                const trab = (d.diasTrabalhados||0)>0 || hTrab>0;
+                // Horas e extras (sem duplicar horas noturnas)
+                const normMin = _getMinutosTrabalhadosDiaRecibo(d);
+                const notMin  = (d.totalHorasTrabalhadas > 0) ? (d.horasTotalNoturno || 0) : 0;
+                const fatMin  = d.horasFaltaAtraso || 0;
+                const aboMin  = d.horasAbono || d.abono || 0;
+                const exDMin  = Math.max(0, d.extraDiurna || d.extraAdicionadaDiurna || 0);
+                const exNMin  = Math.max(0, d.extraNoturna || d.extraAdicionadaNoturna || 0);
 
-                let tipo = '';
-                if (d.isHoliday) { tipo = 'feriado'; }
-                else if (d.idJustification) {
-                    const ob = (d.toolTipAlert||'').toLowerCase();
-                    // DEBUG: mostra todos os campos relevantes do dia justificado
-                    console.log('[JUSTIF_DEBUG]', diaStr, {
-                        idJustification: d.idJustification,
-                        toolTipAlert: d.toolTipAlert,
-                        status: d.status,
-                        situacao: d.situacao,
-                        tipo: d.tipo,
-                        ocorrencia: d.ocorrencia,
-                        descricao: d.descricao,
-                        nomeJustificativa: d.nomeJustificativa,
-                        tipoJustificativa: d.tipoJustificativa,
-                        motivoJustificativa: d.motivoJustificativa,
-                        justificativa: d.justificativa,
-                        observacao: d.observacao,
-                        obs: d.obs,
-                        descricaoOcorrencia: d.descricaoOcorrencia,
-                        all_keys: Object.keys(d).filter(k => !['strHorarioContratualSimples','entrada1','saida1','entrada2','saida2'].includes(k))
-                    });
-                    const isErroP = ob.includes('erro no ponto');
-                    const abr = (d.abreviationJustification || '').toLowerCase().trim();
-                    const stJust = (d.status || d.situacao || d.tipo || '').toString().toLowerCase();
-                    const isExterno = ob.includes('trabalho externo') || ob.includes('trab. externo')
-                                   || ob.includes('trab externo') || ob.includes('externo')
-                                   || (ob.includes('servi') && ob.includes('externo'))
-                                   // Campo status/situacao do RHID
-                                   || stJust.includes('externo') || stJust.includes('trab. ext')
-                                   || stJust === 'te'
-                                   // Abreviação do RHID (ex: "TE", "T.E.", "TRAB.EXT.")
-                                   || abr === 'te' || abr === 't.e.' || abr.startsWith('te ')
-                                   || abr.includes('ext');
-                    if (isErroP || hTrab > 0) {
-                        tipo = ''; // Trabalhado normal (erro de ponto / horas presentes)
-                    } else if (isExterno) {
-                        tipo = 'trab_externo'; // Trabalho externo: não é falta, não é justificado
-                    } else {
-                        const jn = (d.nomeJustificativa || d.justificativa || d.abreviationJustification || '').toLowerCase();
-                        if (ob.includes('atestado')||ob.includes('medic')) {
-                            tipo = 'atestado';
-                        } else if (ob.includes('férias')||ob.includes('ferias')||jn.includes('ferias')||jn.includes('férias')) {
-                            tipo = 'ferias';
-                        } else {
-                            tipo = 'justificado';
-                        }
-                    }
-                } else if (isFolgaSt || d.folga===true || isDSRMin) {
-                    tipo = hTrab >= 120 ? '' : 'folga';
-                } else if (semHor && !trab) { tipo = 'folga'; }
-                else if (d.faltaDiaInteiro || (!trab && !semHor && !d.idJustification)) { tipo = 'falta'; }
-
-                // ── Override manual: Justificado ↔ Externo ──────────────────────
-                // Quando o RHID não distingue os tipos, o usuário pode clicar para alternar
-                window._pontoTipoOverride = window._pontoTipoOverride || {};
-                const _ovKey = String(c.id) + '_' + diaStr;
-                if (tipo === 'justificado' && window._pontoTipoOverride[_ovKey] === 'externo') {
-                    tipo = 'trab_externo'; // marcado manualmente como Externo
-                }
-
-                // PREVISTO — folga e dias sem escala não mostram horário previsto
-                const prevStr = (d.strHorarioContratualSimples||'').trim().replace(/[\r\n]+/g,' ') || c.escala || '';
-                let previsto = tipo==='feriado' ? 'FERIADO' : (tipo==='folga' ? '' : prevStr);
-
-                // Número de períodos no horário do SAB (para detectar tipo de escala)
-                // 1 período (ex: "08:30-12:00") = compensação/meio-dia → VR ≥ 6h
-                // 2+ períodos (ex: "08:00-12:00 13:00-17:00") = dia completo (6x1) → VR ≥ 2h
-                const horBruto = (d.strHorarioContratualSimples || '').trim();
-                const satPeriodos = horBruto.split(/[\r\n]+/).filter(p => /\d{1,2}:\d{2}/.test(p)).length;
-                const isSatDiaCompleto = dsStr === 'SAB' && satPeriodos >= 2;
-
-                // ── Horas previstas/contratadas (para cálculo de Jantar) ────────────────
-                let hPrevConf = d.horasUteis || 0;
-                if (!hPrevConf && d.strHorarioContratualSimples && d.strHorarioContratualSimples.trim()) {
-                    d.strHorarioContratualSimples.trim().split(/[\r\n]+/).forEach(p => {
-                        const m = p.trim().match(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/);
-                        if (m) {
-                            const sv = parseInt(m[3])*60+parseInt(m[4]);
-                            const ev = parseInt(m[1])*60+parseInt(m[2]);
-                            if (sv > ev) hPrevConf += (sv - ev);
-                        }
-                    });
-                }
-
-                // Apontamentos individuais
-                let marc = [];
-                if (d.listAfdtManutencao && d.listAfdtManutencao.length>0) {
-                    marc = d.listAfdtManutencao.map(m => {
-                        if (m._typeClassification === 'F') return 'Falta';
-                        const h = Math.floor(m.hora/100).toString().padStart(2,'0');
-                        const mn = (m.hora%100).toString().padStart(2,'0');
-                        const isMan = m.isManual || m._typeRegister === 'I';
-                        return h+':'+mn+(m.isPreAssigned?' (P)':'')+(isMan?' (I)':'');
-                    });
-                } else if (d.marcacoes && Array.isArray(d.marcacoes)) {
-                    marc = d.marcacoes.map(m => m.hora||m.time||m);
-                }
-                const e1=marc[0]||'', s1=marc[1]||'', e2=marc[2]||'', s2=marc[3]||'';
-                const obsT = (d.toolTipAlert||'').trim();
-
-                // ── Auto-detecção Externo via marcacões ───────────────────────────────
-                // O RHID coloca o texto "Trabalho Externo" nas entradas de listAfdtManutencao
-                // Verificamos o JSON completo de cada entrada para não depender de campo específico
-                if (tipo === 'justificado') {
-                    const _allMarc = d.listAfdtManutencao || d.marcacoes || [];
-                    const _textos = _allMarc.map(m => JSON.stringify(m||'')).join(' ').toLowerCase();
-                    if (_textos.includes('externo') || _textos.includes('trabalho ext') ||
-                        // Também testa os campos de texto brutos da marcacão (m.descricao, m.label etc.)
-                        _allMarc.some(m => {
-                            const v = String(m.descricao||m.label||m.observacao||m.obs||m.tipo||m.type||m.text||'').toLowerCase();
-                            return v.includes('externo');
-                        })) {
-                        tipo = 'trab_externo';
-                        console.log('[CONF] Auto-detectado Trab.Externo via marcacões:', diaStr, _allMarc);
-                    } else {
-                        // Log de debug para identificar campos disponíveis no dia justificado
-                        console.log('[CONF] Justificado (sem externo detectado):', diaStr, {
-                            abreviationJustification: d.abreviationJustification,
-                            toolTipAlert: d.toolTipAlert,
-                            listAfdtManutencao: d.listAfdtManutencao,
-                            marcacoes: d.marcacoes,
-                            allKeys: Object.keys(d)
-                        });
-                    }
-                }
-
-                let ent1='', sai1='', ent2='', sai2='';
-                const hasPunches = (e1 !== '' || s1 !== '' || e2 !== '' || s2 !== '');
-
-                let txtEspecial = '';
-                if (tipo==='feriado')       txtEspecial = 'Feriado' + (d.holidayName ? ': ' + d.holidayName : '');
-                else if (tipo==='folga')    txtEspecial = 'Folga';
-                else if (tipo==='ferias')   txtEspecial = 'Férias';
-                else if (tipo==='atestado') txtEspecial = 'Atestado Médico';
-                else if (tipo==='justificado') {
-                    const _rowIdJ = `pconf-${c.id}-${diaStr.replace(/-/g,'')}`;
-                    txtEspecial = `<span onclick="window._toggleJustExterno('${c.id}','${diaStr}','${_rowIdJ}')" title="Clique para marcar como Trabalho Externo" style="cursor:pointer;border-bottom:1px dashed #b91c1c;padding-bottom:1px;">Justificado ⇕</span>`;
-                }
-                else if (tipo==='trab_externo') {
-                    const _isManualExt = (window._pontoTipoOverride || {})[String(c.id) + '_' + diaStr] === 'externo';
-                    if (_isManualExt) {
-                        const _rowIdE = `pconf-${c.id}-${diaStr.replace(/-/g,'')}`;
-                        txtEspecial = `<span onclick="window._toggleJustExterno('${c.id}','${diaStr}','${_rowIdE}')" title="Clique para marcar como Justificado" style="cursor:pointer;border-bottom:1px dashed #374151;padding-bottom:1px;">Externo ⇕</span>`;
-                    } else {
-                        txtEspecial = 'Trab. Externo';
-                    }
-                }
-                else if (tipo==='falta') txtEspecial = 'Falta';
-
-                if (!hasPunches && txtEspecial) {
-                    previsto = txtEspecial;
-                } else if (hasPunches) {
-                    if (tipo === 'folga' || tipo === 'feriado' || tipo === 'ferias') {
-                        previsto = '';
-                    } else {
-                        previsto = prevStr;
-                    }
-                    
-                    ent1=e1; sai1=s1; ent2=e2; sai2=s2;
-                    
-                    if (tipo === 'falta' || tipo === 'justificado' || tipo === 'atestado' || tipo === 'trab_externo') {
-                        if (!ent1) ent1 = txtEspecial;
-                        if (!sai1) sai1 = txtEspecial;
-                        if (!ent2) ent2 = txtEspecial;
-                        if (!sai2) sai2 = txtEspecial;
-                    }
-                } else {
-                    ent1=e1; sai1=s1; ent2=e2; sai2=s2;
-                }
-
-                // Horas e extras
-                // TOTAL NORMAIS = total de horas trabalhadas no dia
-                // TOTAL NOTURNO = total de horas noturnas (normais + extras) para bater com relatorio RHID
-                const normMin = d.totalHorasTrabalhadas || 0;
-                const notMin  = d.horasTotalNoturno || 0;
-                const fatMin  = d.horasFaltaAtraso||0;
-                const aboMin  = d.horasAbono||d.abono||0;
-                const exDMin  = Math.max(0, d.extraDiurna||d.extraAdicionadaDiurna||0);
-                const exNMin  = Math.max(0, d.extraNoturna||d.extraAdicionadaNoturna||0);
-                
-                let ex60=0, ex100=0;
+                let ex60 = 0, ex100 = 0;
                 if (d.horaExtraDeCadaPercentual && Array.isArray(d.horaExtraDeCadaPercentual) && d.horaExtraDeCadaPercentual.length >= 2) {
                     ex60 = d.horaExtraDeCadaPercentual[0] || 0;
                     ex100 = d.horaExtraDeCadaPercentual[1] || 0;
                 } else {
-                    const totEx = exDMin+exNMin || Math.max(0, d.horasExtrasCalculadas || 0) || 0;
-                    if (d.isHoliday||dsStr==='DOM') ex100=totEx; else ex60=totEx;
+                    const totEx = exDMin + exNMin || Math.max(0, d.horasExtrasCalculadas || 0) || 0;
+                    if (d.isHoliday || dsStr === 'DOM') ex100 = totEx; else ex60 = totEx;
                 }
 
                 // Acumular totais
-                totNormais+=normMin; totNoturno+=notMin; totFaltaAtraso+=fatMin; totAbono+=aboMin;
-                totExtra60+=ex60; totExtra100+=ex100; totExtraDiurna+=exDMin; totExtraNoturna+=exNMin;
+                totNormais += normMin; totNoturno += notMin; totFaltaAtraso += fatMin; totAbono += aboMin;
+                totExtra60 += ex60; totExtra100 += ex100; totExtraDiurna += exDMin; totExtraNoturna += exNMin;
 
-                const isFlt = tipo==='falta';
-                const isSunday = dsStr === 'DOM';
-                const isSat    = dsStr === 'SAB';
-                const isHolidayDay = tipo === 'feriado';
+                // Elegibilidade ao Jantar — EXATAMENTE a mesma função usada na coluna Jantar
+                const elegivelJantar = _elegivelJantarRecibo(c, d, cls, dentroPeriodoVR);
+                const isEdicaoManual = marcObjs.some(m => m.isManual);
+                const isJustificado = (tipo === 'justificado' || tipo === 'atestado');
+                const isFolgaNaoTrabalhada = (tipo === 'folga' || tipo === 'feriado') && !hasPunches;
+                const atrasoMinutos = fatMin || 0;
 
-                // Administrativo não recebe Jantar
-                const tipoDeptoConf = (typeof _recibosDeptTipoMap !== 'undefined')
-                    ? (_recibosDeptTipoMap[(c.departamento||'').trim()] || '') : '';
-                const isAdminConf = tipoDeptoConf === 'Administrativo';
+                // ── Hierarquia de Cores ─────────────────────────────────────────────
+                let bg = '#fff';
+                let fontColor = '#1e293b';
+                let exibirUmFalta = false;
 
-                // ── Elegibilidade ao Jantar ─────────────────────────────────────────
-                // Regra: trabalhou >= (previsto + 3h) E >= 9h totais
-                // Sem escala prevista (DSR, DOM sem escala): exige 12h
-                let elegivel_jantar = false;
-                if (!isAdminConf) {
-                    if (hPrevConf > 0) {
-                        // SAB com jornada curta (≤5h = ≤300min): jantar exige mínimo 11h01 (661min)
-                        // Ex: Erik no SAB "08:00-12:00" (4h) → precisa trabalhar 11h01 para jantar
-                        const minJantar = (isSat && hPrevConf <= 300) ? 661 : 540;
-                        elegivel_jantar = hTrab >= Math.max(hPrevConf + 180, minJantar);
-                    } else {
-                        // Sem escala: 12h (720min)
-                        elegivel_jantar = hTrab >= 720;
+                if (!dentroPeriodoVR) {
+                    // Dias 26 a 31 do mês anterior (exibidos para conferência de VT): cor neutra, sem "1" e sem roxo
+                    bg = isFolgaNaoTrabalhada ? '#e2e8f0' : '#f1f5f9';
+                    fontColor = '#475569';
+                    exibirUmFalta = false;
+                } else {
+                    if (tipo === 'falta') {
+                        bg = '#fe7884'; // 1. Falta não justificada — sempre vermelho com "1" e "Falta"
+                        exibirUmFalta = true;
+                    } else if (tipo === 'ferias') {
+                        bg = '#ede9fe'; // 2. Férias — lilás claro (diferente de dias neutros/atraso)
+                    } else if (isJustificado) {
+                        bg = '#fee2e2'; // 3. Atestado / Justificado sem horas — rosa claro
+                        fontColor = '#b91c1c';
+                    } else if (isFolgaNaoTrabalhada) {
+                        bg = '#cdd1d4'; // 4. Folga ou Feriado — cinza
+                    } else if (elegivelJantar) {
+                        bg = '#cb79ff'; // 5. Jantar — ROXO (tem prioridade sobre batida manual laranja)
+                    } else if (isEdicaoManual) {
+                        bg = '#feae67'; // 6. Batida manual (I) — laranja
+                    } else if (tipo === 'trab_externo' && _isManualExt) {
+                        bg = '#fffde7';
+                    } else if (ex100 > 15) {
+                        bg = '#93c5fd'; // 7. Extra 100%
+                    } else if (ex60 > 15) {
+                        bg = '#dbeafe'; // 8. Extra 60%
+                    } else if (notMin > 0) {
+                        bg = '#fbcfe8'; // 9. Noturno
+                    } else if (atrasoMinutos > 15) {
+                        bg = '#fde047'; // 10. Atraso
                     }
                 }
 
-                // ── Coloração ──────────────────────────────────────────────────────                // 🔹 Estética das Cores 🔹
-                // Variáveis para a hierarquia
-                const isFaltaIntegral = (tipo === 'falta' && !hasPunches);
-                const isFerias = (tipo === 'ferias');
-                const isJustificado = (tipo === 'justificado' || tipo === 'atestado' || txtEspecial.includes('Justificado') || txtEspecial.includes('Atestado') || (typeof ent1 === 'string' && (ent1.includes('Justificado') || ent1.includes('Atestado'))));
-                const isFolga = (tipo === 'folga' || tipo === 'feriado');
-                const isEdicaoManual = marc.some(m => typeof m === 'string' && m.includes('(I)'));
-                
-                // Cálculo para mais de 12h
-                const minTotaisTrabalhados = normMin + notMin;
-                const is12x36 = ((c.escala || '').toLowerCase().includes('12x36') || (prevStr || '').toLowerCase().includes('12x36'));
-                const isMaisDe12h = (minTotaisTrabalhados > 720 && !is12x36);
-                const atrasoMinutos = (fatMin || 0);
-
-                var bg = '#fff';
-                if (isFaltaIntegral) bg = '#fe7884';      // 1. Falta Integral
-                else if (isFerias) bg = '#fef9c3';        // 2. Férias
-                else if (isJustificado) bg = '#fee2e2';   // 3. Justificado
-                else if (isFolga && !hasPunches) bg = '#cdd1d4'; // 4. Folga
-                else if (isEdicaoManual) bg = '#feae67';  // 5. Apontamento Manual
-                else if (isMaisDe12h) bg = '#cb79ff';     // 6. > 12h seguidas
-                else if (ex100 > 15) bg = '#93c5fd';      // 7. Extra 100%
-                else if (ex60 > 15) bg = '#dbeafe';       // 8. Extra 60%
-                else if (notMin > 0) bg = '#fbcfe8';      // 9. Noturno
-                else if (atrasoMinutos > 15) bg = '#fde047'; // 10. Atraso
-
-                // Destaque amarelinho para os dias do mês ANTERIOR (26 a 31 do M-1) no VR
-                if (diaStr.includes('-')) {
-                    const p = diaStr.split('-');
-                    if (parseInt(p[1], 10) !== mesInt && bg === '#fff') {
-                        bg = '#fef9c3'; // amarelinho clarinho fallback apenas se branco
-                    }
-                }
-
-                // Negrito nas inserções manuais
+                // Negrito nas inserções manuais (I)
                 const formatManual = (str) => typeof str === 'string' && str.includes('(I)') ? `<b>${str}</b>` : str;
                 const ent1_td = formatManual(ent1);
                 const sai1_td = formatManual(sai1);
                 const ent2_td = formatManual(ent2);
                 const sai2_td = formatManual(sai2);
 
-                const isAusencia = (tipo === 'falta' || isJustificado);
-                const fontColor = isJustificado ? '#b91c1c' : '#1e293b';
-
-                return `<tr id="pconf-${c.id}-${diaStr.replace(/-/g,'')}" style="background:${bg};color:${fontColor};">
+                return `<tr id="${_rowId}" style="background:${bg};color:${fontColor};">
                     ${tdC(diaFmt+(dsStr?' - '+dsStr:''),'white-space:nowrap;')}
                     ${tdC(previsto,'font-size:9.5px;word-break:break-word;max-width:90px;')}
                     ${tdC(ent1_td,'white-space:nowrap;')}
                     ${tdC(sai1_td,'white-space:nowrap;')}
-                    ${tdC(ent2_td,'font-size:9.5px;')}
+                    ${tdC(ent2_td,'white-space:nowrap;')}
                     ${tdC(sai2_td,'white-space:nowrap;')}
                     ${tdC(normMin?fmtHM(normMin):'','text-align:center;font-weight:600;')}
                     ${tdC(notMin?fmtHM(notMin):'','text-align:center;')}
-                    ${tdC(isFlt?'1':'','text-align:center;font-weight:700;color:'+(isFlt?'#dc2626':'#111')+';')}
+                    ${tdC(exibirUmFalta?'1':'','text-align:center;font-weight:700;color:'+(exibirUmFalta?'#dc2626':'#111')+';')}
                     ${tdC(fatMin?fmtHM(fatMin):'','text-align:center;')}
                     ${tdC(aboMin?fmtHM(aboMin):'','text-align:center;')}
                     ${tdC(ex60?fmtHM(ex60):'','text-align:center;')}
@@ -3580,8 +3740,33 @@ window.baixarConferenciaPonto = async function () {
     const html = `<!DOCTYPE html><html><head><title>Conferência de Ponto</title>
       <style>
         body{font-family:Arial,sans-serif;font-size:12px;color:#111;margin:0;}
-        @media print{.bar{display:none!important;}}
+        @media print{.bar{display:none!important;} tr{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
       </style>
+      <script>
+        window._localOverrides = {};
+        window._toggleJustExternoPopup = function(colabId, date, rowId) {
+          var key = String(colabId) + '_' + date;
+          var isNowExt = window._localOverrides[key] !== 'externo';
+          window._localOverrides[key] = isNowExt ? 'externo' : 'justificado';
+          var tr = document.getElementById(rowId);
+          if (tr) {
+            tr.style.background = isNowExt ? '#fffde7' : '#fee2e2';
+            tr.style.color = isNowExt ? '#1e293b' : '#b91c1c';
+            var tds = tr.querySelectorAll('td');
+            if (tds[2]) {
+              tds[2].innerHTML = isNowExt
+                ? '<span onclick="window._toggleJustExternoPopup(\\''+colabId+'\\',\\''+date+'\\',\\''+rowId+'\\')" title="Clique para marcar como Justificado" style="cursor:pointer;border-bottom:1px dashed #374151;padding-bottom:1px;">Externo &#8661;</span>'
+                : '<span onclick="window._toggleJustExternoPopup(\\''+colabId+'\\',\\''+date+'\\',\\''+rowId+'\\')" title="Clique para marcar como Trabalho Externo" style="cursor:pointer;border-bottom:1px dashed #b91c1c;padding-bottom:1px;">Justificado &#8661;</span>';
+            }
+            if (tds[3]) tds[3].textContent = isNowExt ? 'Externo' : 'Justificado';
+            if (tds[4]) tds[4].textContent = isNowExt ? '' : 'Justificado';
+            if (tds[5]) tds[5].textContent = isNowExt ? '' : 'Justificado';
+          }
+          if (window.opener && typeof window.opener._toggleJustExterno === 'function') {
+            window.opener._toggleJustExterno(colabId, date, rowId);
+          }
+        };
+      <\/script>
       </head><body>
       <div class="bar" style="background:#1e3a5f;color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;">
         <span style="font-weight:bold;">Conferência de Apuração - ${mesNome}/${ano}</span>
@@ -3643,90 +3828,29 @@ function _buildCartaoPontoBlock(c, apuracaoDiaria, mes, ano, mesNome, logoB64) {
             }
         }
         
-        // ── Classificação do status (MESMA lógica do backend cartao_ponto_generator.js) ──
-        // ORDEM IMPORTA: Férias e FERIADO antes de DSR/FOLGA e FALTA
+        // ── Classificação unificada do status e marcações reais ──
+        const cls3 = _classificarDiaRecibo(c, d);
         let status = '';
-        const stRaw2 = (d.status || d.situacao || d.tipo || '').toString().toLowerCase();
-        const isFolgaSt3  = stRaw2.includes('folg') || stRaw2.includes('dsr');
-        const isFolgaFlag3 = d.folga === true;
-        const isDSRMin3   = (d.dsrConsideradoMinutos || 0) > 0;
-        const semHorario3  = ((d.idHorarioContratual || 0) === 0 && (d.strHorarioContratualSimples || '').trim() === '');
-        const horasTrab3   = (d.totalHorasTrabalhadas || 0) + (d.horasTotalNoturno || 0);
-        const trabalhou3   = (d.diasTrabalhados || 0) > 0 || horasTrab3 > 0;
-        const _tipLow3 = (d.toolTipAlert || '').toLowerCase();
+        if (cls3.tipo === 'ferias') status = 'Férias';
+        else if (cls3.tipo === 'feriado') status = cls3.textoJustificativa;
+        else if (cls3.tipo === 'folga') status = 'Folga';
+        else if (cls3.tipo === 'atestado') status = 'Atestado Médico';
+        else if (cls3.tipo === 'justificado') status = 'Justificado';
+        else if (cls3.tipo === 'trab_externo') status = 'Trabalho Externo';
+        else if (cls3.tipo === 'falta') status = 'Falta';
 
-        // Férias: d.isFerias (setado pelo backend) OU toolTipAlert contém 'férias'
-        let _isFerias3 = d.isFerias === true
-            || _tipLow3.includes('férias') || _tipLow3.includes('ferias') || _tipLow3.includes('vacation');
-
-        // Fallback: padrão de campos (funciona mesmo com dados do banco antigos sem isFerias)
-        if (!_isFerias3) {
-            const _mF = d.listAfdtManutencao || [];
-            const _semTrab = (d.diasTrabalhados || 0) === 0 && (d.totalHorasTrabalhadas || 0) === 0;
-            const _dtStr = String(d.date || d.dateTimeStr || '').substring(0, 10);
-            const _dtObj = new Date(_dtStr + 'T12:00:00');
-            const _diaSem = !isNaN(_dtObj.getTime()) ? _dtObj.getDay() : -1;
-            if (_semTrab && _mF.length > 0) {
-                // Critério A: todas _typeRegister='I' + idJustification
-                const _todasI = _mF.every(m => m._typeRegister === 'I');
-                if (_todasI && d.idJustification) _isFerias3 = true;
-                // Critério B: SAB/DOM com todas as marcações hora=0
-                if (!_isFerias3 && (_diaSem === 0 || _diaSem === 6)) {
-                    const _todasHoraZero = _mF.every(m => (m.hora || 0) === 0);
-                    if (_todasHoraZero) _isFerias3 = true;
-                }
-            }
-        }
-
-        if (_isFerias3) {
-            status = 'Férias';
-        } else if (d.isHoliday) {
-            status = 'Feriado: ' + (d.holidayName || '');
-        } else if (d.idJustification) {
-            const obsJust3 = _tipLow3;
-            if (obsJust3.includes('atestado') || obsJust3.includes('medic')) {
-                status = 'Atestado Médico';
-            } else if (obsJust3.includes('externo') || obsJust3.includes('trab. ext')) {
-                status = 'Trabalho Externo';
-            } else {
-                status = 'Justificado';
-            }
-        } else if (isFolgaSt3 || isFolgaFlag3 || isDSRMin3) {
-            if (horasTrab3 >= 120) status = ''; // trabalhado
-            else status = 'Folga';
-        } else if (semHorario3 && !trabalhou3) {
-            status = 'Folga';
-        } else if (d.faltaDiaInteiro) {
-            status = 'Falta';
-        }
-        
-        let marcacoes = [];
-        if (status === 'Férias') {
-            // Dia de férias: exibir 'Férias' nas colunas ENT.1 e ENT.2 (igual ao relatório ControlID)
-            marcacoes = ['Férias', '', 'Férias', ''];
-        } else if (d.listAfdtManutencao && d.listAfdtManutencao.length > 0) {
-            marcacoes = d.listAfdtManutencao.map(m => {
-                const h = Math.floor(m.hora/100).toString().padStart(2,'0');
-                const mn = (m.hora%100).toString().padStart(2,'0');
-                return h + ':' + mn + (m.isManual ? ' (I)' : '') + (m.isPreAssigned ? ' (P)' : '');
-            });
-        } else if (d.marcacoes && Array.isArray(d.marcacoes)) {
-            marcacoes = d.marcacoes.map(m => m.hora || m.time || m);
-        }
+        const marcacoes = status === 'Férias'
+            ? ['Férias', '', 'Férias', '']
+            : cls3.marcReais.map(m => m.texto);
 
         const e1 = marcacoes[0] || '';
         const s1 = marcacoes[1] || '';
         const e2 = marcacoes[2] || '';
         const s2 = marcacoes[3] || '';
 
-        // TOTAL NORMAIS — soma das horas normais + horas noturnas do contrato
-        // (na API do RHID, dia-shift usa totalHorasTrabalhadas; noturno-contrato usa horasTotalNoturno)
-        // Os campos são EXCLUSIVOS: colaborador diurno tem valor em totalHorasTrabalhadas e 0 em horasTotalNoturno; noturno, o inverso.
-        const normaisMin = (d.totalHorasTrabalhadas || 0) + (d.horasTotalNoturno || 0);
+        const normaisMin = _getMinutosTrabalhadosDiaRecibo(d);
         const normais = fmtMin(normaisMin);
 
-        // TOTAL NOTURNO — horas genuinamente noturnas (suplemento para quem trabalha parte do dia e parte da noite)
-        // Se totalHorasTrabalhadas é 0, é contrato noturno puro → TOTAL NOTURNO fica vazio (horas já aparecem em NORMAIS)
         const noturnMin = (d.totalHorasTrabalhadas > 0)
             ? (d.horasNoturnasNaoExtra || 0)
             : 0;
@@ -4041,12 +4165,12 @@ function _buildReciboBlock(tipo, colab, dados, mes, mesNome, ano, valorVR, logoB
           <td style="padding:7px 12px;border:1px solid #ddd;"></td>
         </tr>`}
         <tr>
-          <td style="padding:7px 12px;border:1px solid #ddd;">* &nbsp; ${folgas} FOLGA${folgas !== 1 ? 'S' : ''} / FERIADO${folgas !== 1 ? 'S' : ''}</td>
+          <td style="padding:7px 12px;border:1px solid #ddd;">* &nbsp; ${folgas} FOLGA${folgas !== 1 ? 'S' : ''} / FERIADO${folgas !== 1 ? 'S' : ''} / ATESTADO${folgas !== 1 ? 'S' : ''}</td>
           <td style="padding:7px 12px;border:1px solid #ddd;"></td>
           <td style="padding:7px 12px;border:1px solid #ddd;text-align:right;${descFolgas > 0 ? 'color:#b91c1c;' : 'color:#94a3b8;'}">R$&nbsp;${descFolgas > 0 ? _recFmt(descFolgas) : '-'}</td>
         </tr>
         <tr>
-          <td style="padding:7px 12px;border:1px solid #ddd;">* &nbsp; ${faltas} FALTA${faltas !== 1 ? 'S' : ''} / JUSTIFICADO${faltas !== 1 ? 'S' : ''}</td>
+          <td style="padding:7px 12px;border:1px solid #ddd;">* &nbsp; ${faltas} FALTA${faltas !== 1 ? 'S' : ''}</td>
           <td style="padding:7px 12px;border:1px solid #ddd;"></td>
           <td style="padding:7px 12px;border:1px solid #ddd;text-align:right;${descFaltas > 0 ? 'color:#b91c1c;' : 'color:#94a3b8;'}">R$&nbsp;${descFaltas > 0 ? _recFmt(descFaltas) : '-'}</td>
         </tr>
@@ -4206,29 +4330,32 @@ window._toggleJustExterno = function(colabId, date, rowId) {
     const isNowExterno = (window._pontoTipoOverride[key] !== 'externo');
     window._pontoTipoOverride[key] = isNowExterno ? 'externo' : 'justificado';
 
-    // Atualiza visual da linha
-    const tr = document.getElementById(rowId);
+    // Atualiza visual caso esteja na mesma janela
+    const tr = rowId ? document.getElementById(rowId) : null;
     if (tr) {
         tr.style.background = isNowExterno ? '#fffde7' : '#fee2e2';
         tr.style.color      = isNowExterno ? '#1e293b' : '#b91c1c';
-        const tds = tr.querySelectorAll('td');
-        if (tds[2]) {
-            tds[2].innerHTML = isNowExterno
-                ? `<span onclick="window._toggleJustExterno('${colabId}','${date}','${rowId}')" title="Clique para marcar como Justificado" style="cursor:pointer;border-bottom:1px dashed #374151;padding-bottom:1px;">Externo \u21d5</span>`
-                : `<span onclick="window._toggleJustExterno('${colabId}','${date}','${rowId}')" title="Clique para marcar como Trabalho Externo" style="cursor:pointer;border-bottom:1px dashed #b91c1c;padding-bottom:1px;">Justificado \u21d5</span>`;
-        }
     }
 
-    // Atualiza contagem de faltas no _recibosSelecoes
-    if (window._recibosSelecoes && window._recibosSelecoes[colabId]) {
-        const s = window._recibosSelecoes[colabId];
-        if (s._faltasBase === undefined) s._faltasBase = s.faltas; // guarda original
-        const extCount = Object.keys(window._pontoTipoOverride)
-            .filter(k => k.startsWith(String(colabId) + '_') && window._pontoTipoOverride[k] === 'externo')
-            .length;
-        s.faltas = Math.max(0, s._faltasBase - extCount);
-        const inp = document.getElementById('faltas-inp-' + colabId);
-        if (inp) { inp.value = s.faltas; inp.style.color = s.faltas > 0 ? '#ef4444' : '#94a3b8'; }
+    // Recalcula contadores unificados do colaborador (Folgas VR, Faltas VR, Faltas VC, Jantar) e persiste
+    const idNum = isNaN(Number(colabId)) ? colabId : Number(colabId);
+    const s = _recibosSelecoes ? (_recibosSelecoes[idNum] || _recibosSelecoes[colabId]) : null;
+    const c = (_recibosAllColabs || []).find(x => String(x.id) === String(colabId));
+    const mes = parseInt(document.getElementById('rec-mes')?.value || (new Date().getMonth() + 1), 10);
+    const ano = parseInt(document.getElementById('rec-ano')?.value || new Date().getFullYear(), 10);
+
+    if (s && c && Array.isArray(s.apuracaoDiaria) && s.apuracaoDiaria.length > 0) {
+        const resumo = _recalcularResumoVRVCDeApuracao(c, s.apuracaoDiaria, ano, mes);
+        s.folgas   = resumo.folgas;
+        s.folgasVR = resumo.folgasVR;
+        s.faltasVR = resumo.faltasVR;
+        s.folgasVT = resumo.folgasVT;
+        s.faltasVT = resumo.faltasVT;
+        s.faltas   = resumo.faltas;
+        s.diasExtra = resumo.diasExtra;
+        s.diasVR    = resumo.diasVR;
+        _renderTabela();
+        window._autoSalvarRecibo(c.id);
     }
 };
 
@@ -4322,16 +4449,16 @@ window.mostrarRegrasRecibos = function() {
                     * <strong>Não trabalhou:</strong> Conta como falta ou folga (conforme a escala) e gera desconto.</p>
 
                     <p><strong>Faltas, Atestados e Justificativas no VR:</strong><br>
-                    * <strong>Atestado/Justificativa com horas registradas (≥ 2h):</strong> Não desconta.<br>
-                    * <strong>Atestado/Justificativa sem horas (ausência total) em dia de trabalho:</strong> Desconta o VR.<br>
-                    * <strong>Atestado/Justificativa em dia de folga da escala:</strong> Não desconta (é folga, não falta).<br>
-                    * <strong>Trabalho Externo e Erro no Ponto:</strong> NÃO descontam o VR.<br>
-                    * <strong>Férias:</strong> Descontam o VR.</p>
+                    * <strong>Folgas VR:</strong> Reúne os dias de folga, feriados, férias e também os <strong>atestados / ausências justificadas sem horas</strong>.<br>
+                    * <strong>Faltas VR:</strong> Contabiliza exclusivamente as <strong>faltas não justificadas</strong>.<br>
+                    * <strong>Atestado/Justificativa com horas registradas (≥ 2h):</strong> Conta como dia trabalhado (não desconta).<br>
+                    * <strong>Atestado/Justificativa em dia de folga da escala:</strong> Ignora a justificativa e mantém como folga (cinza).<br>
+                    * <strong>Trabalho Externo e Erro no Ponto:</strong> NÃO descontam o VR.</p>
 
                     <hr style="border:0;border-top:1px solid #e2e8f0;margin:20px 0;">
 
                     <h4 style="color:#0f172a;">🚌 2. Vale Transporte (VT)</h4>
-                    <p><strong>Período de Apuração (Diferente):</strong> Do dia <strong>26 do mês anterior ao dia 25 do mês atual</strong>.</p>
+                    <p><strong>Período de Apuração (Diferente):</strong> Do dia <strong>26 do mês anterior ao dia 25 do mês atual</strong> (na conferência, uma linha preta em negrito separa os dias do mês anterior dos dias do mês atual).</p>
                     <p><strong>Cálculo:</strong> Baseado exclusivamente nos dias úteis da escala em que o colaborador precisou se deslocar.<br>
                     * O sistema calcula quantos <strong>Dias Úteis</strong> haviam na janela 26 a 25.<br>
                     * Se o colaborador <strong>faltar</strong> num dia útil (mesmo justificado), leva falta no VT.<br>
@@ -4346,18 +4473,18 @@ window.mostrarRegrasRecibos = function() {
                     <p><strong>Cálculo Base 30 Dias:</strong><br>
                     * O VC sempre considera uma base fixa de pagamento mensal integral.</p>
                     <p><strong>Descontos:</strong><br>
-                    * <strong>Faltas:</strong> Apenas as faltas (injustificadas ou atestados sem trabalho) geram desconto no VC.<br>
-                    * <strong>Folgas:</strong> Dias de folga e fins de semana <strong>NÃO</strong> descontam do VC.<br>
-                    * <strong>Férias:</strong> Entram como Falta e descontam o VC integralmente.</p>
+                    * <strong>Faltas VC:</strong> Tanto as faltas não justificadas quanto os <strong>atestados / ausências justificadas sem trabalho</strong> descontam no VC.<br>
+                    * <strong>Folgas:</strong> Dias de folga e feriados (inclusive quando houver justificativa lançada no dia de folga) <strong>NÃO</strong> descontam do VC.<br>
+                    * <strong>Férias:</strong> Entram como Falta e descontam o VC proporcionalmente.</p>
 
                     <hr style="border:0;border-top:1px solid #e2e8f0;margin:20px 0;">
 
                     <h4 style="color:#0f172a;">🍽️ 4. Benefício de Jantar</h4>
-                    <p>O Jantar é uma bonificação restrita a fortes extensões de jornada (quando atinge, a linha fica <span style="background:#e9d5ff;padding:2px 4px;border-radius:4px;font-weight:bold;color:#6b21a8;">ROXA</span>).</p>
+                    <p>O Jantar e o destaque <span style="background:#cb79ff;padding:2px 6px;border-radius:4px;font-weight:bold;color:#fff;">ROXO</span> da conferência usam exatamente a mesma regra (apenas de 01 até o último dia do mês, tendo prioridade sobre batida manual laranja):</p>
                     <p><strong>Regras para Liberação do Jantar:</strong><br>
-                    1. <strong>Dias Normais (Seg a Sex):</strong> Precisa fazer jornada normal completa <strong>+ 3 horas extras</strong> E totalizar, no mínimo, <strong>9 horas totais</strong> de trabalho bruto.<br>
-                    2. <strong>Sábados (Jornadas Curtas &le; 5h):</strong> Só ganha jantar quem atingir <strong>11 horas e 1 minuto</strong> de trabalho (661 minutos).<br>
-                    3. <strong>Domingos, Folgas e Feriados:</strong> Se for trabalhar na folga, o Jantar só é liberado se trabalhar <strong>12 horas totais</strong> completas.</p>
+                    1. <strong>Dias Normais (Seg a Sex):</strong> Cumprir a jornada prevista <strong>+ mais de 3 horas extras</strong> (já descontada a tolerância diária de 10 minutos da CLT) E totalizar no mínimo <strong>9 horas</strong> trabalhadas no dia. <strong>Tanto a chegada antecipada quanto a saída após o horário contam.</strong><br>
+                    2. <strong>Sábados (Jornadas Curtas &le; 5h):</strong> Atingir no mínimo <strong>11 horas e 1 minuto</strong> de trabalho (661 minutos).<br>
+                    3. <strong>Domingos, Folgas, Feriados e Intermitentes:</strong> Exige no mínimo <strong>12 horas totais</strong> trabalhadas no dia.</p>
                     <p><strong>Departamento Administrativo:</strong> <strong>NUNCA recebem jantar</strong>, independentemente de quantas horas extras realizem.</p></div>
             </div>
         `;
