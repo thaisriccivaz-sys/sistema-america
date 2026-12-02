@@ -139,6 +139,98 @@ let _permGrupos = [];
 let _permUsuarios = [];
 let _grupoSelecionadoId = null;
 let _permissoesAtivas = {}; // { pagina_id: { visualizar, alterar, incluir, excluir } }
+let _resumoUsuariosAtivos = [];
+let _resumoPermsPorGrupo = {};
+
+async function carregarResumoUsuariosTelas() {
+    try {
+        const res = await fetch(`${API_URL}/permissoes/resumo-usuarios-telas`, {
+            headers: { Authorization: `Bearer ${currentToken}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        _resumoUsuariosAtivos = Array.isArray(data.usuarios) ? data.usuarios : [];
+        _resumoPermsPorGrupo = {};
+        const licKeys = ['licencas-america-rental', 'licencas-attend-ambiental', 'licencas-brk', 'licencas-outras-licencas'];
+        (data.permissoes || []).forEach(p => {
+            const gid = p.grupo_id;
+            if (!gid) return;
+            if (!_resumoPermsPorGrupo[gid]) {
+                _resumoPermsPorGrupo[gid] = { _temChaveNovaLic: false };
+            }
+            if (licKeys.includes(p.pagina_id)) {
+                _resumoPermsPorGrupo[gid]._temChaveNovaLic = true;
+            }
+            const v = p.visualizar;
+            if (v === 1 || v === '1' || v === true || v === 'true') {
+                _resumoPermsPorGrupo[gid][p.pagina_id] = true;
+            }
+        });
+    } catch (e) {
+        console.warn('[PERMISSOES] Erro ao carregar resumo de usuarios por tela:', e);
+    }
+}
+
+function obterUsuariosComPermissaoNaTela(telaId) {
+    const licKeys = ['licencas-america-rental', 'licencas-attend-ambiental', 'licencas-brk', 'licencas-outras-licencas'];
+    const resultado = [];
+    (_resumoUsuariosAtivos || []).forEach(u => {
+        const uname = String(u.username || '').trim().toLowerCase();
+        if (telaId === 'gestao-sorteio') {
+            if (uname === 'thais.ricci') {
+                resultado.push({ id: u.id, nome: u.nome || u.username, username: u.username, departamento: u.departamento || '', viaDiretoria: false });
+            }
+            return;
+        }
+        const isTopAdminUser = u.role === 'Diretoria'
+            || u.role === 'Administrador'
+            || u.departamento === 'Diretoria'
+            || String(u.grupo_nome || '').trim().toLowerCase() === 'diretoria';
+
+        if (isTopAdminUser) {
+            resultado.push({ id: u.id, nome: u.nome || u.username, username: u.username, departamento: u.departamento || 'Diretoria', viaDiretoria: true });
+            return;
+        }
+        if (!u.grupo_permissao_id) return;
+        const gMap = _resumoPermsPorGrupo[u.grupo_permissao_id];
+        if (!gMap) return;
+
+        let liberado = !!gMap[telaId];
+        if (!liberado && telaId === 'certificado-digital' && gMap['usuarios-permissoes']) {
+            liberado = true;
+        }
+        if (!liberado && licKeys.includes(telaId) && !gMap._temChaveNovaLic && gMap['licencas']) {
+            liberado = true;
+        }
+        if (liberado) {
+            resultado.push({ id: u.id, nome: u.nome || u.username, username: u.username, departamento: u.departamento || '', viaDiretoria: false });
+        }
+    });
+    return resultado;
+}
+
+window.toggleUsuariosTelaPerm = function(domKey, evt) {
+    if (evt) evt.stopPropagation();
+    const box = document.getElementById('perm-users-box-' + domKey);
+    const btn = document.getElementById('perm-users-btn-' + domKey);
+    if (!box) return;
+    const isOpen = box.getAttribute('data-open') === '1';
+    if (isOpen) {
+        box.style.display = 'none';
+        box.setAttribute('data-open', '0');
+        if (btn) {
+            const ic = btn.querySelector('.perm-tela-caret');
+            if (ic) ic.style.transform = 'rotate(0deg)';
+        }
+    } else {
+        box.style.display = '';
+        box.setAttribute('data-open', '1');
+        if (btn) {
+            const ic = btn.querySelector('.perm-tela-caret');
+            if (ic) ic.style.transform = 'rotate(180deg)';
+        }
+    }
+};
 
 // ── CARREGAMENTO INICIAL ──────────────────────────────────────
 
@@ -171,7 +263,7 @@ window.initUsuariosPermissoes = async function() {
         console.warn('[PERMISSOES] Erro ao carregar enderecos do estoque:', e);
     }
 
-    await Promise.all([carregarUsuariosLista(), carregarGruposLista()]);
+    await Promise.all([carregarUsuariosLista(), carregarGruposLista(), carregarResumoUsuariosTelas()]);
 };
 
 async function carregarUsuariosLista() {
@@ -263,6 +355,7 @@ function renderTabelaUsuarios() {
 // ── FORMULÁRIO DE USUÁRIO (TELA CHEIA) ─────────────────────────
 
 window.abrirFormUsuario = async function(userId = null) {
+    await carregarResumoUsuariosTelas();
     const user = userId ? _permUsuarios.find(u => u.id === userId) : null;
     
     // Configurar layout
@@ -605,8 +698,7 @@ window.salvarUsuarioView = async function() {
 
         // Sucesso!
         navigateTo('usuarios-permissoes');
-        await carregarUsuariosLista();
-        await carregarGruposLista();
+        await Promise.all([carregarUsuariosLista(), carregarGruposLista(), carregarResumoUsuariosTelas()]);
 
     } catch(e) {
         console.error('[SALVAR] Exceção:', e);
@@ -809,16 +901,54 @@ function renderArvorePermissoesForm() {
                 const telaInfo = TELAS_SISTEMA.find(t => t.pagina_id === telaId);
                 const nomeTela = telaInfo ? telaInfo.pagina_nome : telaId;
                 const p = _permissoesFormAtivas[telaId] || { visualizar:false, alterar:false, incluir:false, excluir:false };
+                const usuariosComAcesso = obterUsuariosComPermissaoNaTela(telaId);
+                const domKey = 'fu_' + String(telaId).replace(/[^a-zA-Z0-9_-]/g, '_');
                 
                 html += `
-                        <div style="display:flex;align-items:center;justify-content:space-between;padding:0.4rem 0.75rem;background:#f8fafc;border-radius:6px;border:1px solid #f1f5f9;">
-                            <span style="font-size:0.85rem;font-weight:600;color:#334155;display:flex;align-items:center;gap:6px;">
-                                <i class="ph ${telaInfo && telaInfo.icone ? telaInfo.icone : 'ph-app-window'}" style="font-size:1.1rem;color:${mod.cor};"></i> ${nomeTela}
-                            </span>
-                            <div style="display:flex;gap:1.5rem;">
-                                <label style="display:flex;align-items:center;gap:4px;font-size:0.75rem;cursor:pointer;color:#1971c2;font-weight:600;">
-                                    <input type="checkbox" data-tela-id="${telaId}" data-group="${groupIdSafe}" onchange="togglePermForm('${telaId}', this.checked); window.atualizarCheckboxTodasGrupo('${groupIdSafe}')" ${p.visualizar?'checked':''} style="accent-color:#1971c2;"> Acesso Liberado
-                                </label>
+                        <div style="background:#f8fafc;border-radius:6px;border:1px solid #f1f5f9;overflow:hidden;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;padding:0.4rem 0.75rem;gap:0.75rem;flex-wrap:wrap;">
+                                <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                                    <span style="font-size:0.85rem;font-weight:600;color:#334155;display:flex;align-items:center;gap:6px;">
+                                        <i class="ph ${telaInfo && telaInfo.icone ? telaInfo.icone : 'ph-app-window'}" style="font-size:1.1rem;color:${mod.cor};"></i> ${nomeTela}
+                                    </span>
+                                    <button type="button" id="perm-users-btn-${domKey}"
+                                        onclick="window.toggleUsuariosTelaPerm('${domKey}', event)"
+                                        title="Ver todos os usuários com permissão para ${nomeTela}"
+                                        style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;border:1px solid #cbd5e1;background:#ffffff;color:#475569;font-size:0.72rem;font-weight:600;cursor:pointer;transition:all 0.15s;">
+                                        <i class="ph ph-users" style="font-size:0.82rem;color:#64748b;"></i>
+                                        <span>${usuariosComAcesso.length}</span>
+                                        <i class="ph-bold ph-caret-down perm-tela-caret" style="font-size:0.72rem;transition:transform 0.2s;"></i>
+                                    </button>
+                                </div>
+                                <div style="display:flex;gap:1.5rem;align-items:center;">
+                                    <label style="display:flex;align-items:center;gap:4px;font-size:0.75rem;cursor:pointer;color:#1971c2;font-weight:600;">
+                                        <input type="checkbox" data-tela-id="${telaId}" data-group="${groupIdSafe}" onchange="togglePermForm('${telaId}', this.checked); window.atualizarCheckboxTodasGrupo('${groupIdSafe}')" ${p.visualizar?'checked':''} style="accent-color:#1971c2;"> Acesso Liberado
+                                    </label>
+                                </div>
+                            </div>
+                            <div id="perm-users-box-${domKey}" class="perm-users-box" data-open="0"
+                                 style="display:none;padding:0.55rem 0.75rem 0.65rem;background:#ffffff;border-top:1px dashed #e2e8f0;">
+                                <div style="font-size:0.73rem;font-weight:700;color:#64748b;margin-bottom:6px;display:flex;align-items:center;gap:5px;">
+                                    <i class="ph-bold ph-users-three" style="color:${mod.cor};"></i>
+                                    Usuários com permissão nesta tela (${usuariosComAcesso.length}):
+                                </div>
+                                ${usuariosComAcesso.length ? `
+                                    <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));gap:6px;">
+                                        ${usuariosComAcesso.map(u => `
+                                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;font-size:0.76rem;color:#1e293b;">
+                                                <span style="display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(u.nome || u.username)}${u.departamento ? ' — ' + u.departamento : ''}">
+                                                    <i class="ph ph-user-circle" style="color:${mod.cor};font-size:0.95rem;flex-shrink:0;"></i>
+                                                    <strong style="font-weight:600;overflow:hidden;text-overflow:ellipsis;">${u.nome || u.username}</strong>
+                                                </span>
+                                                ${u.viaDiretoria
+                                                    ? `<span style="font-size:0.64rem;font-weight:700;padding:1px 6px;border-radius:999px;background:#fee2e2;color:#c92a2a;flex-shrink:0;">Diretoria</span>`
+                                                    : (u.departamento ? `<span style="font-size:0.66rem;color:#64748b;flex-shrink:0;">${u.departamento}</span>` : '')}
+                                            </div>
+                                        `).join('')}
+                                    </div>
+                                ` : `
+                                    <div style="font-size:0.76rem;color:#94a3b8;padding:4px 0;">Nenhum usuário possui permissão ativa para esta tela.</div>
+                                `}
                             </div>
                         </div>`;
             });
@@ -971,6 +1101,8 @@ window.renderTabelaPermissoes = function() {
 
     tbody.innerHTML = telas.map(t => {
         const perm = _permissoesAtivas[t.pagina_id] || {};
+        const usuariosComAcesso = obterUsuariosComPermissaoNaTela(t.pagina_id);
+        const domKey = 'gp_' + String(t.pagina_id).replace(/[^a-zA-Z0-9_-]/g, '_');
         const chk = (tipo, cor) => `
             <td style="text-align:center;">
                 <input type="checkbox" data-pagina="${t.pagina_id}" data-tipo="${tipo}"
@@ -980,11 +1112,42 @@ window.renderTabelaPermissoes = function() {
             </td>`;
         return `<tr>
             <td style="color:#64748b;font-size:0.8rem;">${t.modulo}</td>
-            <td style="font-weight:500;">${t.pagina_nome}</td>
+            <td style="font-weight:500;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span>${t.pagina_nome}</span>
+                    <button type="button" id="perm-users-btn-${domKey}"
+                        onclick="window.toggleUsuariosTelaPerm('${domKey}', event)"
+                        title="Ver todos os usuários com permissão para ${t.pagina_nome}"
+                        style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;border:1px solid #cbd5e1;background:#ffffff;color:#475569;font-size:0.72rem;font-weight:600;cursor:pointer;">
+                        <i class="ph ph-users" style="font-size:0.82rem;color:#64748b;"></i>
+                        <span>${usuariosComAcesso.length}</span>
+                        <i class="ph-bold ph-caret-down perm-tela-caret" style="font-size:0.72rem;transition:transform 0.2s;"></i>
+                    </button>
+                </div>
+            </td>
             ${chk('visualizar', '#1971c2')}
             ${chk('alterar',    '#2d9e5f')}
             ${chk('incluir',    '#e67700')}
             ${chk('excluir',    '#dc3545')}
+        </tr>
+        <tr id="perm-users-box-${domKey}" class="perm-users-box" data-open="0" style="display:none;background:#f8fafc;">
+            <td colspan="6" style="padding:0.55rem 1rem 0.7rem;">
+                <div style="font-size:0.73rem;font-weight:700;color:#64748b;margin-bottom:6px;">
+                    Usuários com permissão nesta tela (${usuariosComAcesso.length}):
+                </div>
+                ${usuariosComAcesso.length ? `
+                    <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(210px, 1fr));gap:6px;">
+                        ${usuariosComAcesso.map(u => `
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:6px;background:#ffffff;border:1px solid #e2e8f0;font-size:0.76rem;color:#1e293b;">
+                                <strong style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${u.nome || u.username}</strong>
+                                ${u.viaDiretoria
+                                    ? `<span style="font-size:0.64rem;font-weight:700;padding:1px 6px;border-radius:999px;background:#fee2e2;color:#c92a2a;flex-shrink:0;">Diretoria</span>`
+                                    : (u.departamento ? `<span style="font-size:0.66rem;color:#64748b;flex-shrink:0;">${u.departamento}</span>` : '')}
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : `<div style="font-size:0.76rem;color:#94a3b8;">Nenhum usuário possui permissão ativa para esta tela.</div>`}
+            </td>
         </tr>`;
     }).join('');
 };
@@ -1045,6 +1208,7 @@ window.salvarPermissoes = async function() {
         console.log(`[VERIFICAR] Registros no banco: ${salvoNoBanco.length}, com visualizar=1: ${ativadasNoBanco}`);
 
         // Recarregar o editor para mostrar o que realmente está salvo
+        await carregarResumoUsuariosTelas();
         await selecionarGrupo(_grupoSelecionadoId);
 
         // Feedback visual

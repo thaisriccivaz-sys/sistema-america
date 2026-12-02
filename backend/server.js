@@ -21197,6 +21197,24 @@ app.get('/api/grupos-permissao/:id/permissoes', authenticateToken, (req, res) =>
     });
 });
 
+app.get('/api/permissoes/resumo-usuarios-telas', authenticateToken, (req, res) => {
+    db.all(`SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id, u.ativo,
+                   g.nome as grupo_nome
+            FROM usuarios u
+            LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id
+            WHERE COALESCE(u.ativo, 1) = 1
+              AND LOWER(TRIM(COALESCE(u.username, ''))) != 'debora.rh'
+              AND LOWER(TRIM(COALESCE(u.nome, ''))) NOT LIKE '%debora alexandre salvador%'
+              AND LOWER(TRIM(COALESCE(u.nome, ''))) NOT LIKE '%débora alexandre salvador%'
+            ORDER BY COALESCE(NULLIF(TRIM(u.nome), ''), u.username)`, [], (errU, usuarios) => {
+        if (errU) return res.status(500).json({ error: errU.message });
+        db.all('SELECT grupo_id, pagina_id, visualizar FROM permissoes_grupo', [], (errP, perms) => {
+            if (errP) return res.status(500).json({ error: errP.message });
+            res.json({ usuarios: usuarios || [], permissoes: perms || [] });
+        });
+    });
+});
+
 app.put('/api/grupos-permissao/:id/permissoes', authenticateToken, (req, res) => {
     const { permissoes } = req.body;
     if (!Array.isArray(permissoes)) return res.status(400).json({ error: 'permissoes deve ser um array' });
