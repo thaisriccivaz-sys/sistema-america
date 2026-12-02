@@ -544,13 +544,43 @@ async function loadLicencas() {
     }
 }
 
+function normalizarTextoArquivoLic(str) {
+    if (typeof window.normalizarNomeArquivoExibicao === 'function') {
+        return window.normalizarNomeArquivoExibicao(str, 'Documento.pdf');
+    }
+    return String(str || 'Documento.pdf').trim();
+}
+
+function escaparHtmlLic(str) {
+    if (typeof window.escaparHtmlNomeArquivo === 'function') {
+        return window.escaparHtmlNomeArquivo(str);
+    }
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function escaparJsAttrLic(str) {
+    if (typeof window.escaparJsEmAtributoHtml === 'function') {
+        return window.escaparJsEmAtributoHtml(str);
+    }
+    return String(str ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;');
+}
+
 function obterNomeExibicaoArquivoLicenca(item) {
     if (!item) return 'Documento.pdf';
     if (item.original_name && String(item.original_name).trim()) {
-        return String(item.original_name).trim();
+        return normalizarTextoArquivoLic(item.original_name);
     }
     if (item.file_name && String(item.file_name).trim()) {
-        return String(item.file_name).trim().replace(/^\d{10,}_/, '');
+        return normalizarTextoArquivoLic(String(item.file_name).trim().replace(/^\d{10,}_/, ''));
     }
     return 'Documento.pdf';
 }
@@ -813,8 +843,8 @@ function renderLicencasContent() {
                 <!-- Nome do arquivo anexado atual -->
                 <div class="licenca-validade-row" style="font-size:0.76rem; gap:6px; color:#334155;">
                     <i class="ph ph-paperclip" style="color:#64748b; flex-shrink:0;"></i>
-                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${obterNomeExibicaoArquivoLicenca(licenca).replace(/"/g, '&quot;')}">
-                        Arquivo: <strong>${obterNomeExibicaoArquivoLicenca(licenca)}</strong>
+                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escaparHtmlLic(obterNomeExibicaoArquivoLicenca(licenca))}">
+                        Arquivo: <strong>${escaparHtmlLic(obterNomeExibicaoArquivoLicenca(licenca))}</strong>
                     </span>
                 </div>` : ''}
 
@@ -896,16 +926,17 @@ function renderLicencasContent() {
                         const valStr = (!semVal && h.validade) ? ` • Validade: ${formatDate(h.validade)}` : '';
                         const isAtual = idxH === 0 && temArquivo;
                         const nomeArqHist = obterNomeExibicaoArquivoLicenca(h);
-                        const nomeArqSafeJs = nomeArqHist.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                        const nomeArqSafeHtml = escaparHtmlLic(nomeArqHist);
+                        const nomeArqSafeJs = escaparJsAttrLic(nomeArqHist);
                         return `
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; border:1px solid ${isAtual ? '#bfdbfe' : '#e2e8f0'}; background:${isAtual ? '#eff6ff' : '#f8fafc'}; margin-bottom:4px;">
                             <div onclick="viewHistoricoLicenca(${h.id || 'null'}, ${licenca ? licenca.id : 'null'})"
                                  style="display:flex; align-items:center; gap:6px; min-width:0; flex:1; cursor:pointer;"
-                                 title="Visualizar ${nomeArqHist.replace(/"/g, '&quot;')}">
+                                 title="Visualizar ${nomeArqSafeHtml}">
                                 <i class="ph ph-file-pdf" style="color:#dc2626; font-size:1.05rem; flex-shrink:0;"></i>
                                 <div style="min-width:0; font-size:0.75rem; color:#1e293b; line-height:1.3;">
                                     <div style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                                        ${nomeArqHist}${isAtual ? ` <span style="background:#1d4ed8; color:#fff; font-size:0.63rem; padding:1px 6px; border-radius:999px; margin-left:4px; font-weight:700;">Mais atual</span>` : ''}
+                                        ${nomeArqSafeHtml}${isAtual ? ` <span style="background:#1d4ed8; color:#fff; font-size:0.63rem; padding:1px 6px; border-radius:999px; margin-left:4px; font-weight:700;">Mais atual</span>` : ''}
                                     </div>
                                     <div style="color:#64748b; font-size:0.69rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                                         Anexado em ${dtStr}${h.uploaded_by ? ` • Por ${h.uploaded_by}` : ''}${valStr}

@@ -3,7 +3,13 @@ const helmet = require('helmet');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const multer = require('multer');
+const {
+    normalizarNomeArquivo,
+    sanitizarNomeParaStorage,
+    montarContentDisposition,
+    instalarMulterUtf8Global
+} = require('./utils/filenames');
+const multer = instalarMulterUtf8Global();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const sharp = require('sharp');
@@ -1434,11 +1440,32 @@ db.run(`CREATE TABLE IF NOT EXISTS licencas_historico (
                 db.get(`SELECT id FROM licencas_historico WHERE empresa = ? AND nome = ? LIMIT 1`, [lic.empresa, lic.nome], (errEx, ex) => {
                     if (!errEx && !ex) {
                         const dtRef = lic.updated_at || lic.created_at || new Date().toISOString().replace('T', ' ').substring(0, 19);
+                        const origFixed = normalizarNomeArquivo(lic.original_name || lic.file_name || '') || null;
                         db.run(
                             `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, original_name, file_path, r2_key, uploaded_by, created_at)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                            [lic.id, lic.empresa, lic.nome, lic.validade || null, lic.data_emissao || null, lic.file_name || null, lic.original_name || lic.file_name || null, lic.file_path || null, lic.r2_key || null, 'Sistema', dtRef]
+                            [lic.id, lic.empresa, lic.nome, lic.validade || null, lic.data_emissao || null, lic.file_name || null, origFixed, lic.file_path || null, lic.r2_key || null, 'Sistema', dtRef]
                         );
+                    }
+                });
+            });
+        });
+
+        // Auto-correção de nomes de anexos já gravados com mojibake (UTF-8 lido como Latin-1, ex: ConvenÃ§Ã£o -> Convenção)
+        const tabelasAnexosFix = [
+            { tabela: 'licencas', col: 'original_name' },
+            { tabela: 'licencas_historico', col: 'original_name' },
+            { tabela: 'documentos', col: 'file_name' },
+            { tabela: 'treinamento_anexos', col: 'nome_arquivo' },
+            { tabela: 'os_videos', col: 'nome_original' }
+        ];
+        tabelasAnexosFix.forEach(({ tabela, col }) => {
+            db.all(`SELECT id, ${col} AS val FROM ${tabela} WHERE ${col} IS NOT NULL AND ${col} != ''`, [], (errFix, rowsFix) => {
+                if (errFix || !Array.isArray(rowsFix)) return;
+                rowsFix.forEach((r) => {
+                    const corrigido = normalizarNomeArquivo(r.val);
+                    if (corrigido && corrigido !== r.val) {
+                        db.run(`UPDATE ${tabela} SET ${col} = ? WHERE id = ?`, [corrigido, r.id], () => {});
                     }
                 });
             });
@@ -2777,6 +2804,21 @@ async function uploadSignedDocToR2(docId, signedBuffer) {
 }
 
 const app = express();
+app.use((req, res, next) => {
+    const origSetHeader = res.setHeader.bind(res);
+    res.setHeader = function (name, value) {
+        if (typeof name === 'string' && name.toLowerCase() === 'content-disposition' && typeof value === 'string') {
+            if (/[^\x20-\x7E]/.test(value) || /[\xC2-\xF4][\x80-\xBF]/.test(value)) {
+                const isAtt = /^\s*attachment/i.test(value);
+                const mName = value.match(/filename\s*=\s*"?([^";]+)"?/i);
+                const extracted = mName ? mName[1] : 'documento';
+                return origSetHeader(name, montarContentDisposition(isAtt ? 'attachment' : 'inline', extracted, 'documento'));
+            }
+        }
+        return origSetHeader(name, value);
+    };
+    next();
+});
 const PORT = process.env.PORT || 3000;
 if (!process.env.SECRET_KEY) {
     console.error('\n\n🚨 ERRO CRÍTICO: A variável de ambiente SECRET_KEY nao está definida!');
@@ -6618,7 +6660,7 @@ app.get('/api/onedrive/file', authenticateToken, async (req, res) => {
         const ext = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[ct];
         let nome = String(p).split('/').pop().replace(/\.[^.]+$/, '');
         res.setHeader('Content-Type', ct);
-        res.setHeader('Content-Disposition', 'inline; filename="' + (ext ? nome + '.' + ext : nome) + '"');
+        res.setHeader('Content-Disposition', montarContentDisposition('inline', ext ? nome + '.' + ext : nome, 'arquivo'));
         res.setHeader('Cache-Control', 'private, max-age=3600');
         res.end(buf);
     } catch (e) {
@@ -11340,12 +11382,7 @@ app.post('/api/logistica/multas', authenticateToken, multaUploadMiddleware.singl
         try {
             documento_base64 = req.file.buffer.toString('base64');
             // Corrige mojibake: multer recebe o filename como Latin-1 mas o browser envia UTF-8
-            try {
-                const nomeBruto = req.file.originalname || '';
-                documento_nome = Buffer.from(nomeBruto, 'latin1').toString('utf8');
-            } catch (_) {
-                documento_nome = req.file.originalname;
-            }
+            documento_nome = normalizarNomeArquivo(req.file.originalname || '');
             
             const r2 = require('./utils/r2');
             if (r2.isReady()) {
@@ -12067,9 +12104,8 @@ app.post('/api/logistica/multas/:id/documento-extra', authenticateToken, multaEx
         let extras = [];
         try { extras = JSON.parse(row.documentos_extras || '[]'); } catch (_) { }
 
-        // Corrige mojibake no nome do arquivo
-        let nomeArquivo = req.body.nome || req.file.originalname || '';
-        try { if (!req.body.nome) nomeArquivo = Buffer.from(nomeArquivo, 'latin1').toString('utf8'); } catch(_) {}
+        // Corrige mojibake no nome do arquivo de forma idempotente
+        let nomeArquivo = normalizarNomeArquivo(req.body.nome || req.file.originalname || '');
 
         let urlR2 = null;
         let base64Data = req.file.buffer.toString('base64');
@@ -12300,8 +12336,7 @@ app.post('/api/documentos', authenticateToken, uploadMemoriaDoc.single('file'), 
     // Arquivo recebido em memoria (buffer) — enviado para R2 e OneDrive sem tocar o disco
     let processedBuffer = req.file.buffer;
     const file_path = req.file.path || '';
-    let file_name = req.file.originalname;
-    try { file_name = Buffer.from(file_name, 'latin1').toString('utf8'); } catch (e) { }
+    let file_name = normalizarNomeArquivo(req.file.originalname, 'documento.pdf');
 
     const isBO = ((document_type || '').toUpperCase().includes('BO_') && (tab_name || '').toUpperCase().includes('SINISTRO')) ||
                  ((tab_name || '').toUpperCase().includes('BOLETIM'));
@@ -13341,8 +13376,8 @@ app.post('/api/cargos/:id/anexos', authenticateToken, multerUploadMemoria.single
             return res.status(400).json({ error: 'Apenas arquivos Word (.doc, .docx) são permitidos.' });
         }
 
-        // Corrige problemas de encoding limpando o nome do arquivo
-        const cleanName = Buffer.from(originalName, 'latin1').toString('utf8');
+        // Corrige problemas de encoding limpando o nome do arquivo de forma idempotente
+        const cleanName = normalizarNomeArquivo(originalName, 'anexo.docx');
         const safeName = cleanName.normalize('NFD').replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9.\-_]/g, "_");
 
         const r2Key = `cargos/${cargoId}/anexos/${Date.now()}_${safeName}`;
@@ -14219,7 +14254,7 @@ app.get('/api/fechamento/mercado-pdf/:id', authenticateToken, async (req, res) =
         if (!r2.isReady()) return res.status(500).send('R2 Storage nao configurado');
         const { stream } = await r2.downloadStreamFromR2(row.r2_key);
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="${row.nome_arquivo || 'mercado.pdf'}"`);
+        res.setHeader('Content-Disposition', montarContentDisposition('attachment', row.nome_arquivo || 'mercado.pdf', 'mercado.pdf'));
         stream.pipe(res);
     } catch (e) {
         console.error('[mercado-pdf] Erro:', e.message);
@@ -14398,7 +14433,7 @@ app.get('/api/fechamento/farmacia-pdf/:id', authenticateToken, async (req, res) 
         if (!r2.isReady()) return res.status(500).send('R2 nao configurado');
         const { stream } = await r2.downloadStreamFromR2(row.r2_key);
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="${row.nome_arquivo || 'farmacia.pdf'}"`);
+        res.setHeader('Content-Disposition', montarContentDisposition('attachment', row.nome_arquivo || 'farmacia.pdf', 'farmacia.pdf'));
         stream.pipe(res);
     } catch (e) {
         console.error('[farmacia-pdf] Erro:', e.message);
@@ -16495,7 +16530,7 @@ app.get('/api/pagamentos-massa/view-pdf', authenticateToken, async (req, res) =>
 
         const { stream, contentType } = await r2.downloadStreamFromR2(row.r2_key);
         res.setHeader('Content-Type', contentType || 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="${row.nome_arquivo || campo + '.pdf'}"`);
+        res.setHeader('Content-Disposition', montarContentDisposition('inline', row.nome_arquivo || campo + '.pdf', 'documento.pdf'));
         stream.pipe(res);
     } catch (e) {
         console.error('[DOCS-MASSA-PDF] Erro ao visualizar PDF:', e);
@@ -32948,7 +32983,7 @@ app.get('/api/publico/credenciamento/:token/crlv/:veicId', (req, res) => {
             const buffer = Buffer.from(base64Data, 'base64');
             res.setHeader('Content-Length', buffer.length);
             res.setHeader('Content-Type', 'application/pdf');
-            res.setHeader('Content-Disposition', `attachment; filename="${row.crlv_filename || 'CRLV.pdf'}"`);
+            res.setHeader('Content-Disposition', montarContentDisposition('attachment', row.crlv_filename || 'CRLV.pdf', 'CRLV.pdf'));
             res.send(buffer);
         });
     });
@@ -32983,7 +33018,7 @@ app.get('/api/publico/credenciamento/:token/licenca/:licId', (req, res) => {
                 try {
                     const { stream, contentType } = await r2Pub.downloadStreamFromR2(row.r2_key);
                     res.setHeader('Content-Type', contentType || 'application/pdf');
-                    res.setHeader('Content-Disposition', 'attachment; filename="' + (row.file_name || 'licenca.pdf') + '"');
+                    res.setHeader('Content-Disposition', montarContentDisposition('attachment', row.original_name || row.file_name || 'licenca.pdf', 'licenca.pdf'));
                     return stream.pipe(res);
                 } catch (eR2) {
                     console.warn('[Public Licenca R2] Fallback disco:', eR2.message);
@@ -33000,7 +33035,7 @@ app.get('/api/publico/credenciamento/:token/licenca/:licId', (req, res) => {
             if (!absPath || !fs.existsSync(absPath)) return res.status(404).send('Arquivo fàsico nao encontrado');
 
             res.setHeader('Content-Type', 'application/pdf');
-            res.setHeader('Content-Disposition', 'attachment; filename="' + row.file_name + '"');
+            res.setHeader('Content-Disposition', montarContentDisposition('attachment', row.original_name || row.file_name || 'licenca.pdf', 'licenca.pdf'));
             res.sendFile(absPath);
         });
     });
@@ -37437,7 +37472,7 @@ const multerTrein = require('multer')({
 
 // Helper para decodificar nome do arquivo (multer / browser podem enviar Latin-1)
 function _fixFileName(nome) {
-  try { return Buffer.from(nome, 'latin1').toString('utf8'); } catch (e) { return nome; }
+  return normalizarNomeArquivo(nome, 'arquivo');
 }
 
 // ?????? GET /api/treinamentos ??? Lista todos com count de anexos ??????????????????????????????????????????????????????
@@ -41085,10 +41120,11 @@ app.put('/api/licencas/email', authenticateToken, (req, res) => {
 });
 
 function registrarHistoricoLicenca({ licenca_id, empresa, nome, validade, data_emissao, file_name, original_name, file_path, r2_key, uploaded_by }) {
+    const origLimpo = normalizarNomeArquivo(original_name || file_name || '') || null;
     db.run(
         `INSERT INTO licencas_historico (licenca_id, empresa, nome, validade, data_emissao, file_name, original_name, file_path, r2_key, uploaded_by, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
-        [licenca_id || null, empresa, nome, validade || null, data_emissao || null, file_name || null, original_name || file_name || null, file_path || null, r2_key || null, uploaded_by || null],
+        [licenca_id || null, empresa, nome, validade || null, data_emissao || null, file_name || null, origLimpo, file_path || null, r2_key || null, uploaded_by || null],
         (errH) => {
             if (errH) console.error('[Licencas Historico] Erro ao registrar:', errH.message);
         }
@@ -41103,15 +41139,16 @@ async function servirPdfLicencaRow(req, res, row) {
     const dispType = isDownload ? 'attachment' : 'inline';
     const safeEmp = String(row.empresa || 'Licenca').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_');
     const safeNome = String(row.nome || row.file_name || 'licenca').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_');
-    const nomeBaseDisp = String(row.original_name || row.file_name || 'licenca.pdf').replace(/["\r\n]/g, '_');
+    const nomeBaseDisp = normalizarNomeArquivo(row.original_name || row.file_name || 'licenca.pdf', 'licenca.pdf');
     const outFileName = isDownload ? `${safeEmp}_${safeNome}.pdf` : nomeBaseDisp;
+    const headerDisp = montarContentDisposition(dispType, outFileName, 'licenca.pdf');
 
     const r2 = require('./utils/r2');
     if (row.r2_key && r2.isReady()) {
         try {
             const { stream, contentType } = await r2.downloadStreamFromR2(row.r2_key);
             res.setHeader('Content-Type', contentType || 'application/pdf');
-            res.setHeader('Content-Disposition', dispType + '; filename="' + outFileName + '"');
+            res.setHeader('Content-Disposition', headerDisp);
             return stream.pipe(res);
         } catch(eR2) {
             console.warn('[R2 View] Falha stream R2, tentando disco:', eR2.message);
@@ -41137,7 +41174,7 @@ async function servirPdfLicencaRow(req, res, row) {
     if (!absPath || !fs.existsSync(absPath)) return res.status(404).send('Arquivo fisico nao encontrado.');
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', dispType + '; filename="' + outFileName + '"');
+    res.setHeader('Content-Disposition', headerDisp);
     res.sendFile(absPath);
 }
 
@@ -41217,7 +41254,7 @@ app.post('/api/licencas', authenticateToken, upload.single('file'), async (req, 
     const empSlug = empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_');
     const empresaDir = path.join(LICENCAS_UPLOAD_PATH, empSlug);
     if (!fs.existsSync(empresaDir)) fs.mkdirSync(empresaDir, { recursive: true });
-    const originalName = req.file.originalname || `${nome}.pdf`;
+    const originalName = normalizarNomeArquivo(req.file.originalname, `${nome}.pdf`);
     const ext = path.extname(originalName) || '.pdf';
     const safeName = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
     const tsHist = Date.now();
@@ -41309,7 +41346,7 @@ app.put('/api/licencas/:id', authenticateToken, upload.single('file'), async (re
             const empSlug = row.empresa.toUpperCase().replace(/[^A-Z0-9]/g, '_');
             const empresaDir = path.join(LICENCAS_UPLOAD_PATH, empSlug);
             if (!fs.existsSync(empresaDir)) fs.mkdirSync(empresaDir, { recursive: true });
-            originalName = req.file.originalname || `${row.nome}.pdf`;
+            originalName = normalizarNomeArquivo(req.file.originalname, `${row.nome}.pdf`);
             extForCopy = path.extname(originalName) || '.pdf';
             safeNameForCopy = row.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '_').toUpperCase();
             const tsHist = Date.now();
