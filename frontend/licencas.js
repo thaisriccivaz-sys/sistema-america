@@ -835,7 +835,6 @@ function renderLicencasContent() {
                     <i class="ph ${semVal ? 'ph-infinity' : 'ph-calendar-blank'}" style="color:${status.color};"></i>
                     ${emissaoFormatted ? `<span>Emissão: <strong>${emissaoFormatted}</strong> •</span>` : ''}
                     <span>${semVal ? '<strong>Documento sem vencimento</strong>' : `Validade: <strong>${vencFormatted}</strong>`}</span>
-                    ${(licenca && licenca.updated_at && temArquivo) ? `<span class="licenca-upload-date">• Atualizado: ${formatDate(licenca.updated_at.substring(0,10))}</span>` : ''}
                     ${!temArquivo ? `<span style="font-size:0.75rem; color:#d97706; font-weight:600;">• PDF pendente de anexo</span>` : ''}
                 </div>` : `
                 <div class="licenca-validade-row" style="color:#94a3b8;">
@@ -843,14 +842,26 @@ function renderLicencasContent() {
                     <span>Nenhum documento cadastrado</span>
                 </div>`}
 
-                ${temArquivo ? `
-                <!-- Nome do arquivo anexado atual -->
-                <div class="licenca-validade-row" style="font-size:0.76rem; gap:6px; color:#334155;">
-                    <i class="ph ph-paperclip" style="color:#64748b; flex-shrink:0;"></i>
-                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escaparHtmlLic(obterNomeExibicaoArquivoLicenca(licenca))}">
-                        Arquivo: <strong>${escaparHtmlLic(obterNomeExibicaoArquivoLicenca(licenca))}</strong>
-                    </span>
-                </div>` : ''}
+                ${temArquivo ? (() => {
+                    const rawDtAnexoCard = (historicoLista.length && historicoLista[0].created_at)
+                        ? historicoLista[0].created_at
+                        : ((licenca && (licenca.updated_at || licenca.created_at)) || '');
+                    const dtAnexoCardTxt = rawDtAnexoCard ? formatarDataHoraHistorico(rawDtAnexoCard) : '—';
+                    const nomeArqCardHtml = escaparHtmlLic(obterNomeExibicaoArquivoLicenca(licenca));
+                    return `
+                <!-- Data de anexação (maior e em negrito) + Nome do arquivo (menor embaixo sem negrito) -->
+                <div class="licenca-validade-row" style="align-items:flex-start; gap:7px; margin-bottom:0.6rem;">
+                    <i class="ph ph-paperclip" style="color:#64748b; flex-shrink:0; margin-top:2px; font-size:0.95rem;"></i>
+                    <div style="min-width:0; flex:1; line-height:1.35;">
+                        <div style="font-size:0.83rem; font-weight:700; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                            Anexado em ${dtAnexoCardTxt}
+                        </div>
+                        <div style="font-size:0.72rem; font-weight:400; color:#64748b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${nomeArqCardHtml}">
+                            ${nomeArqCardHtml}
+                        </div>
+                    </div>
+                </div>`;
+                })() : ''}
 
                 ${!semVal ? `
                 <!-- E-mail de notificação -->
@@ -938,12 +949,12 @@ function renderLicencasContent() {
                                  style="display:flex; align-items:center; gap:6px; min-width:0; flex:1; cursor:pointer;"
                                  title="Visualizar ${nomeArqSafeHtml}">
                                 <i class="ph ph-file-pdf" style="color:#dc2626; font-size:1.05rem; flex-shrink:0;"></i>
-                                <div style="min-width:0; font-size:0.75rem; color:#1e293b; line-height:1.3;">
-                                    <div style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                                        ${nomeArqSafeHtml}${isAtual ? ` <span style="background:#1d4ed8; color:#fff; font-size:0.63rem; padding:1px 6px; border-radius:999px; margin-left:4px; font-weight:700;">Mais atual</span>` : ''}
+                                <div style="min-width:0; line-height:1.35;">
+                                    <div style="font-size:0.81rem; font-weight:700; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                        Anexado em ${dtStr}${isAtual ? ` <span style="background:#1d4ed8; color:#fff; font-size:0.63rem; padding:1px 6px; border-radius:999px; margin-left:4px; font-weight:700; vertical-align:middle;">Mais atual</span>` : ''}
                                     </div>
-                                    <div style="color:#64748b; font-size:0.69rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                                        Anexado em ${dtStr}${h.uploaded_by ? ` • Por ${h.uploaded_by}` : ''}${valStr}
+                                    <div style="font-size:0.7rem; font-weight:400; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                        ${nomeArqSafeHtml}${h.uploaded_by ? ` • Por ${escaparHtmlLic(h.uploaded_by)}` : ''}${valStr}
                                     </div>
                                 </div>
                             </div>
