@@ -6410,8 +6410,17 @@ app.post('/api/colaboradores', authenticateToken, (req, res) => {
             });
         }
 
-        // ?????? Notificação de Computadores: novo colaborador administrativo ??????
+        // ?????? Notificação de Computadores: TODOS os colaboradores quando entrarem em Iniciado ??????
         const _novoStatusComp = values[colunas.indexOf('status')] || 'Ativo';
+        if (ehStatusIniciadoColaborador(_novoStatusComp)) {
+            notificarIniciadoControleComputadores(newColabId, {
+                statusAnterior: null,
+                alteradoPor: (req.user && (req.user.nome || req.user.username)) || null,
+                aguardarUploadFoto: true
+            });
+        }
+
+        // ?????? Notificação de Computadores: novo colaborador administrativo ??????
         const _novoDeptComp   = values[colunas.indexOf('departamento')] || '';
         const _statusesValidos = ['Ativo', 'Em Integração', 'Processo iniciado', 'Aguardando início'];
         const _statusMatch = _statusesValidos.some(s => s.toLowerCase() === _novoStatusComp.toLowerCase());
@@ -6447,9 +6456,9 @@ app.post('/api/colaboradores', authenticateToken, (req, res) => {
                                 [r.usuario_id, 'computador_controle', _msgComp, JSON.stringify({ colaborador_id: newColabId, nome: _nomeCB, departamento: _novoDeptComp, status: _novoStatusComp })]);
                         });
                     });
-                    // E-mail
+                    // E-mail (quando status é Iniciado, o e-mail com foto já é enviado por notificarIniciadoControleComputadores)
                     const _logoPathCp = require('path').join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
-                    sendEmailParaNotificados('computador_controle', {
+                    if (!ehStatusIniciadoColaborador(_novoStatusComp)) sendEmailParaNotificados('computador_controle', {
                         subject: `💻 Novo Colaborador Administrativo — ${_nomeCB} — Verificar Computador`,
                         html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
                             <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
@@ -6817,6 +6826,230 @@ app.get('/api/maintenance/onedrive-test', authenticateToken, async (req, res) =>
 // CHECK: Colaborador desligado que era responsavel por departamento
 // Envia e-mail automático para a Diretoria solicitar substitui????o
 // ???????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????
+function ehStatusIniciadoColaborador(st) {
+    const s = String(st || '').trim().toLowerCase();
+    return s === 'processo iniciado' || s === 'iniciado';
+}
+
+async function carregarFotoColaboradorParaEmail(colab) {
+    if (!colab) return null;
+    const safeNome = formatarNome(colab.nome_completo || 'COLABORADOR');
+    const filenamePadrao = `Foto_${safeNome}.jpg`;
+
+    // 1. Buscar chave R2 na tabela documentos (aba Fotos / Foto de Perfil) ou extrair de foto_path
+    const docFoto = await new Promise((resolve) => {
+        db.get(
+            `SELECT r2_key, file_path, file_name
+             FROM documentos
+             WHERE colaborador_id = ?
+               AND (LOWER(TRIM(COALESCE(tab_name, ''))) = 'fotos'
+                    OR LOWER(TRIM(COALESCE(document_type, ''))) LIKE '%foto%')
+             ORDER BY id DESC LIMIT 1`,
+            [colab.id],
+            (err, row) => resolve(err ? null : (row || null))
+        );
+    });
+
+    const extrairR2Key = (rawVal) => {
+        if (!rawVal) return null;
+        const v = String(rawVal).trim();
+        if (!v || v.startsWith('data:')) return null;
+        if (process.env.R2_PUBLIC_URL && v.startsWith(process.env.R2_PUBLIC_URL)) {
+            return v.slice(process.env.R2_PUBLIC_URL.length).replace(/^\/+/, '');
+        }
+        const mS3 = v.match(/^s3:\/\/[^/]+\/(.+)$/i);
+        if (mS3) return mS3[1];
+        const idxColab = v.indexOf('Colaboradores/');
+        if (idxColab >= 0 && !v.startsWith('files/')) {
+            return v.slice(idxColab);
+        }
+        return null;
+    };
+
+    const r2Key = (docFoto && docFoto.r2_key)
+        || extrairR2Key(colab.foto_path)
+        || (docFoto && extrairR2Key(docFoto.file_path));
+
+    if (r2Key) {
+        try {
+            const r2 = require('./utils/r2');
+            if (r2.isReady()) {
+                const { stream, contentType } = await r2.downloadStreamFromR2(r2Key);
+                const chunks = [];
+                for await (const chunk of stream) {
+                    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                }
+                const buf = Buffer.concat(chunks);
+                if (buf.length > 0) {
+                    const mime = (contentType && contentType.startsWith('image/')) ? contentType : 'image/jpeg';
+                    const ext = mime.includes('png') ? 'png' : (mime.includes('webp') ? 'webp' : 'jpg');
+                    return { buffer: buf, mimeType: mime, filename: `Foto_${safeNome}.${ext}` };
+                }
+            }
+        } catch (errR2) {
+            console.warn('[Notif Iniciado] Falha ao baixar foto do R2:', errR2.message);
+        }
+    }
+
+    // 2. Fallback: URL HTTP pública direta em foto_path
+    const fp = String(colab.foto_path || (docFoto && docFoto.file_path) || '').trim();
+    if (/^https?:\/\//i.test(fp) && typeof fetch === 'function') {
+        try {
+            const resp = await fetch(fp);
+            if (resp.ok) {
+                const arrBuf = await resp.arrayBuffer();
+                const buf = Buffer.from(arrBuf);
+                if (buf.length > 0) {
+                    const ct = resp.headers.get('content-type') || 'image/jpeg';
+                    const mime = ct.startsWith('image/') ? ct.split(';')[0].trim() : 'image/jpeg';
+                    const ext = mime.includes('png') ? 'png' : (mime.includes('webp') ? 'webp' : 'jpg');
+                    return { buffer: buf, mimeType: mime, filename: `Foto_${safeNome}.${ext}` };
+                }
+            }
+        } catch (errHttp) {
+            console.warn('[Notif Iniciado] Falha ao buscar foto via URL:', errHttp.message);
+        }
+    }
+
+    // 3. Fallback: foto_base64 salva no banco
+    if (colab.foto_base64 && String(colab.foto_base64).includes('base64,')) {
+        try {
+            const raw64 = String(colab.foto_base64);
+            const mMime = raw64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
+            const mime = mMime ? mMime[1] : 'image/jpeg';
+            const b64Part = raw64.split('base64,')[1];
+            const buf = Buffer.from(b64Part, 'base64');
+            if (buf.length > 0) {
+                const ext = mime.includes('png') ? 'png' : (mime.includes('webp') ? 'webp' : 'jpg');
+                return { buffer: buf, mimeType: mime, filename: `Foto_${safeNome}.${ext}` };
+            }
+        } catch (_) {}
+    }
+
+    // 4. Fallback: disco local (01_FICHA_CADASTRAL ou FOTOS)
+    try {
+        const candidatos = [
+            path.join(BASE_PATH, safeNome, '01_FICHA_CADASTRAL', `Foto_${safeNome}.jpg`),
+            fp && !/^https?:\/\//i.test(fp) ? path.resolve(__dirname, '..', fp.replace(/^files\//, 'backend/data/')) : ''
+        ].filter(Boolean);
+        for (const pLocal of candidatos) {
+            if (fs.existsSync(pLocal)) {
+                const buf = fs.readFileSync(pLocal);
+                if (buf.length > 0) {
+                    return { buffer: buf, mimeType: 'image/jpeg', filename: filenamePadrao };
+                }
+            }
+        }
+    } catch (_) {}
+
+    return null;
+}
+
+// ── E-mail automático com FOTO para usuários liberados em Notificações -> Controle de Computadores
+// Disparado para TODOS os colaboradores sempre que mudarem para "Iniciado" ("Processo iniciado" / "Iniciado")
+async function notificarIniciadoControleComputadores(colaboradorId, opts = {}) {
+    try {
+        const lerColab = () => new Promise((resolve, reject) => {
+            db.get(
+                'SELECT id, nome_completo, cargo, departamento, data_admissao, email_corporativo, foto_path, foto_base64 FROM colaboradores WHERE id = ?',
+                [colaboradorId],
+                (err, row) => (err ? reject(err) : resolve(row))
+            );
+        });
+
+        let colab = await lerColab();
+        if (!colab) return;
+
+        let fotoObj = await carregarFotoColaboradorParaEmail(colab);
+
+        // Quando um cadastro é salvo com foto junto (POST/PUT seguido de /api/upload-foto/:id),
+        // aguarda brevemente caso a foto ainda esteja sendo enviada para o R2.
+        if (!fotoObj && opts.aguardarUploadFoto) {
+            for (let tentativa = 0; tentativa < 5; tentativa++) {
+                await new Promise((r) => setTimeout(r, 1500));
+                colab = await lerColab();
+                if (!colab) return;
+                fotoObj = await carregarFotoColaboradorParaEmail(colab);
+                if (fotoObj) break;
+            }
+        }
+
+        const escHtml = (v) => String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+
+        const fmtDataIso = (raw) => {
+            if (!raw) return '-';
+            const s = String(raw).trim().substring(0, 10);
+            const parts = s.split('-');
+            return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : s;
+        };
+
+        const nomeColab = colab.nome_completo || 'Colaborador';
+        const dtAdm = fmtDataIso(colab.data_admissao);
+        const statusAnt = opts.statusAnterior || '-';
+
+        const blocoFotoHtml = fotoObj
+            ? `<div style="text-align:center;margin:18px 0;">
+                   <img src="cid:foto-colaborador" alt="Foto de ${escHtml(nomeColab)}"
+                        style="width:180px;height:225px;object-fit:cover;border-radius:12px;border:3px solid #16a34a;box-shadow:0 4px 12px rgba(0,0,0,0.14);display:inline-block;">
+                   <div style="font-size:12px;color:#64748b;margin-top:6px;">Foto do colaborador (também disponível em anexo neste e-mail)</div>
+               </div>`
+            : `<div style="text-align:center;margin:14px 0;padding:10px;background:#f8fafc;border-radius:8px;border:1px dashed #cbd5e1;color:#64748b;font-size:13px;">
+                   Foto ainda não anexada no cadastro do colaborador no momento do envio.
+               </div>`;
+
+        const logoPath = path.join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
+        const attachments = [
+            { filename: 'logo-header.png', path: logoPath, cid: 'empresa-logo' }
+        ];
+        if (fotoObj) {
+            attachments.push({
+                filename: fotoObj.filename,
+                content: fotoObj.buffer,
+                contentType: fotoObj.mimeType,
+                cid: 'foto-colaborador',
+                contentDisposition: 'inline'
+            });
+            attachments.push({
+                filename: fotoObj.filename,
+                content: fotoObj.buffer,
+                contentType: fotoObj.mimeType,
+                contentDisposition: 'attachment'
+            });
+        }
+
+        await sendEmailParaNotificados('computador_controle', {
+            subject: `🟢 Novo Colaborador Iniciou — ${nomeColab}`,
+            html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
+                <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
+                    <img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:600px;height:auto;display:block;">
+                </div>
+                <div style="padding:24px;">
+                    <h2 style="color:#16a34a;text-align:center;margin-top:0;">🟢 Novo Colaborador Começou (Iniciado)</h2>
+                    <p style="color:#334155;">Informamos que um novo colaborador mudou a situação para <strong>Iniciado</strong> e começou no sistema:</p>
+                    ${blocoFotoHtml}
+                    <div style="background:#f0fdf4;padding:16px;border-radius:8px;margin:16px 0;border-left:4px solid #16a34a;">
+                        <p style="margin:4px 0;"><strong>Colaborador:</strong> ${escHtml(nomeColab)}</p>
+                        <p style="margin:4px 0;"><strong>Departamento:</strong> ${escHtml(colab.departamento || '-')}</p>
+                        <p style="margin:4px 0;"><strong>Cargo:</strong> ${escHtml(colab.cargo || '-')}</p>
+                        <p style="margin:4px 0;"><strong>Data de Admissão / Início:</strong> ${escHtml(dtAdm)}</p>
+                        ${opts.statusAnterior ? `<p style="margin:4px 0;"><strong>Situação anterior:</strong> ${escHtml(statusAnt)}</p>` : ''}
+                        <p style="margin:4px 0;"><strong>Nova situação:</strong> <span style="color:#16a34a;font-weight:700;">Iniciado</span></p>
+                        ${opts.alteradoPor ? `<p style="margin:4px 0;"><strong>Alterado por:</strong> ${escHtml(opts.alteradoPor)}</p>` : ''}
+                    </div>
+                    <p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:20px;"><i>Notificação automática enviada aos usuários liberados no quadro <strong>Controle de Computadores</strong> (Sistema América Rental).</i></p>
+                </div>
+            </div>`,
+            attachments
+        });
+    } catch (errIni) {
+        console.error('[Notif Computadores - Iniciado] Erro ao enviar e-mail:', errIni.message);
+    }
+}
+
 // ── E-mail automático para usuários liberados em Notificações -> Controle de Computadores
 // Disparado para TODOS os colaboradores sempre que a situação mudar para "Desligado"
 async function notificarDesligamentoControleComputadores(colaboradorId, opts = {}) {
@@ -7357,10 +7590,19 @@ app.put('/api/colaboradores/:id', authenticateToken, (req, res) => {
                 });
             }
 
-            // ?????? Notificação de Computadores (PUT): status mudou para algo válido em colaborador admin ??????
-            // S?? dispara se nunca houve notificação antes para este colaborador
+            // ?????? Notificação de Computadores (PUT): TODOS os colaboradores quando mudarem para Iniciado ??????
             const _puStatusNovo  = data.status;
             const _puStatusVelho = oldColab.status;
+            if ('status' in data && ehStatusIniciadoColaborador(_puStatusNovo) && !ehStatusIniciadoColaborador(_puStatusVelho)) {
+                notificarIniciadoControleComputadores(id, {
+                    statusAnterior: _puStatusVelho,
+                    alteradoPor: (req.user && (req.user.nome || req.user.username)) || null,
+                    aguardarUploadFoto: true
+                });
+            }
+
+            // ?????? Notificação de Computadores (PUT): status mudou para algo válido em colaborador admin ??????
+            // S?? dispara se nunca houve notificação antes para este colaborador
             const _puStatusesValidos = ['Ativo', 'Em Integração', 'Processo iniciado', 'Aguardando início'];
             const _puStatusMatch = _puStatusNovo && _puStatusesValidos.some(s => s.toLowerCase() === _puStatusNovo.toLowerCase());
             if (_puStatusMatch && _puStatusNovo !== _puStatusVelho) {
@@ -7397,9 +7639,9 @@ app.put('/api/colaboradores/:id', authenticateToken, (req, res) => {
                                     [r.usuario_id, 'computador_controle', _puMsgComp, JSON.stringify({ colaborador_id: parseInt(id), nome: _puNome, departamento: _puDept, status: _puStatusNovo })]);
                             });
                         });
-                        // E-mail
+                        // E-mail (quando status é Iniciado, o e-mail com foto já é enviado por notificarIniciadoControleComputadores)
                         const _logoPathPu = require('path').join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
-                        sendEmailParaNotificados('computador_controle', {
+                        if (!ehStatusIniciadoColaborador(_puStatusNovo)) sendEmailParaNotificados('computador_controle', {
                             subject: `💻 Colaborador Administrativo Ativo — ${_puNome} — Verificar Computador`,
                             html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
                                 <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
