@@ -6817,6 +6817,100 @@ app.get('/api/maintenance/onedrive-test', authenticateToken, async (req, res) =>
 // CHECK: Colaborador desligado que era responsavel por departamento
 // Envia e-mail automático para a Diretoria solicitar substitui????o
 // ???????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????
+// ── E-mail automático para usuários liberados em Notificações -> Controle de Computadores
+// Disparado para TODOS os colaboradores sempre que a situação mudar para "Desligado"
+async function notificarDesligamentoControleComputadores(colaboradorId, opts = {}) {
+    try {
+        const colab = await new Promise((resolve, reject) => {
+            db.get(
+                'SELECT id, nome_completo, cargo, departamento, data_admissao, data_demissao, email_corporativo FROM colaboradores WHERE id = ?',
+                [colaboradorId],
+                (err, row) => (err ? reject(err) : resolve(row))
+            );
+        });
+        if (!colab) return;
+
+        const compsVinculados = await new Promise((resolve) => {
+            db.all(
+                `SELECT tipo, modelo, patrimonio, numero_serie, status, email_vinculado
+                 FROM computadores
+                 WHERE colaborador_id = ? AND COALESCE(status, '') != 'Devolvido'`,
+                [colaboradorId],
+                (errC, rowsC) => resolve(errC ? [] : (rowsC || []))
+            );
+        });
+
+        const escHtml = (v) => String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+
+        const fmtDataIso = (raw) => {
+            if (!raw) return '-';
+            const s = String(raw).trim().substring(0, 10);
+            const parts = s.split('-');
+            return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : s;
+        };
+
+        const nomeColab = colab.nome_completo || 'Colaborador';
+        const statusAnt = opts.statusAnterior || '-';
+        const dtAdm = fmtDataIso(colab.data_admissao);
+        const dtDemRaw = opts.dataDemissao || colab.data_demissao || '';
+        const dtDem = dtDemRaw ? fmtDataIso(dtDemRaw) : new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+        const emailCorp = colab.email_corporativo && String(colab.email_corporativo).trim() ? String(colab.email_corporativo).trim() : '';
+
+        let blocoComputadoresHtml = '';
+        if (compsVinculados.length > 0) {
+            const itens = compsVinculados.map((cp) => {
+                const desc = [cp.tipo || 'Computador', cp.modelo || ''].filter(Boolean).join(' — ');
+                const extras = [
+                    cp.patrimonio ? `Patrimônio: ${cp.patrimonio}` : '',
+                    cp.numero_serie ? `Série: ${cp.numero_serie}` : '',
+                    cp.email_vinculado ? `E-mail: ${cp.email_vinculado}` : ''
+                ].filter(Boolean).join(' | ');
+                return `<li style="margin:4px 0;"><strong>${escHtml(desc)}</strong>${extras ? ` <span style="color:#475569;">(${escHtml(extras)})</span>` : ''}</li>`;
+            }).join('');
+            blocoComputadoresHtml = `
+                <div style="background:#fff7ed;padding:14px 16px;border-radius:8px;margin:14px 0;border-left:4px solid #ea580c;">
+                    <p style="margin:0 0 6px;font-weight:700;color:#9a3412;">💻 Computador(es) vinculado(s) a este colaborador:</p>
+                    <ul style="margin:0;padding-left:18px;color:#1e293b;font-size:14px;">${itens}</ul>
+                </div>`;
+        }
+
+        const logoPath = path.join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
+        await sendEmailParaNotificados('computador_controle', {
+            subject: `🔴 Colaborador Desligado — ${nomeColab}`,
+            html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
+                <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
+                    <img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:600px;height:auto;display:block;">
+                </div>
+                <div style="padding:24px;">
+                    <h2 style="color:#dc2626;text-align:center;margin-top:0;">🔴 Colaborador Desligado</h2>
+                    <p style="color:#334155;">Informamos que o colaborador abaixo teve sua situação alterada para <strong>Desligado</strong> no sistema:</p>
+                    <div style="background:#fef2f2;padding:16px;border-radius:8px;margin:16px 0;border-left:4px solid #dc2626;">
+                        <p style="margin:4px 0;"><strong>Colaborador:</strong> ${escHtml(nomeColab)}</p>
+                        <p style="margin:4px 0;"><strong>Departamento:</strong> ${escHtml(colab.departamento || '-')}</p>
+                        <p style="margin:4px 0;"><strong>Cargo:</strong> ${escHtml(colab.cargo || '-')}</p>
+                        <p style="margin:4px 0;"><strong>Data de Admissão:</strong> ${escHtml(dtAdm)}</p>
+                        <p style="margin:4px 0;"><strong>Data de Desligamento:</strong> ${escHtml(dtDem)}</p>
+                        ${emailCorp ? `<p style="margin:4px 0;"><strong>E-mail Corporativo:</strong> ${escHtml(emailCorp)}</p>` : ''}
+                        <p style="margin:4px 0;"><strong>Situação anterior:</strong> ${escHtml(statusAnt)}</p>
+                        <p style="margin:4px 0;"><strong>Nova situação:</strong> <span style="color:#dc2626;font-weight:700;">Desligado</span></p>
+                        ${opts.alteradoPor ? `<p style="margin:4px 0;"><strong>Alterado por:</strong> ${escHtml(opts.alteradoPor)}</p>` : ''}
+                    </div>
+                    ${blocoComputadoresHtml}
+                    <p style="color:#475569;font-size:14px;">Verifique eventuais equipamentos corporativos, acessos e contas de e-mail vinculados ao colaborador.</p>
+                    <p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:20px;"><i>Notificação automática enviada aos usuários liberados no quadro <strong>Controle de Computadores</strong> (Sistema América Rental).</i></p>
+                </div>
+            </div>`,
+            attachments: [{ filename: 'logo-header.png', path: logoPath, cid: 'empresa-logo' }]
+        });
+    } catch (errNotif) {
+        console.error('[Notif Computadores - Desligado] Erro ao enviar e-mail:', errNotif.message);
+    }
+}
+
 async function checkColaboradorDesligado(colaboradorId) {
     try {
         // 1. Buscar dados do colaborador desligado
@@ -7139,9 +7233,16 @@ app.put('/api/colaboradores/:id', authenticateToken, (req, res) => {
 
             res.json({ message: 'Colaborador atualizado com sucesso' });
 
-            // Se o status é Desligado, verificar se era responsavel por departamento e inativar usuário do sistema
+            // Se o status é Desligado, verificar se era responsavel por departamento, notificar Controle de Computadores e inativar usuário do sistema
             if (String(data.status || '').trim().toLowerCase() === 'desligado') {
-                if (String(oldColab.status || '').trim().toLowerCase() !== 'desligado') checkColaboradorDesligado(id);
+                if (String(oldColab.status || '').trim().toLowerCase() !== 'desligado') {
+                    checkColaboradorDesligado(id);
+                    notificarDesligamentoControleComputadores(id, {
+                        statusAnterior: oldColab.status,
+                        dataDemissao: data.data_demissao || oldColab.data_demissao,
+                        alteradoPor: (req.user && (req.user.nome || req.user.username)) || null
+                    });
+                }
                 if (global.desabilitarAcessoColaboradorDesligado) global.desabilitarAcessoColaboradorDesligado(id);
                 db.run("UPDATE usuarios SET ativo = 0 WHERE LOWER(TRIM(nome)) = LOWER(TRIM(?)) OR LOWER(TRIM(nome)) = LOWER(TRIM(?))", [data.nome_completo || oldColab.nome_completo, oldColab.nome_completo], (err) => {
                     if (err) console.error("Erro ao inativar usuário vinculado:", err);
@@ -7478,9 +7579,17 @@ app.delete('/api/colaboradores/:id', authenticateToken, (req, res) => {
         if (force || row.status === 'Incompleto') {
             excluirDefinitivamente();
         } else {
+            const jaEstavaDesligado = String(row.status || '').trim().toLowerCase() === 'desligado';
             db.run("UPDATE colaboradores SET status = 'Desligado' WHERE id = ?", [id], function (updateErr) {
                 if (!updateErr) {
-                    checkColaboradorDesligado(id);
+                    if (!jaEstavaDesligado) {
+                        checkColaboradorDesligado(id);
+                        notificarDesligamentoControleComputadores(id, {
+                            statusAnterior: row.status,
+                            dataDemissao: row.data_demissao,
+                            alteradoPor: (req.user && (req.user.nome || req.user.username)) || null
+                        });
+                    }
                     if (global.desabilitarAcessoColaboradorDesligado) global.desabilitarAcessoColaboradorDesligado(id);
                 }
                 if (updateErr) return res.status(500).json({ error: updateErr.message });
