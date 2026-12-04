@@ -370,16 +370,30 @@ function _classificarDiaRecibo(c, d) {
     const justNomeRaw = String((d && (d.nomeJustificativa || d.justificativa || d.tipoJustificativa || d.motivoJustificativa || d.ocorrencia || d.descricaoOcorrencia)) || '').trim();
     const justNomeLow = justNomeRaw.toLowerCase();
 
+    const escalaLow = String((c && (c.escala_tipo || c.escala)) || '').toLowerCase();
+    const ehEscala12x36 = escalaLow.includes('12x36');
     const semHor = (((d && d.idHorarioContratual) || 0) === 0 && String((d && d.strHorarioContratualSimples) || '').trim() === '');
-    const isHoliday = Boolean(d && (d.isHoliday === true || d.isHoliday === 1 || stRaw.includes('feriado')));
-    const isFolgaRHID = Boolean(d && (
-        d.folga === true ||
-        (d.dsrConsideradoMinutos || 0) > 0 ||
-        stRaw.includes('folg') ||
-        stRaw.includes('dsr') ||
-        stRaw.includes('f.c.') ||
-        semHor
-    ));
+    const isHoliday = !ehEscala12x36 && Boolean(d && (d.isHoliday === true || d.isHoliday === 1 || stRaw.includes('feriado')));
+    const isFolga12x36Ciclo = ehEscala12x36 && diaStr && typeof _ehDiaFolgaEscala === 'function'
+        ? _ehDiaFolgaEscala(c || {}, diaStr)
+        : false;
+    const isFolgaRHID = ehEscala12x36
+        ? Boolean(isFolga12x36Ciclo || (d && (
+            d.folga === true ||
+            (d.dsrConsideradoMinutos || 0) > 0 ||
+            stRaw.includes('folg') ||
+            stRaw.includes('dsr') ||
+            stRaw.includes('f.c.') ||
+            (!c.escala_ciclo_inicio && semHor)
+        )))
+        : Boolean(d && (
+            d.folga === true ||
+            (d.dsrConsideradoMinutos || 0) > 0 ||
+            stRaw.includes('folg') ||
+            stRaw.includes('dsr') ||
+            stRaw.includes('f.c.') ||
+            semHor
+        ));
     const temJustif = Boolean(d && (
         (d.idJustification && d.idJustification > 0) ||
         d.isAtestadoProntuario === true ||
@@ -3629,15 +3643,18 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                 if (!e2) emptyPunchCols.push(4);
                 if (!s2) emptyPunchCols.push(5);
 
+                const _ehEscala12x36Conf = String((c && (c.escala_tipo || c.escala)) || '').toLowerCase().includes('12x36');
                 if (tipo === 'feriado' || tipo === 'folga') {
-                    previsto = cls.textoJustificativa; // 'Folga' ou 'Feriado...'
-                    if (!hasPunches) {
+                    if (hasPunches) {
+                        previsto = (tipo === 'feriado' && !_ehEscala12x36Conf) ? 'Feriado HE' : 'Folga HE';
+                    } else {
+                        previsto = cls.textoJustificativa; // 'Folga' ou 'Feriado...'
                         ent1 = ''; sai1 = ''; ent2 = ''; sai2 = '';
                     }
                 } else if (tipo === 'trabalhado_feriado') {
-                    previsto = 'Feriado' + (d && d.holidayName ? ': ' + d.holidayName : '');
+                    previsto = _ehEscala12x36Conf ? prevStr : 'Feriado HE';
                 } else if (tipo === 'trabalhado_folga') {
-                    previsto = 'Folga';
+                    previsto = 'Folga HE';
                 } else if (tipo === 'ferias') {
                     previsto = 'Férias';
                     ent1 = ''; sai1 = ''; ent2 = ''; sai2 = '';
@@ -3686,7 +3703,11 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                         sai2 = preencherExt(sai2);
                     }
                 } else if (!previsto && cls.isFolgaOuFeriadoOrigem) {
-                    previsto = (d && (d.isHoliday === true || d.isHoliday === 1)) ? ('Feriado' + (d.holidayName ? ': ' + d.holidayName : '')) : 'Folga';
+                    if (!_ehEscala12x36Conf && d && (d.isHoliday === true || d.isHoliday === 1)) {
+                        previsto = hasPunches ? 'Feriado HE' : ('Feriado' + (d.holidayName ? ': ' + d.holidayName : ''));
+                    } else {
+                        previsto = hasPunches ? 'Folga HE' : 'Folga';
+                    }
                 }
 
                 // Horas e extras (sem duplicar horas noturnas)
@@ -3724,8 +3745,6 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
 
                 if (!dentroPeriodoVR) {
                     // Dias 26 a 31 do mês anterior (conferência de VT):
-                    // Destacar apenas Falta (#fe7884 + "1"), Férias (#ede9fe), Atestado/Justificado (#fee2e2),
-                    // Folga/Feriado (#cdd1d4) e Extra 100% (#93c5fd). Sem roxo, laranja, extra 60%, noturno, atraso ou amarelo; normal fica branco (#fff).
                     if (tipo === 'falta') {
                         bg = '#fe7884';
                         exibirUmFalta = true;
@@ -3736,6 +3755,8 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                         fontColor = '#b91c1c';
                     } else if (isFolgaNaoTrabalhada) {
                         bg = '#cdd1d4';
+                    } else if (atrasoMinutos > 0) {
+                        bg = '#fde047';
                     } else if (ex100 > 15) {
                         bg = '#93c5fd';
                     } else {
@@ -3743,8 +3764,6 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                     }
                 } else if (isSimples) {
                     // Conferência Simples (01/M até fim/M — VC e VR):
-                    // Mantém apenas Falta (#fe7884 + "1"), Férias (#ede9fe), Atestado/Justificado (#fee2e2),
-                    // Folga/Feriado (#cdd1d4) e Jantar (#cb79ff). Retira laranja, extra 100%, extra 60%, noturno e atraso (ficam brancos).
                     if (tipo === 'falta') {
                         bg = '#fe7884';
                         exibirUmFalta = true;
@@ -3757,6 +3776,8 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                         bg = '#cdd1d4';
                     } else if (elegivelJantar) {
                         bg = '#cb79ff';
+                    } else if (atrasoMinutos > 0) {
+                        bg = '#fde047';
                     } else {
                         bg = '#fff';
                     }
@@ -3773,18 +3794,18 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                         bg = '#cdd1d4'; // 4. Folga ou Feriado — cinza
                     } else if (elegivelJantar) {
                         bg = '#cb79ff'; // 5. Jantar — ROXO (tem prioridade sobre batida manual laranja)
+                    } else if (atrasoMinutos > 0) {
+                        bg = '#fde047'; // 6. Atraso — amarelo
                     } else if (isEdicaoManual) {
-                        bg = '#feae67'; // 6. Batida manual (I) — laranja
+                        bg = '#feae67'; // 7. Batida manual (I) — laranja
                     } else if (tipo === 'trab_externo' && _isManualExt) {
                         bg = '#fffde7';
                     } else if (ex100 > 15) {
-                        bg = '#93c5fd'; // 7. Extra 100%
+                        bg = '#93c5fd'; // 8. Extra 100%
                     } else if (ex60 > 15) {
-                        bg = '#dbeafe'; // 8. Extra 60%
+                        bg = '#dbeafe'; // 9. Extra 60%
                     } else if (notMin > 0) {
-                        bg = '#fbcfe8'; // 9. Noturno
-                    } else if (atrasoMinutos > 15) {
-                        bg = '#fde047'; // 10. Atraso
+                        bg = '#fbcfe8'; // 10. Noturno
                     }
                 }
 
