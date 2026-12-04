@@ -1953,7 +1953,10 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         tipo_frete: obter('prop-tipo-frete'),
         valor_frete_ida: obterN('prop-frete-ida'),
         valor_frete_volta: obterN('prop-frete-volta'),
-        observacoes: obter('prop-obs'),
+        observacoes: (window._modoTelaComercial === 'contrato')
+            ? ((((_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || {}).observacoes) ?? obter('prop-obs'))
+            : obter('prop-obs'),
+        observacoes_contrato: (window._modoTelaComercial === 'contrato') ? obter('prop-obs') : undefined,
         valor_total: (() => {
             const itensAtuais = window._propProdutosAdicionados || [];
             if (itensAtuais.length > 0) {
@@ -5408,10 +5411,10 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
 
         const numManut = parseInt(String(p.manut_semana || '').replace(/\D+/g, ''), 10) || 0;
         const detFreq = ehEvento
-            ? `${multDias} diária(s)`
+            ? `${multDias} ${multDias === 1 ? 'diária' : 'diárias'}`
             : (numManut > 0 ? `${numManut}x/sem.` : '');
         const obs = String(p.observacao || '').trim();
-        prodsLinhas.push(`${qtd}x ${nomeP}${detFreq ? ` (${detFreq})` : ''} — R$ ${fmtMoeda(totLinha)}${obs ? ` (${obs})` : ''}`);
+        prodsLinhas.push(`${qtd}x ${nomeP}${detFreq ? ` - ${detFreq}` : ''} — R$ ${fmtMoeda(totLinha)}${obs ? ` - ${obs}` : ''}`);
     });
 
     const listaServs = Array.isArray(window._propServicosAdicionados) ? window._propServicosAdicionados : [];
@@ -5434,6 +5437,20 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         valorTotalFinal = Number(prop.valor_total) || 0;
     }
 
+    const observacoesTxt = (() => {
+        if (usarDom) {
+            const elObs = document.getElementById('prop-obs');
+            if (elObs && elObs.value !== undefined) return String(elObs.value || '').trim();
+        }
+        if (ehContrato) {
+            const rawObsCtr = (prop && prop.observacoes_contrato !== null && prop.observacoes_contrato !== undefined)
+                ? prop.observacoes_contrato
+                : (prop ? prop.observacoes : '');
+            return String(rawObsCtr || '').trim();
+        }
+        return String((prop && prop.observacoes) || '').trim();
+    })();
+
     return {
         ehContrato,
         ehVenda,
@@ -5455,6 +5472,7 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         contatoInstalacaoCtr,
         prodsLinhas,
         servsLinhas,
+        observacoesTxt,
         valorTotalFmt: `R$ ${fmtMoeda(valorTotalFinal)}`
     };
 };
@@ -5512,6 +5530,13 @@ window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, u
         </div>
     ` : '';
 
+    const htmlObservacoes = `
+        <div style="${blocoStyle}">
+            <span style="${rotuloStyle}">Observações</span>
+            <div style="${valorStyle}; white-space:pre-line;">${r.observacoesTxt ? _escHtmlProp(r.observacoesTxt) : vazioSpan('Nenhuma observação')}</div>
+        </div>
+    `;
+
     const htmlProdServ = `
         <div style="padding:5px 0 0 0; line-height:1.35;">
             <span style="${rotuloStyle}">Produtos, Serviços e Total</span>
@@ -5534,7 +5559,7 @@ window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, u
         </div>
     `;
 
-    return `${htmlTituloCtr}${htmlClienteContato}${htmlPeriodoCond}${htmlEndereco}${htmlProdServ}`;
+    return `${htmlTituloCtr}${htmlClienteContato}${htmlPeriodoCond}${htmlEndereco}${htmlObservacoes}${htmlProdServ}`;
 };
 
 window.atualizarQuadroResumoPropostaContrato = function(propOverride = null) {
@@ -6789,7 +6814,7 @@ function _renderFormPropostaInt() {
                     <!-- Observações -->
                     <div style="margin-bottom:0.5rem;">
                         <label class="prop-lbl">Observações</label>
-                        <textarea id="prop-obs" rows="3" style="width:100%;padding:0.6rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;resize:vertical;box-sizing:border-box;" placeholder="Informações adicionais sobre a proposta...">${v('observacoes')}</textarea>
+                        <textarea id="prop-obs" rows="3" style="width:100%;padding:0.6rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;resize:vertical;box-sizing:border-box;text-transform:none !important;" placeholder="${isModoContratoRender ? 'Informações adicionais sobre o contrato...' : 'Informações adicionais sobre a proposta...'}">${_escHtmlProp(isModoContratoRender ? ((prop && prop.observacoes_contrato !== null && prop.observacoes_contrato !== undefined) ? prop.observacoes_contrato : v('observacoes')) : v('observacoes'))}</textarea>
                     </div>
 
                     </div>
@@ -11315,7 +11340,10 @@ window.salvarPropostaNova = async function() {
         tipo_frete: obter('prop-tipo-frete'),
         valor_frete_ida: obterN('prop-frete-ida'),
         valor_frete_volta: obterN('prop-frete-volta'),
-        observacoes: obter('prop-obs'),
+        observacoes: (window._modoTelaComercial === 'contrato')
+            ? ((((_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || {}).observacoes) ?? obter('prop-obs'))
+            : obter('prop-obs'),
+        observacoes_contrato: (window._modoTelaComercial === 'contrato') ? obter('prop-obs') : undefined,
         valor_total: (() => {
             const itensAtuais = window._propProdutosAdicionados || [];
             if (itensAtuais.length > 0) {
@@ -11851,7 +11879,10 @@ window.estornarPropostaEdicao = async function() {
         tipo_frete: obter('prop-tipo-frete'),
         valor_frete_ida: obterN('prop-frete-ida'),
         valor_frete_volta: obterN('prop-frete-volta'),
-        observacoes: obter('prop-obs'),
+        observacoes: (window._modoTelaComercial === 'contrato')
+            ? ((((_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || {}).observacoes) ?? obter('prop-obs'))
+            : obter('prop-obs'),
+        observacoes_contrato: (window._modoTelaComercial === 'contrato') ? obter('prop-obs') : undefined,
         valor_total: obterN('prop-valor-total'),
         status: obter('prop-status'),
         motivo_reprovacao: obter('prop-motivo-reprovacao'),
@@ -12178,7 +12209,10 @@ window.aprovarPropostaEdicao = async function() {
         tipo_frete: obter('prop-tipo-frete'),
         valor_frete_ida: obterN('prop-frete-ida'),
         valor_frete_volta: obterN('prop-frete-volta'),
-        observacoes: obter('prop-obs'),
+        observacoes: (window._modoTelaComercial === 'contrato')
+            ? ((((_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || {}).observacoes) ?? obter('prop-obs'))
+            : obter('prop-obs'),
+        observacoes_contrato: (window._modoTelaComercial === 'contrato') ? obter('prop-obs') : undefined,
         valor_total: (() => {
             const itensAtuais = window._propProdutosAdicionados || [];
             if (itensAtuais.length > 0) {
@@ -35879,7 +35913,7 @@ window.montarContextoMnemonicosContrato = function(pRaw, clientObj, contatoObj, 
         '{{VALOR_TOTAL}}': fmtM(vlrTotalNum),
         '{{VALOR_TOTAL_EXTENSO}}': vlrExtenso,
         '{{VALOR_EXTENSO}}': vlrExtenso,
-        '{{OBSERVACOES}}': String(p.observacoes || '—').trim(),
+        '{{OBSERVACOES}}': String(((p.observacoes_contrato !== null && p.observacoes_contrato !== undefined) ? p.observacoes_contrato : p.observacoes) || '—').trim(),
         '{{DATA_ATUAL}}': dataAtualBr,
         '{{DATA_ATUAL_EXTENSO}}': dataAtualExtenso,
 

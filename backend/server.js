@@ -44039,6 +44039,7 @@ db.run(`CREATE TABLE IF NOT EXISTS propostas (
     db.run("ALTER TABLE propostas ADD COLUMN contrato_assinafy_eh_diferenciado INTEGER DEFAULT 0", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN contrato_fisico_assinado_r2_key TEXT", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN contrato_fisico_assinado_nome TEXT", () => {});
+    db.run("ALTER TABLE propostas ADD COLUMN observacoes_contrato TEXT", () => {});
     db.run("ALTER TABLE contratos ADD COLUMN titulo_contrato TEXT", () => {});
     // Limpar datas de período de cobrança que foram pré-preenchidas automaticamente a partir do período da proposta
     db.run("UPDATE propostas SET periodo_cobranca_inicio = NULL, periodo_cobranca_fim = NULL WHERE periodo_cobranca_inicio = periodo_inicio AND periodo_cobranca_fim = periodo_fim AND (contatos_responsaveis_contrato_json IS NULL OR TRIM(contatos_responsaveis_contrato_json) IN ('', '{}', '{\"nfe\":[],\"cobranca\":[],\"os\":[],\"instalacao\":\"\"}'))", () => {});
@@ -47826,6 +47827,12 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
             : (oldRow.produtos_aprovados || '[]'));
 
       const limparCamposAssinafyAtivos = (limparAssinafyPorEstorno || limparAssinafyContratoEditado) ? 1 : 0;
+      const observacoesPropostaFinal = d.modo_contrato
+        ? (oldRow.observacoes !== undefined ? oldRow.observacoes : (d.observacoes ?? null))
+        : d.observacoes;
+      const observacoesContratoFinal = d.modo_contrato
+        ? (d.observacoes_contrato !== undefined ? d.observacoes_contrato : (d.observacoes !== undefined ? d.observacoes : (oldRow.observacoes_contrato ?? null)))
+        : (isReaprovacaoContrato ? null : (oldRow.observacoes_contrato !== undefined ? oldRow.observacoes_contrato : null));
 
       db.run(`UPDATE propostas SET
       contrato=?, situacao_contrato=?, titulo_contrato=?, assinatura_r2_key=?, assinatura_mime_type=?, aceite_publico_em=?, aprovado_por=?, aprovado_em=?,
@@ -47841,7 +47848,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       periodo_inicio=?, periodo_fim=?, hora_inicio=?, hora_fim=?, dias_contrato=?, dias_evento=?,
       tabela_precos=?, nome_evento=?, servico_frete_fob=?, contrato_vinculado=?, contrato_vinculado_id=?, contrato_vinculado_tipo=?, endereco_instalacao=?, desconto_percent=?, desconto_reais=?,
       condicao_pagamento=?, representante=?, transportadora=?, tipo_frete=?,
-      valor_frete_ida=?, valor_frete_volta=?, observacoes=?, valor_total=?,
+      valor_frete_ida=?, valor_frete_volta=?, observacoes=?, observacoes_contrato=?, valor_total=?,
       status=?, motivo_reprovacao=?, itens=?, servico_precificacao_id=?, regiao=?,
       percentual_zona=?, valor_km=?, distancia_km=?, valor_zona_calculado=?, valor_distancia_calculado=?,
       itens_servicos=?, proposta_comparativa=?, produtos_aprovados=?, interveniente_nome=?, contrato_interveniente=?, interveniente_contato_nome=?,
@@ -47865,7 +47872,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       d.tabela_precos, d.nome_evento || null, d.servico_frete_fob ? 1 : 0, d.contrato_vinculado || null, d.contrato_vinculado_id || null, d.contrato_vinculado_tipo || null, d.endereco_instalacao,
       d.desconto_percent||0, d.desconto_reais||0, d.condicao_pagamento,
       d.representante, d.transportadora, d.tipo_frete,
-      d.valor_frete_ida||0, d.valor_frete_volta||0, d.observacoes,
+      d.valor_frete_ida||0, d.valor_frete_volta||0, observacoesPropostaFinal, observacoesContratoFinal,
       d.valor_total||0, d.status||'Ativa', d.motivo_reprovacao||null,
       d.itens ? (typeof d.itens === 'string' ? d.itens : JSON.stringify(d.itens)) : '[]',
       d.servico_precificacao_id || null,
