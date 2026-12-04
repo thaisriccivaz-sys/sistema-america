@@ -2280,9 +2280,9 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
             <div style="margin-bottom:12px;">
                 <div style="font-size:0.75rem; font-weight:700; color:#0f766e; margin-bottom:7px;">Forma de Assinatura do Contrato:</div>
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; align-items:stretch;">
-                    ${mkCard('sistema', 'ph-file-text', 'Modelo do Sistema (Assinafy)', 'Envia o contrato gerado pelo modelo do sistema para assinatura digital.')}
-                    ${mkCard('assinafy_pdf', 'ph-file-arrow-up', 'Enviar PDF Anexado via Assinafy', 'Anexa um PDF diferenciado para o cliente assinar via Assinafy (em Anexos: Contrato Diferenciado assinado).')}
-                    ${mkCard('fisico_assinado', 'ph-file-pdf', 'Anexar Contrato Assinado em PDF', 'Anexa o contrato já assinado sem enviar ao Assinafy (em Anexos: Contrato físico assinado).')}
+                    ${mkCard('sistema', 'ph-file-text', 'Modelo do Sistema', 'Envia o contrato gerado pelo modelo do sistema para assinatura digital via Assinafy.')}
+                    ${mkCard('assinafy_pdf', 'ph-file-arrow-up', 'Enviar PDF de contrato Personalizado', 'Anexa um PDF de contrato personalizado para o cliente assinatura digital via Assinafy.')}
+                    ${mkCard('fisico_assinado', 'ph-file-pdf', 'Anexar Contrato Assinado em PDF', 'Anexa o contrato já assinado pelo cliente.')}
                 </div>
             </div>
         `;
@@ -3611,6 +3611,18 @@ function renderTelaPropostas() {
                 #form-proposta table td {
                     padding: 0.3rem 0.45rem !important;
                 }
+                #form-proposta .prop-topo-resumo-grid {
+                    display: grid;
+                    grid-template-columns: minmax(255px, 1fr) minmax(0, 2fr);
+                    gap: 0.85rem;
+                    align-items: stretch;
+                    margin-bottom: 0.55rem;
+                }
+                @media (max-width: 980px) {
+                    #form-proposta .prop-topo-resumo-grid {
+                        grid-template-columns: 1fr;
+                    }
+                }
             </style>
 
             <!-- VIEW: LISTA -->
@@ -4170,6 +4182,7 @@ window.restaurarSnapshotEstadoFormComercial = function(modo, tabIdOverride) {
     if (typeof window.renderizarServicosPropostaGrid === 'function') window.renderizarServicosPropostaGrid();
     if (typeof window.atualizarBotaoOperacaoAditivoToolbar === 'function') window.atualizarBotaoOperacaoAditivoToolbar();
     if (typeof window.atualizarVisibilidadeQuadroAssinaturaDigital === 'function') window.atualizarVisibilidadeQuadroAssinaturaDigital();
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
     if (_propostasEditandoId && Array.isArray(_propostasData)) {
         const propAtualDb = _propostasData.find(p => Number(p.id) === Number(_propostasEditandoId));
         if (propAtualDb && m === 'contrato') {
@@ -5261,6 +5274,249 @@ async function abrirFormProposta(id, rascunhoDuplicado = null) {
     }
 }
 
+window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null, usarDom = true) {
+    const ehContrato = window._modoTelaComercial === 'contrato';
+    const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || {};
+    const lerCampo = (idDom, campoProp, fallback = '') => {
+        if (usarDom) {
+            const el = document.getElementById(idDom);
+            if (el && el.value !== undefined) return String(el.value || '').trim();
+        }
+        if (prop && prop[campoProp] !== undefined && prop[campoProp] !== null) {
+            return String(prop[campoProp]).trim();
+        }
+        return fallback;
+    };
+    const fmtDataBr = (iso) => {
+        const s = String(iso || '').trim().slice(0, 10);
+        if (!s) return '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+            const [y, m, d] = s.split('-');
+            return `${d}/${m}/${y}`;
+        }
+        return s;
+    };
+    const fmtMoeda = (v) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const tipoRaw = lerCampo('prop-tipo', 'tipo', '');
+    const tipoNorm = String(tipoRaw || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    const ehVenda = Boolean(typeof window.tipoPropostaEhVenda === 'function' ? window.tipoPropostaEhVenda(tipoRaw) : (tipoNorm === 'VENDA' || tipoNorm === 'VENDAS'));
+    const ehEvento = !ehVenda && Boolean(typeof window.tipoPropostaEhEvento === 'function' ? window.tipoPropostaEhEvento(tipoRaw) : tipoNorm.includes('EVENTO'));
+    const usaContratoBase = !ehContrato && Boolean(typeof window.tipoPropostaUsaContratoBase === 'function' && window.tipoPropostaUsaContratoBase(tipoRaw));
+
+    const cliRaw = lerCampo('prop-cliente', 'cliente_nome', '');
+    const cliLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
+        ? window.limparPrefixoGrupoCliente(cliRaw)
+        : cliRaw.replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+    const clienteInterno = (cliLimpo && typeof window.formatarNomeClienteComIcone === 'function')
+        ? window.formatarNomeClienteComIcone(cliLimpo)
+        : cliLimpo;
+
+    const contatoNome = lerCampo('prop-contato', 'contato_nome', '');
+    const tituloContrato = ehContrato ? lerCampo('prop-titulo-contrato', 'titulo_contrato', '') : '';
+    const contratoBaseTxt = usaContratoBase
+        ? (usarDom
+            ? lerCampo('prop-contrato-aditivo', 'contrato_vinculado', '')
+            : (typeof window.formatarNumeroContratoAditivoComTipo === 'function'
+                ? window.formatarNumeroContratoAditivoComTipo(prop.contrato_vinculado, prop.contrato_vinculado_tipo, prop.contrato_vinculado_id)
+                : String(prop.contrato_vinculado || '')))
+        : '';
+
+    const chkInterv = usarDom
+        ? Boolean(document.getElementById('prop-chk-interveniente')?.checked)
+        : Boolean(Number(prop.contrato_interveniente) === 1 || prop.contrato_interveniente === true || prop.interveniente_nome);
+    const intervCliRaw = (ehContrato && chkInterv) ? lerCampo('prop-interveniente', 'interveniente_nome', '') : '';
+    const intervCliLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
+        ? window.limparPrefixoGrupoCliente(intervCliRaw)
+        : intervCliRaw.replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+    const intervInterno = (intervCliLimpo && typeof window.formatarNomeClienteComIcone === 'function')
+        ? window.formatarNomeClienteComIcone(intervCliLimpo)
+        : intervCliLimpo;
+    const intervContato = (ehContrato && chkInterv) ? lerCampo('prop-interveniente-contato', 'interveniente_contato_nome', '') : '';
+
+    const perIni = fmtDataBr(lerCampo('prop-periodo-ini', 'periodo_inicio', ''));
+    const perFim = fmtDataBr(lerCampo('prop-periodo-fim', 'periodo_fim', ''));
+    const diasCtr = parseInt(lerCampo('prop-dias', 'dias_contrato', '0'), 10) || 0;
+    const condPag = lerCampo('prop-cond-pag', 'condicao_pagamento', '');
+    const nomeEvento = ehEvento ? lerCampo('prop-nome-evento', 'nome_evento', '') : '';
+
+    const endRaw = ehVenda ? '' : lerCampo('prop-endereco', 'endereco_instalacao', '');
+    const listaEnds = (!ehVenda && endRaw)
+        ? (typeof window.obterListaEnderecosInstalacao === 'function'
+            ? window.obterListaEnderecosInstalacao(endRaw)
+            : endRaw.split(/\s*\|\|\s*/).map(s => s.trim()).filter(Boolean))
+        : [];
+
+    const respCtr = ehContrato && window._propResponsaveisContrato && typeof window._propResponsaveisContrato === 'object'
+        ? window._propResponsaveisContrato
+        : { nfe: [], cobranca: [], os: [], instalacao: '' };
+    const contatoInstalacaoCtr = ehContrato ? String(respCtr.instalacao || prop.contato_instalacao_contrato || '').trim() : '';
+
+    const isComparativa = usarDom
+        ? Boolean(document.getElementById('prop-comparativa')?.checked)
+        : Boolean(Number(prop.proposta_comparativa) === 1);
+    const prodsAprov = Array.isArray(window._propProdutosAprovadosAtual) ? window._propProdutosAprovadosAtual.filter(Boolean) : [];
+    const listaProds = Array.isArray(window._propProdutosAdicionados) ? window._propProdutosAdicionados : [];
+    const prodsLinhas = [];
+    let somaProdutos = 0;
+
+    listaProds.forEach((p, idxP) => {
+        if (!p || p._substituido_por_aditivo) return;
+        if (!p._from_aditivo_dinamico && isComparativa && prodsAprov.length > 0 && typeof window.itemComparativaEstaAprovado === 'function' && !window.itemComparativaEstaAprovado(p, idxP, prodsAprov)) {
+            return;
+        }
+        const nomeP = String(p.produto || p.descricao || p.nome || '').replace(/^\d+\s*-\s*/, '').trim();
+        if (!nomeP) return;
+        const qtd = Math.max(1, parseInt(p.quantidade ?? p.qtde ?? 1, 10) || 1);
+        const vUnit = parseFloat(p.valor ?? p.valor_unitario ?? 0) || 0;
+        const porDia = (p.valor_total !== undefined && !isNaN(parseFloat(p.valor_total))) ? parseFloat(p.valor_total) : (qtd * vUnit);
+        const multDias = (ehEvento && typeof window.obterQtdDiariasProdutoEvento === 'function')
+            ? window.obterQtdDiariasProdutoEvento(p)
+            : 1;
+        const totLinha = porDia * multDias;
+        somaProdutos += totLinha;
+
+        const numManut = parseInt(String(p.manut_semana || '').replace(/\D+/g, ''), 10) || 0;
+        const detFreq = ehEvento
+            ? `${multDias} diária(s)`
+            : (numManut > 0 ? `${numManut}x/sem.` : '');
+        const obs = String(p.observacao || '').trim();
+        prodsLinhas.push(`${qtd}x ${nomeP}${detFreq ? ` (${detFreq})` : ''} — R$ ${fmtMoeda(totLinha)}${obs ? ` (${obs})` : ''}`);
+    });
+
+    const listaServs = Array.isArray(window._propServicosAdicionados) ? window._propServicosAdicionados : [];
+    const servsLinhas = [];
+    let somaServicos = 0;
+    listaServs.forEach(s => {
+        if (!s || s._substituido_por_aditivo) return;
+        const nomeS = String(s.servico || s.produto || s.descricao || s.nome || '').replace(/^\d+\s*-\s*/, '').trim();
+        if (!nomeS) return;
+        const isFob = Boolean(s.frete_fob);
+        const vServ = isFob ? 0 : (parseFloat(s.valor_total ?? s.valor ?? s.valor_unitario ?? 0) || 0);
+        somaServicos += vServ;
+        const sufixoVal = isFob ? ' (Frete FOB)' : (vServ > 0 ? ` — R$ ${fmtMoeda(vServ)}` : ' (Cortesia)');
+        const obsS = String(s.observacao || '').trim();
+        servsLinhas.push(`${nomeS}${sufixoVal}${obsS ? ` — ${obsS}` : ''}`);
+    });
+
+    let valorTotalFinal = somaProdutos + somaServicos;
+    if (valorTotalFinal <= 0 && prop && Number(prop.valor_total) > 0 && listaProds.length === 0 && listaServs.length === 0) {
+        valorTotalFinal = Number(prop.valor_total) || 0;
+    }
+
+    return {
+        ehContrato,
+        ehVenda,
+        ehEvento,
+        tipoRaw,
+        tituloContrato,
+        clienteInterno,
+        contatoNome,
+        contratoBaseTxt,
+        chkInterv,
+        intervInterno,
+        intervContato,
+        perIni,
+        perFim,
+        diasCtr,
+        condPag,
+        nomeEvento,
+        listaEnds,
+        contatoInstalacaoCtr,
+        prodsLinhas,
+        servsLinhas,
+        valorTotalFmt: `R$ ${fmtMoeda(valorTotalFinal)}`
+    };
+};
+
+window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, usarDom = true) {
+    const r = window.coletarDadosResumoLateralPropostaContrato(propOverride, usarDom);
+    const vazioSpan = (txt) => `<span style="color:#94a3b8; font-style:italic; font-weight:500;">${_escHtmlProp(txt)}</span>`;
+    const blocoStyle = 'padding:5px 0; border-bottom:1px dashed #e2e8f0; line-height:1.35;';
+    const rotuloStyle = 'font-size:0.68rem; font-weight:800; color:#64748b; text-transform:uppercase; letter-spacing:0.03em; display:block; margin-bottom:1px;';
+    const valorStyle = 'font-size:0.76rem; font-weight:600; color:#0f172a; overflow-wrap:break-word; word-break:break-word;';
+
+    const htmlTituloCtr = (r.ehContrato && r.tituloContrato) ? `
+        <div style="${blocoStyle}">
+            <span style="${rotuloStyle}">Título do Contrato</span>
+            <div style="${valorStyle}; font-weight:700; color:#1e3a8a;">${_escHtmlProp(r.tituloContrato)}</div>
+        </div>
+    ` : '';
+
+    const htmlClienteContato = `
+        <div style="${blocoStyle}">
+            <span style="${rotuloStyle}">Cliente / Contato</span>
+            <div style="${valorStyle}; font-weight:700;">${r.clienteInterno ? _escHtmlProp(r.clienteInterno) : vazioSpan('Cliente não informado')}</div>
+            <div style="font-size:0.72rem; color:#475569; margin-top:1px;">
+                Contato: <strong>${r.contatoNome ? _escHtmlProp(r.contatoNome) : '—'}</strong>
+                ${r.contratoBaseTxt ? ` • Ctr. Base: <strong>${_escHtmlProp(r.contratoBaseTxt)}</strong>` : ''}
+            </div>
+            ${(r.ehContrato && r.chkInterv) ? `
+                <div style="font-size:0.72rem; color:#5b21b6; margin-top:2px;">
+                    Interveniente: <strong>${r.intervInterno ? _escHtmlProp(r.intervInterno) : '—'}</strong>${r.intervContato ? ` (${_escHtmlProp(r.intervContato)})` : ''}
+                </div>
+            ` : ''}
+        </div>
+    `;
+
+    const textoPeriodo = r.ehVenda
+        ? (r.perIni ? `Entrega: ${r.perIni}` : '')
+        : ([r.perIni, r.perFim].filter(Boolean).join(' até ') + (r.diasCtr > 0 ? ` (${r.diasCtr}d)` : ''));
+
+    const htmlPeriodoCond = `
+        <div style="${blocoStyle}">
+            <span style="${rotuloStyle}">Período e Condição</span>
+            <div style="${valorStyle}">${textoPeriodo ? _escHtmlProp(textoPeriodo) : vazioSpan('Período não informado')}</div>
+            ${r.nomeEvento ? `<div style="font-size:0.72rem; color:#0369a1; font-weight:700; margin-top:1px;">Evento: ${_escHtmlProp(r.nomeEvento)}</div>` : ''}
+            <div style="font-size:0.72rem; color:#475569; margin-top:1px;">Pagto.: <strong>${r.condPag ? _escHtmlProp(r.condPag) : '—'}</strong></div>
+            ${(r.ehContrato && r.contatoInstalacaoCtr) ? `<div style="font-size:0.72rem; color:#334155; margin-top:1px;">Instalação (Contato): <strong>${_escHtmlProp(r.contatoInstalacaoCtr)}</strong></div>` : ''}
+        </div>
+    `;
+
+    const htmlEndereco = !r.ehVenda ? `
+        <div style="${blocoStyle}">
+            <span style="${rotuloStyle}">Endereço(s) de Instalação</span>
+            <div style="${valorStyle}">${r.listaEnds.length > 0
+                ? r.listaEnds.map((end, idx) => `<div style="${idx > 0 ? 'margin-top:2px;' : ''}">${r.listaEnds.length > 1 ? `<strong>#${idx + 1}:</strong> ` : ''}${_escHtmlProp(end)}</div>`).join('')
+                : vazioSpan('Não informado')}</div>
+        </div>
+    ` : '';
+
+    const htmlProdServ = `
+        <div style="padding:5px 0 0 0; line-height:1.35;">
+            <span style="${rotuloStyle}">Produtos, Serviços e Total</span>
+            <div style="margin-bottom:4px;">
+                <span style="font-size:0.69rem; font-weight:700; color:#475569;">Produtos:</span>
+                ${r.prodsLinhas.length > 0
+                    ? r.prodsLinhas.map(p => `<div style="${valorStyle}">• ${_escHtmlProp(p)}</div>`).join('')
+                    : `<div>${vazioSpan('Nenhum produto adicionado')}</div>`}
+            </div>
+            ${r.servsLinhas.length > 0 ? `
+                <div style="margin-bottom:4px;">
+                    <span style="font-size:0.69rem; font-weight:700; color:#475569;">Serviços:</span>
+                    ${r.servsLinhas.map(s => `<div style="${valorStyle}">• ${_escHtmlProp(s)}</div>`).join('')}
+                </div>
+            ` : ''}
+            <div style="margin-top:5px; padding-top:4px; border-top:1px solid #cbd5e1; display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                <span style="font-size:0.7rem; font-weight:800; color:#334155; text-transform:uppercase;">${r.ehContrato ? 'Total do Contrato' : 'Total da Proposta'}:</span>
+                <span style="font-size:0.82rem; font-weight:800; color:#15803d;">${_escHtmlProp(r.valorTotalFmt)}</span>
+            </div>
+        </div>
+    `;
+
+    return `${htmlTituloCtr}${htmlClienteContato}${htmlPeriodoCond}${htmlEndereco}${htmlProdServ}`;
+};
+
+window.atualizarQuadroResumoPropostaContrato = function(propOverride = null) {
+    const bodyEl = document.getElementById('prop-resumo-lateral-body');
+    if (!bodyEl) return;
+    const titEl = document.getElementById('prop-resumo-lateral-titulo');
+    if (titEl) {
+        titEl.textContent = window._modoTelaComercial === 'contrato' ? 'Resumo do Contrato' : 'Resumo da Proposta';
+    }
+    bodyEl.innerHTML = window.gerarConteudoResumoPropostaContratoHtml(propOverride, true);
+};
+
 function _renderFormPropostaInt() {
     if (typeof window.sincronizarModoComercialComAbaAtiva === 'function') {
         window.sincronizarModoComercialComAbaAtiva();
@@ -5552,6 +5808,18 @@ function _renderFormPropostaInt() {
             <div style="padding:1.5rem;">
                 <form id="form-proposta" data-modo-comercial="${window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta'}" data-tab-key="${typeof window._obterChaveSnapshotComercial === 'function' ? window._obterChaveSnapshotComercial(window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta') : ''}" data-editando-id="${id || ''}" autocomplete="off" onsubmit="return false;" oninput="window._onEdicaoCampoFormProposta && window._onEdicaoCampoFormProposta(event)" onchange="window._onEdicaoCampoFormProposta && window._onEdicaoCampoFormProposta(event)">
 
+                    <!-- Topo dividido: 1/3 lateral esquerda (Quadro Resumo) + 2/3 direita (Cabeçalho e Dados do Cliente) -->
+                    <div class="prop-topo-resumo-grid">
+                        <aside id="prop-resumo-lateral-card" style="background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:9px; padding:0.6rem 0.85rem; display:flex; flex-direction:column; box-sizing:border-box; min-width:0;">
+                            <h4 style="margin:0 0 0.35rem !important; color:#1e3a8a !important; border-bottom:1.5px solid #cbd5e1 !important;">
+                                <i class="ph ph-article" style="color:#2563eb;"></i> <span id="prop-resumo-lateral-titulo">${window._modoTelaComercial === 'contrato' ? 'Resumo do Contrato' : 'Resumo da Proposta'}</span>
+                            </h4>
+                            <div id="prop-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:265px; padding-right:2px; text-transform:none;">
+                                ${window.gerarConteudoResumoPropostaContratoHtml(prop, false)}
+                            </div>
+                        </aside>
+
+                        <div style="display:flex; flex-direction:column; justify-content:flex-start; min-width:0;">
                     <!-- Linha 1: Código, Tipo, Atendente, Data Cadastro -->
                     <div id="prop-linha-topo-grid" style="display:grid; grid-template-columns:1fr 1.8fr 1.4fr 1fr; gap:1rem; margin-bottom:1rem;">
                         <div>
@@ -5612,7 +5880,7 @@ function _renderFormPropostaInt() {
                         </div>
                     </div>
 
-                    <div id="prop-campos-dependentes-tipo" onclick="if(typeof window.onClickCampoBloqueadoPorTipoProposta === 'function') window.onClickCampoBloqueadoPorTipoProposta(event);">
+                    <div id="prop-campos-dependentes-tipo-topo" onclick="if(typeof window.onClickCampoBloqueadoPorTipoProposta === 'function') window.onClickCampoBloqueadoPorTipoProposta(event);">
 
                     <!-- Linha 2: Título + Interveniente (no Contrato), Validade da Proposta, Previsão Fechamento, Fase -->
                     <div style="display:grid; grid-template-columns:${window._modoTelaComercial === 'contrato' ? '1.8fr 1.5fr' : '1fr 1fr 1.5fr'}; gap:1rem; margin-bottom:1rem;">
@@ -5903,6 +6171,11 @@ function _renderFormPropostaInt() {
                             </div>
                         </div>
                     </div>
+                    </div>
+                        </div>
+                    </div>
+
+                    <div id="prop-campos-dependentes-tipo" onclick="if(typeof window.onClickCampoBloqueadoPorTipoProposta === 'function') window.onClickCampoBloqueadoPorTipoProposta(event);">
 
                     <!-- Seção: Período e Condições -->
                     <div id="prop-secao-periodo" onclick="if(typeof window.onClickProdutoBloqueadoPorContratoBase === 'function') window.onClickProdutoBloqueadoPorContratoBase(event);" style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:9px; padding:0.6rem 0.9rem; margin-bottom:0.6rem;">
@@ -7098,9 +7371,11 @@ window._onEdicaoCampoFormProposta = function(event) {
     }
     if (t.id === 'prop-fase') {
         window.marcarPropostaComoEditada({ preservarFase: true });
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
     }
     window.marcarPropostaComoEditada();
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
 };
 
 // Impede selecionar cliente cujo CNPJ esta BAIXADO na Receita Federal (proposta e contrato)
@@ -10769,6 +11044,9 @@ window.calcularValorTotalProposta = function() {
 
     const totalCalculado = Math.max(0, subtotal - desconto);
     window._valorTotalPropostaCalculado = totalCalculado;
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
+    }
 };
 
 /* ── Botões CRUD e Envio ─────────────────────────────────────────────── */
@@ -25534,6 +25812,7 @@ if (!window._listenerCloseCalDiasEventoAdded && typeof document !== 'undefined')
 window.atualizarBloqueioPorTipoProposta = function() {
     const tipoEl = document.getElementById('prop-tipo');
     const wrapEl = document.getElementById('prop-campos-dependentes-tipo');
+    const wrapTopoEl = document.getElementById('prop-campos-dependentes-tipo-topo');
     const atendenteEl = document.getElementById('prop-atendente');
     if (!tipoEl || !wrapEl) return;
     const ehModoContrato = window._modoTelaComercial === 'contrato';
@@ -25566,15 +25845,17 @@ window.atualizarBloqueioPorTipoProposta = function() {
             atendenteEl.style.opacity = liberado ? '1' : '0.6';
         }
     }
-    wrapEl.style.opacity = liberado ? '1' : '0.55';
-    wrapEl.style.cursor = liberado ? '' : 'not-allowed';
-    wrapEl.title = ehContratoSemRegistro
-        ? 'Pesquise um contrato existente pelo Nº do Contrato ou clique na lupa (todo contrato nasce da aprovação de uma proposta)'
-        : (liberado ? '' : 'Selecione primeiro o Tipo de Proposta para liberar o preenchimento dos demais campos');
-    const campos = wrapEl.querySelectorAll('input, select, textarea, button');
-    campos.forEach(el => {
-        el.disabled = !liberado;
-        el.style.pointerEvents = liberado ? '' : 'none';
+    [wrapTopoEl, wrapEl].filter(Boolean).forEach(wEl => {
+        wEl.style.opacity = liberado ? '1' : '0.55';
+        wEl.style.cursor = liberado ? '' : 'not-allowed';
+        wEl.title = ehContratoSemRegistro
+            ? 'Pesquise um contrato existente pelo Nº do Contrato ou clique na lupa (todo contrato nasce da aprovação de uma proposta)'
+            : (liberado ? '' : 'Selecione primeiro o Tipo de Proposta para liberar o preenchimento dos demais campos');
+        const campos = wEl.querySelectorAll('input, select, textarea, button');
+        campos.forEach(el => {
+            el.disabled = !liberado;
+            el.style.pointerEvents = liberado ? '' : 'none';
+        });
     });
     if (typeof window.atualizarBloqueioProdutoPorContratoBase === 'function') {
         window.atualizarBloqueioProdutoPorContratoBase();
@@ -27415,6 +27696,7 @@ window.sincronizarChipsEnderecosInstalacaoProposta = function() {
     if (lista.length === 0) {
         chipsEl.innerHTML = '';
         chipsEl.style.display = 'none';
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
     }
     chipsEl.style.display = 'flex';
@@ -27433,6 +27715,7 @@ window.sincronizarChipsEnderecosInstalacaoProposta = function() {
             <i class="ph ph-plus-circle" style="font-size:0.85rem;"></i> Adicionar outro endereço
         </button>
     `;
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
 };
 
 window.iniciarAdicaoOutroEnderecoInstalacaoProposta = async function(event) {
@@ -29250,6 +29533,9 @@ window.renderizarProdutosPropostaGrid = function() {
     }
     if (typeof window.aplicarBloqueioCamposPropostaNoContrato === 'function') {
         window.aplicarBloqueioCamposPropostaNoContrato();
+    }
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
     }
 };
 
@@ -33568,6 +33854,9 @@ window.renderizarResponsaveisContratoChips = function() {
                 </span>
             `;
         }
+    }
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
     }
 };
 
