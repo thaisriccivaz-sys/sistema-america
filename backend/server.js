@@ -44699,16 +44699,18 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
   }
 });
 
-// GET /api/propostas/:id/logs - Buscar histórico de alterações de uma proposta (inclui movimentações e documentos de Aditivos vinculados ao contrato)
+// GET /api/propostas/:id/logs - Buscar histórico de alterações de uma proposta (ou apenas da OS quando ?origem=os)
 app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
   const propId = Number(req.params.id);
-  db.get('SELECT id, codigo, contrato, tipo, contrato_vinculado, contrato_vinculado_id, criado_em FROM propostas WHERE id = ?', [propId], (errP, propRow) => {
+  const apenasOsQuery = String(req.query.origem || '').trim().toLowerCase() === 'os';
+  db.get('SELECT id, codigo, contrato, numero_os, tipo, contrato_vinculado, contrato_vinculado_id, criado_em FROM propostas WHERE id = ?', [propId], (errP, propRow) => {
     const tipoPropAtual = String((propRow && propRow.tipo) || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
     const numCtrBase = String((propRow && propRow.contrato) || '').trim();
+    const numOsBase = String((propRow && propRow.numero_os) || '').trim();
     const numCtrBaseInt = /^\d+$/.test(numCtrBase) ? parseInt(numCtrBase, 10) : null;
 
     const buscarAditivosVinculados = (cb) => {
-      if (!propRow || !numCtrBase || tipoPropAtual === 'ADITIVO') return cb([]);
+      if (apenasOsQuery || !propRow || !numCtrBase || tipoPropAtual === 'ADITIVO') return cb([]);
       db.all("SELECT * FROM propostas WHERE UPPER(TRIM(COALESCE(tipo, ''))) IN ('ADITIVO', 'PROPOSTA ADITIVO') ORDER BY id ASC", [], (errAd, rowsAd) => {
         if (errAd || !Array.isArray(rowsAd)) return cb([]);
         const filtrados = rowsAd.filter(ad => {
@@ -44796,6 +44798,37 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
             } catch (_) {}
           }
 
+          const ehLogExclusivoOs = (
+            snapOrigemLog === 'os_comercial' ||
+            snapOrigemLog === 'os' ||
+            [
+              'GERACAO DA OS',
+              'CRIACAO DA OS',
+              'ESTORNO DA OS',
+              'STATUS DA OS',
+              'ANEXO INCLUIDO NA OS',
+              'ANEXO REMOVIDO DA OS'
+            ].includes(cNorm) ||
+            cNorm.endsWith('(OS)')
+          );
+          const ehLogGeracaoOsContrato = cNorm === 'OS GERADA DO CONTRATO';
+
+          if (apenasOsQuery) {
+            if (!ehLogExclusivoOs && !ehLogGeracaoOsContrato) {
+              return null;
+            }
+            item.origem_registro = 'os';
+            item.label_tela = numOsBase ? `OS Nº ${numOsBase.padStart(2, '0')}` : 'OS';
+            item.tem_documento = false;
+            item.tem_assinatura = false;
+            delete item.snapshot_json;
+            return item;
+          }
+
+          if (ehLogExclusivoOs && cNorm !== 'ESTORNO DA OS') {
+            return null;
+          }
+
           if (adObj) {
             item.eh_aditivo_vinculado = true;
             item.aditivo_proposta_id = Number(adObj.id);
@@ -44805,6 +44838,7 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
           } else {
             const ehAcaoExplicitaContrato =
               snapOrigemLog === 'contrato' ||
+              cNorm === 'ESTORNO DA OS' ||
               cNorm === 'SITUACAO DO CONTRATO' ||
               cNorm.includes('(CONTRATO)') ||
               cNorm.includes('DO CONTRATO');
@@ -44848,7 +44882,8 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
             'ENVIO DE E-MAIL',
             'ENVIO DE WHATSAPP',
             'ENVIO POR WHATSAPP',
-            'ASSINATURA / ACEITE'
+            'ASSINATURA / ACEITE',
+            'ESTORNO DA OS'
           ].includes(cNorm);
           const ehAcaoDocumentoContrato = (item.origem_registro === 'contrato' || item.origem_registro === 'aditivo') && (
             cNorm.includes('ENVIO DE E-MAIL') ||
@@ -44869,7 +44904,16 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
           item.tem_assinatura = ehLogAssinado;
           delete item.snapshot_json;
           return item;
-        });
+        }).filter(Boolean);
+
+        if (apenasOsQuery) {
+          // Na OS, se já houver 'Geração da OS', evita duplicar com 'OS Gerada do Contrato' do mesmo instante
+          const temGeracaoOsDedicada = enriquecidos.some(r => normTxt(r.campo) === 'GERACAO DA OS');
+          const listaOsFinal = temGeracaoOsDedicada
+            ? enriquecidos.filter(r => normTxt(r.campo) !== 'OS GERADA DO CONTRATO')
+            : enriquecidos;
+          return res.json(listaOsFinal.sort((a, b) => b.id - a.id));
+        }
 
         // Ordena do mais recente para o mais antigo (id DESC), mantendo a Criação da proposta base como primeiro evento histórico (última linha)
         const semCriacaoBase = enriquecidos.filter(r => !(r.campo === 'Criação' && !r.eh_aditivo_vinculado)).sort((a, b) => b.id - a.id);
@@ -45397,6 +45441,70 @@ app.patch('/api/propostas/:id/modo-assinatura-contrato', authenticateToken, (req
   );
 });
 
+function validarCamposObrigatoriosContratoBackend(prop) {
+  if (!prop) return { ok: false, pendentes: ['Contrato inválido'] };
+  const pendentes = [];
+  const limpoEmoji = (s) => String(s || '').replace(/^(?:\uD83D\uDC8E|\uD83E\uDD47|\uD83E\uDD48|\uD83E\uDD49|💎|🥇|🥈|🥉)\s*/gu, '').trim();
+  const tipo = String(prop.tipo || '').trim();
+  const tipoNorm = tipo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
+  const ehVenda = tipoNorm === 'VENDA' || tipoNorm === 'VENDAS';
+  const ehEvento = !ehVenda && (tipoNorm === 'EVENTO' || tipoNorm.includes('EVENTO'));
+  const exigeServicoObraOuLf = !ehVenda && (tipoNorm.includes('OBRA') || tipoNorm.includes('LIMPA FOSSA'));
+
+  if (!tipo) pendentes.push('Tipo *');
+  if (!String(prop.data_cadastro || '').trim()) pendentes.push('Data de Cadastro *');
+  if (!String(prop.titulo_contrato || '').trim()) pendentes.push('Título *');
+  if (!limpoEmoji(prop.cliente_nome)) pendentes.push('Cliente *');
+  if (!String(prop.contato_nome || '').trim()) pendentes.push('Contato *');
+  if (Number(prop.contrato_interveniente) === 1 || prop.contrato_interveniente === true) {
+    if (!limpoEmoji(prop.interveniente_nome)) pendentes.push('Interveniente (Cliente) *');
+    if (!String(prop.interveniente_contato_nome || '').trim()) pendentes.push('Contato do Interveniente *');
+  }
+  if (!String(prop.periodo_inicio || '').trim()) pendentes.push(ehVenda ? 'Previsão de Entrega *' : 'Período Início *');
+  if (!ehVenda) {
+    if (!String(prop.periodo_fim || '').trim()) pendentes.push('Período Fim (Até) *');
+    if (!String(prop.endereco_instalacao || '').trim()) pendentes.push('Endereço de Instalação *');
+  }
+  if (ehEvento && !String(prop.nome_evento || '').trim()) {
+    pendentes.push('Nome do Evento *');
+  }
+  if (!String(prop.condicao_pagamento || '').trim()) pendentes.push('Condição de Pagamento *');
+
+  let itensArr = [];
+  try {
+    itensArr = typeof prop.itens === 'string' ? JSON.parse(prop.itens || '[]') : (Array.isArray(prop.itens) ? prop.itens : []);
+  } catch (_) { itensArr = []; }
+  const prodsAtivos = (Array.isArray(itensArr) ? itensArr : []).filter(p => p && !p._substituido_por_aditivo);
+  if (prodsAtivos.length === 0) {
+    pendentes.push('Produtos *');
+  }
+
+  if (exigeServicoObraOuLf) {
+    let servsArr = [];
+    try {
+      servsArr = typeof prop.itens_servicos === 'string' ? JSON.parse(prop.itens_servicos || '[]') : (Array.isArray(prop.itens_servicos) ? prop.itens_servicos : []);
+    } catch (_) { servsArr = []; }
+    const servsAtivos = (Array.isArray(servsArr) ? servsArr : []).filter(s => s && !s._substituido_por_aditivo);
+    const temFob = Number(prop.servico_frete_fob) === 1 || String(prop.tipo_frete || '').trim().toUpperCase() === 'FOB';
+    if (servsAtivos.length === 0 && !temFob) {
+      pendentes.push('Serviços (ou Frete FOB) *');
+    }
+  }
+
+  let respObj = {};
+  try {
+    respObj = typeof prop.contatos_responsaveis_contrato_json === 'string'
+      ? JSON.parse(prop.contatos_responsaveis_contrato_json || '{}')
+      : (prop.contatos_responsaveis_contrato_json || {});
+  } catch (_) { respObj = {}; }
+  const temFin = Array.isArray(respObj.nfe) && respObj.nfe.map(x => String(x || '').trim()).filter(Boolean).length > 0;
+  const instVal = String(prop.contato_instalacao_contrato || respObj.instalacao || '').trim();
+  if (!temFin) pendentes.push('Responsável(is) financeiro *');
+  if (!instVal) pendentes.push('Contato de Instalação *');
+
+  return { ok: pendentes.length === 0, pendentes };
+}
+
 // POST /api/propostas/:id/upload-pdf-assinatura-contrato - Anexar PDF para assinatura digital diferenciada (Assinafy) ou Contrato físico já assinado
 app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken, uploadAnexosContratoMem.single('arquivo'), async (req, res) => {
   try {
@@ -45423,6 +45531,13 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
       db.get('SELECT * FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
     });
     if (!propRow) return res.status(404).json({ error: 'Contrato não encontrado.' });
+
+    const verifCamposCtr = validarCamposObrigatoriosContratoBackend(propRow);
+    if (!verifCamposCtr.ok) {
+      return res.status(400).json({
+        error: `Preencha todos os campos obrigatórios do contrato antes de anexar o PDF: ${verifCamposCtr.pendentes.join(', ')}.`
+      });
+    }
 
     const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
     const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
@@ -45756,6 +45871,12 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
                VALUES (?, 'Proposta', ?, 'OS Gerada do Contrato', ?, ?, ?)`,
               [autor, propId, osExistenteEstornada ? 'OS ESTORNADA' : '', `OS Nº ${numOsParaGravar} (${tipoOpInicial} · Status: ${statusInicial})`, snap]
             );
+            const snapOs = JSON.stringify({ _origem_log: 'os_comercial', numero_os: numOsParaGravar, status_os: statusInicial, os_tipo_operacao: tipoOpInicial });
+            db.run(
+              `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+               VALUES (?, 'Proposta', ?, 'Geração da OS', ?, ?, ?)`,
+              [autor, propId, osExistenteEstornada ? 'OS ESTORNADA' : '', `OS Nº ${numOsParaGravar} (${tipoOpInicial} · Status: ${statusInicial})`, snapOs]
+            );
             const propAtualizada = Object.assign({}, prop, {
               numero_os: numOsParaGravar,
               status_os: statusInicial,
@@ -45832,6 +45953,158 @@ app.post('/api/propostas/:id/estornar-os-comercial', authenticateToken, async (r
     res.status(500).json({ error: e.message || 'Erro ao estornar OS.' });
   }
 });
+
+function registrarLogsAlteracoesOsComercial(autor, propId, propAntiga, novoEstado) {
+  try {
+    const fmtDataIsoBr = (s) => {
+      const v = String(s || '').trim().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+        const [y, m, d] = v.split('-');
+        return `${d}/${m}/${y}`;
+      }
+      return String(s || '').trim();
+    };
+    const parseJsonSafe = (raw, fallback) => {
+      if (!raw) return fallback;
+      if (typeof raw === 'object') return raw;
+      try { return JSON.parse(raw); } catch (_) { return fallback; }
+    };
+    const oldDados = parseJsonSafe(propAntiga.os_comercial_dados_json, {}) || {};
+    const newDados = parseJsonSafe(novoEstado.os_comercial_dados_json, {}) || {};
+    const snapJson = JSON.stringify({ _origem_log: 'os_comercial', numero_os: propAntiga.numero_os || '' });
+
+    const inserir = (campo, ant, atu) => {
+      const a = String(ant ?? '').trim();
+      const b = String(atu ?? '').trim();
+      if (a === b) return;
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+         VALUES (?, 'Proposta', ?, ?, ?, ?, ?)`,
+        [autor, propId, campo, a, b, snapJson]
+      );
+    };
+
+    const tipoOpAnt = String(propAntiga.os_tipo_operacao || 'Envio').trim();
+    const tipoOpNov = String(novoEstado.os_tipo_operacao || 'Envio').trim();
+    const tipoPropNorm = String(propAntiga.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
+    const modPadrao = (tipoOpAnt.toLowerCase() === 'compras' || tipoOpAnt.toLowerCase() === 'limpa fossa')
+      ? '-'
+      : (tipoPropNorm.includes('EVENTO') ? 'Evento' : 'Obra');
+    const modAnt = String(oldDados.modalidade_os || oldDados.modalidade_obra_evento || modPadrao).trim();
+    const modNov = String(newDados.modalidade_os || newDados.modalidade_obra_evento || modPadrao).trim();
+    const permiteRetAnt = (tipoOpAnt.toLowerCase() === 'equipamentos') || (!['compras', 'limpa fossa', 'visita tecnica', 'visita técnica'].includes(tipoOpAnt.toLowerCase()) && modAnt.toLowerCase() === 'evento');
+
+    inserir('Status da OS', propAntiga.status_os || 'EM ELABORAÇÃO', novoEstado.status_os || 'EM ELABORAÇÃO');
+    inserir('Tipo da OS', tipoOpAnt, tipoOpNov);
+    if (modAnt !== modNov) inserir('Modalidade (Obra / Evento)', modAnt, modNov);
+    inserir('Atendente (OS)', propAntiga.atendente || '', novoEstado.atendente || '');
+    inserir('Data de Cadastro (OS)', fmtDataIsoBr(propAntiga.os_criada_em), fmtDataIsoBr(novoEstado.os_criada_em));
+    inserir('Título (OS)', propAntiga.titulo_contrato || '', novoEstado.titulo_contrato || '');
+    inserir('Cliente (OS)', propAntiga.cliente_nome || '', novoEstado.cliente_nome || '');
+    inserir('Contato (OS)', propAntiga.contato_nome || '', novoEstado.contato_nome || '');
+
+    const ctInstAnt = Array.isArray(oldDados.contatos_instalacao) && oldDados.contatos_instalacao.length > 0
+      ? oldDados.contatos_instalacao.join(' | ')
+      : String(propAntiga.contato_instalacao_contrato || '').trim();
+    const ctInstNov = Array.isArray(newDados.contatos_instalacao) && newDados.contatos_instalacao.length > 0
+      ? newDados.contatos_instalacao.join(' | ')
+      : String(novoEstado.contato_instalacao_contrato || '').trim();
+    inserir('Contato de Instalação', ctInstAnt, ctInstNov);
+
+    const dataEntAnt = String(oldDados.data_entrega || propAntiga.periodo_inicio || '').trim().slice(0, 10);
+    const dataEntNov = String(newDados.data_entrega || '').trim().slice(0, 10);
+    inserir('Data de Entrega', fmtDataIsoBr(dataEntAnt), fmtDataIsoBr(dataEntNov));
+
+    const horaEntAnt = oldDados.entrega_horario_comercial ? '08:00 às 18:00 (Horário comercial)' : String(oldDados.hora_entrega || '').trim();
+    const horaEntNov = newDados.entrega_horario_comercial ? '08:00 às 18:00 (Horário comercial)' : String(newDados.hora_entrega || '').trim();
+    inserir('Horário da Entrega', horaEntAnt, horaEntNov);
+
+    const dataRetAnt = String(oldDados.data_retirada || (permiteRetAnt ? propAntiga.periodo_fim : '') || '').trim().slice(0, 10);
+    const dataRetNov = String(newDados.data_retirada || '').trim().slice(0, 10);
+    inserir('Data de Retirada', fmtDataIsoBr(dataRetAnt), fmtDataIsoBr(dataRetNov));
+
+    const horaRetAnt = oldDados.retirada_horario_comercial ? '08:00 às 18:00 (Horário comercial)' : String(oldDados.hora_retirada || '').trim();
+    const horaRetNov = newDados.retirada_horario_comercial ? '08:00 às 18:00 (Horário comercial)' : String(newDados.hora_retirada || '').trim();
+    inserir('Horário da Retirada', horaRetAnt, horaRetNov);
+
+    const normEnds = (s) => String(s || '').split(/\s*\|\|?\s*/).map(x => x.trim()).filter(Boolean).join(' | ');
+    inserir('Endereço(s) de Instalação (OS)', normEnds(propAntiga.endereco_instalacao), normEnds(novoEstado.endereco_instalacao));
+
+    const fmtLinksMaps = (dados) => {
+      const det = Array.isArray(dados.enderecos_instalacao_detalhes) ? dados.enderecos_instalacao_detalhes : [];
+      if (det.length > 0) {
+        return det.filter(x => x && String(x.link_maps || '').trim()).map((x, idx) => `#${idx + 1}: ${String(x.link_maps).trim()}`).join(' | ');
+      }
+      const mp = (dados.links_maps_por_endereco && typeof dados.links_maps_por_endereco === 'object') ? dados.links_maps_por_endereco : {};
+      return Object.values(mp).map(v => String(v || '').trim()).filter(Boolean).join(' | ');
+    };
+    inserir('Link(s) Google Maps', fmtLinksMaps(oldDados), fmtLinksMaps(newDados));
+
+    const fmtDist = (dados) => {
+      const dist = Array.isArray(dados.distribuicao_enderecos) ? dados.distribuicao_enderecos : [];
+      return dist.map((d, i) => {
+        const res = Array.isArray(d?.resumo_itens) ? d.resumo_itens : [];
+        const itensTxt = res.map(r => `${r.quantidade}x ${r.produto}`).filter(Boolean).join(', ');
+        return itensTxt ? `Endereço #${i + 1}: ${itensTxt}` : '';
+      }).filter(Boolean).join(' | ');
+    };
+    inserir('Vínculo de Produtos por Endereço', fmtDist(oldDados), fmtDist(newDados));
+
+    const horaManAnt = oldDados.manutencao_horario_comercial ? '08:00 às 18:00 (Horário comercial)' : String(oldDados.horario_manutencao || '').trim();
+    const horaManNov = newDados.manutencao_horario_comercial ? '08:00 às 18:00 (Horário comercial)' : String(newDados.horario_manutencao || '').trim();
+    inserir('Horário da Manutenção', horaManAnt, horaManNov);
+
+    const diasManAnt = Array.isArray(oldDados.dias_semana_manutencao) ? oldDados.dias_semana_manutencao.join(', ') : '';
+    const diasManNov = Array.isArray(newDados.dias_semana_manutencao) ? newDados.dias_semana_manutencao.join(', ') : '';
+    inserir('Dias da Semana da Manutenção', diasManAnt, diasManNov);
+
+    inserir('Nome do Evento (OS)', propAntiga.nome_evento || '', novoEstado.nome_evento || '');
+
+    const fmtDiasEv = (arr) => (Array.isArray(arr) ? arr : []).map(d => {
+      if (!d || !d.data) return '';
+      return `${fmtDataIsoBr(d.data)} (${d.hora_inicio || '—'} às ${d.hora_fim || '—'})`;
+    }).filter(Boolean).join(' · ');
+    if (Array.isArray(oldDados.dias_evento) || Array.isArray(newDados.dias_evento)) {
+      const antEv = Array.isArray(oldDados.dias_evento) && oldDados.dias_evento.length > 0 ? fmtDiasEv(oldDados.dias_evento) : '';
+      const novEv = fmtDiasEv(newDados.dias_evento);
+      if (antEv && novEv && antEv !== novEv) {
+        inserir('Dias e Horários do Evento', antEv, novEv);
+      } else if (!antEv && novEv && Boolean(propAntiga.os_comercial_dados_json && propAntiga.os_comercial_dados_json !== '{}')) {
+        inserir('Dias e Horários do Evento', antEv, novEv);
+      }
+    }
+
+    inserir('FOB - Data da Entrega', fmtDataIsoBr(oldDados.fob_data_entrega), fmtDataIsoBr(newDados.fob_data_entrega));
+    inserir('FOB - Data da Retirada', fmtDataIsoBr(oldDados.fob_data_retirada), fmtDataIsoBr(newDados.fob_data_retirada));
+    inserir('FOB - Modelo do Veículo', oldDados.fob_modelo_veiculo || '', newDados.fob_modelo_veiculo || '');
+    inserir('FOB - Placa do Veículo', oldDados.fob_placa_veiculo || '', newDados.fob_placa_veiculo || '');
+    inserir('FOB - Nome do Motorista', oldDados.fob_nome_motorista || '', newDados.fob_nome_motorista || '');
+    inserir('Informações Importantes (OS)', oldDados.informacoes_importantes || '', newDados.informacoes_importantes || '');
+
+    if (novoEstado.ehAvulsaSemCtr) {
+      const fmtItens = (raw) => {
+        const arr = parseJsonSafe(raw, []);
+        return (Array.isArray(arr) ? arr : []).map(it => `${it.quantidade || 1}x ${it.produto || it.descricao || it.nome || ''}`).filter(Boolean).join(', ');
+      };
+      const fmtServs = (raw) => {
+        const arr = parseJsonSafe(raw, []);
+        return (Array.isArray(arr) ? arr : []).map(s => String(s.servico || s.produto || s.descricao || s.nome || '').trim()).filter(Boolean).join(', ');
+      };
+      inserir('Produtos (OS)', fmtItens(propAntiga.itens), fmtItens(novoEstado.itens));
+      inserir('Serviços (OS)', fmtServs(propAntiga.itens_servicos), fmtServs(novoEstado.itens_servicos));
+      inserir('Frete FOB (OS)', Number(propAntiga.servico_frete_fob) ? 'Sim' : 'Não', Number(novoEstado.servico_frete_fob) ? 'Sim' : 'Não');
+    } else if (Array.isArray(oldDados.servicos_os_limpa_fossa) || Array.isArray(newDados.servicos_os_limpa_fossa)) {
+      const fmtLf = (arr) => (Array.isArray(arr) ? arr : []).map(s => String(s.servico || s.descricao || '').trim()).filter(Boolean).join(', ');
+      if (Array.isArray(oldDados.servicos_os_limpa_fossa)) {
+        inserir('Serviços (OS)', fmtLf(oldDados.servicos_os_limpa_fossa), fmtLf(newDados.servicos_os_limpa_fossa));
+      }
+    }
+
+    inserir('Observações (OS)', propAntiga.observacoes || '', novoEstado.observacoes || '');
+  } catch (errLogOs) {
+    console.error('[AUDITORIA OS COMERCIAL] Erro ao registrar logs da OS:', errLogOs.message);
+  }
+}
 
 // PATCH /api/propostas/:id/os-comercial - Atualiza Status da OS, dados de Entrega/Manutenções/Retiradas, FOB e observações na tela de OS do Comercial
 app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res) => {
@@ -45915,19 +46188,25 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
         [novoStatusOs, novoTipoOpOs, novaDataOs, novoTitulo, novasObs, novoEnd, novosContatosJson, novoContatoInst, novasDatasEntrega, novasDatasRetirada, novosDadosOsComercialJson, novoAtendente, novoTipoModalidade, novoClienteNome, novoContatoNome, novoNomeEvento, novosItensJson, novosServicosJson, novoServFreteFob, novoTipoFrete, novoValorTotal, agora, propId],
         function(errUp) {
           if (errUp) return res.status(500).json({ error: errUp.message });
-          if (String(prop.status_os || 'EM ELABORAÇÃO') !== novoStatusOs) {
-            const snap = JSON.stringify(Object.assign({}, prop, {
-              _origem_log: 'os_comercial',
-              status_os: novoStatusOs,
-              os_tipo_operacao: novoTipoOpOs,
-              os_comercial_dados_json: novosDadosOsComercialJson
-            }));
-            db.run(
-              `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
-               VALUES (?, 'Proposta', ?, 'Status da OS', ?, ?, ?)`,
-              [autor, propId, String(prop.status_os || 'EM ELABORAÇÃO'), novoStatusOs, snap]
-            );
-          }
+          registrarLogsAlteracoesOsComercial(autor, propId, prop, {
+            status_os: novoStatusOs,
+            os_tipo_operacao: novoTipoOpOs,
+            os_criada_em: novaDataOs,
+            titulo_contrato: novoTitulo,
+            observacoes: novasObs,
+            endereco_instalacao: novoEnd,
+            contato_instalacao_contrato: novoContatoInst,
+            os_comercial_dados_json: novosDadosOsComercialJson,
+            atendente: novoAtendente,
+            tipo: novoTipoModalidade,
+            cliente_nome: novoClienteNome,
+            contato_nome: novoContatoNome,
+            nome_evento: novoNomeEvento,
+            itens: novosItensJson,
+            itens_servicos: novosServicosJson,
+            servico_frete_fob: novoServFreteFob,
+            ehAvulsaSemCtr
+          });
           sincronizarContratoDaProposta(propId);
           res.json({
             success: true,
@@ -46041,6 +46320,12 @@ app.post('/api/comercial/os-avulsa', authenticateToken, async (req, res) => {
         function(errIns) {
           if (errIns) return res.status(500).json({ error: errIns.message });
           const novoId = this.lastID;
+          const snapAvulsa = JSON.stringify({ _origem_log: 'os_comercial', numero_os: novoNumOs, status_os: statusOs, os_tipo_operacao: tipoOpOs });
+          db.run(
+            `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+             VALUES (?, 'Proposta', ?, 'Criação da OS', '', ?, ?)`,
+            [autor, novoId, `OS Nº ${novoNumOs} (${tipoOpOs} · Status: ${statusOs})`, snapAvulsa]
+          );
           db.get('SELECT * FROM propostas WHERE id = ?', [novoId], (errG, row) => {
             if (errG) return res.status(500).json({ error: errG.message });
             res.json({ success: true, id: novoId, numero_os: novoNumOs, proposta: row });
@@ -46099,25 +46384,16 @@ app.post('/api/propostas/:id/anexos-os-comercial', authenticateToken, uploadAnex
     const dd = String(agoraBr.getUTCDate()).padStart(2, '0');
     const agoraSql = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
+    const { normalizarNomeArquivo, sanitizarNomeParaStorage, montarContentDisposition } = require('./utils/filenames');
     const inseridos = [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       if (!f || !f.buffer) continue;
-      let nomeOriginal = f.originalname || `anexo_os_${i + 1}`;
-      try {
-        if (/[\xC2\xC3][\x80-\xBF]/.test(nomeOriginal)) {
-          nomeOriginal = Buffer.from(nomeOriginal, 'latin1').toString('utf8');
-        }
-      } catch (_) {}
+      const nomeOriginal = normalizarNomeArquivo(f.originalname || `anexo_os_${i + 1}`, `anexo_os_${i + 1}`);
       const tituloAnexo = files.length === 1 && tituloUnico ? tituloUnico : (tituloUnico ? `${tituloUnico} (${i + 1})` : '');
-      const extRaw = path.extname(nomeOriginal || '').replace('.', '').toLowerCase() || 'bin';
-      const baseClean = path.basename(nomeOriginal, path.extname(nomeOriginal))
-        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-        .slice(0, 50) || 'anexo_os';
+      const safeFile = sanitizarNomeParaStorage(nomeOriginal, 'anexo_os');
       const hash = require('crypto').randomBytes(4).toString('hex');
-      const r2Key = `Comercial/OS/${propId}/Anexos/${yyyy}/${mm}/${dd}_${Date.now()}_${hash}_${baseClean}.${extRaw}`;
+      const r2Key = `Comercial/OS/${propId}/Anexos/${yyyy}/${mm}/${dd}_${Date.now()}_${hash}_${safeFile}`;
       const mimeType = f.mimetype || 'application/octet-stream';
       const tamanho = Number(f.size || f.buffer.length || 0);
 
@@ -46129,7 +46405,7 @@ app.post('/api/propostas/:id/anexos-os-comercial', authenticateToken, uploadAnex
       } else {
         const localDir = path.join(__dirname, 'uploads', 'os_comercial_anexos', String(propId));
         if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
-        const localFile = path.join(localDir, `${Date.now()}_${hash}_${baseClean}.${extRaw}`);
+        const localFile = path.join(localDir, `${Date.now()}_${hash}_${safeFile}`);
         fs.writeFileSync(localFile, f.buffer);
         savedLocalPath = localFile;
       }
@@ -46145,6 +46421,12 @@ app.post('/api/propostas/:id/anexos-os-comercial', authenticateToken, uploadAnex
           }
         );
       });
+      const descAnx = tituloAnexo ? `${tituloAnexo} (${nomeOriginal})` : nomeOriginal;
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+         VALUES (?, 'Proposta', ?, 'Anexo Incluído na OS', '', ?, '{"_origem_log":"os_comercial"}')`,
+        [autor, propId, descAnx]
+      );
       inseridos.push({ id: newId, titulo: tituloAnexo, nome_arquivo: nomeOriginal, mime_type: mimeType, tamanho });
     }
 
@@ -46165,25 +46447,26 @@ app.get('/api/propostas/:id/anexos-os-comercial/:anexoId/arquivo', authenticateT
   const propId = Number(req.params.id);
   const anexoId = Number(req.params.anexoId);
   const dispType = req.query.download === '1' ? 'attachment' : 'inline';
+  const { montarContentDisposition } = require('./utils/filenames');
   db.get(
     'SELECT * FROM comercial_os_anexos WHERE id = ? AND proposta_id = ?',
     [anexoId, propId],
     async (err, row) => {
       if (err || !row) return res.status(404).send('Anexo não encontrado.');
-      const safeFilename = encodeURIComponent(row.nome_arquivo || 'anexo');
+      const headerDisp = montarContentDisposition(dispType, row.nome_arquivo || 'anexo', 'anexo');
       try {
         if (row.r2_key) {
           const r2b = require('./utils/r2');
           if (!r2b.isReady()) return res.status(503).send('Armazenamento R2 não configurado.');
           const { stream, contentType } = await r2b.downloadStreamFromR2(row.r2_key);
           res.setHeader('Content-Type', contentType || row.mime_type || 'application/octet-stream');
-          res.setHeader('Content-Disposition', `${dispType}; filename*=UTF-8''${safeFilename}`);
+          res.setHeader('Content-Disposition', headerDisp);
           stream.pipe(res);
           return;
         }
         if (row.file_path && fs.existsSync(row.file_path)) {
           res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
-          res.setHeader('Content-Disposition', `${dispType}; filename*=UTF-8''${safeFilename}`);
+          res.setHeader('Content-Disposition', headerDisp);
           fs.createReadStream(row.file_path).pipe(res);
           return;
         }
@@ -46198,9 +46481,22 @@ app.get('/api/propostas/:id/anexos-os-comercial/:anexoId/arquivo', authenticateT
 app.delete('/api/propostas/:id/anexos-os-comercial/:anexoId', authenticateToken, async (req, res) => {
   const propId = Number(req.params.id);
   const anexoId = Number(req.params.anexoId);
+  const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+  const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
+  const rowAnx = await new Promise((resolve) => {
+    db.get('SELECT titulo, nome_arquivo FROM comercial_os_anexos WHERE id = ? AND proposta_id = ?', [anexoId, propId], (e, r) => resolve(r || null));
+  });
   // REGRA OBRIGATÓRIA GEMINI.md: NUNCA apagar arquivos do Cloudflare R2
   db.run('DELETE FROM comercial_os_anexos WHERE id = ? AND proposta_id = ?', [anexoId, propId], function(errDel) {
     if (errDel) return res.status(500).json({ error: errDel.message });
+    if (rowAnx) {
+      const descRem = rowAnx.titulo ? `${rowAnx.titulo} (${rowAnx.nome_arquivo || ''})` : (rowAnx.nome_arquivo || `Anexo #${anexoId}`);
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+         VALUES (?, 'Proposta', ?, 'Anexo Removido da OS', ?, 'Removido', '{"_origem_log":"os_comercial"}')`,
+        [autor, propId, descRem]
+      );
+    }
     res.json({ success: true });
   });
 });
@@ -49034,6 +49330,12 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
       const temOsAtivaAssin = Boolean(String(p.numero_os || '').trim()) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(osStNormAssin);
       if (temOsAtivaAssin) {
         return res.status(400).json({ error: `Já existe a OS Nº ${p.numero_os} ativa vinculada a este contrato. Estorne a OS antes de enviar um novo contrato para assinatura.` });
+      }
+      const verifCamposAssin = validarCamposObrigatoriosContratoBackend(p);
+      if (!verifCamposAssin.ok) {
+        return res.status(400).json({
+          error: `Preencha todos os campos obrigatórios do contrato antes de enviar para assinatura via Assinafy: ${verifCamposAssin.pendentes.join(', ')}.`
+        });
       }
     }
     if (!ehAditivo && !ehVenda && !ehAvaria && !temContrato) {

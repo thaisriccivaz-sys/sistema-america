@@ -148,7 +148,7 @@
         secoesAbertas: {
             periodo: true,
             produtos: true,
-            distribuicao: false,
+            distribuicao: true,
             servicos: true,
             informacoes_compras: true,
             fob: true,
@@ -718,33 +718,162 @@
         return '1x';
     }
 
+    function osPermiteRetirada(prop, dadosOsOpcional) {
+        const tipoOpNorm = normStr(resolverTipoOsComercial(prop));
+        if (tipoOpNorm === 'compras' || tipoOpNorm === 'limpa fossa' || tipoOpNorm === 'visita tecnica') {
+            return false;
+        }
+        if (tipoOpNorm === 'equipamentos') {
+            return true;
+        }
+        const mod = resolverModalidadeObraEventoOs(prop, dadosOsOpcional || state.dadosOs);
+        return normStr(mod) === 'evento';
+    }
+
+    function extrairDataEntregaInicialDoContratoOs(prop) {
+        if (!prop) return '';
+        const perIni = String(prop.periodo_inicio || '').trim().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(perIni)) return perIni;
+        try {
+            const arr = typeof prop.datas_entrega_equipamentos === 'string'
+                ? JSON.parse(prop.datas_entrega_equipamentos || '[]')
+                : (Array.isArray(prop.datas_entrega_equipamentos) ? prop.datas_entrega_equipamentos : []);
+            const d0 = String(arr[0] || '').trim().slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(d0)) return d0;
+        } catch (_) {}
+        return '';
+    }
+
+    function extrairDataRetiradaInicialDoContratoOs(prop) {
+        if (!prop) return '';
+        const perFim = String(prop.periodo_fim || '').trim().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(perFim)) return perFim;
+        try {
+            const arr = typeof prop.datas_retirada_equipamentos === 'string'
+                ? JSON.parse(prop.datas_retirada_equipamentos || '[]')
+                : (Array.isArray(prop.datas_retirada_equipamentos) ? prop.datas_retirada_equipamentos : []);
+            const d0 = String(arr[0] || '').trim().slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(d0)) return d0;
+        } catch (_) {}
+        return '';
+    }
+
+    function _parseEntradaDiariaContratoOs(rawEntry) {
+        if (!rawEntry) return { data: '', hora_inicio: '', hora_fim: '' };
+        if (typeof window._parseDiasEventoItem === 'function') {
+            const p = window._parseDiasEventoItem(rawEntry);
+            if (p && p.data && /^\d{4}-\d{2}-\d{2}$/.test(String(p.data).trim())) {
+                const ini = p.comercial ? '08:00' : String(p.horario_ini || '').trim();
+                const fim = p.comercial ? '18:00' : String(p.horario_fim || '').trim();
+                return {
+                    data: String(p.data).trim(),
+                    hora_inicio: /^\d{2}:\d{2}$/.test(ini) ? ini : '',
+                    hora_fim: /^\d{2}:\d{2}$/.test(fim) ? fim : ''
+                };
+            }
+        }
+        if (typeof rawEntry === 'object') {
+            let dObj = String(rawEntry.data || rawEntry.dia || '').trim();
+            const mBrObj = dObj.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+            if (mBrObj) dObj = `${mBrObj[3]}-${mBrObj[2]}-${mBrObj[1]}`;
+            const iniDireto = String(rawEntry.hora_inicio || rawEntry.inicio || '').trim();
+            const fimDireto = String(rawEntry.hora_fim || rawEntry.fim || '').trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(dObj) && /^\d{2}:\d{2}$/.test(iniDireto) && /^\d{2}:\d{2}$/.test(fimDireto)) {
+                return { data: dObj, hora_inicio: iniDireto, hora_fim: fimDireto };
+            }
+            const hStr = String(rawEntry.horario || rawEntry.hora || '').trim();
+            if (/comercial/i.test(hStr)) return { data: dObj, hora_inicio: '08:00', hora_fim: '18:00' };
+            const mInt = hStr.match(/(\d{2}:\d{2})\s*(?:[-–~]|às|as|ate|até)\s*(\d{2}:\d{2})/i);
+            return {
+                data: /^\d{4}-\d{2}-\d{2}$/.test(dObj) ? dObj : '',
+                hora_inicio: mInt ? mInt[1] : '',
+                hora_fim: mInt ? mInt[2] : ''
+            };
+        }
+        const str = String(rawEntry).trim();
+        let dIso = '';
+        let rest = '';
+        const mIso = str.match(/^(\d{4}-\d{2}-\d{2})(?:[\sT]+(.+))?$/);
+        if (mIso) {
+            dIso = mIso[1];
+            rest = String(mIso[2] || '').trim();
+        } else {
+            const mBr = str.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[\sT]+(.+))?$/);
+            if (mBr) {
+                dIso = `${mBr[3]}-${mBr[2]}-${mBr[1]}`;
+                rest = String(mBr[4] || '').trim();
+            }
+        }
+        if (!dIso) return { data: '', hora_inicio: '', hora_fim: '' };
+        if (/comercial/i.test(rest)) return { data: dIso, hora_inicio: '08:00', hora_fim: '18:00' };
+        const mHor = rest.match(/(\d{2}:\d{2})\s*(?:[-–~]|às|as|ate|até)\s*(\d{2}:\d{2})/i);
+        return {
+            data: dIso,
+            hora_inicio: mHor ? mHor[1] : '',
+            hora_fim: mHor ? mHor[2] : ''
+        };
+    }
+
     function extrairDiasEventoInicialDaProposta(prop) {
         if (!prop) return [];
         const mapDias = new Map();
-        let itens = [];
-        try {
-            itens = typeof prop.itens === 'string' ? JSON.parse(prop.itens || '[]') : (Array.isArray(prop.itens) ? prop.itens : []);
-        } catch (_) { itens = []; }
-        const hIniPad = String(prop.hora_inicio || '08:00').trim() || '08:00';
-        const hFimPad = String(prop.hora_fim || '18:00').trim() || '18:00';
+        const registrarDia = (dIso, hIni, hFim) => {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dIso)) return;
+            const iniVal = (/^\d{2}:\d{2}$/.test(hIni) && !(hIni === '00:00' && hFim === '00:00')) ? hIni : '';
+            const fimVal = (/^\d{2}:\d{2}$/.test(hFim) && !(hIni === '00:00' && hFim === '00:00')) ? hFim : '';
+            if (!mapDias.has(dIso)) {
+                mapDias.set(dIso, { data: dIso, hora_inicio: iniVal, hora_fim: fimVal });
+            } else {
+                const existente = mapDias.get(dIso);
+                if (iniVal && (!existente.hora_inicio || iniVal < existente.hora_inicio)) {
+                    existente.hora_inicio = iniVal;
+                }
+                if (fimVal && (!existente.hora_fim || fimVal > existente.hora_fim)) {
+                    existente.hora_fim = fimVal;
+                }
+            }
+        };
+
+        const itensMesclados = obterProdutosMescladosOs(prop).filter(it => it && !it._substituido_por_aditivo);
+        let itens = itensMesclados;
+        if (!Array.isArray(itens) || itens.length === 0) {
+            try {
+                itens = typeof prop.itens === 'string' ? JSON.parse(prop.itens || '[]') : (Array.isArray(prop.itens) ? prop.itens : []);
+            } catch (_) { itens = []; }
+        }
 
         (Array.isArray(itens) ? itens : []).forEach(it => {
             if (!it || it._substituido_por_aditivo) return;
+            if (typeof window.produtoEhTipoServico === 'function' && window.produtoEhTipoServico(it)) return;
             const diasArr = Array.isArray(it.dias_evento) ? it.dias_evento : [];
             const horariosObj = (it.dias_evento_horarios && typeof it.dias_evento_horarios === 'object') ? it.dias_evento_horarios : {};
             diasArr.forEach(dRaw => {
-                const dIso = String(dRaw || '').trim().substring(0, 10);
-                if (!/^\d{4}-\d{2}-\d{2}$/.test(dIso)) return;
-                if (!mapDias.has(dIso)) {
-                    const hDia = horariosObj[dIso] || {};
-                    mapDias.set(dIso, {
-                        data: dIso,
-                        hora_inicio: String(hDia.inicio || hDia.hora_inicio || hIniPad).trim() || '08:00',
-                        hora_fim: String(hDia.fim || hDia.hora_fim || hFimPad).trim() || '18:00'
-                    });
-                }
+                const parsed = _parseEntradaDiariaContratoOs(dRaw);
+                if (!parsed.data) return;
+                const hDia = horariosObj[parsed.data] || {};
+                const ini = parsed.hora_inicio || String(hDia.inicio || hDia.hora_inicio || '').trim();
+                const fim = parsed.hora_fim || String(hDia.fim || hDia.hora_fim || '').trim();
+                registrarDia(parsed.data, ini, fim);
             });
         });
+
+        // Fallback / complemento com prop.dias_evento (união das diárias salva no nível do contrato/proposta)
+        if (prop.dias_evento) {
+            let diasUniao = [];
+            try {
+                diasUniao = typeof prop.dias_evento === 'string' ? JSON.parse(prop.dias_evento || '[]') : (Array.isArray(prop.dias_evento) ? prop.dias_evento : []);
+            } catch (_) { diasUniao = []; }
+            (Array.isArray(diasUniao) ? diasUniao : []).forEach(dRaw => {
+                const parsed = _parseEntradaDiariaContratoOs(dRaw);
+                if (parsed.data) registrarDia(parsed.data, parsed.hora_inicio, parsed.hora_fim);
+            });
+        }
+
+        const rawPropIni = String(prop.hora_inicio || '').trim();
+        const rawPropFim = String(prop.hora_fim || '').trim();
+        const temHoraPropValida = /^\d{2}:\d{2}$/.test(rawPropIni) && /^\d{2}:\d{2}$/.test(rawPropFim) && !(rawPropIni === '00:00' && rawPropFim === '00:00');
+        const hIniPad = temHoraPropValida ? rawPropIni : '08:00';
+        const hFimPad = temHoraPropValida ? rawPropFim : '18:00';
 
         if (mapDias.size === 0 && prop.periodo_inicio) {
             const dIni = String(prop.periodo_inicio || '').trim().substring(0, 10);
@@ -753,7 +882,13 @@
             }
         }
 
-        return Array.from(mapDias.values()).sort((a, b) => a.data.localeCompare(b.data));
+        return Array.from(mapDias.values())
+            .map(d => ({
+                data: d.data,
+                hora_inicio: d.hora_inicio || hIniPad,
+                hora_fim: d.hora_fim || hFimPad
+            }))
+            .sort((a, b) => a.data.localeCompare(b.data));
     }
 
     function extrairServicosIniciaisContratoLimpaFossaOs(prop) {
@@ -829,13 +964,15 @@
             ? '-'
             : (salvo.modalidade_os || salvo.modalidade_obra_evento || (tipoLimpoUp === 'EVENTO' || tipoLimpoUp.includes('EVENTO') ? 'Evento' : 'Obra'));
         const ehEvento = !ehSemModalidadeInit && modResolvida === 'Evento';
-        const permiteAgendarRet = !ehEvento && tipoOpResNorm !== 'compras';
+        const permiteRetOs = osPermiteRetirada(prop, { modalidade_os: modResolvida, modalidade_obra_evento: modResolvida });
 
-        const temRetiradaSalva = Boolean(
-            String(salvo.data_retirada || '').trim() ||
-            String(salvo.hora_retirada || '').trim() ||
-            salvo.retirada_horario_comercial
-        );
+        const dataEntSalva = String(salvo.data_entrega || '').trim();
+        const dataEntInicial = dataEntSalva || extrairDataEntregaInicialDoContratoOs(prop);
+
+        const dataRetSalva = String(salvo.data_retirada || '').trim();
+        const dataRetInicial = permiteRetOs
+            ? (dataRetSalva || extrairDataRetiradaInicialDoContratoOs(prop))
+            : '';
 
         const servsLimpaFossaIniciais = Array.isArray(salvo.servicos_os_limpa_fossa)
             ? salvo.servicos_os_limpa_fossa
@@ -843,28 +980,36 @@
                 ? extrairServicosIniciaisContratoLimpaFossaOs(prop)
                 : undefined);
 
+        const diasEventoDoContrato = ehSemModalidadeInit ? [] : extrairDiasEventoInicialDaProposta(prop);
+        let diasEventoIniciais = [];
+        if (!ehSemModalidadeInit) {
+            const salvosEv = Array.isArray(salvo.dias_evento) ? salvo.dias_evento : [];
+            const todosZeradosLegado = salvosEv.length > 0 && salvosEv.every(d => d && String(d.hora_inicio || '').trim() === '00:00' && String(d.hora_fim || '').trim() === '00:00');
+            if (salvosEv.length > 0 && !todosZeradosLegado) {
+                diasEventoIniciais = salvosEv;
+            } else {
+                diasEventoIniciais = diasEventoDoContrato;
+            }
+        }
+
         return {
             modalidade_os: modResolvida,
             modalidade_obra_evento: modResolvida,
-            data_entrega: salvo.data_entrega !== undefined ? salvo.data_entrega : '',
+            data_entrega: dataEntInicial,
             hora_entrega: salvo.entrega_horario_comercial ? '08:00 às 18:00' : (salvo.hora_entrega !== undefined ? salvo.hora_entrega : ''),
             entrega_horario_comercial: ehEvento ? false : Boolean(salvo.entrega_horario_comercial),
 
-            agendar_retirada: permiteAgendarRet ? (salvo.agendar_retirada !== undefined ? Boolean(salvo.agendar_retirada) : temRetiradaSalva) : false,
-            data_retirada: salvo.data_retirada !== undefined ? salvo.data_retirada : '',
-            hora_retirada: salvo.retirada_horario_comercial ? '08:00 às 18:00' : (salvo.hora_retirada !== undefined ? salvo.hora_retirada : ''),
-            retirada_horario_comercial: ehEvento ? false : Boolean(salvo.retirada_horario_comercial),
+            agendar_retirada: false,
+            data_retirada: dataRetInicial,
+            hora_retirada: permiteRetOs ? (salvo.retirada_horario_comercial ? '08:00 às 18:00' : (salvo.hora_retirada !== undefined ? salvo.hora_retirada : '')) : '',
+            retirada_horario_comercial: (permiteRetOs && !ehEvento) ? Boolean(salvo.retirada_horario_comercial) : false,
 
             qtd_manutencoes: formatarTextoQtdManutencoes(salvo.qtd_manutencoes) || extrairQuantidadeManutencoesProposta(prop),
             horario_manutencao: salvo.manutencao_horario_comercial ? '08:00 às 18:00' : (salvo.horario_manutencao !== undefined ? salvo.horario_manutencao : ''),
             manutencao_horario_comercial: ehEvento ? false : Boolean(salvo.manutencao_horario_comercial),
             dias_semana_manutencao: tipoOpResNorm === 'limpa fossa' ? [] : (Array.isArray(salvo.dias_semana_manutencao) ? salvo.dias_semana_manutencao : []),
 
-            dias_evento: ehSemModalidadeInit
-                ? []
-                : (Array.isArray(salvo.dias_evento) && salvo.dias_evento.length > 0
-                    ? salvo.dias_evento
-                    : extrairDiasEventoInicialDaProposta(prop)),
+            dias_evento: diasEventoIniciais,
             ...(servsLimpaFossaIniciais !== undefined ? { servicos_os_limpa_fossa: servsLimpaFossaIniciais } : {}),
 
             fob_data_entrega: salvo.fob_data_entrega !== undefined ? salvo.fob_data_entrega : '',
@@ -901,6 +1046,7 @@
         const regrasPS = obterRegrasProdutosEServicosOs(prop, d);
         const ehComprasCheck = regrasPS.ehCompras;
         const temFob = regrasPS.temFob;
+        const permiteRetiradaCheck = osPermiteRetirada(prop, d);
 
         const tipoOsVal = String(document.getElementById('cos-tipo')?.value ?? regrasPS.tipoOsVal ?? '').trim();
         if (!tipoOsVal) pendencias.push('Tipo de OS *');
@@ -922,7 +1068,7 @@
                 ? d.contatos_instalacao.filter(x => Boolean(String(x || '').trim()))
                 : extrairContatosInstalacaoIniciaisOs(prop, d);
             if (ctsInst.length === 0) {
-                pendencias.push('Contato(s) de Instalação *');
+                pendencias.push('Contato de Instalação *');
             }
         }
 
@@ -942,12 +1088,7 @@
         }
 
         const dataEntregaVal = String(document.getElementById('cos-data-entrega')?.value ?? d.data_entrega ?? '').trim();
-        if (!dataEntregaVal) pendencias.push(ehComprasCheck ? 'Data de *' : 'Data de Entrega *');
-
-        if (ehComprasCheck) {
-            const dataAteComprasVal = String(document.getElementById('cos-data-retirada')?.value ?? d.data_retirada ?? '').trim();
-            if (!dataAteComprasVal) pendencias.push('Até *');
-        }
+        if (!dataEntregaVal) pendencias.push('Data de Entrega *');
 
         const chkEntCom = document.getElementById('cos-chk-entrega-comercial');
         const entregaComercial = chkEntCom ? Boolean(chkEntCom.checked) : Boolean(d.entrega_horario_comercial);
@@ -958,19 +1099,14 @@
                 : 'Horário da Entrega * (formato HH:MM às HH:MM ou Horário comercial)');
         }
 
-        if (!ehComprasCheck) {
-            const chkAgendarRet = document.getElementById('cos-chk-agendar-retirada');
-            const agendarRet = chkAgendarRet ? Boolean(chkAgendarRet.checked) : Boolean(d.agendar_retirada);
-            const retiradaObrigatoria = ehEvento || agendarRet;
-            if (retiradaObrigatoria) {
-                const dataRetVal = String(document.getElementById('cos-data-retirada')?.value ?? d.data_retirada ?? '').trim();
-                if (!dataRetVal) pendencias.push('Data de Retirada *');
-                const chkRetCom = document.getElementById('cos-chk-retirada-comercial');
-                const retComercial = chkRetCom ? Boolean(chkRetCom.checked) : Boolean(d.retirada_horario_comercial);
-                const horaRetVal = String(document.getElementById('cos-hora-retirada')?.value ?? d.hora_retirada ?? '').trim();
-                if (!retComercial && !horarioIntervaloValidoOs(horaRetVal)) {
-                    pendencias.push('Horário da Retirada * (formato HH:MM às HH:MM ou Horário comercial)');
-                }
+        if (permiteRetiradaCheck) {
+            const dataRetVal = String(document.getElementById('cos-data-retirada')?.value ?? d.data_retirada ?? '').trim();
+            if (!dataRetVal) pendencias.push('Data de Retirada *');
+            const chkRetCom = document.getElementById('cos-chk-retirada-comercial');
+            const retComercial = chkRetCom ? Boolean(chkRetCom.checked) : Boolean(d.retirada_horario_comercial);
+            const horaRetVal = String(document.getElementById('cos-hora-retirada')?.value ?? d.hora_retirada ?? '').trim();
+            if (!retComercial && !horarioIntervaloValidoOs(horaRetVal)) {
+                pendencias.push('Horário da Retirada * (formato HH:MM às HH:MM ou Horário comercial)');
             }
         }
 
@@ -1139,9 +1275,9 @@
 
         const htmlContatoInst = !r.ehCompras ? `
             <div style="${blocoStyle}">
-                <span style="${rotuloStyle}">Contato(s) de Instalação</span>
+                <span style="${rotuloStyle}">Contato de Instalação</span>
                 <div style="${valorStyle}">${r.ctsInst.length > 0
-                    ? r.ctsInst.map(c => `<div>• ${esc(c)}</div>`).join('')
+                    ? (r.ctsInst.length === 1 ? esc(r.ctsInst[0]) : r.ctsInst.map(c => `<div>• ${esc(c)}</div>`).join(''))
                     : vazioSpan('Não informado')}</div>
             </div>
         ` : '';
@@ -1961,7 +2097,7 @@
                                 </button>
                             ` : ''}
                             ${!isNovo ? `
-                                <button type="button" onclick="if(typeof abrirLogsAlteracao === 'function') abrirLogsAlteracao(${Number(prop.id)})"
+                                <button type="button" onclick="if(typeof abrirLogsAlteracao === 'function') abrirLogsAlteracao(${Number(prop.id)}, { apenasOs: true, numeroOs: '${esc(String(v('numero_os') || ''))}' })"
                                     style="background:#7048e8; color:white; border:none;">
                                     <i class="ph ph-clock-counter-clockwise"></i> Histórico
                                 </button>
@@ -2183,7 +2319,7 @@
                                 </div>
 
                                 <div style="grid-column: 1 / -1;">
-                                    <label class="prop-lbl">Contato(s) de Instalação <span style="color:#ef4444;">*</span></label>
+                                    <label class="prop-lbl">Contato de Instalação <span style="color:#ef4444;">*</span></label>
                                     <div style="display:flex; gap:0.35rem; align-items:center;">
                                         <div id="cos-contato-inst-combo-wrap" style="position:relative; flex:1; min-width:0;">
                                             <input type="text" id="cos-contato-inst" value=""
@@ -2217,11 +2353,11 @@
                             </div>
                         </div>
 
-                        <!-- Seção: Entrega, Manutenções e Retiradas (ou Informações de retirada quando Compras) -->
+                        <!-- Seção: Entrega, Manutenções e Retiradas -->
                         <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem; ${lockPorTipoStyle}" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
                             <div onclick="window._comercialOS.toggleSecao('periodo', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;">
                                 <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important;">
-                                    <i class="ph ph-truck" style="color:#16a34a;"></i> ${ehComprasOs ? 'Informações de retirada' : 'Entrega, Manutenções e Retiradas'} <span style="color:#dc2626;">*</span>
+                                    <i class="ph ph-truck" style="color:#16a34a;"></i> ${ehComprasOs ? 'Informações da Entrega / Coleta' : (osPermiteRetirada(prop, d) ? 'Entrega, Manutenções e Retiradas' : 'Entrega e Manutenções')} <span style="color:#dc2626;">*</span>
                                 </h4>
                                 <button type="button" onclick="window._comercialOS.toggleSecao('periodo', event)"
                                     style="width:24px !important; padding:0 !important; border:1px solid #86efac; background:#dcfce7; color:#166534;">
@@ -2229,21 +2365,16 @@
                                 </button>
                             </div>
                             <div id="cos-secao-periodo-body" style="display:${state.secoesAbertas.periodo ? 'block' : 'none'}; margin-top:0.45rem;">
-                                <!-- Linha Entrega e Retirada + Horários + Checkbox Horário Comercial / Agendar retirada -->
+                                <!-- Linha Entrega (e Retirada apenas nos contratos/OS do tipo Evento e Equipamentos) -->
                                 ${(() => {
                                     if (ehComprasOs) {
                                         return `
                                             <div style="background:rgba(255,255,255,0.75); border:1px solid #bbf7d0; border-radius:6px; padding:0.45rem 0.6rem; margin-bottom:0.45rem;">
-                                                <div style="display:grid; grid-template-columns:1fr 1fr 1.25fr auto; gap:0.45rem; align-items:end;">
+                                                <div style="display:grid; grid-template-columns:1fr 1.25fr auto; gap:0.45rem; align-items:end;">
                                                     <div>
-                                                        <label class="prop-lbl">Data de <span style="color:#dc2626;">*</span></label>
+                                                        <label class="prop-lbl">Data de Entrega <span style="color:#dc2626;">*</span></label>
                                                         <input type="date" id="cos-data-entrega" value="${esc(d.data_entrega || '')}" ${!tipoOsPreenchido ? 'disabled' : ''}
                                                             onchange="window._comercialOS.onChangeCampoDadosOs('data_entrega', this.value)" style="width:100%;">
-                                                    </div>
-                                                    <div>
-                                                        <label class="prop-lbl">até <span style="color:#dc2626;">*</span></label>
-                                                        <input type="date" id="cos-data-retirada" value="${esc(d.data_retirada || '')}" ${!tipoOsPreenchido ? 'disabled' : ''}
-                                                            onchange="window._comercialOS.onChangeCampoDadosOs('data_retirada', this.value)" style="width:100%;">
                                                     </div>
                                                     <div>
                                                         <label class="prop-lbl">Horário de funcionamento <span style="color:#dc2626;">*</span></label>
@@ -2265,12 +2396,12 @@
                                             </div>
                                         `;
                                     }
-                                    const mostrarBlocoRetirada = ehEvento || Boolean(d.agendar_retirada);
+                                    const mostrarBlocoRetirada = osPermiteRetirada(prop, d);
                                     return `
-                                        <div style="display:grid; grid-template-columns:${mostrarBlocoRetirada ? (!ehEvento ? '1.25fr 1fr' : '1fr 1fr') : '1fr'}; gap:0.6rem; margin-bottom:0.45rem;">
+                                        <div style="display:grid; grid-template-columns:${mostrarBlocoRetirada ? '1fr 1fr' : '1fr'}; gap:0.6rem; margin-bottom:0.45rem;">
                                             <!-- Bloco Entrega -->
                                             <div style="background:rgba(255,255,255,0.75); border:1px solid #bbf7d0; border-radius:6px; padding:0.45rem 0.6rem;">
-                                                <div style="display:grid; grid-template-columns:${ehEvento ? '1fr 1fr' : '1fr 1fr auto auto'}; gap:0.45rem; align-items:end;">
+                                                <div style="display:grid; grid-template-columns:${ehEvento ? '1fr 1fr' : '1fr 1fr auto'}; gap:0.45rem; align-items:end;">
                                                     <div>
                                                         <label class="prop-lbl">Data de Entrega <span style="color:#dc2626;">*</span></label>
                                                         <input type="date" id="cos-data-entrega" value="${esc(d.data_entrega || '')}" ${!tipoOsPreenchido ? 'disabled' : ''}
@@ -2293,19 +2424,12 @@
                                                                 <span>Horário comercial</span>
                                                             </label>
                                                         </div>
-                                                        <div>
-                                                            <label class="prop-chk-inline-lbl-blue" title="Marque para agendar e informar os dados obrigatórios de Retirada">
-                                                                <input type="checkbox" id="cos-chk-agendar-retirada" ${d.agendar_retirada ? 'checked' : ''} ${!tipoOsPreenchido ? 'disabled' : ''}
-                                                                    onchange="window._comercialOS.onToggleAgendarRetirada(this.checked)">
-                                                                <span>Agendar retirada</span>
-                                                            </label>
-                                                        </div>
                                                     ` : ''}
                                                 </div>
                                             </div>
 
                                             ${mostrarBlocoRetirada ? `
-                                                <!-- Bloco Retirada -->
+                                                <!-- Bloco Retirada (exclusivo para Evento e Equipamentos) -->
                                                 <div style="background:rgba(255,255,255,0.75); border:1px solid #bbf7d0; border-radius:6px; padding:0.45rem 0.6rem;">
                                                     <div style="display:grid; grid-template-columns:1fr 1fr ${ehEvento ? '' : 'auto'}; gap:0.45rem; align-items:end;">
                                                         <div>
@@ -3236,6 +3360,7 @@
                 state.itensServicosDraft = Array.isArray(snap.itensServicosDraft) ? JSON.parse(JSON.stringify(snap.itensServicosDraft)) : [];
                 state.freteFobDraft = Boolean(snap.freteFobDraft);
                 state.anexosAtuais = Array.isArray(snap.anexosAtuais) ? snap.anexosAtuais : [];
+                state.secoesAbertas.distribuicao = true;
             } else {
                 this.resetarParaNovaAba();
             }
@@ -3280,6 +3405,7 @@
             state.itensServicosDraft = [];
             state.freteFobDraft = false;
             state.anexosAtuais = [];
+            state.secoesAbertas.distribuicao = true;
         },
 
         novaOSNaMesmaAba() {
@@ -3314,6 +3440,7 @@
                 state.freteFobDraft = false;
                 state.editadoNaoSalvo = false;
                 state.anexosAtuais = [];
+                state.secoesAbertas.distribuicao = true;
                 this.salvarSnapshotAba();
                 renderFormOS();
 
@@ -3559,6 +3686,16 @@
                     };
                 }
             }
+            if (state.dadosOs) {
+                if (!osPermiteRetirada(state.osAtual, state.dadosOs)) {
+                    state.dadosOs.agendar_retirada = false;
+                    state.dadosOs.data_retirada = '';
+                    state.dadosOs.hora_retirada = '';
+                    state.dadosOs.retirada_horario_comercial = false;
+                } else if (!String(state.dadosOs.data_retirada || '').trim() && state.osAtual) {
+                    state.dadosOs.data_retirada = extrairDataRetiradaInicialDoContratoOs(state.osAtual);
+                }
+            }
             this.marcarEditado();
             this.salvarSnapshotAba();
             renderFormOS();
@@ -3590,6 +3727,12 @@
             state.dadosOs.modalidade_obra_evento = modNorm;
             if (state.osAtual) {
                 state.osAtual.tipo = modNorm === 'Evento' ? 'Proposta Evento' : 'Proposta Obra';
+            }
+            if (!osPermiteRetirada(state.osAtual, state.dadosOs)) {
+                state.dadosOs.agendar_retirada = false;
+                state.dadosOs.data_retirada = '';
+                state.dadosOs.hora_retirada = '';
+                state.dadosOs.retirada_horario_comercial = false;
             }
             const menu = document.getElementById('cos-modalidade-custom-menu');
             if (menu) menu.style.display = 'none';
@@ -5377,20 +5520,8 @@
                 return false;
             }
 
-            if (!ehComprasSalvar && normStr(modAtual) !== 'evento' && state.dadosOs.agendar_retirada) {
-                const faltaDataRet = !String(state.dadosOs.data_retirada || '').trim();
-                const faltaHoraRet = !state.dadosOs.retirada_horario_comercial && !String(state.dadosOs.hora_retirada || '').trim();
-                if (faltaDataRet || faltaHoraRet) {
-                    if (!silencioso) {
-                        Swal.fire(
-                            'Retirada obrigatória',
-                            'Como a opção "Agendar retirada" está selecionada, preencha a Data de Retirada e o Horário da Retirada (ou marque Horário comercial).',
-                            'warning'
-                        );
-                    }
-                    return false;
-                }
-            } else if (!ehComprasSalvar && !veioDeContrato && normStr(modAtual) !== 'evento' && !state.dadosOs.agendar_retirada) {
+            state.dadosOs.agendar_retirada = false;
+            if (!osPermiteRetirada(state.osAtual, state.dadosOs)) {
                 state.dadosOs.data_retirada = '';
                 state.dadosOs.hora_retirada = '';
                 state.dadosOs.retirada_horario_comercial = false;
