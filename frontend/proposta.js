@@ -5503,6 +5503,197 @@ async function abrirFormProposta(id, rascunhoDuplicado = null) {
     }
 }
 
+window.associarProdutoComEquipamentoResumoComercial = function(it, tipoContexto = '') {
+    const nomeOriginal = String(it?.produto || it?.descricao || it?.nome || '—').replace(/^\d+\s*-\s*/, '').trim();
+    const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const n = normStr(nomeOriginal);
+    if (!n || nomeOriginal === '—') return { associado: false, icone: '', nome: nomeOriginal, label: nomeOriginal };
+
+    let fonte = normStr(it?.fonte_fornecimento || '');
+    if (!fonte && typeof window.obterFonteFornecimentoEquipamento === 'function') {
+        try {
+            fonte = normStr(window.obterFonteFornecimentoEquipamento({
+                codigo: it?.codigo || '',
+                produto: nomeOriginal
+            }) || '');
+        } catch (_) {}
+    }
+    const tipoEf = (typeof window.obterTipoEfetivoProposta === 'function' ? window.obterTipoEfetivoProposta(tipoContexto) : tipoContexto) || tipoContexto;
+    const tipoCtr = String(tipoEf || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    const temCodObra = /\bO0\d[A-Z]*(?:ZC|ZA|ZV|VZ)\b/i.test(nomeOriginal) || /\bO0\d/i.test(String(it?.codigo || ''));
+    const ehEquipLogistica = (
+        n.includes('standard') || n.includes('standart') || /\bstd\b/.test(n) ||
+        n.includes('luxo') || n.includes('luxury') || /\blx\b/.test(n) ||
+        n.includes('extra lux') || /\b(exl|elx)\b/.test(n) ||
+        n.includes('pcd') || n.includes('pne') || n.includes('deficiente') || n.includes('acessivel') ||
+        n.includes('chuveiro') || n.includes('hidraulic') ||
+        n.includes('mictorio') || n.includes('kros') ||
+        n.includes('pia') || n.includes('pbii') || n.includes('pbiii') || n.includes('lavatorio') ||
+        n.includes('guarita') || n.includes('fossa') || n.includes('succao') || n.includes('caminhao') ||
+        n.includes('carrinho') || (n.includes('caixa') && n.includes('agua')) ||
+        n.includes('banheiro') || n.includes('cabine')
+    );
+    const ehProprioOuPacote = fonte
+        ? (fonte.includes('proprio avulso') || fonte.includes('pacote obra'))
+        : (temCodObra || tipoCtr.includes('OBRA') || ehEquipLogistica);
+
+    if (!ehProprioOuPacote || tipoCtr === 'VENDA' || tipoCtr === 'VENDAS') {
+        return { associado: false, icone: '', nome: nomeOriginal, label: nomeOriginal };
+    }
+
+    const ehContextoObra = tipoCtr.includes('OBRA') || fonte.includes('pacote obra') || temCodObra || n.includes('obra');
+    const sufixo = ehContextoObra ? 'OBRA' : 'EVENTO';
+
+    if (n.includes('carrinho')) return { associado: true, icone: '🛤', nome: 'CARRINHO', label: '🛤 CARRINHO' };
+    if (n.includes('caixa') && n.includes('agua')) return { associado: true, icone: '🧊', nome: 'CAIXA DAGUA', label: '🧊 CAIXA DAGUA' };
+    if (n.includes('fossa') || n.includes('succao') || n.includes('caminhao')) {
+        const nm = `LIMPA FOSSA ${sufixo}`;
+        return { associado: true, icone: '💧', nome: nm, label: `💧 ${nm}` };
+    }
+    if (n.includes('extra lux') || /\b(exl|elx)\b/.test(n)) {
+        const ic = sufixo === 'OBRA' ? '🔵' : '🟣';
+        const nm = `EXL ${sufixo}`;
+        return { associado: true, icone: ic, nome: nm, label: `${ic} ${nm}` };
+    }
+    if (n.includes('luxo') || n.includes('luxury') || /\blx\b/.test(n)) {
+        const ic = sufixo === 'OBRA' ? '🟦' : '🟣';
+        const nm = `LX ${sufixo}`;
+        return { associado: true, icone: ic, nome: nm, label: `${ic} ${nm}` };
+    }
+    if (n.includes('pcd') || n.includes('pne') || n.includes('deficiente') || n.includes('acessivel')) {
+        const nm = `PCD ${sufixo}`;
+        return { associado: true, icone: '♿', nome: nm, label: `♿ ${nm}` };
+    }
+    if (n.includes('chuveiro')) {
+        const nm = `CHUVEIRO ${sufixo}`;
+        return { associado: true, icone: '🚿', nome: nm, label: `🚿 ${nm}` };
+    }
+    if (n.includes('hidraulic')) {
+        const nm = `HIDRÁULICO ${sufixo}`;
+        return { associado: true, icone: '🚽', nome: nm, label: `🚽 ${nm}` };
+    }
+    if (n.includes('mictorio') || n.includes('kros')) {
+        const nm = `MICTÓRIO ${sufixo}`;
+        return { associado: true, icone: '💦', nome: nm, label: `💦 ${nm}` };
+    }
+    if (n.includes('pbiii') || n.includes('pia iii') || n.includes('pia 3') || n.includes('3 torneiras')) {
+        const nm = `PBIII ${sufixo}`;
+        return { associado: true, icone: '🧼', nome: nm, label: `🧼 ${nm}` };
+    }
+    if (n.includes('pia') || n.includes('pbii') || n.includes('lavatorio') || n.includes('2 torneiras')) {
+        const nm = `PBII ${sufixo}`;
+        return { associado: true, icone: '🧼', nome: nm, label: `🧼 ${nm}` };
+    }
+    if (n.includes('guarita') && n.includes('dupla')) {
+        const nm = `GUARITA DUPLA ${sufixo}`;
+        return { associado: true, icone: '⚪', nome: nm, label: `⚪ ${nm}` };
+    }
+    if (n.includes('guarita')) {
+        const nm = `GUARITA INDIVIDUAL ${sufixo}`;
+        return { associado: true, icone: '⬜', nome: nm, label: `⬜ ${nm}` };
+    }
+    if (n.includes('standard') || n.includes('standart') || /\bstd\b/.test(n) || n.includes('banheiro') || n.includes('cabine')) {
+        const ic = sufixo === 'OBRA' ? '💙' : '💜';
+        const nm = `STD ${sufixo}`;
+        return { associado: true, icone: ic, nome: nm, label: `${ic} ${nm}` };
+    }
+    if (ehContextoObra) {
+        const limpo = nomeOriginal.replace(/\s+\bO0\d[A-Z0-9]*\b/gi, '').replace(/\s+\b(?:ZC|ZA|ZV|VZ)\b$/gi, '').trim();
+        return { associado: false, icone: '', nome: limpo, label: limpo };
+    }
+    return { associado: false, icone: '', nome: nomeOriginal, label: nomeOriginal };
+};
+
+window.formatarContatoComTelefoneParaResumo = function(textoContatoRaw, clienteNomeContexto = '', propFallback = null, contatosExtras = null) {
+    const bruto = String(textoContatoRaw || '').trim();
+    if (!bruto) return '';
+    // Se já contém telefone formatado ou sequência numérica de telefone (8 a 11 dígitos), mantém sem duplicar
+    if (/\(\d{2}\)\s*\d{4,5}[-\s]?\d{4}/.test(bruto) || /\b\d{4,5}-\d{4}\b/.test(bruto) || /\b\d{10,11}\b/.test(bruto)) {
+        return bruto;
+    }
+    const normStr = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const nomeBase = bruto.split(/\s*[-•(]\s*/)[0].trim();
+    const nomeNorm = normStr(nomeBase);
+    if (!nomeNorm) return bruto;
+    const cliNorm = normStr(clienteNomeContexto);
+
+    const fmtTelUnico = (rawTel) => {
+        const s = String(rawTel || '').trim();
+        if (!s) return '';
+        const dig = s.replace(/\D/g, '');
+        if ((dig.length === 10 || dig.length === 11) && typeof window.aplicarMascaraTelefone === 'function') {
+            return window.aplicarMascaraTelefone(dig);
+        }
+        if (dig.length === 11) return `(${dig.slice(0, 2)}) ${dig.slice(2, 7)}-${dig.slice(7)}`;
+        if (dig.length === 10) return `(${dig.slice(0, 2)}) ${dig.slice(2, 6)}-${dig.slice(6)}`;
+        if (dig.length === 9) return `${dig.slice(0, 5)}-${dig.slice(5)}`;
+        if (dig.length === 8) return `${dig.slice(0, 4)}-${dig.slice(4)}`;
+        return s;
+    };
+
+    const extrairTelObj = (c) => {
+        if (!c) return '';
+        if (typeof window.formatarTelefonesContatoDropdown === 'function') {
+            const arr = window.formatarTelefonesContatoDropdown(c);
+            if (Array.isArray(arr) && arr.length > 0) return arr[0];
+        }
+        return fmtTelUnico(c.celular || c.telefone || c.telefone_ramal || '');
+    };
+
+    const fontes = [];
+    if (Array.isArray(contatosExtras) && contatosExtras.length > 0) fontes.push(contatosExtras);
+    if (Array.isArray(window._contatosDoClientePropostaAtual) && window._contatosDoClientePropostaAtual.length > 0) {
+        if (!cliNorm || normStr(window._ultimoClienteContatosCarregado || '') === cliNorm) {
+            fontes.push(window._contatosDoClientePropostaAtual);
+        }
+    }
+    if (Array.isArray(window._todosContatosPropostaCache) && window._todosContatosPropostaCache.length > 0) {
+        if (cliNorm) {
+            fontes.push(window._todosContatosPropostaCache.filter(c => c && normStr(c.cliente_nome) === cliNorm));
+        }
+        fontes.push(window._todosContatosPropostaCache);
+    }
+    if (cliNorm && Array.isArray(_clientesCache)) {
+        const cliObj = _clientesCache.find(cl => cl && (normStr(cl.nome_razao_social) === cliNorm || normStr(cl.nome_fantasia) === cliNorm));
+        if (cliObj && cliObj.contatos) {
+            try {
+                const arrEmb = typeof cliObj.contatos === 'string' ? JSON.parse(cliObj.contatos) : cliObj.contatos;
+                if (Array.isArray(arrEmb)) fontes.push(arrEmb);
+            } catch (_) {}
+        }
+    }
+
+    for (let i = 0; i < fontes.length; i++) {
+        const lista = fontes[i];
+        const match = lista.find(c => c && normStr(c.nome) === nomeNorm);
+        if (match) {
+            const tel = extrairTelObj(match);
+            if (tel) return `${bruto} - ${tel}`;
+        }
+    }
+
+    if (propFallback && normStr(propFallback.contato_nome || '') === nomeNorm) {
+        const telProp = fmtTelUnico(propFallback.contato_celular || propFallback.contato_telefone || propFallback.celular_contato || propFallback.telefone_contato || '');
+        if (telProp) return `${bruto} - ${telProp}`;
+    }
+
+    // Se o cache de contatos ainda não foi carregado para este cliente, carrega em background uma vez e atualiza os resumos
+    if (cliNorm && typeof window._obterDadosContatosClienteProposta === 'function') {
+        window._autoLoadContatosResumoTentados = window._autoLoadContatosResumoTentados || {};
+        if (!window._autoLoadContatosResumoTentados[cliNorm]) {
+            window._autoLoadContatosResumoTentados[cliNorm] = true;
+            window._obterDadosContatosClienteProposta(clienteNomeContexto).then(() => {
+                if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
+                if (window._comercialOS && typeof window._comercialOS.sincronizarChipsContatosInstalacaoOs === 'function') {
+                    window._comercialOS.sincronizarChipsContatosInstalacaoOs();
+                }
+            }).catch(() => {});
+        }
+    }
+
+    return bruto;
+};
+
 window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null, usarDom = true) {
     const ehContrato = window._modoTelaComercial === 'contrato';
     const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || {};
@@ -5541,7 +5732,8 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         ? window.formatarNomeClienteComIcone(cliLimpo)
         : cliLimpo;
 
-    const contatoNome = lerCampo('prop-contato', 'contato_nome', '');
+    const contatoNomeRaw = lerCampo('prop-contato', 'contato_nome', '');
+    const contatoNome = window.formatarContatoComTelefoneParaResumo(contatoNomeRaw, cliLimpo, prop);
     const tituloContrato = ehContrato ? lerCampo('prop-titulo-contrato', 'titulo_contrato', '') : '';
     const contratoBaseTxt = usaContratoBase
         ? (usarDom
@@ -5561,12 +5753,17 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
     const intervInterno = (intervCliLimpo && typeof window.formatarNomeClienteComIcone === 'function')
         ? window.formatarNomeClienteComIcone(intervCliLimpo)
         : intervCliLimpo;
-    const intervContato = (ehContrato && chkInterv) ? lerCampo('prop-interveniente-contato', 'interveniente_contato_nome', '') : '';
+    const intervContatoRaw = (ehContrato && chkInterv) ? lerCampo('prop-interveniente-contato', 'interveniente_contato_nome', '') : '';
+    const intervContato = intervContatoRaw
+        ? window.formatarContatoComTelefoneParaResumo(intervContatoRaw, intervCliLimpo, prop, window._contatosDoIntervenienteContratoCache)
+        : '';
 
     const perIni = fmtDataBr(lerCampo('prop-periodo-ini', 'periodo_inicio', ''));
     const perFim = fmtDataBr(lerCampo('prop-periodo-fim', 'periodo_fim', ''));
     const diasCtr = parseInt(lerCampo('prop-dias', 'dias_contrato', '0'), 10) || 0;
     const condPag = lerCampo('prop-cond-pag', 'condicao_pagamento', '');
+    const condPagDomEl = usarDom ? document.getElementById('prop-cond-pag') : null;
+    const condPagVermelho = Boolean(condPagDomEl && (condPagDomEl.classList.contains('cond-pag-score-baixo') || condPagDomEl.classList.contains('cond-pag-faturamento-bloqueado')));
     const nomeEvento = ehEvento ? lerCampo('prop-nome-evento', 'nome_evento', '') : '';
 
     const endRaw = ehVenda ? '' : lerCampo('prop-endereco', 'endereco_instalacao', '');
@@ -5595,23 +5792,25 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
     const responsaveisFinanceirosCtr = (() => {
         if (!ehContrato) return [];
         const baseArr = Array.isArray(respCtr.nfe) ? respCtr.nfe.map(x => String(x || '').trim()).filter(Boolean) : [];
+        let arrFinal = baseArr;
         if (usarDom) {
             const digNfe = String(document.getElementById('prop-resp-inp-nfe')?.value || '').trim();
             if (digNfe && !baseArr.some(x => x.toLowerCase() === digNfe.toLowerCase())) {
-                return [...baseArr, digNfe];
+                arrFinal = [...baseArr, digNfe];
             }
         }
-        return baseArr;
+        return arrFinal.map(item => window.formatarContatoComTelefoneParaResumo(item, cliLimpo, prop));
     })();
     const contatoInstalacaoCtr = (() => {
         if (!ehContrato) return '';
-        const salvoChip = String(respCtr.instalacao || '').trim();
-        if (salvoChip) return salvoChip;
-        if (usarDom) {
-            const digInst = String(document.getElementById('prop-resp-inp-instalacao')?.value || '').trim();
-            if (digInst) return digInst;
+        let rawInst = String(respCtr.instalacao || '').trim();
+        if (!rawInst && usarDom) {
+            rawInst = String(document.getElementById('prop-resp-inp-instalacao')?.value || '').trim();
         }
-        return String((prop && prop.contato_instalacao_contrato) || '').trim();
+        if (!rawInst) {
+            rawInst = String((prop && prop.contato_instalacao_contrato) || '').trim();
+        }
+        return rawInst ? window.formatarContatoComTelefoneParaResumo(rawInst, cliLimpo, prop) : '';
     })();
 
     const isComparativa = usarDom
@@ -5638,12 +5837,16 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         const totLinha = porDia * multDias;
         somaProdutos += totLinha;
 
-        const numManut = parseInt(String(p.manut_semana || '').replace(/\D+/g, ''), 10) || 0;
+        const assoc = window.associarProdutoComEquipamentoResumoComercial(p, tipoRaw);
+        const numManut = parseInt(String(p.manut_semana || '').replace(/\D+/g, ''), 10)
+            || (!ehEvento && !ehVenda && typeof window.extrairManutSemanaDeProduto === 'function' ? window.extrairManutSemanaDeProduto(nomeP || p.codigo) : 0)
+            || 0;
         const detFreq = ehEvento
             ? `${multDias} ${multDias === 1 ? 'diária' : 'diárias'}`
-            : (numManut > 0 ? `${numManut}x/sem.` : '');
+            : (!ehVenda && numManut > 0 ? `${numManut}x` : '');
         const obs = String(p.observacao || '').trim();
-        prodsLinhas.push(`${qtd}x ${nomeP}${detFreq ? ` - ${detFreq}` : ''} — R$ ${fmtMoeda(totLinha)}${obs ? ` - ${obs}` : ''}`);
+        const prefixoIco = assoc.icone ? `${assoc.icone} ` : '';
+        prodsLinhas.push(`${prefixoIco}${qtd} ${assoc.nome}${detFreq ? ` - ${detFreq}` : ''} — R$ ${fmtMoeda(totLinha)}${obs ? ` - ${obs}` : ''}`);
     });
 
     const listaServs = Array.isArray(window._propServicosAdicionados) ? window._propServicosAdicionados : [];
@@ -5696,6 +5899,7 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         perFim,
         diasCtr,
         condPag,
+        condPagVermelho,
         nomeEvento,
         listaEnds,
         responsaveisFinanceirosCtr,
@@ -5761,7 +5965,7 @@ window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, u
             <span style="${rotuloStyle}">Período e Condição</span>
             <div style="${valorStyle}">${textoPeriodo ? _escHtmlProp(textoPeriodo) : vazioSpan('Período não informado')}</div>
             ${r.nomeEvento ? `<div style="font-size:0.72rem; color:#0369a1; font-weight:700; margin-top:1px;">Evento: ${_escHtmlProp(r.nomeEvento)}</div>` : ''}
-            <div style="font-size:0.72rem; color:#475569; margin-top:1px;">Pagto.: <strong>${r.condPag ? _escHtmlProp(r.condPag) : '—'}</strong></div>
+            <div style="font-size:0.72rem; color:#475569; margin-top:1px;">Pagto.: <strong style="${r.condPagVermelho ? 'color:#dc2626; font-weight:800;' : ''}">${r.condPag ? _escHtmlProp(r.condPag) : '—'}</strong></div>
         </div>
     `;
 
@@ -7709,6 +7913,8 @@ window.onChangeClientePropostaInput = function(novoValor) {
     const antTrim = String(window._ultimoClienteNomePropostaAtivo || '').trim();
     if (valTrim !== antTrim) {
         window._ultimoClienteNomePropostaAtivo = valTrim;
+        const condPagResetEl = document.getElementById('prop-cond-pag');
+        if (condPagResetEl) condPagResetEl.removeAttribute('data-liberada-manual-sessao');
         if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
         const contatoEl = document.getElementById('prop-contato');
         if (contatoEl) contatoEl.value = '';
@@ -7797,6 +8003,13 @@ window.clienteTemFaturamentoBloqueado = function(c) {
                 color: #dc2626 !important;
                 font-weight: 700 !important;
                 border-color: #dc2626 !important;
+            }
+            #prop-cond-pag.cond-pag-score-baixo {
+                background: #fef2f2 !important;
+                background-color: #fef2f2 !important;
+                color: #dc2626 !important;
+                border-color: #dc2626 !important;
+                font-weight: 700 !important;
             }
         `;
         document.head.appendChild(st);
@@ -10514,6 +10727,9 @@ window.carregarContatosVinculadosClienteProposta = async function(clienteNomeRaw
         await window._obterDadosContatosClienteProposta(clienteNomeRaw);
         if (openDropdown) {
             window.renderizarDropdownContatosProposta('', true);
+        }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
         }
     } catch (e) {
         console.error('Erro ao carregar contatos vinculados ao cliente:', e);
@@ -27749,6 +27965,10 @@ window.onChangeTipoPropostaPrecos = async function(novoTipo) {
         if (typeof window._aplicarEstiloCondPagBloqueado === 'function') {
             window._aplicarEstiloCondPagBloqueado(true);
         }
+    } else if (condPagEl?.getAttribute('data-score-baixo-credithub') && !(typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda(tipoLimpo))) {
+        if (typeof window._aplicarCondPagScoreBaixoCreditHub === 'function') {
+            window._aplicarCondPagScoreBaixoCreditHub(true, condPagEl.getAttribute('data-score-baixo-credithub'), { forcarValor: true });
+        }
     } else if (window.tipoPropostaUsaContratoBase && window.tipoPropostaUsaContratoBase(tipoLimpo)) {
         const condAdtAttr = document.getElementById('prop-contrato-aditivo')?.getAttribute('data-contrato-cond-pag') || '';
         if (condPagEl && condAdtAttr) {
@@ -33205,6 +33425,10 @@ window.obterContatosDoIntervenienteAtual = async function() {
                 });
             }
         } catch (_) {}
+    }
+    window._contatosDoIntervenienteContratoCache = contatos;
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
     }
     return contatos;
 };
@@ -39296,13 +39520,114 @@ window._credithubCoresPorNota = {
     F: '#dc2626'  // Vermelho (Risco Muito Elevado)
 };
 
+window._notaCreditHubEhCParaBaixo = function(nota) {
+    return ['C', 'D', 'E', 'F'].includes(String(nota || '').trim().toUpperCase());
+};
+
+window._aplicarEstiloVermelhoCondPagScore = function(condPagEl, ligar) {
+    if (!condPagEl) return;
+    if (ligar) {
+        condPagEl.classList.add('cond-pag-score-baixo');
+        condPagEl.style.setProperty('background', '#fef2f2', 'important');
+        condPagEl.style.setProperty('background-color', '#fef2f2', 'important');
+        condPagEl.style.setProperty('color', '#dc2626', 'important');
+        condPagEl.style.setProperty('border-color', '#dc2626', 'important');
+        condPagEl.style.setProperty('font-weight', '700', 'important');
+    } else {
+        condPagEl.classList.remove('cond-pag-score-baixo');
+        if (condPagEl.getAttribute('data-faturamento-bloqueado') !== '1') {
+            condPagEl.style.removeProperty('background');
+            condPagEl.style.removeProperty('background-color');
+            condPagEl.style.removeProperty('color');
+            condPagEl.style.removeProperty('border-color');
+            condPagEl.style.removeProperty('font-weight');
+        }
+    }
+};
+
+window._aplicarCondPagScoreBaixoCreditHub = function(ativo, notaScore = '', opcoes = {}) {
+    const condPagEl = document.getElementById('prop-cond-pag');
+    if (!condPagEl) return;
+    const cliBloqFat = condPagEl.getAttribute('data-faturamento-bloqueado') === '1'
+        || Boolean(document.getElementById('prop-cliente')?.classList.contains('input-faturamento-bloqueado'));
+
+    if (cliBloqFat) {
+        if (ativo) condPagEl.setAttribute('data-score-baixo-credithub', String(notaScore || 'C').toUpperCase());
+        else condPagEl.removeAttribute('data-score-baixo-credithub');
+        return;
+    }
+
+    if (ativo) {
+        const notaUp = String(notaScore || 'C').trim().toUpperCase();
+        condPagEl.setAttribute('data-score-baixo-credithub', notaUp);
+        const ehVendaAtu = typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda();
+        if (ehVendaAtu) {
+            window._aplicarEstiloVermelhoCondPagScore(condPagEl, false);
+            return;
+        }
+
+        const valBoletoAnt = 'BOLETO ANTECIPADO';
+        let opt = Array.from(condPagEl.options || []).find(o => String(o.value || '').trim().toUpperCase() === valBoletoAnt);
+        if (!opt) {
+            opt = document.createElement('option');
+            opt.value = valBoletoAnt;
+            opt.textContent = valBoletoAnt;
+            condPagEl.appendChild(opt);
+        }
+        opt.style.color = '#dc2626';
+        opt.style.fontWeight = '700';
+
+        if (!condPagEl.disabled && (opcoes.forcarValor || condPagEl.getAttribute('data-liberada-manual-sessao') !== '1')) {
+            condPagEl.value = opt.value;
+            condPagEl.setAttribute('data-valor-anterior', opt.value);
+            condPagEl.setAttribute('data-senha-gestor-liberada', valBoletoAnt);
+        }
+
+        const valorEhBoletoAnt = String(condPagEl.value || '').trim().toUpperCase() === valBoletoAnt;
+        window._aplicarEstiloVermelhoCondPagScore(condPagEl, valorEhBoletoAnt);
+        condPagEl.title = valorEhBoletoAnt
+            ? `Score CreditHub Nota ${notaUp} (de C para baixo): Condição preenchida automaticamente como Boleto Antecipado`
+            : '';
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
+    } else {
+        const tinhaScoreBaixo = Boolean(condPagEl.getAttribute('data-score-baixo-credithub'));
+        condPagEl.removeAttribute('data-score-baixo-credithub');
+        condPagEl.removeAttribute('data-liberada-manual-sessao');
+        condPagEl.title = '';
+        window._aplicarEstiloVermelhoCondPagScore(condPagEl, false);
+        Array.from(condPagEl.options || []).forEach(o => {
+            if (String(o.value || '').trim().toUpperCase() === 'BOLETO ANTECIPADO') {
+                o.style.removeProperty('color');
+                o.style.removeProperty('font-weight');
+            }
+        });
+        if (tinhaScoreBaixo && !condPagEl.disabled && String(condPagEl.value || '').trim().toUpperCase() === 'BOLETO ANTECIPADO' && (!_propostasEditandoId || opcoes.trocouCliente)) {
+            const tipoAtu = document.getElementById('prop-tipo')?.value || '';
+            const condPadrao = typeof window.obterCondicaoPagamentoPadraoPorTipo === 'function'
+                ? window.obterCondicaoPagamentoPadraoPorTipo(tipoAtu)
+                : '';
+            if (condPadrao) {
+                condPagEl.value = condPadrao;
+                condPagEl.setAttribute('data-valor-anterior', condPadrao);
+            }
+        }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
+    }
+};
+
 window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcional) {
+    const reqSeqCh = (window._credithubBtnSeq = (window._credithubBtnSeq || 0) + 1);
     const btn = document.getElementById('btn-credithub-score-cliente');
     const lblNota = document.getElementById('lbl-credithub-score-nota');
     if (!btn) return;
     const ehContrato = (window._modoTelaComercial === 'contrato');
 
     const setCinza = (motivo) => {
+        window._aplicarCondPagScoreBaixoCreditHub(false, '', { trocouCliente: true });
         if (!ehContrato) {
             btn.style.display = 'none';
             if (lblNota) { lblNota.style.display = 'none'; lblNota.textContent = ''; }
@@ -39324,10 +39649,16 @@ window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcion
             lblNota.textContent = nota;
             lblNota.style.display = 'inline';
         }
+        if (window._notaCreditHubEhCParaBaixo(nota)) {
+            window._aplicarCondPagScoreBaixoCreditHub(true, nota);
+        } else {
+            window._aplicarCondPagScoreBaixoCreditHub(false, '', { trocouCliente: true });
+        }
     };
 
     try {
         const cli = await window._resolverClienteObjetoContratoCreditHub(valorClienteOpcional);
+        if (reqSeqCh !== window._credithubBtnSeq) return;
         const doc = cli && cli.cpf_cnpj ? String(cli.cpf_cnpj).replace(/\D/g, '') : '';
         if (doc.length !== 11 && doc.length !== 14) {
             setCinza('Selecione um cliente com CPF/CNPJ cadastrado para consultar o Score na CreditHub');
@@ -39339,6 +39670,7 @@ window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcion
             return;
         }
         const st = await apiGet(`/credithub/status/${doc}`);
+        if (reqSeqCh !== window._credithubBtnSeq) return;
         if (st && st.cached) {
             window._credithubStatusCacheFront[doc] = st;
             setPorNota(st);
@@ -39347,7 +39679,7 @@ window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcion
             setCinza();
         }
     } catch (e) {
-        setCinza();
+        if (reqSeqCh === window._credithubBtnSeq) setCinza();
     }
 };
 
@@ -39389,6 +39721,12 @@ window.consultarScoreCreditHubClienteContrato = async function(forcarNova = fals
             notaScore: resp.notaScore,
             pontosScore: resp.pontosScore
         };
+        if (window._notaCreditHubEhCParaBaixo(resp.notaScore)) {
+            const condPagElAfterCh = document.getElementById('prop-cond-pag');
+            if (condPagElAfterCh) condPagElAfterCh.removeAttribute('data-liberada-manual-sessao');
+            window._aplicarCondPagScoreBaixoCreditHub(true, resp.notaScore, { forcarValor: true });
+            if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
+        }
         window.abrirModalRelatorioCreditHub(resp);
     } catch (err) {
         Swal.fire('Erro na Consulta CreditHub', err.message || 'Falha ao consultar a CreditHub.', 'error');
@@ -39488,22 +39826,39 @@ window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEsc
 window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
     const el = selectEl || document.getElementById('prop-cond-pag');
     if (!el) return;
-    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
-        window.atualizarQuadroResumoPropostaContrato();
-    }
+    const sincronizarEstiloScore = () => {
+        const notaSc = el.getAttribute('data-score-baixo-credithub');
+        if (notaSc && typeof window._aplicarEstiloVermelhoCondPagScore === 'function') {
+            const ehBolAnt = String(el.value || '').trim().toUpperCase() === 'BOLETO ANTECIPADO';
+            if (!ehBolAnt) el.setAttribute('data-liberada-manual-sessao', '1');
+            window._aplicarEstiloVermelhoCondPagScore(el, ehBolAnt);
+        }
+    };
     if (window._modoTelaComercial === 'contrato') {
         el.setAttribute('data-valor-anterior', el.value || '');
+        sincronizarEstiloScore();
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
         return;
     }
     const novaCond = String(el.value || '').trim();
     if (!novaCond || !window._ehTipoEventoOuEquipamentosProposta() || window._ehCondicaoPixAntecipadoProposta(novaCond)) {
         el.setAttribute('data-valor-anterior', novaCond);
+        sincronizarEstiloScore();
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
         return;
     }
     const normNova = window._normalizarCondicaoPagamentoComercial(novaCond);
     const jaLiberada = el.getAttribute('data-senha-gestor-liberada') || '';
     if (jaLiberada === normNova) {
         el.setAttribute('data-valor-anterior', novaCond);
+        sincronizarEstiloScore();
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
         return;
     }
 
@@ -39512,9 +39867,10 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
         const valorAnt = el.getAttribute('data-valor-anterior') || '';
         const fallbackCond = (valorAnt && (window._ehCondicaoPixAntecipadoProposta(valorAnt) || el.getAttribute('data-senha-gestor-liberada') === window._normalizarCondicaoPagamentoComercial(valorAnt)))
             ? valorAnt
-            : 'PIX 100% ANTECIPADO';
+            : (el.getAttribute('data-score-baixo-credithub') ? 'BOLETO ANTECIPADO' : 'PIX 100% ANTECIPADO');
         el.value = fallbackCond;
         el.setAttribute('data-valor-anterior', fallbackCond);
+        sincronizarEstiloScore();
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
             window.atualizarQuadroResumoPropostaContrato();
         }
@@ -39523,6 +39879,7 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
 
     el.setAttribute('data-senha-gestor-liberada', normNova);
     el.setAttribute('data-valor-anterior', novaCond);
+    sincronizarEstiloScore();
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
         window.atualizarQuadroResumoPropostaContrato();
     }

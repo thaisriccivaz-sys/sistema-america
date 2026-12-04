@@ -1187,9 +1187,15 @@
             ? d.contatos_instalacao.map(x => String(x || '').trim()).filter(Boolean)
             : extrairContatosInstalacaoIniciaisOs(prop, d);
         const digContatoInst = String(document.getElementById('cos-contato-inst')?.value || '').trim();
-        const ctsInst = (digContatoInst && !ctsInstBase.some(x => normStr(x) === normStr(digContatoInst) || normStr(x.split(' - ')[0]) === normStr(digContatoInst)))
+        const ctsInstRaw = (digContatoInst && !ctsInstBase.some(x => normStr(x) === normStr(digContatoInst) || normStr(x.split(' - ')[0]) === normStr(digContatoInst)))
             ? [...ctsInstBase, digContatoInst]
             : ctsInstBase;
+        const ctsCacheExtra = (window._comercialOS && Array.isArray(window._comercialOS._contatosCacheAtualOs))
+            ? window._comercialOS._contatosCacheAtualOs
+            : null;
+        const ctsInst = ctsInstRaw.map(ct => (typeof window.formatarContatoComTelefoneParaResumo === 'function'
+            ? window.formatarContatoComTelefoneParaResumo(ct, clienteLimpo, prop, ctsCacheExtra)
+            : ct));
 
         const listaEnds = obterListaEnderecosEstadoAtualOs(prop, d);
 
@@ -1202,14 +1208,17 @@
             const qtd = Math.max(1, parseInt(it.quantidade ?? it.qtde ?? 1, 10) || 1);
             const diasArr = Array.isArray(it.dias_evento) ? it.dias_evento.filter(Boolean) : [];
             const nDiarias = ehEv ? (diasArr.length > 0 ? diasArr.length : Math.max(1, parseInt(it.diarias ?? prop?.dias_contrato ?? 1, 10) || 1)) : 1;
-            const numManut = parseInt(String(it.manut_semana || '').replace(/\D+/g, ''), 10) || 0;
+            const nomeOrigProd = String(it.produto || it.descricao || it.nome || '').trim();
+            const numManut = parseInt(String(it.manut_semana || '').replace(/\D+/g, ''), 10)
+                || (!ehEv && typeof window.extrairManutSemanaDeProduto === 'function' ? window.extrairManutSemanaDeProduto(nomeOrigProd || it.codigo) : 0)
+                || 0;
             const complFreq = ehEv
-                ? `${nDiarias} diária(s)`
-                : (numManut > 0 ? `${numManut}x/sem.` : '');
+                ? `${nDiarias} ${nDiarias === 1 ? 'diária' : 'diárias'}`
+                : (numManut > 0 ? `${numManut}x` : '');
             const obs = String(it.observacao || '').trim();
             prodsLinhas.push({
                 icone: assoc.icone || '',
-                texto: `${qtd}x ${assoc.nome}${complFreq ? ` (${complFreq})` : ''}${obs ? ` — ${obs}` : ''}`
+                texto: `${qtd} ${assoc.nome}${complFreq ? ` - ${complFreq}` : ''}${obs ? ` — ${obs}` : ''}`
             });
         });
 
@@ -1221,7 +1230,7 @@
                     const q = parseInt(d.distribuicao_enderecos[eIdx]?.quantidades?.[pIdx] ?? 0, 10) || 0;
                     if (q > 0) {
                         const assoc = associarProdutoComEquipamentoOsLogistica(it, prop || { tipo: ehEv ? 'EVENTO' : 'OBRA MENSAL' });
-                        partes.push(`${q}x ${assoc.nome}`);
+                        partes.push(`${assoc.icone ? `${assoc.icone} ` : ''}${q} ${assoc.nome}`);
                     }
                 });
                 if (partes.length > 0) distPorEnd[eIdx] = partes.join(', ');
