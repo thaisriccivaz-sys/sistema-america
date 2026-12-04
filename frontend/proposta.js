@@ -175,6 +175,7 @@ const CONTRATO_SITUACOES_CONFIG = [
     { nome: 'EM ELABORAÇÃO',                          cor: 'ORANGE',  bg: '#ffedd5', text: '#c2410c', border: '#fed7aa', status: 'Aberto',  icon: 'ph-pencil' },
     { nome: 'ENVIADO PARA ASSINATURA DIGITAL',        cor: 'TEAL',    bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', status: 'Aberto',  icon: 'ph-paper-plane-tilt', somenteAutomatico: true, apenasQuandoAtivo: true },
     { nome: 'ENVIADO PARA ASSINATURA',                cor: 'TEAL',    bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', status: 'Aberto',  icon: 'ph-paper-plane-tilt', somenteAutomatico: true, ocultoContrato: true },
+    { nome: 'CONTRATO DIGITAL ASSINADO',              cor: 'GREEN',   bg: '#d1fae5', text: '#047857', border: '#6ee7b7', status: 'Ativo',   icon: 'ph-seal-check', somenteAutomatico: true, apenasQuandoAtivo: true },
     { nome: 'CONTRATO ASSINADO',                      cor: 'GREEN',   bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', status: 'Ativo',   icon: 'ph-signature' },
     { nome: 'SOLICITAÇÃO DE RETIRADA EM ANDAMENTO',   cor: 'RED',     bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', status: 'Ativo',   icon: 'ph-truck', ocultoContrato: true, sempreOcultoContrato: true },
     { nome: 'ENTREGUE - LIBERADO PARA FATURAMENTO',   cor: 'DEFAULT', bg: '#dbeafe', text: '#1d4ed8', border: '#bfdbfe', status: 'Ativo',   icon: 'ph-receipt', ocultoContrato: true },
@@ -193,13 +194,13 @@ window.obterConfigSituacaoContrato = function(sitRaw) {
     if (!s || s === 'EM ELABORACAO' || s === 'AGUARDANDO ASSINATURA' || s === 'APROVADA' || s === 'APROVADO') {
         return CONTRATO_SITUACOES_CONFIG[0];
     }
-    if (s === 'CONTRATO DIGITAL ASSINADO' || s === 'CONTRATO ASSINADO/ENTREGA LIBERADA') {
-        return CONTRATO_SITUACOES_CONFIG.find(c => c.nome === 'CONTRATO ASSINADO') || CONTRATO_SITUACOES_CONFIG[2];
+    if (s === 'CONTRATO ASSINADO/ENTREGA LIBERADA') {
+        return CONTRATO_SITUACOES_CONFIG.find(c => c.nome === 'CONTRATO ASSINADO') || CONTRATO_SITUACOES_CONFIG[4];
     }
     const exact = CONTRATO_SITUACOES_CONFIG.find(c => normStr(c.nome) === s);
     if (exact) return exact;
     if (s === 'REPROVADA' || s === 'REPROVADO' || s === 'CANCELADA' || s === 'CANCELADO') {
-        return CONTRATO_SITUACOES_CONFIG.find(c => c.nome === 'REPROVADO | CANCELADO') || CONTRATO_SITUACOES_CONFIG[5];
+        return CONTRATO_SITUACOES_CONFIG.find(c => c.nome === 'REPROVADO | CANCELADO') || CONTRATO_SITUACOES_CONFIG[7];
     }
     return { nome: String(sitRaw || 'EM ELABORAÇÃO').toUpperCase(), cor: 'DEFAULT', bg: '#f1f5f9', text: '#475569', border: '#cbd5e1', status: 'Aberto', icon: 'ph-circle' };
 };
@@ -237,13 +238,13 @@ window.contratoSalvoPermiteGerarOs = function(prop, sitTelaOpcional) {
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .toUpperCase().replace(/\s+/g, ' ').trim();
     const sitSalvaNorm = normSit(prop.situacao_contrato);
-    const salvoComoAssinado = sitSalvaNorm === 'CONTRATO ASSINADO' || sitSalvaNorm === 'CONTRATO DIGITAL ASSINADO';
+    const salvoComoAssinado = sitSalvaNorm === 'CONTRATO ASSINADO';
     if (!salvoComoAssinado) return false;
     const sitTelaRaw = sitTelaOpcional !== undefined
         ? sitTelaOpcional
         : (document.getElementById('prop-fase') ? document.getElementById('prop-fase').value : prop.situacao_contrato);
     const sitTelaNorm = normSit(sitTelaRaw);
-    return sitTelaNorm === 'CONTRATO ASSINADO' || sitTelaNorm === 'CONTRATO DIGITAL ASSINADO';
+    return sitTelaNorm === 'CONTRATO ASSINADO';
 };
 
 window.propostaVirouContrato = function(prop) {
@@ -317,8 +318,33 @@ window.avaliarBloqueioSituacaoContratoOpcao = function(cfgAlvo, sitAtualRaw) {
     if (cfgAlvo.somenteAutomatico) {
         return {
             disabled: true,
-            title: 'Definido automaticamente ao enviar o contrato para assinatura digital'
+            title: alvo === 'CONTRATO DIGITAL ASSINADO'
+                ? 'Definido automaticamente quando todas as partes assinam o contrato via Assinafy'
+                : 'Definido automaticamente ao enviar o contrato para assinatura digital'
         };
+    }
+
+    // "CONTRATO ASSINADO" só pode ser selecionado manualmente após o contrato enviado via Assinafy ser assinado (CONTRATO DIGITAL ASSINADO),
+    // ou quando já está salvo como CONTRATO ASSINADO (ex.: ao anexar o contrato físico assinado em PDF)
+    if (alvo === 'CONTRATO ASSINADO') {
+        const propRefCtr = _propostasEditandoId ? ((_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null) : null;
+        const sitSalvaCtr = normStr(propRefCtr && propRefCtr.situacao_contrato);
+        const assinadoViaAssinafy = Boolean(
+            propRefCtr && propRefCtr.assinafy_id && (
+                String(propRefCtr.assinafy_status || '').trim().toLowerCase() === 'assinado' ||
+                (propRefCtr.assinafy_signed_r2_key && String(propRefCtr.assinafy_signed_r2_key).trim()) ||
+                (propRefCtr.assinafy_signed_at && String(propRefCtr.assinafy_signed_at).trim())
+            )
+        );
+        const permitidoManual = sitSalvaCtr === 'CONTRATO ASSINADO'
+            || (assinadoViaAssinafy && (sitSalvaCtr === 'CONTRATO DIGITAL ASSINADO' || sitAtu === 'CONTRATO DIGITAL ASSINADO'));
+        if (!permitidoManual) {
+            return {
+                disabled: true,
+                motivoContratoAssinadoBloq: true,
+                title: 'Disponível para seleção manual apenas após o contrato enviado via Assinafy ser assinado (CONTRATO DIGITAL ASSINADO). Para contrato em PDF já assinado, anexe o documento em Assinatura de Contrato.'
+            };
+        }
     }
 
     // "ENTREGUE - LIBERADO PARA FATURAMENTO" apenas clicável após o contrato estar em "CONTRATO ASSINADO"
@@ -446,7 +472,14 @@ window.selecionarFasePropostaCustom = function(valor, disabled, event) {
                     const menu = document.getElementById('prop-fase-custom-menu');
                     if (menu) menu.style.display = 'none';
                     Swal.fire('Situação bloqueada', `Já existe a OS Nº ${propRefOs.numero_os} gerada para este contrato. Para mudar a situação do contrato, é necessário estornar a OS primeiro.`, 'warning');
+                    return;
                 }
+            }
+            if (String(valor || '').trim().toUpperCase() === 'CONTRATO ASSINADO') {
+                const menu = document.getElementById('prop-fase-custom-menu');
+                if (menu) menu.style.display = 'none';
+                Swal.fire('Situação bloqueada', 'A situação CONTRATO ASSINADO só pode ser selecionada manualmente após o contrato enviado via Assinafy ser assinado (quando estiver em CONTRATO DIGITAL ASSINADO). Para contratos já assinados em PDF, anexe o documento no quadro Assinatura de Contrato.', 'info');
+                return;
             }
         }
         return;
@@ -2198,7 +2231,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
             String(prop.assinafy_status || '').trim().toLowerCase() === 'assinado' ||
             (prop.assinafy_signed_r2_key && String(prop.assinafy_signed_r2_key).trim()) ||
             (prop.assinafy_signed_at && String(prop.assinafy_signed_at).trim()) ||
-            (ehModoContratoQuadro && String(prop.situacao_contrato || '').trim().toUpperCase() === 'CONTRATO ASSINADO') ||
+            (ehModoContratoQuadro && ['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO'].includes(String(prop.situacao_contrato || '').trim().toUpperCase())) ||
             (!ehModoContratoQuadro && ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(prop.fase_negociacao || '').trim().toUpperCase()))
         )
     );
@@ -2268,11 +2301,10 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                             <i class="ph ${temFisicoSalvo ? 'ph-check-circle' : 'ph-file-pdf'}" style="font-size:1.1rem; color:${temFisicoSalvo ? '#16a34a' : '#0f766e'};"></i>
                             ${temFisicoSalvo ? 'Contrato físico assinado anexado' : 'Anexar Contrato Assinado em PDF (sem envio para Assinafy)'}
                         </div>
+                        ${temFisicoSalvo ? `
                         <div style="font-size:0.76rem; color:#475569; margin-top:4px; line-height:1.35;">
-                            ${temFisicoSalvo
-                                ? `Arquivo salvo: <strong>${escNomeArq(nomeFisico)}</strong> — disponível automaticamente na seção <strong>Anexos</strong> como <strong>Contrato físico assinado</strong>.`
-                                : 'Selecione o PDF do contrato já assinado. Ele não será enviado para assinatura digital e aparecerá automaticamente em <strong>Anexos</strong> como <strong>Contrato físico assinado</strong>.'}
-                        </div>
+                            Arquivo salvo: <strong>${escNomeArq(nomeFisico)}</strong> — disponível automaticamente na seção <strong>Anexos</strong> como <strong>Contrato físico assinado</strong>.
+                        </div>` : ''}
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         ${temFisicoSalvo ? `
@@ -2308,11 +2340,10 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                                 ? 'Contrato Diferenciado assinado via Assinafy'
                                 : (temPdfDif ? 'PDF Diferenciado pronto para envio via Assinafy' : 'Anexe o PDF que será enviado para assinatura via Assinafy *')}
                         </div>
+                        ${temPdfDif ? `
                         <div style="font-size:0.75rem; color:#475569; margin-top:3px; line-height:1.35;">
-                            ${temPdfDif
-                                ? `Documento anexado: <strong>${escNomeArq(nomePdfDif)}</strong> — ${foiAssinadoGeral ? 'disponível automaticamente em <strong>Anexos</strong> como <strong>Contrato Diferenciado assinado</strong>.' : 'este PDF será enviado ao cliente via Assinafy (no lugar do modelo do sistema) e, após assinado, aparecerá em <strong>Anexos</strong> como <strong>Contrato Diferenciado assinado</strong>.'}`
-                                : 'Neste modo, o sistema enviará o arquivo PDF anexado por você (e não o modelo gerado pelo sistema).'}
-                        </div>
+                            Documento anexado: <strong>${escNomeArq(nomePdfDif)}</strong> — ${foiAssinadoGeral ? 'disponível automaticamente em <strong>Anexos</strong> como <strong>Contrato Diferenciado assinado</strong>.' : 'este PDF será enviado ao cliente via Assinafy (no lugar do modelo do sistema) e, após assinado, aparecerá em <strong>Anexos</strong> como <strong>Contrato Diferenciado assinado</strong>.'}
+                        </div>` : ''}
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         ${temPdfDif ? `

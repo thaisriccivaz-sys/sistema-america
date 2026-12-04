@@ -45649,7 +45649,7 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
       if (!prop) return res.status(404).json({ error: 'Contrato não encontrado.' });
 
       const sitNormGerarOs = String(prop.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-      const contratoAssinado = sitNormGerarOs === 'CONTRATO ASSINADO' || sitNormGerarOs === 'CONTRATO DIGITAL ASSINADO';
+      const contratoAssinado = sitNormGerarOs === 'CONTRATO ASSINADO';
 
       if (!contratoAssinado) {
         return res.status(400).json({ error: 'Salve o contrato com a situação CONTRATO ASSINADO antes de gerar a OS.' });
@@ -47725,6 +47725,20 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           return res.status(400).json({ error: `Já existe a OS Nº ${oldRow.numero_os} ativa vinculada a este contrato. Estorne a OS antes de alterar a situação do contrato.` });
         }
       }
+      if (d.modo_contrato && !d.acao_estornar && reqSitNormPut === 'CONTRATO ASSINADO' && oldSitNormPut !== 'CONTRATO ASSINADO') {
+        const assinadoNoAssinafy = Boolean(
+          oldSitNormPut === 'CONTRATO DIGITAL ASSINADO' ||
+          (oldRow.assinafy_id && (
+            String(oldRow.assinafy_status || '').trim().toLowerCase() === 'assinado' ||
+            (oldRow.assinafy_signed_r2_key && String(oldRow.assinafy_signed_r2_key).trim()) ||
+            (oldRow.assinafy_signed_at && String(oldRow.assinafy_signed_at).trim())
+          ))
+        );
+        const possuiPdfFisicoAssinado = Boolean(oldRow.contrato_fisico_assinado_r2_key && String(oldRow.contrato_fisico_assinado_r2_key).trim());
+        if (!assinadoNoAssinafy && !possuiPdfFisicoAssinado) {
+          return res.status(400).json({ error: 'A situação CONTRATO ASSINADO só pode ser selecionada manualmente após o contrato enviado via Assinafy ser assinado (CONTRATO DIGITAL ASSINADO), ou automaticamente ao anexar o contrato assinado em PDF.' });
+        }
+      }
       const sitsCtrVoltamElabPut = [
         'ENVIADO PARA ASSINATURA DIGITAL',
         'ENVIADO PARA ASSINATURA',
@@ -48465,7 +48479,7 @@ async function notificarPropostaAssinadaAssinafy(p, signedAtIso, tipoPropRaw, eh
     const msgPopup = isParcial
       ? `Assinatura Parcial do Contrato Nº ${numCtr} (${assinadosCount}/${totalSignatarios}) — Assinado por: ${nomesRecemStr} | Cliente: ${cliProp}`
       : (ehContratoNotif
-          ? `Contrato de ${tipoLabel} Nº ${numCtr} assinado por todas as partes via Assinafy (Situação: CONTRATO ASSINADO - Ativo) | Cliente: ${cliProp}`
+          ? `Contrato de ${tipoLabel} Nº ${numCtr} assinado por todas as partes via Assinafy (Situação: CONTRATO DIGITAL ASSINADO - Ativo) | Cliente: ${cliProp}`
           : `Proposta de ${tipoLabel} Nº ${numProp} assinada via Assinafy | Cliente: ${cliProp}`);
 
     for (const uid of userIdsNotificar) {
@@ -48504,7 +48518,7 @@ async function notificarPropostaAssinadaAssinafy(p, signedAtIso, tipoPropRaw, eh
       const textoIntroEmailHtml = isParcial
         ? `Um dos signatários realizou a <strong>assinatura parcial</strong> do contrato de <strong>${tipoLabel}</strong> (Contrato Nº <strong>${numCtr}</strong>, Proposta Nº ${numProp}) via Assinafy (<strong>${assinadosCount} de ${totalSignatarios}</strong> assinaturas concluídas):`
         : (ehContratoNotif
-            ? `<strong>Todas as partes assinaram</strong> o contrato de <strong>${tipoLabel}</strong> (Contrato Nº <strong>${numCtr}</strong>, Proposta Nº ${numProp}) via Assinafy e sua situação mudou automaticamente para <strong>CONTRATO ASSINADO (Ativo)</strong>:`
+            ? `<strong>Todas as partes assinaram</strong> o contrato de <strong>${tipoLabel}</strong> (Contrato Nº <strong>${numCtr}</strong>, Proposta Nº ${numProp}) via Assinafy e sua situação mudou automaticamente para <strong>CONTRATO DIGITAL ASSINADO (Ativo)</strong>:`
             : `A proposta comercial de <strong>${tipoLabel}</strong> foi <strong>assinada pelo cliente via Assinafy</strong> e sua situação mudou automaticamente para <strong>Proposta Assinada</strong>:`);
       const htmlEmail = `
         <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;background:#ffffff;">
@@ -48844,17 +48858,19 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
         const faseAlvoAssinada = estavaReprovada
           ? 'Reprovada'
           : (ehAssinafyTipoPoll ? 'PROPOSTA ASSINADA' : 'Aprovada');
+        const sitAtualPollUpper = String(prop.situacao_contrato || '').trim().toUpperCase();
         const jaEstavaAssinado = String(prop.assinafy_status || '').trim().toLowerCase() === 'assinado'
           || faseAntUpper === 'PROPOSTA ASSINADA'
           || faseAntUpper === 'APROVADO - ADITIVO ASSINADO'
-          || String(prop.situacao_contrato || '').trim().toUpperCase() === 'CONTRATO ASSINADO';
+          || sitAtualPollUpper === 'CONTRATO ASSINADO'
+          || sitAtualPollUpper === 'CONTRATO DIGITAL ASSINADO';
 
         let contratoAssinadoFinal = ehAssinafyTipoPoll ? null : (prop.contrato || null);
         if (!ehAssinafyTipoPoll && !estavaReprovada && (!contratoAssinadoFinal || !/^\d+$/.test(String(contratoAssinadoFinal).trim()))) {
           contratoAssinadoFinal = await new Promise((resCod) => gerarCodigoContrato(resCod));
         }
         const sitContratoAssinadoFinal = (!ehAssinafyTipoPoll && contratoAssinadoFinal)
-          ? 'CONTRATO ASSINADO'
+          ? (sitAtualPollUpper === 'CONTRATO ASSINADO' ? 'CONTRATO ASSINADO' : 'CONTRATO DIGITAL ASSINADO')
           : (prop.situacao_contrato || null);
         const signatariosJsonAssinadoFinal = signatariosLocais.length > 0
           ? JSON.stringify(signatariosLocais.map(s => ({ ...s, status: 'Assinado', assinado_em: s.assinado_em || signedAtVal })))
@@ -48903,12 +48919,12 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
               'CLIENTE (Assinafy)',
               ehCtrPoll ? 'Situação do Contrato' : 'Fase de Negociação',
               ehCtrPoll ? (prop.situacao_contrato || 'ENVIADO PARA ASSINATURA') : faseAnterior,
-              ehCtrPoll ? 'CONTRATO ASSINADO' : faseAlvoAssinada,
+              ehCtrPoll ? sitContratoAssinadoFinal : faseAlvoAssinada,
               prop.id,
               snapAssinado
             ]
           );
-          console.log(`[POLL-ASSINAFY] Proposta #${prop.id} (Código ${prop.codigo}, Contrato ${contratoAssinadoFinal || '—'}, Tipo ${tipoPropPoll}) assinada no Assinafy -> ${ehCtrPoll ? 'CONTRATO ASSINADO' : faseAlvoAssinada}`);
+          console.log(`[POLL-ASSINAFY] Proposta #${prop.id} (Código ${prop.codigo}, Contrato ${contratoAssinadoFinal || '—'}, Tipo ${tipoPropPoll}) assinada no Assinafy -> ${ehCtrPoll ? sitContratoAssinadoFinal : faseAlvoAssinada}`);
           notificarPropostaAssinadaAssinafy(
             Object.assign({}, prop, { contrato: contratoAssinadoFinal, situacao_contrato: sitContratoAssinadoFinal, assinafy_signatarios_json: signatariosJsonAssinadoFinal }),
             signedAtVal,
