@@ -36,7 +36,7 @@ const TIPOS_NOTIFICACAO_CELULARES = [
 ];
 
 const TIPOS_NOTIFICACAO_COMPUTADORES = [
-    { id: 'computador_controle', nome: 'Controle de Computadores', icone: 'ph-monitor', descricao: 'Quem receberá e-mail (com a foto do colaborador) sempre que qualquer colaborador mudar para Iniciado, e-mail sempre que qualquer colaborador mudar para Desligado, e popup/e-mail para novos colaboradores administrativos.' }
+    { id: 'computador_controle', nome: 'Controle de Computadores', icone: 'ph-monitor', descricao: 'Quem receberá e-mail (com foto, nome, CPF, matrícula, escala e horário de trabalho) na Data de Admissão de novos colaboradores, e-mail sempre que qualquer colaborador mudar para Desligado, e popup/e-mail para novos colaboradores administrativos.' }
 ];
 
 let globalUsuariosConfig = [];

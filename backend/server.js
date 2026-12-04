@@ -6410,10 +6410,11 @@ app.post('/api/colaboradores', authenticateToken, (req, res) => {
             });
         }
 
-        // ?????? Notificação de Computadores: TODOS os colaboradores quando entrarem em Iniciado ??????
+        // ── Notificação de Computadores: TODOS os novos colaboradores quando chegar a Data de Admissão ──
         const _novoStatusComp = values[colunas.indexOf('status')] || 'Ativo';
-        if (ehStatusIniciadoColaborador(_novoStatusComp)) {
-            notificarIniciadoControleComputadores(newColabId, {
+        const _disparaAdmissaoPost = dataAdmissaoJaChegou(data.data_admissao, _novoStatusComp);
+        if (_disparaAdmissaoPost) {
+            notificarAdmissaoControleComputadores(newColabId, {
                 statusAnterior: null,
                 alteradoPor: (req.user && (req.user.nome || req.user.username)) || null,
                 aguardarUploadFoto: true
@@ -6456,9 +6457,9 @@ app.post('/api/colaboradores', authenticateToken, (req, res) => {
                                 [r.usuario_id, 'computador_controle', _msgComp, JSON.stringify({ colaborador_id: newColabId, nome: _nomeCB, departamento: _novoDeptComp, status: _novoStatusComp })]);
                         });
                     });
-                    // E-mail (quando status é Iniciado, o e-mail com foto já é enviado por notificarIniciadoControleComputadores)
+                    // E-mail (quando a Data de Admissão já chegou, o e-mail completo com foto já é enviado por notificarAdmissaoControleComputadores)
                     const _logoPathCp = require('path').join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
-                    if (!ehStatusIniciadoColaborador(_novoStatusComp)) sendEmailParaNotificados('computador_controle', {
+                    if (!_disparaAdmissaoPost) sendEmailParaNotificados('computador_controle', {
                         subject: `💻 Novo Colaborador Administrativo — ${_nomeCB} — Verificar Computador`,
                         html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
                             <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
@@ -6826,9 +6827,122 @@ app.get('/api/maintenance/onedrive-test', authenticateToken, async (req, res) =>
 // CHECK: Colaborador desligado que era responsavel por departamento
 // Envia e-mail automático para a Diretoria solicitar substitui????o
 // ???????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????
+function obterDataHojeSaoPaulo() {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+}
+
 function ehStatusIniciadoColaborador(st) {
     const s = String(st || '').trim().toLowerCase();
     return s === 'processo iniciado' || s === 'iniciado';
+}
+
+function ehStatusPreAdmissaoColaborador(st) {
+    const s = String(st || '').trim().toLowerCase();
+    return s === 'aguardando início' || s === 'aguardando inicio' || s === 'processo iniciado' || s === 'iniciado';
+}
+
+function dataAdmissaoJaChegou(rawData, statusColab) {
+    const st = String(statusColab || '').trim().toLowerCase();
+    if (st === 'desligado' || st === 'serviço' || st === 'servico') return false;
+    const dt = String(rawData || '').trim().substring(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return false;
+    return dt <= obterDataHojeSaoPaulo();
+}
+
+function formatarEscalaColaboradorEmail(colab) {
+    if (!colab) return '-';
+    const rawTipo = String(colab.escala_tipo || '').trim();
+    const mapaEscala = {
+        padrao_seg_sexta: 'Seg à Sexta',
+        escala_duas_folgas: 'Folga 2 Dias na Semana',
+        escala_uma_folga: 'Folga 1 Dia na Semana',
+        escala_12x36: '12x36',
+        padrao_sab_4h: 'Seg à Sexta e Sábado 4h',
+        padrao_sab_alternado: 'Seg à Sexta e Sábados Alternados',
+        padrao_seis_dias: 'Seg à Sábado'
+    };
+    const labelBase = mapaEscala[rawTipo] || rawTipo;
+    if (!labelBase) return '-';
+
+    if (rawTipo === 'escala_duas_folgas' || rawTipo === 'escala_uma_folga') {
+        let folgasArr = [];
+        try {
+            const parsed = JSON.parse(colab.escala_folgas || '[]');
+            folgasArr = Array.isArray(parsed) ? parsed : [String(parsed)];
+        } catch (_) {
+            folgasArr = String(colab.escala_folgas || '').split(/[,;]+/).map(s => s.trim()).filter(Boolean);
+        }
+        const mapaDia = { Seg: 'Seg', Ter: 'Ter', Qua: 'Qua', Qui: 'Qui', Sex: 'Sex', Sab: 'Sáb', Dom: 'Dom' };
+        const folgasFmt = folgasArr.map(d => mapaDia[d] || d).filter(Boolean).join(', ');
+        if (folgasFmt) {
+            return `${labelBase} (${folgasArr.length > 1 ? 'Folgas' : 'Folga'}: ${folgasFmt})`;
+        }
+    }
+    return labelBase;
+}
+
+function formatarHorarioColaboradorEmail(colab) {
+    if (!colab) return '-';
+    const ent = String(colab.horario_entrada || '').trim();
+    const sai = String(colab.horario_saida || '').trim();
+    const intEnt = String(colab.intervalo_entrada || '').trim();
+    const intSai = String(colab.intervalo_saida || '').trim();
+    const sabEnt = String(colab.sabado_entrada || '').trim();
+    const sabSai = String(colab.sabado_saida || '').trim();
+
+    if (!ent && !sai) return '-';
+    let txt = `${ent || '--:--'} às ${sai || '--:--'}`;
+    if (intEnt && intSai) {
+        txt += ` (Intervalo: ${intEnt} às ${intSai})`;
+    }
+    if (String(colab.escala_tipo || '').trim() === 'padrao_sab_4h' && sabEnt && sabSai) {
+        txt += ` | Sábado: ${sabEnt} às ${sabSai}`;
+    }
+    return txt;
+}
+
+let _admissaoNotifLogReadyPromise = null;
+function garantirTabelaNotifAdmissaoPronta() {
+    if (_admissaoNotifLogReadyPromise) return _admissaoNotifLogReadyPromise;
+    _admissaoNotifLogReadyPromise = new Promise((resolve) => {
+        db.serialize(() => {
+            db.run(`CREATE TABLE IF NOT EXISTS computadores_admissao_notif_log (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                colaborador_id INTEGER NOT NULL,
+                data_admissao  TEXT NOT NULL,
+                enviado_em     DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(colaborador_id, data_admissao)
+            )`, () => {
+                db.get(
+                    "SELECT valor FROM configuracoes_sistema WHERE chave = 'migracao_seed_computadores_admissao_log_v1'",
+                    [],
+                    (errCfg, rowCfg) => {
+                        if (!errCfg && rowCfg && rowCfg.valor === 'done') {
+                            return resolve();
+                        }
+                        // Marcar colaboradores que já estavam ativos/históricos antes desta regra para não disparar retroativamente
+                        db.run(
+                            `INSERT OR IGNORE INTO computadores_admissao_notif_log (colaborador_id, data_admissao)
+                             SELECT id, SUBSTR(TRIM(data_admissao), 1, 10)
+                             FROM colaboradores
+                             WHERE data_admissao IS NOT NULL
+                               AND TRIM(data_admissao) != ''
+                               AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('aguardando início', 'aguardando inicio', 'processo iniciado', 'iniciado')`,
+                            [],
+                            () => {
+                                db.run(
+                                    "INSERT OR REPLACE INTO configuracoes_sistema (chave, valor) VALUES ('migracao_seed_computadores_admissao_log_v1', 'done')",
+                                    [],
+                                    () => resolve()
+                                );
+                            }
+                        );
+                    }
+                );
+            });
+        });
+    });
+    return _admissaoNotifLogReadyPromise;
 }
 
 async function carregarFotoColaboradorParaEmail(colab) {
@@ -6945,13 +7059,20 @@ async function carregarFotoColaboradorParaEmail(colab) {
     return null;
 }
 
-// ── E-mail automático com FOTO para usuários liberados em Notificações -> Controle de Computadores
-// Disparado para TODOS os colaboradores sempre que mudarem para "Iniciado" ("Processo iniciado" / "Iniciado")
-async function notificarIniciadoControleComputadores(colaboradorId, opts = {}) {
+// ── E-mail automático com FOTO e dados completos para usuários liberados em Notificações -> Controle de Computadores
+// Disparado para TODOS os novos colaboradores quando chegar a Data de Admissão (substituindo o envio que ocorria ao mudar para Iniciado)
+async function notificarAdmissaoControleComputadores(colaboradorId, opts = {}) {
     try {
+        await garantirTabelaNotifAdmissaoPronta();
+
         const lerColab = () => new Promise((resolve, reject) => {
             db.get(
-                'SELECT id, nome_completo, cargo, departamento, data_admissao, email_corporativo, foto_path, foto_base64 FROM colaboradores WHERE id = ?',
+                `SELECT id, nome_completo, cpf, matricula_esocial, numero_registro,
+                        cargo, departamento, data_admissao, status,
+                        escala_tipo, escala_folgas,
+                        horario_entrada, horario_saida, intervalo_entrada, intervalo_saida, sabado_entrada, sabado_saida,
+                        email_corporativo, foto_path, foto_base64
+                 FROM colaboradores WHERE id = ?`,
                 [colaboradorId],
                 (err, row) => (err ? reject(err) : resolve(row))
             );
@@ -6959,6 +7080,20 @@ async function notificarIniciadoControleComputadores(colaboradorId, opts = {}) {
 
         let colab = await lerColab();
         if (!colab) return;
+        if (!dataAdmissaoJaChegou(colab.data_admissao, colab.status)) return;
+
+        const dataAdmKey = String(colab.data_admissao || '').trim().substring(0, 10);
+        const reservouEnvio = await new Promise((resolve) => {
+            db.run(
+                'INSERT OR IGNORE INTO computadores_admissao_notif_log (colaborador_id, data_admissao) VALUES (?, ?)',
+                [colab.id, dataAdmKey],
+                function (errIns) {
+                    if (errIns) return resolve(false);
+                    resolve(this.changes > 0);
+                }
+            );
+        });
+        if (!reservouEnvio) return; // Já enviado anteriormente para esta admissão
 
         let fotoObj = await carregarFotoColaboradorParaEmail(colab);
 
@@ -6972,6 +7107,8 @@ async function notificarIniciadoControleComputadores(colaboradorId, opts = {}) {
                 fotoObj = await carregarFotoColaboradorParaEmail(colab);
                 if (fotoObj) break;
             }
+        } else {
+            colab = (await lerColab()) || colab;
         }
 
         const escHtml = (v) => String(v ?? '')
@@ -6988,8 +7125,11 @@ async function notificarIniciadoControleComputadores(colaboradorId, opts = {}) {
         };
 
         const nomeColab = colab.nome_completo || 'Colaborador';
+        const cpfColab = String(colab.cpf || '').trim() || '-';
+        const matriculaColab = String(colab.matricula_esocial || colab.numero_registro || '').trim() || '-';
+        const escalaColab = formatarEscalaColaboradorEmail(colab);
+        const horarioColab = formatarHorarioColaboradorEmail(colab);
         const dtAdm = fmtDataIso(colab.data_admissao);
-        const statusAnt = opts.statusAnterior || '-';
 
         const blocoFotoHtml = fotoObj
             ? `<div style="text-align:center;margin:18px 0;">
@@ -7022,31 +7162,32 @@ async function notificarIniciadoControleComputadores(colaboradorId, opts = {}) {
         }
 
         await sendEmailParaNotificados('computador_controle', {
-            subject: `🟢 Novo Colaborador Iniciou — ${nomeColab}`,
+            subject: `🟢 Novo Colaborador Iniciou (Admissão ${dtAdm}) — ${nomeColab}`,
             html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
                 <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
                     <img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:600px;height:auto;display:block;">
                 </div>
                 <div style="padding:24px;">
-                    <h2 style="color:#16a34a;text-align:center;margin-top:0;">🟢 Novo Colaborador Começou (Iniciado)</h2>
-                    <p style="color:#334155;">Informamos que um novo colaborador mudou a situação para <strong>Iniciado</strong> e começou no sistema:</p>
+                    <h2 style="color:#16a34a;text-align:center;margin-top:0;">🟢 Novo Colaborador Iniciou</h2>
+                    <p style="color:#334155;">Informamos os dados do novo colaborador que iniciou conforme a <strong>Data de Admissão</strong>:</p>
                     ${blocoFotoHtml}
                     <div style="background:#f0fdf4;padding:16px;border-radius:8px;margin:16px 0;border-left:4px solid #16a34a;">
-                        <p style="margin:4px 0;"><strong>Colaborador:</strong> ${escHtml(nomeColab)}</p>
-                        <p style="margin:4px 0;"><strong>Departamento:</strong> ${escHtml(colab.departamento || '-')}</p>
-                        <p style="margin:4px 0;"><strong>Cargo:</strong> ${escHtml(colab.cargo || '-')}</p>
-                        <p style="margin:4px 0;"><strong>Data de Admissão / Início:</strong> ${escHtml(dtAdm)}</p>
-                        ${opts.statusAnterior ? `<p style="margin:4px 0;"><strong>Situação anterior:</strong> ${escHtml(statusAnt)}</p>` : ''}
-                        <p style="margin:4px 0;"><strong>Nova situação:</strong> <span style="color:#16a34a;font-weight:700;">Iniciado</span></p>
-                        ${opts.alteradoPor ? `<p style="margin:4px 0;"><strong>Alterado por:</strong> ${escHtml(opts.alteradoPor)}</p>` : ''}
+                        <p style="margin:5px 0;"><strong>Nome:</strong> ${escHtml(nomeColab)}</p>
+                        <p style="margin:5px 0;"><strong>CPF:</strong> ${escHtml(cpfColab)}</p>
+                        <p style="margin:5px 0;"><strong>Número de Matrícula:</strong> ${escHtml(matriculaColab)}</p>
+                        <p style="margin:5px 0;"><strong>Escala de Trabalho:</strong> ${escHtml(escalaColab)}</p>
+                        <p style="margin:5px 0;"><strong>Horário de Trabalho:</strong> ${escHtml(horarioColab)}</p>
+                        <p style="margin:5px 0;"><strong>Data de Admissão:</strong> ${escHtml(dtAdm)}</p>
+                        <p style="margin:5px 0;"><strong>Cargo:</strong> ${escHtml(colab.cargo || '-')}</p>
+                        <p style="margin:5px 0;"><strong>Departamento:</strong> ${escHtml(colab.departamento || '-')}</p>
                     </div>
-                    <p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:20px;"><i>Notificação automática enviada aos usuários liberados no quadro <strong>Controle de Computadores</strong> (Sistema América Rental).</i></p>
+                    <p style="font-size:12px;color:#94a3b8;text-align:center;margin-top:20px;"><i>Notificação automática enviada na data de admissão aos usuários liberados no quadro <strong>Controle de Computadores</strong> (Sistema América Rental).</i></p>
                 </div>
             </div>`,
             attachments
         });
     } catch (errIni) {
-        console.error('[Notif Computadores - Iniciado] Erro ao enviar e-mail:', errIni.message);
+        console.error('[Notif Computadores - Admissao] Erro ao enviar e-mail:', errIni.message);
     }
 }
 
@@ -7590,11 +7731,20 @@ app.put('/api/colaboradores/:id', authenticateToken, (req, res) => {
                 });
             }
 
-            // ?????? Notificação de Computadores (PUT): TODOS os colaboradores quando mudarem para Iniciado ??????
+            // ── Notificação de Computadores (PUT): TODOS os novos colaboradores quando chegar a Data de Admissão ──
             const _puStatusNovo  = data.status;
             const _puStatusVelho = oldColab.status;
-            if ('status' in data && ehStatusIniciadoColaborador(_puStatusNovo) && !ehStatusIniciadoColaborador(_puStatusVelho)) {
-                notificarIniciadoControleComputadores(id, {
+            const _puStatusEfetivo = _puStatusNovo || _puStatusVelho;
+            const _puDataAdmEfetiva = ('data_admissao' in data) ? data.data_admissao : oldColab.data_admissao;
+            const _mudouDataAdm = ('data_admissao' in data) &&
+                String(data.data_admissao || '').trim().substring(0, 10) !== String(oldColab.data_admissao || '').trim().substring(0, 10);
+            const _disparaAdmissaoPut = (
+                ehStatusPreAdmissaoColaborador(_puStatusVelho) ||
+                ehStatusPreAdmissaoColaborador(_puStatusEfetivo) ||
+                _mudouDataAdm
+            ) && dataAdmissaoJaChegou(_puDataAdmEfetiva, _puStatusEfetivo);
+            if (_disparaAdmissaoPut) {
+                notificarAdmissaoControleComputadores(id, {
                     statusAnterior: _puStatusVelho,
                     alteradoPor: (req.user && (req.user.nome || req.user.username)) || null,
                     aguardarUploadFoto: true
@@ -7639,9 +7789,9 @@ app.put('/api/colaboradores/:id', authenticateToken, (req, res) => {
                                     [r.usuario_id, 'computador_controle', _puMsgComp, JSON.stringify({ colaborador_id: parseInt(id), nome: _puNome, departamento: _puDept, status: _puStatusNovo })]);
                             });
                         });
-                        // E-mail (quando status é Iniciado, o e-mail com foto já é enviado por notificarIniciadoControleComputadores)
+                        // E-mail (quando a Data de Admissão já chegou, o e-mail completo com foto já é enviado por notificarAdmissaoControleComputadores)
                         const _logoPathPu = require('path').join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
-                        if (!ehStatusIniciadoColaborador(_puStatusNovo)) sendEmailParaNotificados('computador_controle', {
+                        if (!_disparaAdmissaoPut) sendEmailParaNotificados('computador_controle', {
                             subject: `💻 Colaborador Administrativo Ativo — ${_puNome} — Verificar Computador`,
                             html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
                                 <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
@@ -24960,17 +25110,17 @@ function enviarEmailAlertaKmVencido(listaVencidos) {
 
 // ?????? ATIVAR COLABORADORES NA DATA DE ADMISS??O ??????????????????????????????????????????????????????????????????????????????????????????????????????
 // Quando a data_admissao chega, muda status de 'Aguardando início' / 'Processo iniciado' - 'Ativo'
-function ativarColaboradoresPorAdmissao() {
-    const hoje = new Date();
-    const hojeStr = hoje.toISOString().split('T')[0]; // YYYY-MM-DD
+async function ativarColaboradoresPorAdmissao() {
+    await garantirTabelaNotifAdmissaoPronta();
+    const hojeStr = obterDataHojeSaoPaulo(); // YYYY-MM-DD em America/Sao_Paulo
     console.log(`[CRON-ADMISSAO] Verificando colaboradores com admissao <= ${hojeStr}...`);
 
     db.all(
         `SELECT id, nome_completo, data_admissao, status FROM colaboradores
-         WHERE status IN ('Aguardando início', 'Processo iniciado')
+         WHERE status IN ('Aguardando início', 'Processo iniciado', 'Iniciado')
            AND data_admissao IS NOT NULL
-           AND data_admissao != ''
-           AND data_admissao <= ?`,
+           AND TRIM(data_admissao) != ''
+           AND SUBSTR(TRIM(data_admissao), 1, 10) <= ?`,
         [hojeStr],
         (err, rows) => {
             if (err) { console.error('[CRON-ADMISSAO] Erro ao buscar:', err.message); return; }
@@ -24980,13 +25130,17 @@ function ativarColaboradoresPorAdmissao() {
             }
             rows.forEach(colab => {
                 db.run(
-                    `UPDATE colaboradores SET status = 'Ativo' WHERE id = ? AND status IN ('Aguardando início', 'Processo iniciado')`,
+                    `UPDATE colaboradores SET status = 'Ativo' WHERE id = ? AND status IN ('Aguardando início', 'Processo iniciado', 'Iniciado')`,
                     [colab.id],
                     function (updateErr) {
                         if (updateErr) {
                             console.error(`[CRON-ADMISSAO] Erro ao ativar colab ${colab.id}:`, updateErr.message);
                         } else if (this.changes > 0) {
-                            console.log(`[CRON-ADMISSAO] ??? Colaborador ativado: ${colab.nome_completo} (admissao: ${colab.data_admissao}, era: ${colab.status})`);
+                            console.log(`[CRON-ADMISSAO] ✅ Colaborador ativado: ${colab.nome_completo} (admissao: ${colab.data_admissao}, era: ${colab.status})`);
+                            notificarAdmissaoControleComputadores(colab.id, {
+                                statusAnterior: colab.status,
+                                origem: 'cron_data_admissao'
+                            });
                         }
                     }
                 );
