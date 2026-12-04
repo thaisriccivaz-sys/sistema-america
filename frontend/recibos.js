@@ -424,7 +424,7 @@ function _classificarDiaRecibo(c, d) {
         return {
             tipo: 'feriado',
             minTrab,
-            marcReais: [],
+            marcReais: minTrab > 0 ? marcReais : [],
             isFolgaOuFeriadoOrigem: true,
             textoJustificativa: 'Feriado' + (d && d.holidayName ? ': ' + d.holidayName : '')
         };
@@ -465,11 +465,12 @@ function _classificarDiaRecibo(c, d) {
         }
 
         if (isErroPonto || minTrab >= 120) {
+            const ehFolgaTrab = Boolean(isFolgaRHID || isFolgaEscalaJust);
             return {
-                tipo: 'trabalhado',
+                tipo: ehFolgaTrab ? 'trabalhado_folga' : 'trabalhado',
                 minTrab,
                 marcReais,
-                isFolgaOuFeriadoOrigem: false,
+                isFolgaOuFeriadoOrigem: ehFolgaTrab,
                 textoJustificativa: ''
             };
         }
@@ -3622,29 +3623,49 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
 
                 let previsto = prevStr;
                 let ent1 = e1, sai1 = s1, ent2 = e2, sai2 = s2;
+                const emptyPunchCols = [];
+                if (!e1) emptyPunchCols.push(2);
+                if (!s1) emptyPunchCols.push(3);
+                if (!e2) emptyPunchCols.push(4);
+                if (!s2) emptyPunchCols.push(5);
 
                 if (tipo === 'feriado' || tipo === 'folga') {
                     previsto = cls.textoJustificativa; // 'Folga' ou 'Feriado...'
                     if (!hasPunches) {
                         ent1 = ''; sai1 = ''; ent2 = ''; sai2 = '';
                     }
+                } else if (tipo === 'trabalhado_feriado') {
+                    previsto = 'Feriado' + (d && d.holidayName ? ': ' + d.holidayName : '');
+                } else if (tipo === 'trabalhado_folga') {
+                    previsto = 'Folga';
                 } else if (tipo === 'ferias') {
                     previsto = 'Férias';
                     ent1 = ''; sai1 = ''; ent2 = ''; sai2 = '';
                 } else if (tipo === 'falta') {
                     previsto = prevStr;
-                    ent1 = 'Falta'; sai1 = 'Falta'; ent2 = 'Falta'; sai2 = 'Falta';
+                    if (!ent1) ent1 = 'Falta';
+                    if (!sai1) sai1 = 'Falta';
+                    if (!ent2) ent2 = 'Falta';
+                    if (!sai2) sai2 = 'Falta';
                 } else if (tipo === 'atestado') {
                     previsto = prevStr;
-                    if (!hasPunches) {
-                        ent1 = 'Atestado Médico'; sai1 = 'Atestado Médico'; ent2 = 'Atestado Médico'; sai2 = 'Atestado Médico';
-                    }
+                    if (!ent1) ent1 = 'Atestado Médico';
+                    if (!sai1) sai1 = 'Atestado Médico';
+                    if (!ent2) ent2 = 'Atestado Médico';
+                    if (!sai2) sai2 = 'Atestado Médico';
                 } else if (tipo === 'justificado') {
                     previsto = prevStr;
                     const linkJust = `<span onclick="window._toggleJustExternoPopup('${c.id}','${diaStr}','${_rowId}')" title="Clique para marcar como Trabalho Externo" style="cursor:pointer;border-bottom:1px dashed #b91c1c;padding-bottom:1px;">Justificado ⇕</span>`;
-                    if (!hasPunches) {
-                        ent1 = linkJust; sai1 = 'Justificado'; ent2 = 'Justificado'; sai2 = 'Justificado';
-                    }
+                    let usouLinkJust = false;
+                    const preencherJust = (valAtual) => {
+                        if (valAtual) return valAtual;
+                        if (!usouLinkJust) { usouLinkJust = true; return linkJust; }
+                        return 'Justificado';
+                    };
+                    ent1 = preencherJust(ent1);
+                    sai1 = preencherJust(sai1);
+                    ent2 = preencherJust(ent2);
+                    sai2 = preencherJust(sai2);
                 } else if (tipo === 'trab_externo') {
                     previsto = prevStr;
                     const txtExt = _isManualExt
@@ -3652,7 +3673,20 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                         : 'Trab. Externo';
                     if (!hasPunches) {
                         ent1 = txtExt; sai1 = _isManualExt ? 'Externo' : 'Trab. Externo'; ent2 = ''; sai2 = '';
+                    } else if (_isManualExt) {
+                        let usouLinkExt = false;
+                        const preencherExt = (valAtual) => {
+                            if (valAtual) return valAtual;
+                            if (!usouLinkExt) { usouLinkExt = true; return txtExt; }
+                            return 'Externo';
+                        };
+                        ent1 = preencherExt(ent1);
+                        sai1 = preencherExt(sai1);
+                        ent2 = preencherExt(ent2);
+                        sai2 = preencherExt(sai2);
                     }
+                } else if (!previsto && cls.isFolgaOuFeriadoOrigem) {
+                    previsto = (d && (d.isHoliday === true || d.isHoliday === 1)) ? ('Feriado' + (d.holidayName ? ': ' + d.holidayName : '')) : 'Folga';
                 }
 
                 // Horas e extras (sem duplicar horas noturnas)
@@ -3761,7 +3795,7 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                 const ent2_td = formatManual(ent2);
                 const sai2_td = formatManual(sai2);
 
-                return `<tr id="${_rowId}" style="background:${bg};color:${fontColor};">
+                return `<tr id="${_rowId}" data-empty-cols="${emptyPunchCols.join(',')}" style="background:${bg};color:${fontColor};">
                     ${tdC(diaFmt+(dsStr?' - '+dsStr:''),'white-space:nowrap;')}
                     ${tdC(previsto,'font-size:9.5px;word-break:break-word;max-width:90px;')}
                     ${tdC(ent1_td,'white-space:nowrap;')}
@@ -3854,14 +3888,19 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
             tr.style.background = isNowExt ? '${isSimples ? '#fff' : '#fffde7'}' : '#fee2e2';
             tr.style.color = isNowExt ? '#1e293b' : '#b91c1c';
             var tds = tr.querySelectorAll('td');
-            if (tds[2]) {
-              tds[2].innerHTML = isNowExt
-                ? '<span onclick="window._toggleJustExternoPopup(\\''+colabId+'\\',\\''+date+'\\',\\''+rowId+'\\')" title="Clique para marcar como Justificado" style="cursor:pointer;border-bottom:1px dashed #374151;padding-bottom:1px;">Externo &#8661;</span>'
-                : '<span onclick="window._toggleJustExternoPopup(\\''+colabId+'\\',\\''+date+'\\',\\''+rowId+'\\')" title="Clique para marcar como Trabalho Externo" style="cursor:pointer;border-bottom:1px dashed #b91c1c;padding-bottom:1px;">Justificado &#8661;</span>';
+            var rawCols = tr.getAttribute('data-empty-cols') || '';
+            var cols = rawCols ? rawCols.split(',').map(function(n){ return parseInt(n, 10); }).filter(function(n){ return !isNaN(n); }) : [2,3,4,5];
+            for (var ci = 0; ci < cols.length; ci++) {
+              var colIdx = cols[ci];
+              if (!tds[colIdx]) continue;
+              if (ci === 0) {
+                tds[colIdx].innerHTML = isNowExt
+                  ? '<span onclick="window._toggleJustExternoPopup(\\''+colabId+'\\',\\''+date+'\\',\\''+rowId+'\\')" title="Clique para marcar como Justificado" style="cursor:pointer;border-bottom:1px dashed #374151;padding-bottom:1px;">Externo &#8661;</span>'
+                  : '<span onclick="window._toggleJustExternoPopup(\\''+colabId+'\\',\\''+date+'\\',\\''+rowId+'\\')" title="Clique para marcar como Trabalho Externo" style="cursor:pointer;border-bottom:1px dashed #b91c1c;padding-bottom:1px;">Justificado &#8661;</span>';
+              } else {
+                tds[colIdx].textContent = isNowExt ? (cols.length === 4 && ci >= 2 ? '' : 'Externo') : 'Justificado';
+              }
             }
-            if (tds[3]) tds[3].textContent = isNowExt ? 'Externo' : 'Justificado';
-            if (tds[4]) tds[4].textContent = isNowExt ? '' : 'Justificado';
-            if (tds[5]) tds[5].textContent = isNowExt ? '' : 'Justificado';
           }
           if (window.opener && typeof window.opener._toggleJustExterno === 'function') {
             window.opener._toggleJustExterno(colabId, date, rowId);

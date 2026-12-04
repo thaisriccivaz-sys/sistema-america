@@ -10,43 +10,11 @@ window.renderAvaliacaoTab = async function(container) {
     const dept = viewedColaborador.departamento || viewedColaborador.cargo || '';
     const cargo = viewedColaborador.cargo || '';
 
-    // Carregar templates do banco e injetar no AVALIACAO_QUESTIONS antes de fazer o match
+    // Carregar templates do banco e sincronizar no AVALIACAO_QUESTIONS antes de fazer o match
     try {
-        const templatesDb = await apiGet('/avaliacao-templates').catch(() => []);
-        if (Array.isArray(templatesDb) && templatesDb.length > 0) {
-            for (const t of templatesDb) {
-                const tipo = (t.tipo || '').toLowerCase();
-                const chave = (t.grupo_key || '').trim();
-                if (!tipo || !chave) continue;
-                // Garante que a seção do tipo existe
-                if (!AVALIACAO_QUESTIONS[tipo]) AVALIACAO_QUESTIONS[tipo] = {};
-                // Só injeta se ainda não existir para não sobrescrever hardcoded com dado vazio
-                try {
-                    const cats = JSON.parse(t.categorias_json || '{}');
-                    const catKeys = cats ? Object.keys(cats) : [];
-                    if (catKeys.length > 0) {
-                        if (tipo === 'satisfacao') {
-                            const rawStr = t.categorias_json || '';
-                            if (catKeys.length < 10 || rawStr.includes('Você se sente integrado à sua equipe?')) {
-                                continue;
-                            }
-                        }
-                        const keysList = chave.split(',').map(s => s.trim()).filter(Boolean);
-                        const isMotoristaTemplate = keysList.some(k => {
-                            const kl = k.toLowerCase();
-                            return kl.includes('motorista') || kl.includes('ajudante');
-                        });
-                        // Registra uma entrada por cada chave separada por vírgula
-                        for (const k of keysList) {
-                            const kl = k.toLowerCase();
-                            if (tipo === 'satisfacao' && !isMotoristaTemplate && (kl === 'motorista' || kl.startsWith('ajudante'))) {
-                                continue;
-                            }
-                            AVALIACAO_QUESTIONS[tipo][k] = cats;
-                        }
-                    }
-                } catch(e) { /* categorias_json malformed */ }
-            }
+        const templatesDb = await apiGet('/avaliacao-templates').catch(() => null);
+        if (Array.isArray(templatesDb) && typeof window.syncAvaliacaoTemplatesFromList === 'function') {
+            window.syncAvaliacaoTemplatesFromList(templatesDb);
         }
     } catch(e) {
         console.warn('[Avaliação] Não foi possível carregar templates do banco:', e);
@@ -520,6 +488,9 @@ window.renderAvaliacaoTab = async function(container) {
 };
 
 window.openFormAvaliacao = async function(tipo, ano, trimestre, groupKey) {
+    if (typeof window.ensureAvaliacaoTemplatesSynced === 'function') {
+        await window.ensureAvaliacaoTemplatesSynced();
+    }
     const colabId = viewedColaborador.id;
     const avaliacoes = await apiGet(`/colaboradores/${colabId}/avaliacoes`).catch(() => []);
     const existing = avaliacoes.find(a => Number(a.ano) === Number(ano) && Number(a.trimestre) === Number(trimestre) && a.tipo === tipo);

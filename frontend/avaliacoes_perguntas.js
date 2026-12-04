@@ -426,6 +426,123 @@ window.resolveSavedAvaliacaoCategory = function(savedContainer, targetCat, catId
     return null;
 };
 
+// Mapa dos departamentos/grupos vinculados explicitamente nos templates salvos em Gerenciar Avaliações
+window._AVALIACAO_DB_GROUP_MAP = { satisfacao: {}, desempenho: {}, experiencia: {} };
+window._avaliacaoTemplatesSyncedAt = 0;
+
+window._normAvaliacaoKey = function(s) {
+    return String(s || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[_\s]+/g, ' ')
+        .trim();
+};
+
+// Sincroniza a lista de templates do banco (/api/avaliacao-templates) no objeto global AVALIACAO_QUESTIONS
+window.syncAvaliacaoTemplatesFromList = function(templatesList) {
+    if (!window.AVALIACAO_QUESTIONS || !window.AVALIACAO_QUESTIONS_CANONICAL) return;
+
+    // 1. Restaurar base canônica para evitar chaves antigas de departamentos desmarcados
+    window.AVALIACAO_QUESTIONS = JSON.parse(JSON.stringify(window.AVALIACAO_QUESTIONS_CANONICAL));
+    window._AVALIACAO_DB_GROUP_MAP = { satisfacao: {}, desempenho: {}, experiencia: {} };
+
+    const list = Array.isArray(templatesList) ? templatesList.slice() : [];
+    // Ordenar por id crescente para que o template mais recente prevaleça em caso de sobreposição
+    list.sort((a, b) => (Number(a && a.id) || 0) - (Number(b && b.id) || 0));
+
+    const norm = window._normAvaliacaoKey;
+
+    list.forEach(t => {
+        if (!t) return;
+        const tipo = String(t.tipo || '').trim().toLowerCase();
+        if (!tipo) return;
+        let cats = null;
+        try {
+            cats = typeof t.categorias_json === 'string' ? JSON.parse(t.categorias_json || '{}') : t.categorias_json;
+        } catch (e) {
+            cats = null;
+        }
+        if (!cats || typeof cats !== 'object') return;
+        const catKeys = Object.keys(cats);
+        if (catKeys.length === 0) return;
+
+        if (!window.AVALIACAO_QUESTIONS[tipo]) window.AVALIACAO_QUESTIONS[tipo] = {};
+        if (!window._AVALIACAO_DB_GROUP_MAP[tipo]) window._AVALIACAO_DB_GROUP_MAP[tipo] = {};
+
+        const chaves = String(t.grupo_key || '').split(',').map(c => c.trim()).filter(Boolean);
+        if (chaves.length === 0) return;
+
+        const nomeNorm = norm(t.nome);
+        const isMotoristaTpl = nomeNorm.includes('motorista') || chaves.some(k => {
+            const kn = norm(k);
+            return kn.includes('motorista') || kn.includes('ajudante');
+        });
+
+        chaves.forEach(ch => {
+            const chNorm = norm(ch);
+            if (!chNorm) return;
+
+            if (tipo === 'satisfacao' && !isMotoristaTpl && (chNorm.includes('motorista') || chNorm.includes('ajudante'))) {
+                return;
+            }
+
+            window.AVALIACAO_QUESTIONS[tipo][ch] = cats;
+            window._AVALIACAO_DB_GROUP_MAP[tipo][chNorm] = ch;
+
+            // Espelhar nas chaves canônicas sem acento quando equivalentes (ex.: 'manutenção' -> 'manutencao', 'escritório' -> 'escritorio')
+            if (tipo === 'satisfacao') {
+                if (chNorm === 'manutencao') window.AVALIACAO_QUESTIONS.satisfacao.manutencao = cats;
+                else if (chNorm === 'escritorio') window.AVALIACAO_QUESTIONS.satisfacao.escritorio = cats;
+                else if (chNorm === 'motorista') window.AVALIACAO_QUESTIONS.satisfacao.motorista = cats;
+            } else if (tipo === 'desempenho') {
+                if (chNorm === 'lideranca') window.AVALIACAO_QUESTIONS.desempenho.lideranca = cats;
+                else if (chNorm === 'geral') window.AVALIACAO_QUESTIONS.desempenho.geral = cats;
+            } else if (tipo === 'experiencia') {
+                if (chNorm === 'motorista') window.AVALIACAO_QUESTIONS.experiencia.motorista = cats;
+                else if (chNorm === 'ajudante') window.AVALIACAO_QUESTIONS.experiencia.ajudante = cats;
+            }
+        });
+    });
+
+    // Sincronizar aliases padrão de ajudante com motorista quando não houver template próprio explícito para o grupo
+    if (window.AVALIACAO_QUESTIONS.satisfacao && window.AVALIACAO_QUESTIONS.satisfacao.motorista) {
+        const satDbMap = window._AVALIACAO_DB_GROUP_MAP.satisfacao || {};
+        if (!satDbMap['ajudante']) window.AVALIACAO_QUESTIONS.satisfacao.ajudante = window.AVALIACAO_QUESTIONS.satisfacao.motorista;
+        if (!satDbMap['ajudante patio']) {
+            window.AVALIACAO_QUESTIONS.satisfacao.ajudante_patio = window.AVALIACAO_QUESTIONS.satisfacao.motorista;
+            window.AVALIACAO_QUESTIONS.satisfacao['ajudante_pátio'] = window.AVALIACAO_QUESTIONS.satisfacao.motorista;
+        }
+        if (!satDbMap['ajudante geral']) {
+            window.AVALIACAO_QUESTIONS.satisfacao.ajudante_geral = window.AVALIACAO_QUESTIONS.satisfacao.motorista;
+        }
+    }
+
+    window._avaliacaoTemplatesSyncedAt = Date.now();
+};
+
+window.ensureAvaliacaoTemplatesSynced = async function(force = false) {
+    if (!force && window._avaliacaoTemplatesSyncedAt && (Date.now() - window._avaliacaoTemplatesSyncedAt) < 15000) {
+        return;
+    }
+    try {
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token');
+        if (!token) return;
+        const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+        const res = await fetch(apiBase + '/avaliacao-templates', {
+            headers: { 'Authorization': 'Bearer ' + token }
+        });
+        if (!res.ok) return;
+        const rows = await res.json();
+        if (Array.isArray(rows)) {
+            window.syncAvaliacaoTemplatesFromList(rows);
+        }
+    } catch (e) {
+        /* fallback silencioso para base canônica */
+    }
+};
+
 window.matchTemplateGroup = function(tipo, dept, cargo) {
     if (!window.AVALIACAO_QUESTIONS) return null;
     if (!window.AVALIACAO_QUESTIONS[tipo] && window.AVALIACAO_QUESTIONS_CANONICAL && window.AVALIACAO_QUESTIONS_CANONICAL[tipo]) {
@@ -433,13 +550,11 @@ window.matchTemplateGroup = function(tipo, dept, cargo) {
     }
     if (!window.AVALIACAO_QUESTIONS[tipo]) return null;
 
-    // Normaliza removendo acentos para comparação robusta
-    const norm = s => (s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    const d = norm(dept).replace(/_/g, ' ');
-    const c = norm(cargo).replace(/_/g, ' ');
+    const norm = window._normAvaliacaoKey;
+    const d = norm(dept);
+    const c = norm(cargo);
+    const dbMap = (window._AVALIACAO_DB_GROUP_MAP && window._AVALIACAO_DB_GROUP_MAP[tipo]) || {};
 
-    // REGRA OBRIGATÓRIA PARA PESQUISA DE SATISFAÇÃO:
-    // Motoristas e Ajudantes SEMPRE usam exatamente o mesmo formulário ('motorista').
     if (tipo === 'satisfacao') {
         const canonSat = (window.AVALIACAO_QUESTIONS_CANONICAL && window.AVALIACAO_QUESTIONS_CANONICAL.satisfacao) || {};
         ['motorista', 'manutencao', 'escritorio'].forEach(baseKey => {
@@ -447,14 +562,39 @@ window.matchTemplateGroup = function(tipo, dept, cargo) {
                 window.AVALIACAO_QUESTIONS.satisfacao[baseKey] = JSON.parse(JSON.stringify(canonSat[baseKey]));
             }
         });
-        // Sincronizar aliases de ajudante com motorista para que nunca haja divergência
-        if (window.AVALIACAO_QUESTIONS.satisfacao.motorista) {
-            window.AVALIACAO_QUESTIONS.satisfacao.ajudante = window.AVALIACAO_QUESTIONS.satisfacao.motorista;
-            window.AVALIACAO_QUESTIONS.satisfacao.ajudante_patio = window.AVALIACAO_QUESTIONS.satisfacao.motorista;
-            window.AVALIACAO_QUESTIONS.satisfacao['ajudante_pátio'] = window.AVALIACAO_QUESTIONS.satisfacao.motorista;
-            window.AVALIACAO_QUESTIONS.satisfacao.ajudante_geral = window.AVALIACAO_QUESTIONS.satisfacao.motorista;
+    }
+
+    // 0. PRIORIDADE MÁXIMA: Departamentos/Cargos configurados explicitamente em Gerenciar Avaliações (banco)
+    if (Object.keys(dbMap).length > 0) {
+        // Caso especial: colaborador cujo departamento esteja como "Logística"/"Externo", mas o cargo é Motorista/Ajudante
+        if (tipo === 'satisfacao' && (c.includes('motorista') || c.includes('ajudante')) && !d.includes('motorista') && !d.includes('ajudante')) {
+            if (c && dbMap[c] && window.AVALIACAO_QUESTIONS[tipo][dbMap[c]]) return dbMap[c];
+            if (c.includes('motorista') && dbMap['motorista'] && window.AVALIACAO_QUESTIONS[tipo][dbMap['motorista']]) return dbMap['motorista'];
+            return 'motorista';
         }
 
+        // 0a. Match exato pelo departamento marcado no template (ex.: Limpeza -> 'limpeza', Manutenção -> 'manutenção')
+        if (d && dbMap[d] && window.AVALIACAO_QUESTIONS[tipo][dbMap[d]]) {
+            return dbMap[d];
+        }
+        // 0b. Match exato pelo cargo
+        if (c && dbMap[c] && window.AVALIACAO_QUESTIONS[tipo][dbMap[c]]) {
+            return dbMap[c];
+        }
+        // 0c. Match parcial pelo departamento nos templates do banco
+        for (const [kNorm, actualKey] of Object.entries(dbMap)) {
+            if (kNorm.length < 3 || !window.AVALIACAO_QUESTIONS[tipo][actualKey]) continue;
+            if (d && (d.includes(kNorm) || kNorm.includes(d))) return actualKey;
+        }
+        // 0d. Match parcial pelo cargo nos templates do banco (ex.: cargo "Auxiliar de Limpeza 2" -> 'limpeza')
+        for (const [kNorm, actualKey] of Object.entries(dbMap)) {
+            if (kNorm.length < 3 || !window.AVALIACAO_QUESTIONS[tipo][actualKey]) continue;
+            if (c && (c.includes(kNorm) || kNorm.includes(c))) return actualKey;
+        }
+    }
+
+    // 1. Regras padrão quando o departamento não está vinculado a nenhum template customizado no banco
+    if (tipo === 'satisfacao') {
         const isMotoristaOuAjudante =
             c.includes('motorista') || d.includes('motorista') ||
             c.includes('ajudante') || d.includes('ajudante') ||
@@ -474,25 +614,25 @@ window.matchTemplateGroup = function(tipo, dept, cargo) {
     const groups = Object.keys(window.AVALIACAO_QUESTIONS[tipo]);
     if (groups.length === 0) return null;
 
-    // 1. Tentar match EXATO (priorizando cargo antes de departamento)
+    // 2. Match EXATO nas chaves em memória (departamento antes de cargo, ou cargo exato)
     for (const g of groups) {
-        const gNorm = norm(g).replace(/_/g, ' ');
-        if (c && c === gNorm) return g;
-    }
-    for (const g of groups) {
-        const gNorm = norm(g).replace(/_/g, ' ');
+        const gNorm = norm(g);
         if (d && d === gNorm) return g;
     }
-
-    // 2. Tentar match PARCIAL nas chaves customizadas
-    for (let g of groups) {
-        const gClean = norm(g).replace(/_/g, ' ');
-        if (!gClean) continue;
-        if (c && (c.includes(gClean) || gClean.includes(c))) return g;
-        if (d && (d.includes(gClean) || gClean.includes(d))) return g;
+    for (const g of groups) {
+        const gNorm = norm(g);
+        if (c && c === gNorm) return g;
     }
 
-    // 3. Fallbacks globais
+    // 3. Match PARCIAL nas chaves em memória
+    for (const g of groups) {
+        const gClean = norm(g);
+        if (!gClean) continue;
+        if (d && (d.includes(gClean) || gClean.includes(d))) return g;
+        if (c && (c.includes(gClean) || gClean.includes(c))) return g;
+    }
+
+    // 4. Fallbacks globais
     if (tipo === 'desempenho') {
         if (groups.includes('lideranca') && (d.includes('lideran') || d.includes('lider') || c.includes('lideran') || c.includes('lider') || c.includes('supervis') || c.includes('gerent') || c.includes('direto'))) {
             return 'lideranca';
@@ -512,6 +652,5 @@ window.matchTemplateGroup = function(tipo, dept, cargo) {
         if (isMotorista && groups.includes('motorista')) return 'motorista';
     }
 
-    // Nenhum match encontrado
     return null;
 };

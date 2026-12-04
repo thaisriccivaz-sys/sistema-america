@@ -60639,23 +60639,7 @@ db.run(`CREATE TABLE IF NOT EXISTS satisfacao_documentos (
     else console.log('[SATISFACAO_DOC] Tabela satisfacao_documentos OK.');
 });
 
-// Limpeza automática de templates legados/incompletos de satisfação no banco (< 10 categorias ou perguntas antigas de 4 tópicos)
-db.all("SELECT id, nome, grupo_key, categorias_json FROM avaliacao_templates WHERE tipo = 'satisfacao'", [], (errT, rowsT) => {
-    if (!errT && Array.isArray(rowsT)) {
-        rowsT.forEach(t => {
-            try {
-                const cats = JSON.parse(t.categorias_json || '{}');
-                const catCount = Object.keys(cats || {}).length;
-                const rawStr = String(t.categorias_json || '');
-                if (catCount < 10 || rawStr.includes('Você se sente integrado à sua equipe?')) {
-                    db.run("DELETE FROM avaliacao_templates WHERE id = ?", [t.id], () => {
-                        console.log(`[SATISFACAO_TEMPLATE] Removido template legado incompleto id=${t.id} (${t.nome})`);
-                    });
-                }
-            } catch (_) {}
-        });
-    }
-});
+// Templates personalizados salvos em avaliacao_templates (inclusive de Satisfação por departamento) são preservados integralmente no banco.
 
 // GET /api/meu-ip — Retorna o IP real do cliente no momento da fotografia + nome do usuário logado
 app.get('/api/meu-ip', authenticateToken, (req, res) => {

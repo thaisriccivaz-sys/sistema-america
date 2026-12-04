@@ -119,12 +119,16 @@
         container.innerHTML = '<div style="display:flex;align-items:center;gap:1rem;padding:2rem;color:#94a3b8;"><div class="spinner-sm"></div> Carregando dados de satisfação…</div>';
 
         try {
-            const [dash, colabs] = await Promise.all([
+            const [dash, colabs, templates] = await Promise.all([
                 fetchJSON('/avaliacoes/satisfacao/dashboard'),
                 fetchJSON('/avaliacoes/satisfacao/colaboradores'),
+                fetchJSON('/avaliacao-templates').catch(() => null),
             ]);
             _dash = dash;
             _colabs = colabs;
+            if (Array.isArray(templates) && typeof window.syncAvaliacaoTemplatesFromList === 'function') {
+                window.syncAvaliacaoTemplatesFromList(templates);
+            }
 
             // Definir período padrão inteligente: se o último período ainda tiver 0 respostas,
             // mas um período anterior tiver respostas (ex: Agosto), selecionar por padrão nos cards/IA o último período com respostas,
@@ -1371,7 +1375,10 @@
         window._satOpenForm(id, nome, cargo, dept, saved, isReadonly, ano, trim);
     };
 
-    window._satOpenForm = function (colabId, nome, cargo, dept, saved = {}, isReadonly = false, ano = null, trim = null) {
+    window._satOpenForm = async function (colabId, nome, cargo, dept, saved = {}, isReadonly = false, ano = null, trim = null) {
+        if (typeof window.ensureAvaliacaoTemplatesSynced === 'function') {
+            await window.ensureAvaliacaoTemplatesSynced();
+        }
         if (!window.AVALIACAO_QUESTIONS || !window.AVALIACAO_QUESTIONS.satisfacao) {
             alert('Erro: Perguntas de satisfação não carregadas.');
             return;

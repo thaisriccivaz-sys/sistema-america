@@ -47,23 +47,24 @@ window.renderGerenciarAvaliacoes = async function () {
     try {
         const rawTemplates = await fetchGaTemplates();
         gaTemplates = Array.isArray(rawTemplates) ? rawTemplates : [];
+        gaSyncAvaliacaoQuestions();
     } catch (e) {
         container.innerHTML = `<p style="padding:2rem;color:#ef4444;">Erro ao carregar templates: ${e.message}</p>`;
         return;
     }
 
-    // Mesclar com os templates padrão do AVALIACAO_QUESTIONS
-    // Grupos que já estão no banco não serão duplicados.
-    // IMPORTANTE: grupo_key pode ser lista separada por vírgula (ex: 'motorista,ajudante').
-    // Precisamos marcar CADA chave individual para evitar que o padrão reapareça como duplicata.
+    // Mesclar com os templates padrão de AVALIACAO_QUESTIONS_CANONICAL
+    // Grupos que já estão no banco (incluindo equivalentes com/sem acento) não serão duplicados.
+    const normGa = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[_\s]+/g, ' ').trim();
     const dbKeys = new Set();
+    const dbNames = new Set();
     gaTemplates.forEach(t => {
-        // Adiciona a chave completa
-        dbKeys.add(`${t.tipo}:${t.grupo_key}`);
-        // Adiciona cada chave individual (para compatibilidade com grupo_key = 'a,b,c')
+        const tipoLow = String(t.tipo || '').trim().toLowerCase();
+        dbKeys.add(`${tipoLow}:${normGa(t.grupo_key)}`);
+        if (t.nome) dbNames.add(`${tipoLow}:${normGa(t.nome)}`);
         (t.grupo_key || '').split(',').forEach(k => {
-            const kTrimmed = k.trim().toLowerCase();
-            if (kTrimmed) dbKeys.add(`${t.tipo}:${kTrimmed}`);
+            const kNorm = normGa(k);
+            if (kNorm) dbKeys.add(`${tipoLow}:${kNorm}`);
         });
     });
     const defaultTemplates = [];
@@ -71,15 +72,25 @@ window.renderGerenciarAvaliacoes = async function () {
     let hiddenDefaults = [];
     try { hiddenDefaults = JSON.parse(localStorage.getItem('ga_hidden_defaults') || '[]'); } catch(e){}
 
-    if (typeof AVALIACAO_QUESTIONS !== 'undefined') {
+    const canonicalSource = (typeof window !== 'undefined' && window.AVALIACAO_QUESTIONS_CANONICAL)
+        ? window.AVALIACAO_QUESTIONS_CANONICAL
+        : (typeof AVALIACAO_QUESTIONS !== 'undefined' ? AVALIACAO_QUESTIONS : null);
+
+    if (canonicalSource) {
         ['satisfacao', 'desempenho', 'experiencia'].forEach(tipo => {
-            const grupos = AVALIACAO_QUESTIONS[tipo] || {};
+            const grupos = canonicalSource[tipo] || {};
             Object.keys(grupos).forEach(grupo_key => {
                 const compositeKey = `${tipo}:${grupo_key}`;
-                if (!dbKeys.has(compositeKey) && !hiddenDefaults.includes(compositeKey)) {
+                const normCompositeKey = `${tipo}:${normGa(grupo_key)}`;
+                const friendlyName = (GA_FRIENDLY_NAMES[tipo] && GA_FRIENDLY_NAMES[tipo][grupo_key])
+                    ? GA_FRIENDLY_NAMES[tipo][grupo_key]
+                    : `${tipo.charAt(0).toUpperCase() + tipo.slice(1)} - ${grupo_key.charAt(0).toUpperCase() + grupo_key.slice(1)}`;
+                const normFriendlyKey = `${tipo}:${normGa(friendlyName)}`;
+
+                if (!dbKeys.has(normCompositeKey) && !dbNames.has(normFriendlyKey) && !hiddenDefaults.includes(compositeKey)) {
                     defaultTemplates.push({
                         id: null, // não está no banco ainda
-                        nome: (GA_FRIENDLY_NAMES[tipo] && GA_FRIENDLY_NAMES[tipo][grupo_key]) ? GA_FRIENDLY_NAMES[tipo][grupo_key] : `${tipo.charAt(0).toUpperCase() + tipo.slice(1)} - ${grupo_key.charAt(0).toUpperCase() + grupo_key.slice(1)}`,
+                        nome: friendlyName,
                         tipo: tipo,
                         grupo_key: grupo_key,
                         categorias_json: JSON.stringify(grupos[grupo_key]),
@@ -488,6 +499,8 @@ window.gaSalvarTemplate = async function () {
         renderGaListPage();
         window._gaToast('Template salvo com sucesso!', 'success');
     } catch (e) {
+        const btn = document.querySelector('button[onclick="window.gaSalvarTemplate()"]');
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ph ph-floppy-disk"></i> Salvar Template'; }
         alert('Erro ao salvar: ' + e.message);
     }
 };
@@ -525,55 +538,8 @@ window.gaExcluirTemplate = async function (id, nome, mapKey) {
 // (Os templates do banco enriquecem o objeto padrão em tempo real)
 // ============================================================
 function gaSyncAvaliacaoQuestions() {
-    if (typeof AVALIACAO_QUESTIONS === 'undefined') return;
-    if (gaTemplates.length === 0) return;
-
-    // Preservar sempre a base canônica de satisfação (motorista, manutencao, escritorio com 10 categorias)
-    if (window.AVALIACAO_QUESTIONS_CANONICAL && window.AVALIACAO_QUESTIONS_CANONICAL.satisfacao) {
-        if (!AVALIACAO_QUESTIONS.satisfacao) AVALIACAO_QUESTIONS.satisfacao = {};
-        ['motorista', 'manutencao', 'escritorio'].forEach(k => {
-            AVALIACAO_QUESTIONS.satisfacao[k] = JSON.parse(JSON.stringify(window.AVALIACAO_QUESTIONS_CANONICAL.satisfacao[k]));
-        });
-    }
-
-    gaTemplates.forEach(t => {
-        try {
-            const cats = JSON.parse(t.categorias_json);
-            if (!cats || typeof cats !== 'object') return;
-            const catKeys = Object.keys(cats);
-            if (catKeys.length === 0) return;
-
-            // Ignorar templates legados/incompletos de satisfação (< 10 categorias ou perguntas antigas de 4 tópicos)
-            if (t.tipo === 'satisfacao') {
-                const rawStr = String(t.categorias_json || '');
-                if (catKeys.length < 10 || rawStr.includes('Você se sente integrado à sua equipe?')) {
-                    return;
-                }
-            }
-
-            if (!AVALIACAO_QUESTIONS[t.tipo]) AVALIACAO_QUESTIONS[t.tipo] = {};
-            const chaves = (t.grupo_key || '').split(',').map(c => c.trim()).filter(Boolean);
-            chaves.forEach(ch => {
-                // Para satisfação, nunca permitir que um template de Escritório sobrescreva motorista ou ajudante
-                if (t.tipo === 'satisfacao') {
-                    const chNorm = ch.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-                    const nomeNorm = String(t.nome || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-                    const isMotoristaTpl = nomeNorm.includes('motorista') || chaves.includes('motorista');
-                    if ((chNorm.includes('motorista') || chNorm.includes('ajudante')) && !isMotoristaTpl) {
-                        return;
-                    }
-                }
-                AVALIACAO_QUESTIONS[t.tipo][ch] = cats;
-            });
-        } catch(e) {}
-    });
-
-    // Garantir unificação obrigatória: Ajudantes e Motoristas usam exatamente o mesmo template em Satisfação
-    if (AVALIACAO_QUESTIONS.satisfacao && AVALIACAO_QUESTIONS.satisfacao.motorista) {
-        AVALIACAO_QUESTIONS.satisfacao.ajudante = AVALIACAO_QUESTIONS.satisfacao.motorista;
-        AVALIACAO_QUESTIONS.satisfacao.ajudante_patio = AVALIACAO_QUESTIONS.satisfacao.motorista;
-        AVALIACAO_QUESTIONS.satisfacao['ajudante_pátio'] = AVALIACAO_QUESTIONS.satisfacao.motorista;
-        AVALIACAO_QUESTIONS.satisfacao.ajudante_geral = AVALIACAO_QUESTIONS.satisfacao.motorista;
+    if (typeof window.syncAvaliacaoTemplatesFromList === 'function') {
+        window.syncAvaliacaoTemplatesFromList(gaTemplates);
     }
 }
 
