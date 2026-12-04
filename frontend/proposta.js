@@ -2224,24 +2224,29 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
         const mkCard = (modoKey, icone, titulo, desc) => {
             const ativo = modoAssinContrato === modoKey;
             return `
-                <button type="button" onclick="window.selecionarModoAssinaturaContrato('${modoKey}')"
-                    style="text-align:left; background:${ativo ? '#ffffff' : '#f8fafc'}; border:${ativo ? '2px solid #0f766e' : '1px solid #cbd5e1'}; border-radius:8px; padding:9px 11px; cursor:pointer; display:flex; align-items:flex-start; gap:9px; box-shadow:${ativo ? '0 2px 8px rgba(15,118,110,0.14)' : 'none'}; transition:all 0.15s;">
-                    <div style="width:20px; height:20px; border-radius:999px; border:2px solid ${ativo ? '#0f766e' : '#94a3b8'}; background:${ativo ? '#0f766e' : '#fff'}; color:#fff; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:1px;">
-                        ${ativo ? '<i class="ph ph-check" style="font-size:0.72rem; font-weight:800;"></i>' : ''}
+                <div role="button" tabindex="0"
+                    onclick="window.selecionarModoAssinaturaContrato('${modoKey}')"
+                    onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.selecionarModoAssinaturaContrato('${modoKey}');}"
+                    onmouseover="if('${modoKey}'!=='${modoAssinContrato}') this.style.borderColor='#94a3b8';"
+                    onmouseout="if('${modoKey}'!=='${modoAssinContrato}') this.style.borderColor='#cbd5e1';"
+                    style="text-align:left; background:${ativo ? '#ffffff' : '#f8fafc'}; border:${ativo ? '2px solid #0f766e' : '1px solid #cbd5e1'}; border-radius:8px; padding:11px 13px; cursor:pointer; display:flex; align-items:flex-start; gap:10px; box-sizing:border-box; height:auto; min-height:72px; box-shadow:${ativo ? '0 2px 8px rgba(15,118,110,0.14)' : 'none'}; transition:all 0.15s; user-select:none;">
+                    <div style="width:18px; height:18px; border-radius:999px; border:2px solid ${ativo ? '#0f766e' : '#94a3b8'}; background:${ativo ? '#0f766e' : '#fff'}; color:#fff; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px; box-sizing:border-box;">
+                        ${ativo ? '<i class="ph ph-check" style="font-size:0.68rem; font-weight:800;"></i>' : ''}
                     </div>
-                    <div style="min-width:0; flex:1;">
-                        <div style="font-size:0.8rem; font-weight:800; color:${ativo ? '#0f766e' : '#1e293b'}; display:flex; align-items:center; gap:5px; line-height:1.25;">
-                            <i class="ph ${icone}" style="font-size:0.98rem;"></i> ${titulo}
+                    <div style="min-width:0; flex:1; display:flex; flex-direction:column; gap:4px;">
+                        <div style="font-size:0.8rem; font-weight:800; color:${ativo ? '#0f766e' : '#1e293b'}; display:flex; align-items:center; gap:6px; line-height:1.3;">
+                            <i class="ph ${icone}" style="font-size:0.98rem; flex-shrink:0;"></i>
+                            <span>${titulo}</span>
                         </div>
-                        <div style="font-size:0.72rem; color:#64748b; margin-top:3px; line-height:1.3;">${desc}</div>
+                        <div style="font-size:0.73rem; color:#475569; line-height:1.4; font-weight:500;">${desc}</div>
                     </div>
-                </button>
+                </div>
             `;
         };
         return `
-            <div style="margin-bottom:10px;">
-                <div style="font-size:0.74rem; font-weight:700; color:#0f766e; margin-bottom:6px;">Forma de Assinatura do Contrato:</div>
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px;">
+            <div style="margin-bottom:12px;">
+                <div style="font-size:0.75rem; font-weight:700; color:#0f766e; margin-bottom:7px;">Forma de Assinatura do Contrato:</div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; align-items:stretch;">
                     ${mkCard('sistema', 'ph-file-text', 'Modelo do Sistema (Assinafy)', 'Envia o contrato gerado pelo modelo do sistema para assinatura digital.')}
                     ${mkCard('assinafy_pdf', 'ph-file-arrow-up', 'Enviar PDF Anexado via Assinafy', 'Anexa um PDF diferenciado para o cliente assinar via Assinafy (em Anexos: Contrato Diferenciado assinado).')}
                     ${mkCard('fisico_assinado', 'ph-file-pdf', 'Anexar Contrato Assinado em PDF', 'Anexa o contrato já assinado sem enviar ao Assinafy (em Anexos: Contrato físico assinado).')}
