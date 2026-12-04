@@ -49461,6 +49461,13 @@ const uploadClientesAnexosMem = multer({
   limits: { fileSize: 50 * 1024 * 1024 }
 });
 
+// Migration idempotente: coluna origem_prospeccao (1 = cadastrado pela tela Comercial -> Prospecção)
+db.run('ALTER TABLE clientes ADD COLUMN origem_prospeccao INTEGER DEFAULT 0', (err) => {
+  if (err && !String(err.message || '').includes('duplicate column')) {
+    console.error('[Migration] clientes.origem_prospeccao:', err.message);
+  }
+});
+
 // GET /api/clientes - Listar todos os clientes (otimizado com LEFT JOIN indexado)
 app.get('/api/clientes', authenticateToken, (req, res) => {
   db.all(`
@@ -51266,15 +51273,15 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
         nome_fantasia, cep, endereco, numero, complemento, bairro, uf, municipio,
         pais, telefone, ramal, telefone_2, ramal_2, fax, website, email, celular_ddi,
         celular, parametros, fiscal, contatos, validacao_dados, anexo_arquivos,
-        observacoes, ramo_atividade, atendente, criado_por, criado_em, atualizado_em
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        observacoes, ramo_atividade, atendente, origem_prospeccao, criado_por, criado_em, atualizado_em
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         codigo, d.data_cadastro, d.inativo||0, d.cpf_cnpj, d.inscricao_estadual, d.inscricao_municipal,
         d.rg, d.data_nascimento, d.grupo_clientes, d.cliente_centralizador, d.tipo_vinculo_grupo || '', d.nome_razao_social,
         d.nome_fantasia, d.cep, d.endereco, d.numero, d.complemento, d.bairro, d.uf, d.municipio,
         d.pais, d.telefone, d.ramal, d.telefone_2, d.ramal_2, d.fax, d.website, d.email || '', d.celular_ddi,
         d.celular, d.parametros, d.fiscal, d.contatos, d.validacao_dados, d.anexo_arquivos,
-        d.observacoes || '', d.ramo_atividade || '', String(d.atendente || '').trim(), d.criado_por, agora, agora
+        d.observacoes || '', d.ramo_atividade || '', String(d.atendente || '').trim(), d.origem_prospeccao ? 1 : 0, d.criado_por, agora, agora
       ], function(err) {
         if (err) {
           return res.status(500).json({ error: err.message });
@@ -51342,7 +51349,7 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
   const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
 
   db.get(
-    'SELECT id, codigo, cpf_cnpj, nome_razao_social, ramo_atividade, tipo_vinculo_grupo, atendente FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
+    'SELECT id, codigo, cpf_cnpj, nome_razao_social, ramo_atividade, tipo_vinculo_grupo, atendente, origem_prospeccao FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
     [req.params.id, req.params.id, req.params.id],
     (curErr, curRow) => {
       if (curErr) return res.status(500).json({ error: curErr.message });
@@ -51356,7 +51363,7 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
           nome_fantasia=?, cep=?, endereco=?, numero=?, complemento=?, bairro=?, uf=?, municipio=?,
           pais=?, telefone=?, ramal=?, telefone_2=?, ramal_2=?, fax=?, website=?, email=?, celular_ddi=?,
           celular=?, parametros=?, fiscal=?, contatos=?, validacao_dados=?, anexo_arquivos=?,
-          observacoes=?, ramo_atividade=?, atendente=?, atualizado_em=?
+          observacoes=?, ramo_atividade=?, atendente=?, origem_prospeccao=?, atualizado_em=?
           WHERE id=?`,
         [
           d.data_cadastro, d.inativo||0, d.cpf_cnpj, d.inscricao_estadual, d.inscricao_municipal,
@@ -51368,6 +51375,7 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
           d.celular, d.parametros, d.fiscal, d.contatos, d.validacao_dados, d.anexo_arquivos,
           d.observacoes || '', d.ramo_atividade !== undefined ? (d.ramo_atividade || '') : (curRow.ramo_atividade || ''),
           d.atendente !== undefined ? String(d.atendente || '').trim() : (curRow.atendente || ''),
+          d.origem_prospeccao !== undefined ? (d.origem_prospeccao ? 1 : 0) : (curRow.origem_prospeccao || 0),
           agora, targetId
         ], function(err) {
           if (err) {

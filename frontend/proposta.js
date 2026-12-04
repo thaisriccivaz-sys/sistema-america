@@ -462,6 +462,90 @@ if (typeof window !== 'undefined' && !Object.getOwnPropertyDescriptor(window, '_
     });
 }
 
+// Modo da tela de clientes: 'clientes' (Comercial -> Clientes) ou 'prospeccao' (Comercial -> Prospecção)
+window._modoTelaCliente = window._modoTelaCliente || 'clientes';
+window._snapshotsTelaCliente = window._snapshotsTelaCliente || { clientes: null, prospeccao: null };
+
+window._ehModoProspeccaoCliente = function() {
+    return window._modoTelaCliente === 'prospeccao' && _currentPropostaTab === 'cadastro-cliente';
+};
+
+window._filtrarClientesParaModoTela = function(lista) {
+    const arr = Array.isArray(lista) ? lista : [];
+    return window._ehModoProspeccaoCliente()
+        ? arr.filter(c => Number(c && c.origem_prospeccao) === 1)
+        : arr;
+};
+
+window.salvarSnapshotEstadoTelaCliente = function(modo) {
+    const chave = modo === 'prospeccao' ? 'prospeccao' : 'clientes';
+    const form = document.getElementById('form-cadastro-cliente');
+    if (!form) return;
+    const campos = {};
+    form.querySelectorAll('input[id], select[id], textarea[id]').forEach(el => {
+        if (el.type === 'file') return;
+        campos[el.id] = (el.type === 'checkbox' || el.type === 'radio') ? !!el.checked : el.value;
+    });
+    ['cli-bloquear-faturamento', 'cli-inativo', 'cli-cad-usuario', 'cli-cad-data', 'cli-p-limite', 'cli-p-retencao', 'cli-f-tributario', 'cli-f-iss', 'cli-f-cnae', 'hist-cli-busca'].forEach(idExtra => {
+        const el = document.getElementById(idExtra);
+        if (el) campos[idExtra] = (el.type === 'checkbox' || el.type === 'radio') ? !!el.checked : el.value;
+    });
+    const ramosMarcados = Array.from(document.querySelectorAll('.cli-ramo-chk:checked')).map(cb => cb.value);
+    const viewHist = document.getElementById('cli-subview-historico');
+    const abaAtiva = (viewHist && viewHist.style.display !== 'none') ? 'historico' : 'cadastro';
+    window._snapshotsTelaCliente[chave] = {
+        editandoId: _clienteEditandoId || null,
+        contatos: JSON.parse(JSON.stringify(_clienteContatos || [])),
+        anexosSalvos: JSON.parse(JSON.stringify(window._cliAnexosSalvos || [])),
+        anexosPendentes: (window._cliAnexosPendentes || []).slice(),
+        campos,
+        ramosMarcados,
+        abaAtiva
+    };
+};
+
+window.restaurarSnapshotEstadoTelaCliente = function(modo) {
+    const chave = modo === 'prospeccao' ? 'prospeccao' : 'clientes';
+    const snap = window._snapshotsTelaCliente && window._snapshotsTelaCliente[chave];
+    if (!snap) {
+        if (typeof window.limparFormCliente === 'function') window.limparFormCliente();
+        if (typeof window.switchAbaCliente === 'function') window.switchAbaCliente('cadastro');
+        return;
+    }
+    _clienteEditandoId = snap.editandoId || null;
+    _clienteContatos = JSON.parse(JSON.stringify(snap.contatos || []));
+    window._cliAnexosSalvos = JSON.parse(JSON.stringify(snap.anexosSalvos || []));
+    window._cliAnexosPendentes = (snap.anexosPendentes || []).slice();
+
+    Object.entries(snap.campos || {}).forEach(([id, val]) => {
+        const el = document.getElementById(id);
+        if (!el || el.type === 'file') return;
+        if (el.type === 'checkbox' || el.type === 'radio') el.checked = !!val;
+        else el.value = val ?? '';
+    });
+
+    if (typeof window.setRamoAtividadeCheckboxes === 'function') {
+        window.setRamoAtividadeCheckboxes('.cli-ramo-chk', 'cli-ramo-atividade', (snap.ramosMarcados || []).join(', '));
+    }
+    if (typeof window.aplicarVisualGrupoCliente === 'function') {
+        window.aplicarVisualGrupoCliente(document.getElementById('cli-grupo')?.value || '', 'main');
+    }
+    if (typeof window.aplicarVisualBloqueioFaturamento === 'function') {
+        window.aplicarVisualBloqueioFaturamento(!!document.getElementById('cli-bloquear-faturamento')?.checked, 'main');
+    }
+    if (typeof _renderTabelaContatos === 'function') _renderTabelaContatos();
+    if (typeof window.renderAnexosCliente === 'function') window.renderAnexosCliente('main', _clienteEditandoId);
+    if (typeof window.renderTabelaClientesGrupoIntervenientes === 'function') {
+        const cliRef = (_clienteEditandoId && Array.isArray(_clientesCache))
+            ? _clientesCache.find(x => Number(x.id) === Number(_clienteEditandoId)) || null
+            : null;
+        window.renderTabelaClientesGrupoIntervenientes('main', cliRef);
+    }
+    if (typeof window.switchAbaCliente === 'function') {
+        window.switchAbaCliente(snap.abaAtiva === 'historico' ? 'historico' : 'cadastro');
+    }
+};
+
 // Variáveis de estado para o cadastro de contatos
 let _contatoEditandoId = null;
 let _empresaSelecionadaId = null;
@@ -471,6 +555,8 @@ let _empresaSelecionadaCodigo = null;
 async function inicializarPropostas(defaultTab) {
     if (defaultTab === 'contratos') { window._modoTelaComercial = 'contrato'; _propostasEditandoId = window._propostasEditandoId_contrato || null; defaultTab = 'form'; }
     else if (defaultTab === 'propostas' || defaultTab === 'form') { window._modoTelaComercial = 'proposta'; _propostasEditandoId = window._propostasEditandoId_proposta || null; defaultTab = 'form'; }
+    else if (defaultTab === 'prospeccao-cliente') { window._modoTelaCliente = 'prospeccao'; defaultTab = 'cadastro-cliente'; }
+    else if (defaultTab === 'cadastro-cliente') { window._modoTelaCliente = 'clientes'; }
     if (defaultTab) {
         _currentPropostaTab = defaultTab;
     } else if (window._pendingPropostaTab) {
@@ -3835,6 +3921,19 @@ window.switchPropostaTab = function(tab) {
         const snapForm = window._snapshotsFormComercial && window._snapshotsFormComercial[chaveAlvoForm];
         _propostasEditandoId = snapForm ? (snapForm.editandoId || null) : null;
     }
+    let mudouModoTelaCliente = false;
+    if (tab === 'prospeccao-cliente' || tab === 'cadastro-cliente') {
+        const modoAntCli = window._modoTelaCliente === 'prospeccao' ? 'prospeccao' : 'clientes';
+        const novoModoCli = tab === 'prospeccao-cliente' ? 'prospeccao' : 'clientes';
+        if (modoAntCli !== novoModoCli) {
+            if (document.getElementById('form-cadastro-cliente') && typeof window.salvarSnapshotEstadoTelaCliente === 'function') {
+                window.salvarSnapshotEstadoTelaCliente(modoAntCli);
+            }
+            mudouModoTelaCliente = true;
+        }
+        window._modoTelaCliente = novoModoCli;
+        tab = 'cadastro-cliente';
+    }
     _currentPropostaTab = tab;
     
     const viewLista = document.getElementById('prop-view-lista');
@@ -3881,8 +3980,12 @@ window.switchPropostaTab = function(tab) {
                 window.verificarBloqueioFaturamentoProposta();
             }
         }
-        if (tab === 'cadastro-cliente' && viewCadastroCliente.innerHTML.trim() === '') {
-            _renderCadastroClienteInt();
+        if (tab === 'cadastro-cliente') {
+            if (viewCadastroCliente.innerHTML.trim() === '') {
+                _renderCadastroClienteInt();
+            } else if (mudouModoTelaCliente && typeof window.restaurarSnapshotEstadoTelaCliente === 'function') {
+                window.restaurarSnapshotEstadoTelaCliente(window._modoTelaCliente);
+            }
         }
         if (tab === 'cadastro-contatos') {
             if (viewCadastroContatos.innerHTML.trim() === '') {
@@ -13579,7 +13682,7 @@ function _renderCadastroClienteInt() {
                     <button type="button" onclick="recarregarCliente()" title="Atualizar" style="background:#e2e8f0; color:#475569; border:none; width:34px; height:34px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s; outline:none;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#e2e8f0'">
                         <i class="ph ph-arrows-clockwise" style="font-size:1.15rem;"></i>
                     </button>
-                    <button type="button" onclick="salvarCliente()" style="background:#16a34a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
+                    <button type="button" id="btn-salvar-cliente-main" onclick="salvarCliente(this)" style="background:#16a34a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
                         <i class="ph ph-check" style="font-size:1rem;"></i> Salvar
                     </button>
                     <button type="button" onclick="excluirCliente()" style="background:#dc2626; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#b91c1c'" onmouseout="this.style.background='#dc2626'" onfocus="this.blur()">
@@ -13599,8 +13702,17 @@ function _renderCadastroClienteInt() {
                     </div>
                     <span id="hist-cli-count" style="font-size:0.82rem; color:#475569; font-weight:700;"></span>
                 </div>
-                <div id="hist-cli-scroll-box" style="max-height:540px; height:540px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,0.03);">
-                    <table style="width:100%; border-collapse:collapse; font-size:0.82rem; font-family:'Inter', sans-serif;">
+                <div id="hist-cli-scroll-box" style="max-height:540px; height:540px; overflow-y:auto; overflow-x:auto; border:1px solid #e2e8f0; border-radius:8px; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,0.03);">
+                    <table style="table-layout:fixed; width:1180px; min-width:100%; border-collapse:collapse; font-size:0.82rem; font-family:'Inter', sans-serif;">
+                        <colgroup>
+                            <col style="width:90px;">
+                            <col style="width:160px;">
+                            <col style="width:260px;">
+                            <col style="width:150px;">
+                            <col style="width:190px;">
+                            <col style="width:130px;">
+                            <col style="width:200px;">
+                        </colgroup>
                         <thead>
                             <tr>
                                 <th style="position:sticky; top:0; z-index:2; background:#f8fafc; border-bottom:2px solid #cbd5e1; padding:0.75rem 1rem; text-align:left; font-weight:700; color:#475569; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em; width:90px;">Código</th>
@@ -14096,7 +14208,7 @@ window.filtrarTabelaHistoricoClientes = function(context = 'page') {
     const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const q = normStr(inputEl ? inputEl.value.trim() : '');
     const qDigits = String(inputEl ? inputEl.value : '').replace(/\D/g, '');
-    const lista = _clientesCache || [];
+    const lista = isModal ? (_clientesCache || []) : window._filtrarClientesParaModoTela(_clientesCache || []);
 
     const fmtDataCad = (raw) => {
         const s = String(raw || '').trim();
@@ -14252,7 +14364,9 @@ window.abrirModalPesquisaCentralizador = async function(targetInputId = 'cli-cen
     const renderRows = (termo = '') => {
         const q = normStr(termo.trim());
         const qDigits = String(termo || '').replace(/\D/g, '');
-        const lista = _clientesCache || [];
+        const lista = targetInputId === 'cli-centralizador'
+            ? window._filtrarClientesParaModoTela(_clientesCache || [])
+            : (_clientesCache || []);
         const filtrados = !q ? lista : lista.filter(c => {
             const cod = String(c.codigo || '').toLowerCase();
             const razao = normStr(c.nome_razao_social);
@@ -14313,7 +14427,10 @@ window.buscarCentralizadorCNPJ = async function(targetInputId = 'cli-centralizad
         const qNorm = normStr(raw);
         const qDigits = raw.replace(/\D/g, '');
 
-        const lista = await window.obterClientesCache();
+        const listaBaseCent = await window.obterClientesCache();
+        const lista = targetInputId === 'cli-centralizador'
+            ? window._filtrarClientesParaModoTela(listaBaseCent)
+            : listaBaseCent;
 
         let matches = [];
 
@@ -14442,7 +14559,8 @@ window.buscarCNPJ = async function() {
     try {
         await new Promise(r => setTimeout(r, 30));
         const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-        const lista = await window.obterClientesCache();
+        const listaCompleta = await window.obterClientesCache();
+        const lista = window._filtrarClientesParaModoTela(listaCompleta);
 
         if (cnpj.length === 11 && cnpj.length === cnpjRaw.replace(/[.\-\/\s]/g, '').length) {
             const cnpjNoZero = cnpj.replace(/^0+/, '');
@@ -14510,6 +14628,19 @@ window.buscarCNPJ = async function() {
         const foundCli = matchesCli[0];
         if (foundCli) {
             await window.carregarClienteParaEdicao(foundCli.id, true);
+        } else if (window._ehModoProspeccaoCliente()) {
+            const jaExisteForaProsp = (listaCompleta || []).find(c => {
+                const cDoc = (c.cpf_cnpj || '').replace(/\D/g, '');
+                return cDoc && (cDoc === cnpj || cDoc.replace(/^0+/, '') === cnpjNoZero);
+            });
+            if (jaExisteForaProsp) {
+                window.mostrarAvisoSemFecharModal(
+                    'Cliente já cadastrado na base geral',
+                    'Este CPF/CNPJ já está cadastrado na tela geral de Clientes. Na tela de Prospecção apenas é possível pesquisar clientes cadastrados por esta tela.',
+                    'warning'
+                );
+                return;
+            }
         }
 
         const result = await apiGet(`/consulta-cnpj/${cnpj}`);
@@ -14593,8 +14724,8 @@ window.buscarCNPJ = async function() {
 
         // Atualizar as opções do centralizador dinamicamente e verificar IM na base interna!
         await atualizarClienteCentralizadorOptions();
-        if (Array.isArray(_clientesCache) && document.getElementById('cli-im') && !document.getElementById('cli-im').value) {
-            const existingCli = _clientesCache.find(c => (c.cpf_cnpj || '').replace(/\D/g, '') === cnpj && c.inscricao_municipal);
+        if (Array.isArray(lista) && document.getElementById('cli-im') && !document.getElementById('cli-im').value) {
+            const existingCli = lista.find(c => (c.cpf_cnpj || '').replace(/\D/g, '') === cnpj && c.inscricao_municipal);
             if (existingCli) document.getElementById('cli-im').value = existingCli.inscricao_municipal;
         }
 
@@ -14653,9 +14784,10 @@ window.abrirWhatsApp = function() {
 
 window.abrirModalPesquisaCliente = async function(initialQuery = '') {
     try {
-        const clientes = await window.obterClientesCache();
+        const clientesBase = await window.obterClientesCache();
+        const clientes = window._filtrarClientesParaModoTela(clientesBase);
         if (!clientes || clientes.length === 0) {
-            Swal.fire('Aviso', 'Nenhum cliente cadastrado ainda.', 'info');
+            Swal.fire('Aviso', window._ehModoProspeccaoCliente() ? 'Nenhum cliente cadastrado por esta tela de Prospecção ainda.' : 'Nenhum cliente cadastrado ainda.', 'info');
             return;
         }
         window._pesquisaClientesCache = clientes;
@@ -14735,6 +14867,10 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
     try {
         const c = await apiGet(`/clientes/${id}`);
         if (!c) throw new Error('Cliente não encontrado.');
+        if (window._ehModoProspeccaoCliente() && Number(c.origem_prospeccao) !== 1) {
+            window.mostrarAvisoSemFecharModal('Acesso restrito na Prospecção', 'Na tela de Prospecção apenas é possível pesquisar clientes cadastrados por esta tela.', 'warning');
+            return;
+        }
 
         _clienteEditandoId = c.id;
         document.getElementById('cli-codigo').value = c.codigo || '';
@@ -15676,7 +15812,7 @@ window.encaminharNovoContato = async function(btnEl = null) {
                 email: document.getElementById('cli-email')?.value || ''
             };
         } else {
-            const clientes = await window.obterClientesCache();
+            const clientes = window._filtrarClientesParaModoTela(await window.obterClientesCache());
             if (_clienteEditandoId) {
                 client = clientes.find(c => Number(c.id) === Number(_clienteEditandoId));
             }
@@ -16317,11 +16453,15 @@ window.abrirModalPesquisaContatoCliente = async function(btnEl = null) {
             return;
         }
 
+        const isModalCtx = !!(document.getElementById('modal-cli-subview-cadastro') && document.getElementById('modal-cli-subview-cadastro').offsetParent !== null);
+        const listaClientesEscopo = isModalCtx
+            ? (await window.obterClientesCache())
+            : window._filtrarClientesParaModoTela(await window.obterClientesCache());
         let client = null;
         if (_clienteEditandoId || _modalClienteEditandoId) {
             client = { id: _clienteEditandoId || _modalClienteEditandoId, codigo: codigoVal };
         } else {
-            const clientes = await window.obterClientesCache();
+            const clientes = listaClientesEscopo;
             if (!client && codigoVal) {
                 client = clientes.find(c => String(c.codigo) === String(codigoVal));
             }
@@ -16355,9 +16495,14 @@ window.abrirModalPesquisaContatoCliente = async function(btnEl = null) {
             return;
         }
 
-        // Fetch all contacts to allow searching and selecting
-        const allContatos = await apiGet('/contatos') || [];
-        window._modalAllContatos = allContatos;
+        // Fetch contacts (na Prospecção exibe apenas contatos de clientes cadastrados na Prospecção)
+        const allContatosRaw = await apiGet('/contatos') || [];
+        if (!isModalCtx && window._ehModoProspeccaoCliente()) {
+            const idsProsp = new Set((listaClientesEscopo || []).map(x => Number(x.id)));
+            window._modalAllContatos = allContatosRaw.filter(ct => ct && ct.cliente_id && idsProsp.has(Number(ct.cliente_id)));
+        } else {
+            window._modalAllContatos = allContatosRaw;
+        }
 
         Swal.fire({
             title: '<div style="font-size:1.15rem; font-weight:700; color:#1e293b; text-align:left; border-bottom:2px solid #e2e8f0; padding-bottom:8px;"><i class="ph ph-magnifying-glass"></i> Pesquisar Contatos do Cliente</div>',
@@ -16596,7 +16741,8 @@ window.abrirModalNovoContato = function() {
     });
 };
 
-window.salvarCliente = async function() {
+window.salvarCliente = async function(btnEl = null) {
+    const btnSalvarCli = btnEl || document.getElementById('btn-salvar-cliente-main');
     const cpfCnpj = (document.getElementById('cli-cpf-cnpj')?.value || '').trim();
     const razaoSocial = (document.getElementById('cli-razao-social')?.value || '').trim();
     const nomeFantasia = (document.getElementById('cli-nome-fantasia')?.value || '').trim();
@@ -16726,9 +16872,13 @@ window.salvarCliente = async function() {
         anexo_arquivos: '',
         observacoes: document.getElementById('cli-observacoes')?.value || '',
         ramo_atividade: document.getElementById('cli-ramo-atividade')?.value || '',
+        origem_prospeccao: !_clienteEditandoId ? (window._ehModoProspeccaoCliente() ? 1 : 0) : undefined,
         criado_por: document.getElementById('cli-cad-usuario')?.value || (_clienteEditandoId ? '' : window.obterNomeUsuarioLogado())
     };
 
+    if (typeof window.ativarLoadingBotao === 'function' && btnSalvarCli) {
+        window.ativarLoadingBotao(btnSalvarCli, 'Salvando...');
+    }
     try {
         let res;
         if (_clienteEditandoId) {
@@ -16770,6 +16920,10 @@ window.salvarCliente = async function() {
     } catch (e) {
         console.error(e);
         alert(e.message || 'Erro de comunicação com o servidor.');
+    } finally {
+        if (typeof window.restaurarLoadingBotao === 'function' && btnSalvarCli) {
+            window.restaurarLoadingBotao(btnSalvarCli);
+        }
     }
 };
 
@@ -31509,6 +31663,7 @@ window.abrirModalVincularClienteGrupoInterveniente = async function(escopo = 'ma
 
     const centralizadorLabel = (codAtual && codAtual.toUpperCase() !== 'AUTO') ? `${codAtual} - ${razaoAtual}` : razaoAtual;
     let lista = await window.obterClientesCache(true).catch(() => []);
+    if (escopo === 'main') lista = window._filtrarClientesParaModoTela(lista);
     const norm = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
     const existingOverlay = document.getElementById('custom-vincular-cli-grupo-overlay');
@@ -31729,6 +31884,9 @@ window.buscarClientesComNomeParecido = async function(razaoSocial, nomeFantasia,
     let lista = Array.isArray(_clientesCache) && _clientesCache.length > 0 ? _clientesCache : [];
     if (!lista.length && typeof window.obterClientesCache === 'function') {
         lista = await window.obterClientesCache().catch(() => []);
+    }
+    if (typeof window._filtrarClientesParaModoTela === 'function') {
+        lista = window._filtrarClientesParaModoTela(lista);
     }
 
     const similares = [];

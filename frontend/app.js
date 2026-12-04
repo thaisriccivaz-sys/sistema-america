@@ -849,6 +849,7 @@ const BREADCRUMB_MAP = {
     'comercial-comissao': { path: 'Comercial → Comissão', code: 'COM003' },
     'comercial-enderecos': { path: 'Comercial → Endereços', code: 'COM004' },
     'comercial-clientes': { path: 'Comercial → Clientes', code: 'COM005' },
+    'comercial-prospeccao': { path: 'Comercial → Prospecção', code: 'COM023' },
     'comercial-contatos': { path: 'Comercial → Contatos', code: 'COM006' },
     'comercial-eventos': { path: 'Comercial → Cadastros → Evento', code: 'COM009' },
     'comercial-modelos-propostas': { path: 'Comercial → Administração → Modelo Proposta', code: 'COM007' },
@@ -1066,6 +1067,7 @@ window.carregarPermissoesOnline = async function () {
         if (mapPerms['comercial-proposta'] || mapPerms['comercial-contratos']) {
             if (mapPerms['comercial-enderecos'] === undefined) mapPerms['comercial-enderecos'] = true;
             if (mapPerms['comercial-clientes'] === undefined) mapPerms['comercial-clientes'] = true;
+            if (mapPerms['comercial-prospeccao'] === undefined) mapPerms['comercial-prospeccao'] = true;
             if (mapPerms['comercial-contatos'] === undefined) mapPerms['comercial-contatos'] = true;
             if (mapPerms['comercial-eventos'] === undefined) mapPerms['comercial-eventos'] = true;
             if (mapPerms['comercial-modelos-propostas'] === undefined) mapPerms['comercial-modelos-propostas'] = true;
@@ -1306,7 +1308,7 @@ function updateBreadcrumb(key) {
     const starBtn = document.getElementById('btn-star-page');
     if (starBtn && entryObj) {
         starBtn.style.color = pageColor;
-        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
+        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-prospeccao' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
         if (isSimplePage) {
             starBtn.style.display = 'flex';
         } else {
@@ -1441,6 +1443,7 @@ const TAB_META = {
     'comercial-modelos-contrato': { color: '#7048e8', icon: 'ph-file-doc', title: 'Modelos Contratos' },
     'comercial-enderecos': { color: '#7048e8', icon: 'ph-map-pin', title: 'Endereços' },
     'comercial-clientes': { color: '#7048e8', icon: 'ph-user-plus', title: 'Clientes' },
+    'comercial-prospeccao': { color: '#7048e8', icon: 'ph-binoculars', title: 'Prospecção' },
     'comercial-contatos': { color: '#7048e8', icon: 'ph-address-book', title: 'Contatos' },
     'comercial-eventos': { color: '#7048e8', icon: 'ph-calendar-star', title: 'Eventos' },
     'comercial-comissao': { color: '#7048e8', icon: 'ph-currency-circle-dollar', title: 'Comissão' },
@@ -1597,6 +1600,7 @@ window.navigateToTab = function (tabId) {
         'comercial-modelos-contrato': 'modelos-contrato',
         'comercial-enderecos': 'enderecos',
         'comercial-clientes': 'cadastro-cliente',
+        'comercial-prospeccao': 'prospeccao-cliente',
         'comercial-contatos': 'cadastro-contatos',
         'comercial-eventos': 'cadastro-eventos',
         'comercial-servicos-precificacao': 'servicos-precificacao'
@@ -1931,6 +1935,7 @@ function navigateTo(target) {
         'comercial-modelos-contrato': 'modelos-contrato',
         'comercial-enderecos': 'enderecos',
         'comercial-clientes': 'cadastro-cliente',
+        'comercial-prospeccao': 'prospeccao-cliente',
         'comercial-contatos': 'cadastro-contatos',
         'comercial-eventos': 'cadastro-eventos',
         'comercial-servicos-precificacao': 'servicos-precificacao'
