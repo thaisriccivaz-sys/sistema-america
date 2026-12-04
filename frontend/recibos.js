@@ -1327,15 +1327,29 @@ function _buildRecibosLayout(mesAt, anoAt) {
   <!-- TABELA -->
   <div class="card" style="border-radius:12px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.06);">
     <div style="overflow-x:auto;overflow-y:auto;max-height:65vh;">
-      <table style="width:100%;border-collapse:collapse;font-size:.85rem;">
+      <table style="table-layout:fixed;width:1032px;min-width:100%;border-collapse:collapse;font-size:.85rem;">
+        <colgroup>
+          <col style="width:40px;">
+          <col style="width:170px;">
+          <col style="width:130px;">
+          <col style="width:62px;">
+          <col style="width:62px;">
+          <col style="width:80px;">
+          <col style="width:62px;">
+          <col style="width:80px;">
+          <col style="width:62px;">
+          <col style="width:62px;">
+          <col style="width:62px;">
+          <col style="width:80px;">
+          <col style="width:80px;">
+        </colgroup>
         <thead style="position:sticky;top:0;z-index:10;box-shadow:0 2px 4px rgba(0,0,0,0.05);">
           <tr id="rec-thead-tr" style="background:#f1f5f9;border-bottom:2px solid #e2e8f0;">
-            <th style="position:sticky;top:0;background:#f1f5f9;padding:.7rem .5rem;width:36px;z-index:11;"></th>
+            <th style="position:sticky;top:0;background:#f1f5f9;padding:.7rem .5rem;width:40px;z-index:11;"></th>
             <th style="position:sticky;top:0;background:#f1f5f9;padding:.7rem 1rem;text-align:left;color:#475569;font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" onclick="window.ordenarRecibos('nome')">Colaborador <i class="ph ${_recibosSortCol==='nome'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='nome'?'1':'0.3'}"></i></th>
             <th style="position:sticky;top:0;background:#f1f5f9;padding:.7rem .5rem;text-align:left;color:#475569;font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" onclick="window.ordenarRecibos('cargo')">Depto <i class="ph ${_recibosSortCol==='cargo'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='cargo'?'1':'0.3'}"></i></th>
-            <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Dias Úteis VT (26→25)" onclick="window.ordenarRecibos('diasUteisVT')">Dias<br>VT <i class="ph ${_recibosSortCol==='diasUteisVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='diasUteisVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
+            <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Dias VT (26→25, já somado com extras)" onclick="window.ordenarRecibos('diasUteisVT')">Dias<br>VT <i class="ph ${_recibosSortCol==='diasUteisVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='diasUteisVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
             <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Faltas VT (26→25)" onclick="window.ordenarRecibos('faltasVTN')">Faltas<br>VT <i class="ph ${_recibosSortCol==='faltasVTN'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='faltasVTN'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
-            <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Extras VT (dias fora da escala)" onclick="window.ordenarRecibos('extrasVT')">Extras<br>VT <i class="ph ${_recibosSortCol==='extrasVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='extrasVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
             <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Valor VT" onclick="window.ordenarRecibos('valorVT')">Valor<br>VT <i class="ph ${_recibosSortCol==='valorVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='valorVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
             
             <th style="position:sticky;top:0;background:#8aa0fe;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Faltas VC" onclick="window.ordenarRecibos('faltasVT')">Faltas<br>VC <i class="ph ${_recibosSortCol==='faltasVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='faltasVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
@@ -1343,10 +1357,12 @@ function _buildRecibosLayout(mesAt, anoAt) {
             <th style="position:sticky;top:0;background:#adfca9;padding:.7rem .5rem;text-align:center;color:#475569;font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Dias > 3h extra" onclick="window.ordenarRecibos('jantar')">Jantar <i class="ph ${_recibosSortCol==='jantar'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='jantar'?'1':'0.3'}"></i></th>
             <th style="position:sticky;top:0;background:#adfca9;padding:.7rem .5rem;text-align:center;color:#475569;font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Folgas VR" onclick="window.ordenarRecibos('folgasVR')">Folgas<br>VR <i class="ph ${_recibosSortCol==='folgasVR'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='folgasVR'?'1':'0.3'}"></i></th>
             <th style="position:sticky;top:0;background:#adfca9;padding:.7rem .5rem;text-align:center;color:#475569;font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Faltas VR" onclick="window.ordenarRecibos('faltasVR')">Faltas<br>VR <i class="ph ${_recibosSortCol==='faltasVR'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='faltasVR'?'1':'0.3'}"></i></th>
+            <th style="position:sticky;top:0;background:#adfca9;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;white-space:nowrap;" title="Valor Total VR">Valor<br>VR</th>
+            <th style="position:sticky;top:0;background:#fef9c3;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;white-space:nowrap;" title="Vale Alimentação (fixo mensal)">Valor<br>VA</th>
           </tr>
         </thead>
         <tbody id="rec-tbody">
-          <tr><td colspan="12" style="text-align:center;padding:3rem;color:#94a3b8;">
+          <tr><td colspan="13" style="text-align:center;padding:3rem;color:#94a3b8;">
             <i class="ph ph-spinner" style="font-size:1.5rem;animation:rec-spin 1s linear infinite;display:block;margin-bottom:.6rem;"></i>
             Carregando colaboradores...
           </td></tr>
@@ -1391,7 +1407,7 @@ async function _loadColabs() {
     } catch (e) {
         console.error('[Recibos] Erro ao carregar:', e);
         const tbody = document.getElementById('rec-tbody');
-        if (tbody) tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:2rem;color:#ef4444;">
+        if (tbody) tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:2rem;color:#ef4444;">
             <i class="ph ph-warning-circle" style="font-size:1.5rem;display:block;margin-bottom:.5rem;"></i>
             Erro ao carregar colaboradores: ${e.message}</td></tr>`;
     }
@@ -1490,6 +1506,18 @@ function _filtrarERendar() {
                 valA = selA.diasExtra || 0;
                 valB = selB.diasExtra || 0;
                 break;
+            case 'diasUteisVT':
+                valA = (selA.diasUteisVT || 0) + (selA.extrasVT || 0);
+                valB = (selB.diasUteisVT || 0) + (selB.extrasVT || 0);
+                break;
+            case 'faltasVTN':
+                valA = selA.faltasVTN || 0;
+                valB = selB.faltasVTN || 0;
+                break;
+            case 'valorVT':
+                valA = selA.valVTEdit != null ? Number(selA.valVTEdit) : (selA.valorVT || 0);
+                valB = selB.valVTEdit != null ? Number(selB.valVTEdit) : (selB.valorVT || 0);
+                break;
             case 'folgas':
             case 'folgasVT':
             case 'folgasVR':
@@ -1578,12 +1606,11 @@ function _renderTabela() {
     const trHead = document.getElementById('rec-thead-tr');
     if (trHead) {
         trHead.innerHTML = `
-            <th style="position:sticky;top:0;background:#f1f5f9;padding:.7rem .5rem;width:36px;z-index:11;"></th>
+            <th style="position:sticky;top:0;background:#f1f5f9;padding:.7rem .5rem;width:40px;z-index:11;"></th>
             <th style="position:sticky;top:0;background:#f1f5f9;padding:.7rem 1rem;text-align:left;color:#475569;font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" onclick="window.ordenarRecibos('nome')">Colaborador <i class="ph ${_recibosSortCol==='nome'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='nome'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
             <th style="position:sticky;top:0;background:#f1f5f9;padding:.7rem 1rem;text-align:left;color:#475569;font-weight:600;font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" onclick="window.ordenarRecibos('cargo')">Cargo / Depto <i class="ph ${_recibosSortCol==='cargo'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='cargo'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
-            <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Dias Úteis VT (26→25)" onclick="window.ordenarRecibos('diasUteisVT')">Dias<br>VT <i class="ph ${_recibosSortCol==='diasUteisVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='diasUteisVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
+            <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Dias VT (26→25, já somado com extras)" onclick="window.ordenarRecibos('diasUteisVT')">Dias<br>VT <i class="ph ${_recibosSortCol==='diasUteisVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='diasUteisVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
             <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Faltas VT (26→25)" onclick="window.ordenarRecibos('faltasVTN')">Faltas<br>VT <i class="ph ${_recibosSortCol==='faltasVTN'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='faltasVTN'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
-            <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Extras VT (dias fora da escala)" onclick="window.ordenarRecibos('extrasVT')">Extras<br>VT <i class="ph ${_recibosSortCol==='extrasVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='extrasVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
             <th style="position:sticky;top:0;background:#fbb6ce;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Valor VT" onclick="window.ordenarRecibos('valorVT')">Valor<br>VT <i class="ph ${_recibosSortCol==='valorVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='valorVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
             
             <th style="position:sticky;top:0;background:#8aa0fe;padding:.7rem .4rem;text-align:center;color:#475569;font-weight:600;font-size:.65rem;text-transform:uppercase;letter-spacing:.04em;z-index:11;cursor:pointer;user-select:none;white-space:nowrap;" title="Faltas VC" onclick="window.ordenarRecibos('faltasVT')">Faltas<br>VC <i class="ph ${_recibosSortCol==='faltasVT'?(_recibosSortAsc?'ph-caret-up':'ph-caret-down'):'ph-caret-up'}" style="opacity:${_recibosSortCol==='faltasVT'?'1':'0.3'};vertical-align:middle;margin-left:4px;"></i></th>
@@ -1597,7 +1624,7 @@ function _renderTabela() {
     }
 
     if (!_recibosFiltrados.length) {
-        tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;padding:2.5rem;color:#94a3b8;">
+        tbody.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:2.5rem;color:#94a3b8;">
             <i class="ph ph-users" style="font-size:2rem;display:block;margin-bottom:.5rem;"></i>
             Nenhum colaborador encontrado.</td></tr>`;
         _atualizarContador(); return;
@@ -1690,9 +1717,9 @@ function _renderTabela() {
           </td>
           <td style="padding:.45rem .2rem;text-align:center;background:#fbb6ce;">
             ${window._isVT(m) ? `
-            <input type="number" min="0" max="35" value="${s.diasUteisVT||''}"
-              style="width:36px;padding:.2rem .1rem;border:1px solid #f9a8d4;border-radius:6px;text-align:center;font-size:.75rem;font-weight:600;color:${(s.edited_fields && s.edited_fields.diasUteisVT) ? '#dc2626' : ((s.diasUteisVT||0)>0?'#1e293b':'#94a3b8')};"
-              placeholder="0" title="Dias Úteis VT (26→25)"
+            <input type="number" min="0" max="35" value="${((s.diasUteisVT||0)+(s.extrasVT||0))||''}"
+              style="width:36px;padding:.2rem .1rem;border:1px solid #f9a8d4;border-radius:6px;text-align:center;font-size:.75rem;font-weight:600;color:${(s.edited_fields && (s.edited_fields.diasUteisVT || s.edited_fields.extrasVT)) ? '#dc2626' : (((s.diasUteisVT||0)+(s.extrasVT||0))>0?'#1e293b':'#94a3b8')};"
+              placeholder="0" title="Dias VT (26→25, já somado com extras)"
               onchange="window.atualizarDadosReciboColab(${c.id},'diasUteisVT',this.value)">` : '<span style="color:#cbd5e1;font-size:.8rem;">—</span>'}
           </td>
           <td style="padding:.45rem .2rem;text-align:center;background:#fbb6ce;">
@@ -1701,13 +1728,6 @@ function _renderTabela() {
               style="width:36px;padding:.2rem .1rem;border:1px solid #f9a8d4;border-radius:6px;text-align:center;font-size:.75rem;font-weight:600;color:${(s.edited_fields && s.edited_fields.faltasVTN) ? '#dc2626' : ((s.faltasVTN||0)>0?'#1e293b':'#94a3b8')};"
               placeholder="0" title="Faltas VT (26→25)"
               onchange="window.atualizarDadosReciboColab(${c.id},'faltasVTN',this.value)">` : '<span style="color:#cbd5e1;font-size:.8rem;">—</span>'}
-          </td>
-          <td style="padding:.45rem .2rem;text-align:center;background:#fbb6ce;">
-            ${window._isVT(m) ? `
-            <input type="number" min="0" max="35" value="${s.extrasVT||''}"
-              style="width:36px;padding:.2rem .1rem;border:1px solid #f9a8d4;border-radius:6px;text-align:center;font-size:.75rem;font-weight:600;color:${(s.edited_fields && s.edited_fields.extrasVT) ? '#dc2626' : ((s.extrasVT||0)>0?'#1e293b':'#94a3b8')};"
-              placeholder="0" title="Extras VT (dias fora da escala)"
-              onchange="window.atualizarDadosReciboColab(${c.id},'extrasVT',this.value)">` : '<span style="color:#cbd5e1;font-size:.8rem;">—</span>'}
           </td>
           <td style="padding:.45rem .2rem;text-align:center;background:#fbb6ce;">
             ${window._isVT(m) ? `
@@ -2068,6 +2088,10 @@ window.atualizarDadosReciboColab = function (id, campo, valor) {
     _recibosSelecoes[id].is_editado = true;
     _recibosSelecoes[id].edited_fields = _recibosSelecoes[id].edited_fields || {};
     _recibosSelecoes[id].edited_fields[campo] = true;
+    if (campo === 'diasUteisVT') {
+        _recibosSelecoes[id].extrasVT = 0;
+        delete _recibosSelecoes[id].edited_fields.extrasVT;
+    }
     
     if (window.event && window.event.target) {
         window.event.target.style.color = '#dc2626';
@@ -2917,12 +2941,13 @@ window._recBuscarVT = async function () {
                     extrasVT  = 0;
                 }
 
+                const diasTotaisVT = diasUteisVT + extrasVT;
                 const tarifaDiaria = (parseFloat(c.valor_transporte) || 0) * 2;
-                const valorVT = Math.max(0, (diasUteisVT - faltasVTN + extrasVT)) * tarifaDiaria;
+                const valorVT = Math.max(0, (diasTotaisVT - faltasVTN)) * tarifaDiaria;
 
-                s.diasUteisVT = diasUteisVT;
+                s.diasUteisVT = diasTotaisVT;
                 s.faltasVTN   = faltasVTN;
-                s.extrasVT    = extrasVT;
+                s.extrasVT    = 0;
                 s.valorVT     = valorVT;
                 s.vtStatus    = 'ok';
                 s.valVTEdit   = null;
@@ -3189,18 +3214,24 @@ window.carregarHistoricoRecibos = async function () {
                     _recibosSelecoes[h.colaborador_id].valVTEdit = h.valor_vt_editado != null ? h.valor_vt_editado : null;
                     _recibosSelecoes[h.colaborador_id].valVREdit = h.valor_vr_editado != null ? h.valor_vr_editado : null;
                     
-                    // Fields exclusivos do VT
-                    _recibosSelecoes[h.colaborador_id].diasUteisVT = h.dias_uteis_vt != null ? h.dias_uteis_vt : 0;
+                    // Fields exclusivos do VT (Extras VT já unificado em Dias VT)
+                    const _histDiasVT = (Number(h.dias_uteis_vt) || 0) + (Number(h.extras_vt) || 0);
+                    _recibosSelecoes[h.colaborador_id].diasUteisVT = _histDiasVT;
                     _recibosSelecoes[h.colaborador_id].faltasVTN = h.faltas_vtn != null ? h.faltas_vtn : 0;
-                    _recibosSelecoes[h.colaborador_id].extrasVT = h.extras_vt != null ? h.extras_vt : 0;
+                    _recibosSelecoes[h.colaborador_id].extrasVT = 0;
                     _recibosSelecoes[h.colaborador_id].valorVT = h.valor_vt != null ? h.valor_vt : 0;
-                    if (h.dias_uteis_vt > 0 || h.faltas_vtn > 0 || h.extras_vt > 0) {
+                    if (_histDiasVT > 0 || h.faltas_vtn > 0) {
                         _recibosSelecoes[h.colaborador_id].vtStatus = 'ok';
                     }
 
                     if (h.edited_fields) {
                         try {
-                            _recibosSelecoes[h.colaborador_id].edited_fields = JSON.parse(h.edited_fields);
+                            const _efParsed = JSON.parse(h.edited_fields) || {};
+                            if (_efParsed.extrasVT) {
+                                _efParsed.diasUteisVT = true;
+                                delete _efParsed.extrasVT;
+                            }
+                            _recibosSelecoes[h.colaborador_id].edited_fields = _efParsed;
                             if (Object.keys(_recibosSelecoes[h.colaborador_id].edited_fields).length > 0) {
                                 _recibosSelecoes[h.colaborador_id].is_editado = true;
                             }
@@ -3755,7 +3786,7 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                         fontColor = '#b91c1c';
                     } else if (isFolgaNaoTrabalhada) {
                         bg = '#cdd1d4';
-                    } else if (atrasoMinutos > 0) {
+                    } else if (!isSimples && atrasoMinutos > 0) {
                         bg = '#fde047';
                     } else if (ex100 > 15) {
                         bg = '#93c5fd';
@@ -3776,8 +3807,6 @@ window.baixarConferenciaPonto = async function (modoSimples = false) {
                         bg = '#cdd1d4';
                     } else if (elegivelJantar) {
                         bg = '#cb79ff';
-                    } else if (atrasoMinutos > 0) {
-                        bg = '#fde047';
                     } else {
                         bg = '#fff';
                     }
