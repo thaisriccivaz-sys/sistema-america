@@ -3976,13 +3976,26 @@ window.switchPropostaTab = function(tab) {
                         window.salvarSnapshotEstadoFormComercial(modoNovo);
                     }
                 }
-            } else if (typeof window.verificarBloqueioFaturamentoProposta === 'function') {
-                window.verificarBloqueioFaturamentoProposta();
+            } else {
+                if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+                    window.atualizarVisibilidadeBotoesPosSalvoProposta();
+                }
+                if (typeof window.verificarBloqueioFaturamentoProposta === 'function') {
+                    window.verificarBloqueioFaturamentoProposta();
+                }
             }
         }
         if (tab === 'cadastro-cliente') {
+            const deveResetarMenuCli = window._resetarTelaClienteAoAbrirMenu === window._modoTelaCliente;
+            if (deveResetarMenuCli) window._resetarTelaClienteAoAbrirMenu = null;
             if (viewCadastroCliente.innerHTML.trim() === '') {
                 _renderCadastroClienteInt();
+                if (typeof window.limparFormCliente === 'function') window.limparFormCliente();
+                if (typeof window.switchAbaCliente === 'function') window.switchAbaCliente('cadastro');
+            } else if (deveResetarMenuCli) {
+                if (window._snapshotsTelaCliente) window._snapshotsTelaCliente[window._modoTelaCliente] = null;
+                if (typeof window.switchAbaCliente === 'function') window.switchAbaCliente('cadastro');
+                if (typeof window.limparFormCliente === 'function') window.limparFormCliente();
             } else if (mudouModoTelaCliente && typeof window.restaurarSnapshotEstadoTelaCliente === 'function') {
                 window.restaurarSnapshotEstadoTelaCliente(window._modoTelaCliente);
             }
@@ -3994,8 +4007,14 @@ window.switchPropostaTab = function(tab) {
                 window.limparFormContato();
             }
         }
-        if (tab === 'enderecos' && viewEnderecos.innerHTML.trim() === '') {
-            _renderEnderecosInt();
+        if (tab === 'enderecos') {
+            const deveResetarMenuEnd = Boolean(window._resetarTelaEnderecosAoAbrirMenu);
+            window._resetarTelaEnderecosAoAbrirMenu = false;
+            if (viewEnderecos.innerHTML.trim() === '') {
+                _renderEnderecosInt();
+            } else if (deveResetarMenuEnd && typeof window.pageLimparTelaEnderecosParaNovo === 'function') {
+                window.pageLimparTelaEnderecosParaNovo();
+            }
         }
         if (tab === 'cadastro-eventos' && typeof window._renderCadastroEventosInt === 'function') {
             window._renderCadastroEventosInt();
@@ -4963,8 +4982,8 @@ function _renderFormPropostaInt() {
                     <div style="width: 4px;"></div>
 
                     <!-- Text Buttons -->
-                    <button id="btn-prop-novo" onclick="limparFormPropostaNovo();" style="background:#3b82f6; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${window._modoTelaComercial === 'contrato' ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'" onfocus="this.blur()">
-                        <i class="ph ph-file-text" style="font-size:1rem;"></i> Novo
+                    <button type="button" id="btn-prop-novo" onclick="limparFormPropostaNovo();" style="background:#3b82f6; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${isModoContratoRender ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'" onfocus="this.blur()">
+                        <i class="ph ph-plus-circle" style="font-size:1rem;"></i> Nova Proposta
                     </button>
                     <button type="button" id="btn-prop-duplicar" onclick="window.duplicarPropostaAtual()" style="display:${(isNovo || window._modoTelaComercial === 'contrato') ? 'none' : 'inline-flex'}; background:#0284c7; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#0369a1'" onmouseout="this.style.background='#0284c7'" onfocus="this.blur()">
                         <i class="ph ph-copy" style="font-size:1rem;"></i> Duplicar
@@ -6104,6 +6123,15 @@ function _renderFormPropostaInt() {
             });
         }
     }
+    if (window._modoTelaComercial !== 'contrato') {
+        const btnNovoSempre = document.getElementById('btn-prop-novo');
+        if (btnNovoSempre) {
+            btnNovoSempre.style.setProperty('display', 'inline-flex', 'important');
+            btnNovoSempre.disabled = false;
+            btnNovoSempre.style.pointerEvents = 'auto';
+            btnNovoSempre.style.opacity = '1';
+        }
+    }
     if (window._modoTelaComercial === 'contrato' && id && typeof window.sincronizarEMesclarAditivosContratoAberto === 'function') {
         window.sincronizarEMesclarAditivosContratoAberto(id);
     }
@@ -6264,6 +6292,18 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
     const isApOuPreAp = foiAssinadaAssinafy || faseForm === 'APROVADA' || faseForm === 'PRÉ APROVADA' || faseForm === 'APROVADO - ADITIVO ASSINADO' || faseForm === 'ENVIADO PARA ASSINATURA';
     const infoContratoCompleta = window._modoTelaComercial !== 'contrato'
         || window.contratoTemCamposObrigatoriosEnvioPreenchidos(prop);
+
+    const btnNovoProp = document.getElementById('btn-prop-novo');
+    if (btnNovoProp) {
+        if (window._modoTelaComercial === 'contrato') {
+            btnNovoProp.style.setProperty('display', 'none', 'important');
+        } else {
+            btnNovoProp.style.setProperty('display', 'inline-flex', 'important');
+            btnNovoProp.disabled = false;
+            btnNovoProp.style.pointerEvents = 'auto';
+            btnNovoProp.style.opacity = '1';
+        }
+    }
 
     document.querySelectorAll('#prop-toolbar-form .prop-btn-pos-salvo').forEach(btn => {
         if (window._modoTelaComercial === 'contrato' && (btn.id === 'btn-prop-copiar-link' || btn.id === 'btn-prop-desativar-link')) {
@@ -7862,7 +7902,7 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                             <input type="text" id="modal-cli-telefone" value="${client ? (client.telefone || '') : ''}" placeholder="(XX) XXXX-XXXX" oninput="if(typeof window.aplicarMascaraTelefone === 'function') this.value = window.aplicarMascaraTelefone(this.value);" class="mcli-input">
                         </div>
                         <div class="mcli-field">
-                            <label>Celular / WhatsApp *</label>
+                            <label>Celular / WhatsApp</label>
                             <input type="text" id="modal-cli-celular" value="${client ? (client.celular || '') : ''}" placeholder="(XX) XXXXX-XXXX" oninput="if(typeof window.aplicarMascaraTelefone === 'function') this.value = window.aplicarMascaraTelefone(this.value);" class="mcli-input">
                         </div>
                         <div class="mcli-field">
@@ -8681,7 +8721,6 @@ window.modalSalvarCliente = async function(clientId) {
     if (!nomeFantasia) faltantes.push('Nome Fantasia');
     if (!endereco) faltantes.push('Endereço');
     if (!telefone) faltantes.push('Telefone');
-    if (!celular) faltantes.push('Celular / WhatsApp');
 
     if (faltantes.length > 0) {
         window.mostrarAvisoSemFecharModal('Campos Obrigatórios', 'Por favor, preencha os campos obrigatórios: ' + faltantes.join(', ') + '.', 'warning');
@@ -8691,7 +8730,7 @@ window.modalSalvarCliente = async function(clientId) {
         window.mostrarAvisoSemFecharModal('Telefone Incompleto', 'Preencha o Telefone completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
     }
-    if (!window.telefoneCompletoValido(celular)) {
+    if (celular && !window.telefoneCompletoValido(celular)) {
         window.mostrarAvisoSemFecharModal('Celular / WhatsApp Incompleto', 'Preencha o Celular / WhatsApp completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
     }
@@ -10369,6 +10408,9 @@ window.limparFormPropostaNovo = function() {
     _propRegiaoIdentificada = '';
     window._ultimoClienteNomePropostaAtivo = '';
     _renderFormPropostaInt();
+    if (typeof window.atualizarTituloAbaPropostaAtiva === 'function') {
+        window.atualizarTituloAbaPropostaAtiva('');
+    }
     
     // Rolar até o topo do formulário onde a toolbar se torna fixa (sticky)
     const container = document.getElementById('prop-view-form');
@@ -13861,7 +13903,7 @@ function _renderCadastroClienteInt() {
                             <input type="text" id="cli-telefone" placeholder="(XX) XXXX-XXXX" oninput="if(typeof window.aplicarMascaraTelefone === 'function') this.value = window.aplicarMascaraTelefone(this.value);" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
                         </div>
                         <div>
-                            <label class="prop-lbl">Celular / WhatsApp *</label>
+                            <label class="prop-lbl">Celular / WhatsApp</label>
                             <input type="text" id="cli-celular" placeholder="(XX) XXXXX-XXXX" oninput="if(typeof window.aplicarMascaraTelefone === 'function') this.value = window.aplicarMascaraTelefone(this.value);" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
                         </div>
                         <div>
@@ -16756,7 +16798,6 @@ window.salvarCliente = async function(btnEl = null) {
     if (!nomeFantasia) faltantes.push('Nome Fantasia');
     if (!endereco) faltantes.push('Endereço');
     if (!telefone) faltantes.push('Telefone');
-    if (!celular) faltantes.push('Celular / WhatsApp');
 
     if (faltantes.length > 0) {
         window.mostrarAvisoSemFecharModal('Campos Obrigatórios', 'Por favor, preencha os campos obrigatórios: ' + faltantes.join(', ') + '.', 'warning');
@@ -16766,7 +16807,7 @@ window.salvarCliente = async function(btnEl = null) {
         window.mostrarAvisoSemFecharModal('Telefone Incompleto', 'Preencha o Telefone completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
     }
-    if (!window.telefoneCompletoValido(celular)) {
+    if (celular && !window.telefoneCompletoValido(celular)) {
         window.mostrarAvisoSemFecharModal('Celular / WhatsApp Incompleto', 'Preencha o Celular / WhatsApp completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
     }
@@ -19440,35 +19481,23 @@ function _renderEnderecosInt() {
         </div>
     `;
 
-    // Initialize state
+    // Sempre iniciar a tela de Cadastro de Endereços em branco, pronta para novo endereço
+    window.pageLimparTelaEnderecosParaNovo();
+}
+
+window.pageLimparTelaEnderecosParaNovo = function() {
     window._pageSelectedClienteId = null;
     window._pageEnderecos = [];
     window._pageEnderecoEditandoId = null;
-
-    const propClienteInput = document.getElementById('prop-cliente');
-    const clientName = propClienteInput ? propClienteInput.value.trim() : '';
-
-    if (clientName) {
-        apiGet('/clientes').then(clientes => {
-            const matchedClient = (clientes || []).find(c => c.nome_razao_social && c.nome_razao_social.trim() === clientName);
-            if (matchedClient) {
-                window._pageSelectedClienteId = matchedClient.id;
-                document.getElementById('page-cli-codigo').value = matchedClient.codigo || '';
-                document.getElementById('page-cli-razao').value = window.formatarNomeClienteComIcone(matchedClient, matchedClient.grupo_clientes, clientes);
-                document.getElementById('page-cli-fantasia').value = window.formatarNomeClienteComIcone(matchedClient.nome_fantasia || matchedClient.nome_razao_social, matchedClient.grupo_clientes, clientes);
-                document.getElementById('page-cli-data').value = matchedClient.data_cadastro ? (matchedClient.data_cadastro.includes('-') ? matchedClient.data_cadastro.split('-').reverse().join('/') : matchedClient.data_cadastro) : '';
-                window.pageCarregarEnderecos(matchedClient.id);
-            } else {
-                window.pageCarregarEnderecos(null);
-            }
-        }).catch(err => {
-            console.error(err);
-            window.pageCarregarEnderecos(null);
-        });
-    } else {
-        window.pageCarregarEnderecos(null);
+    ['page-cli-codigo', 'page-cli-razao', 'page-cli-fantasia', 'page-cli-data'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    if (typeof window.pageNovoEndereco === 'function') {
+        window.pageNovoEndereco();
     }
-}
+    window.pageCarregarEnderecos(null);
+};
 window.pageCarregarEnderecos = async function(clienteId) {
     try {
         const resAll = await apiGet('/enderecos-entrega') || [];

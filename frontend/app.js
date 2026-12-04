@@ -1783,6 +1783,20 @@ window.closeAppTab = async function (tabId, forceClose = false) {
         window._comercialRelatorios.resetarAbaFechada(tabObjAfter.target.replace('comercial-rel-', ''));
     } else if (tabObjAfter && tabObjAfter.target === 'comercial-dashboard' && window._comercialDashboard && typeof window._comercialDashboard.resetarAbaFechada === 'function') {
         window._comercialDashboard.resetarAbaFechada();
+    } else if (tabObjAfter && tabObjAfter.target === 'comercial-clientes') {
+        if (window._snapshotsTelaCliente) window._snapshotsTelaCliente.clientes = null;
+        if (window._modoTelaCliente !== 'prospeccao' && typeof window.limparFormCliente === 'function' && document.getElementById('form-cadastro-cliente')) {
+            window.limparFormCliente();
+        }
+    } else if (tabObjAfter && tabObjAfter.target === 'comercial-prospeccao') {
+        if (window._snapshotsTelaCliente) window._snapshotsTelaCliente.prospeccao = null;
+        if (window._modoTelaCliente === 'prospeccao' && typeof window.limparFormCliente === 'function' && document.getElementById('form-cadastro-cliente')) {
+            window.limparFormCliente();
+        }
+    } else if (tabObjAfter && tabObjAfter.target === 'comercial-enderecos') {
+        if (typeof window.pageLimparTelaEnderecosParaNovo === 'function' && document.getElementById('prop-view-enderecos')?.innerHTML.trim()) {
+            window.pageLimparTelaEnderecosParaNovo();
+        }
     }
     appOpenTabs.splice(idxAfter, 1);
 
@@ -2099,6 +2113,15 @@ function navigateTo(target) {
         if (typeof window.carregarHistoricoComCred === 'function') setTimeout(() => window.carregarHistoricoComCred(), 80);
     } else if (_comercialSubTabMap[target]) {
         const subTab = _comercialSubTabMap[target];
+        if (target === 'comercial-clientes') {
+            window._resetarTelaClienteAoAbrirMenu = 'clientes';
+            if (window._snapshotsTelaCliente) window._snapshotsTelaCliente.clientes = null;
+        } else if (target === 'comercial-prospeccao') {
+            window._resetarTelaClienteAoAbrirMenu = 'prospeccao';
+            if (window._snapshotsTelaCliente) window._snapshotsTelaCliente.prospeccao = null;
+        } else if (target === 'comercial-enderecos') {
+            window._resetarTelaEnderecosAoAbrirMenu = true;
+        }
         if (document.getElementById('prop-view-lista') && typeof window.switchPropostaTab === 'function') {
             window.switchPropostaTab(subTab);
         } else {

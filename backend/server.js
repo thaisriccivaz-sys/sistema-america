@@ -51256,7 +51256,7 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
   if (!telefoneCompletoValidoServer(d.telefone)) {
     return res.status(400).json({ error: 'Preencha o Telefone completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
-  if (!telefoneCompletoValidoServer(d.celular)) {
+  if (d.celular && String(d.celular).trim() && !telefoneCompletoValidoServer(d.celular)) {
     return res.status(400).json({ error: 'Preencha o Celular / WhatsApp completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   if (d.telefone_2 && String(d.telefone_2).trim() && !telefoneCompletoValidoServer(d.telefone_2)) {
@@ -51439,7 +51439,7 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
   if (!telefoneCompletoValidoServer(d.telefone)) {
     return res.status(400).json({ error: 'Preencha o Telefone completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
-  if (!telefoneCompletoValidoServer(d.celular)) {
+  if (d.celular && String(d.celular).trim() && !telefoneCompletoValidoServer(d.celular)) {
     return res.status(400).json({ error: 'Preencha o Celular / WhatsApp completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   if (d.telefone_2 && String(d.telefone_2).trim() && !telefoneCompletoValidoServer(d.telefone_2)) {
