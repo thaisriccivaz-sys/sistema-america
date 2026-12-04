@@ -1587,6 +1587,8 @@
 
         const cardsEnderecosHtml = listaEnds.map((endTxt, eIdx) => {
             const somaEnd = itensAtivos.reduce((acc, _, pIdx) => acc + (parseInt(dist[eIdx]?.quantidades?.[pIdx] ?? 0, 10) || 0), 0);
+            const zonaDist = typeof window.classificarZonaEnderecoClient === 'function' ? window.classificarZonaEnderecoClient(endTxt) : '';
+            const badgeZonaDist = typeof window.obterBadgeZonaResumoHtml === 'function' ? window.obterBadgeZonaResumoHtml(zonaDist) : '';
             const itensInputsHtml = itensAtivos.map((it, pIdx) => {
                 const qtdTotal = Math.max(1, parseInt(it.quantidade ?? it.qtde ?? 1, 10) || 1);
                 const assoc = associarProdutoComEquipamentoOsLogistica(it, prop);
@@ -1611,6 +1613,7 @@
                     <div style="display:inline-flex; align-items:center; gap:6px; min-width:0; flex:1;">
                         <span style="background:#10b981; color:#fff; border-radius:999px; padding:1px 7px; font-size:0.68rem; font-weight:800; flex-shrink:0;">Endereço #${eIdx + 1}</span>
                         <span style="font-size:0.74rem; font-weight:700; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(endTxt)}">${esc(endTxt)}</span>
+                        ${badgeZonaDist}
                     </div>
                     <span id="cos-dist-total-end-${eIdx}" style="font-size:0.7rem; font-weight:800; padding:1px 8px; border-radius:999px; background:${somaEnd > 0 ? '#eff6ff' : '#fee2e2'}; color:${somaEnd > 0 ? '#1d4ed8' : '#b91c1c'}; border:1px solid ${somaEnd > 0 ? '#bfdbfe' : '#fecaca'};">
                         ${somaEnd > 0 ? `${somaEnd} unid. neste endereço` : 'Nenhum produto vinculado'}
@@ -4231,11 +4234,14 @@
                 const linkAtual = obterLinkMapsDoEnderecoOs(end, state.dadosOs);
                 const linkValido = linkGoogleMapsValidoOs(linkAtual);
                 const endSafeJs = String(end || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const zonaEnd = typeof window.classificarZonaEnderecoClient === 'function' ? window.classificarZonaEnderecoClient(end) : '';
+                const badgeZonaOs = typeof window.obterBadgeZonaResumoHtml === 'function' ? window.obterBadgeZonaResumoHtml(zonaEnd) : '';
                 return `
                 <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:5px 8px;">
                     <div style="display:inline-flex; align-items:center; gap:5px; flex:1.2 1 280px; min-width:220px;">
                         <span style="background:#10b981; color:#fff; border-radius:999px; padding:1px 6px; font-size:0.66rem; font-weight:800; flex-shrink:0;">#${idx + 1}</span>
                         <span style="font-size:0.73rem; font-weight:700; color:#065f46; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(end)}">${esc(end)}</span>
+                        ${badgeZonaOs}
                         ${tipoOk ? `<button type="button" onclick="window._comercialOS.removerEnderecoOsChip(${idx})" title="Remover este endereço de instalação"
                             style="border:none !important; background:#fee2e2 !important; color:#dc2626 !important; cursor:pointer; font-weight:900 !important; font-size:0.8rem !important; padding:0 5px !important; height:19px !important; width:auto !important; border-radius:999px !important; line-height:1; flex-shrink:0;">&times;</button>` : ''}
                     </div>

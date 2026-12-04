@@ -43927,6 +43927,22 @@ function classificarZonaEnderecoServer(endereco) {
         }
     });
 
+    if (regiao === 'Outra') {
+        const cepMatch = raw.match(/\b(\d{5})-?(\d{3})\b/);
+        if (cepMatch) {
+            const p5 = parseInt(cepMatch[1], 10);
+            if (!isNaN(p5) && p5 >= 1000 && p5 <= 9999) {
+                if ((p5 >= 1000 && p5 <= 1399) || (p5 >= 1500 && p5 <= 1599) || (p5 >= 2000 && p5 <= 2799) || (p5 >= 3000 && p5 <= 3899) || (p5 >= 7000 && p5 <= 7299) || (p5 >= 8000 && p5 <= 8299) || (p5 >= 8400 && p5 <= 8499)) {
+                    regiao = 'Zona Central';
+                } else if ((p5 >= 1400 && p5 <= 1499) || (p5 >= 2900 && p5 <= 2999) || (p5 >= 3900 && p5 <= 4799) || (p5 >= 5000 && p5 <= 5199) || (p5 >= 5300 && p5 <= 5899) || (p5 >= 6750 && p5 <= 6799) || (p5 >= 7400 && p5 <= 7499) || (p5 >= 8300 && p5 <= 8399) || (p5 >= 8500 && p5 <= 8599) || (p5 >= 9500 && p5 <= 9599)) {
+                    regiao = 'Zona Amarela';
+                } else {
+                    regiao = 'Zona Vermelha';
+                }
+            }
+        }
+    }
+
     return regiao;
 }
 
@@ -45233,11 +45249,29 @@ app.get('/api/propostas/:id/anexos-contrato', authenticateToken, (req, res) => {
   );
 });
 
+function propostaPossuiOsAtivaServer(row) {
+  if (!row) return false;
+  const numOs = String(row.numero_os || '').trim();
+  if (!numOs) return false;
+  const stNorm = String(row.status_os || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().replace(/\s+/g, ' ').trim();
+  if (!stNorm) return false;
+  return stNorm !== 'OS ESTORNADA' && stNorm !== 'ESTORNADA' && stNorm !== 'CANCELADA';
+}
+
 // POST /api/propostas/:id/anexos-contrato - Adicionar um ou mais anexos por vez ao contrato (Cloudflare R2)
 app.post('/api/propostas/:id/anexos-contrato', authenticateToken, uploadAnexosContratoMem.array('arquivos', 30), async (req, res) => {
   try {
     const propId = Number(req.params.id);
     if (!propId) return res.status(400).json({ error: 'ID do contrato inválido.' });
+
+    const propCheckOs = await new Promise((resolve) => {
+      db.get('SELECT id, numero_os, status_os FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+    });
+    if (propostaPossuiOsAtivaServer(propCheckOs)) {
+      return res.status(400).json({ error: `Este contrato possui a OS Nº ${propCheckOs.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro.` });
+    }
 
     const r2b = require('./utils/r2');
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
@@ -45347,22 +45381,28 @@ app.put('/api/propostas/:id/anexos-contrato/:anexoId', authenticateToken, (req, 
   const novoTitulo = String(req.body?.titulo ?? '').trim();
   const agoraSql = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
-  db.run(
-    'UPDATE comercial_contratos_anexos SET titulo = ?, atualizado_em = ? WHERE id = ? AND proposta_id = ?',
-    [novoTitulo, agoraSql, anexoId, propId],
-    function(err) {
-      if (err) return res.status(500).json({ error: err.message });
-      if (this.changes === 0) return res.status(404).json({ error: 'Anexo não encontrado.' });
-      db.get(
-        'SELECT id, proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, atualizado_em FROM comercial_contratos_anexos WHERE id = ?',
-        [anexoId],
-        (errG, row) => {
-          if (errG) return res.status(500).json({ error: errG.message });
-          res.json({ success: true, anexo: row });
-        }
-      );
+  db.get('SELECT id, numero_os, status_os FROM propostas WHERE id = ?', [propId], (errP, propCheck) => {
+    if (errP) return res.status(500).json({ error: errP.message });
+    if (propostaPossuiOsAtivaServer(propCheck)) {
+      return res.status(400).json({ error: `Este contrato possui a OS Nº ${propCheck.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro.` });
     }
-  );
+    db.run(
+      'UPDATE comercial_contratos_anexos SET titulo = ?, atualizado_em = ? WHERE id = ? AND proposta_id = ?',
+      [novoTitulo, agoraSql, anexoId, propId],
+      function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        if (this.changes === 0) return res.status(404).json({ error: 'Anexo não encontrado.' });
+        db.get(
+          'SELECT id, proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, atualizado_em FROM comercial_contratos_anexos WHERE id = ?',
+          [anexoId],
+          (errG, row) => {
+            if (errG) return res.status(500).json({ error: errG.message });
+            res.json({ success: true, anexo: row });
+          }
+        );
+      }
+    );
+  });
 });
 
 // GET /api/propostas/:id/anexos-contrato/:anexoId/arquivo - Visualizar ou baixar anexo via stream do Cloudflare R2
@@ -45498,6 +45538,13 @@ app.delete('/api/propostas/:id/anexos-contrato/:anexoId', authenticateToken, asy
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
     const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
 
+    const propCheckDel = await new Promise((resolve) => {
+      db.get('SELECT id, numero_os, status_os FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+    });
+    if (propostaPossuiOsAtivaServer(propCheckDel)) {
+      return res.status(400).json({ error: `Este contrato possui a OS Nº ${propCheckDel.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro.` });
+    }
+
     db.get('SELECT * FROM comercial_contratos_anexos WHERE id = ? AND proposta_id = ?', [anexoId, propId], (errG, row) => {
       if (errG) return res.status(500).json({ error: errG.message });
       if (!row) return res.status(404).json({ error: 'Anexo não encontrado.' });
@@ -45528,22 +45575,28 @@ app.patch('/api/propostas/:id/modo-assinatura-contrato', authenticateToken, (req
   const modoVal = modosPermitidos.includes(modoRaw) ? modoRaw : 'sistema';
   const agoraSql = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
 
-  db.run(
-    `UPDATE propostas
-     SET contrato_modo_assinatura = ?,
-         contrato_assinafy_eh_diferenciado = CASE
-           WHEN ? = 'sistema' AND (assinafy_signed_r2_key IS NULL OR TRIM(assinafy_signed_r2_key) = '') THEN 0
-           WHEN ? = 'assinafy_pdf' THEN 1
-           ELSE COALESCE(contrato_assinafy_eh_diferenciado, 0)
-         END,
-         atualizado_em = ?
-     WHERE id = ?`,
-    [modoVal, modoVal, modoVal, agoraSql, propId],
-    function(err) {
-      if (err) return res.status(500).json({ error: err.message });
-      res.json({ success: true, contrato_modo_assinatura: modoVal });
+  db.get('SELECT id, numero_os, status_os FROM propostas WHERE id = ?', [propId], (errChk, propChk) => {
+    if (errChk) return res.status(500).json({ error: errChk.message });
+    if (propostaPossuiOsAtivaServer(propChk)) {
+      return res.status(400).json({ error: `Este contrato possui a OS Nº ${propChk.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro.` });
     }
-  );
+    db.run(
+      `UPDATE propostas
+       SET contrato_modo_assinatura = ?,
+           contrato_assinafy_eh_diferenciado = CASE
+             WHEN ? = 'sistema' AND (assinafy_signed_r2_key IS NULL OR TRIM(assinafy_signed_r2_key) = '') THEN 0
+             WHEN ? = 'assinafy_pdf' THEN 1
+             ELSE COALESCE(contrato_assinafy_eh_diferenciado, 0)
+           END,
+           atualizado_em = ?
+       WHERE id = ?`,
+      [modoVal, modoVal, modoVal, agoraSql, propId],
+      function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ success: true, contrato_modo_assinatura: modoVal });
+      }
+    );
+  });
 });
 
 function validarCamposObrigatoriosContratoBackend(prop) {
@@ -45636,6 +45689,9 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
       db.get('SELECT * FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
     });
     if (!propRow) return res.status(404).json({ error: 'Contrato não encontrado.' });
+    if (propostaPossuiOsAtivaServer(propRow)) {
+      return res.status(400).json({ error: `Este contrato possui a OS Nº ${propRow.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro.` });
+    }
 
     const verifCamposCtr = validarCamposObrigatoriosContratoBackend(propRow);
     if (!verifCamposCtr.ok) {
@@ -48068,6 +48124,10 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     const temContratoGeradoOld = Boolean(!ehAditivoPut && ((oldRow.contrato && String(oldRow.contrato).trim()) || (oldFaseUpper === 'APROVADA' && !ehFluxoAssinafyPut)));
     const contratoFoiEstornadoOld = (oldSitCtrNorm === 'CONTRATO ESTORNADO' || oldSitCtrNorm === 'ESTORNADO') && oldFaseUpper !== 'APROVADA';
 
+    if (propostaPossuiOsAtivaServer(oldRow)) {
+      return res.status(400).json({ error: `Este contrato possui a OS Nº ${oldRow.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro para alterar o contrato.` });
+    }
+
     if (!d.modo_contrato && (reqFaseUpper === 'REPROVADA' || reqFaseUpper === 'REPROVADO') && temContratoGeradoOld && !contratoFoiEstornadoOld) {
       return res.status(400).json({ error: 'Se tiver um contrato gerado, apenas é possível mudar a situação da proposta para Reprovada se antes o contrato for estornado.' });
     }
@@ -50369,6 +50429,9 @@ app.delete('/api/propostas/:id', authenticateToken, async (req, res) => {
     db.get('SELECT * FROM propostas WHERE id = ?', [req.params.id], (errG, row) => {
       if (errG) return res.status(500).json({ error: errG.message });
       if (!row) return res.status(404).json({ error: 'Proposta/Contrato não encontrado' });
+      if (propostaPossuiOsAtivaServer(row)) {
+        return res.status(400).json({ error: `Este contrato possui a OS Nº ${row.numero_os} ativa e não pode ser excluído. Estorne a OS primeiro.` });
+      }
       db.run('DELETE FROM propostas WHERE id = ?', [req.params.id], function(err) {
         if (err) return res.status(500).json({ error: err.message });
         if (this.changes === 0) return res.status(404).json({ error: 'Proposta/Contrato não encontrado' });

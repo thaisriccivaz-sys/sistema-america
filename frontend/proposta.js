@@ -230,6 +230,13 @@ window.propostaTemOsAtiva = function(prop) {
     if (!stNorm) return false;
     return stNorm !== 'OS ESTORNADA' && stNorm !== 'ESTORNADA' && stNorm !== 'CANCELADA';
 };
+window.contratoPossuiOsAtiva = window.propostaTemOsAtiva;
+
+window.contratoBloqueadoPorOsAtiva = function(propOpcional = null) {
+    if (window._modoTelaComercial !== 'contrato') return false;
+    const prop = propOpcional || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
+    return Boolean(prop && window.propostaTemOsAtiva(prop));
+};
 
 window.contratoPossuiDocumentoVisualizavelNoOlho = function(prop) {
     if (!prop) return false;
@@ -1306,6 +1313,10 @@ window.obterModoAssinaturaContratoAtual = function(prop = null) {
 };
 
 window.selecionarModoAssinaturaContrato = async function(novoModo) {
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada enquanto houver uma OS ativa. Estorne a OS primeiro.', 'warning');
+        return;
+    }
     const modoLimpo = ['sistema', 'assinafy_pdf', 'fisico_assinado'].includes(String(novoModo || '').trim().toLowerCase())
         ? String(novoModo).trim().toLowerCase()
         : 'sistema';
@@ -1480,6 +1491,10 @@ window.clicarAnexarPdfAssinaturaContrato = function(modo) {
         Swal.fire('Atenção', 'Abra um contrato salvo antes de anexar o PDF.', 'warning');
         return;
     }
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada enquanto houver uma OS ativa. Estorne a OS primeiro.', 'warning');
+        return;
+    }
     const descAcao = modo === 'fisico_assinado'
         ? 'anexar um PDF assinado no contrato'
         : 'anexar um PDF de contrato personalizado para assinatura via Assinafy';
@@ -1501,6 +1516,11 @@ window.uploadPdfAssinaturaContrato = async function(modo, fileList, btnId = '') 
     if (!_propostasEditandoId) {
         if (inpEl) inpEl.value = '';
         Swal.fire('Atenção', 'Abra um contrato salvo antes de anexar o PDF.', 'warning');
+        return;
+    }
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        if (inpEl) inpEl.value = '';
+        Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada enquanto houver uma OS ativa. Estorne a OS primeiro.', 'warning');
         return;
     }
     const descAcao = modo === 'fisico_assinado'
@@ -2111,6 +2131,10 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         Swal.fire('Aviso', 'Abra um contrato válido primeiro.', 'warning');
         return;
     }
+    if (ehModoContrato && window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada enquanto houver uma OS ativa. Estorne a OS primeiro.', 'warning');
+        return;
+    }
     if (ehModoContrato && typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function') {
         if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, 'enviar o contrato para assinatura via Assinafy')) {
             return;
@@ -2683,7 +2707,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                                 <i class="ph ph-eye" style="font-size:0.95rem;"></i> Visualizar PDF Anexado
                             </button>
                         ` : ''}
-                        ${(!foiAssinadoGeral || !temOsAtivaQuadro) ? `
+                        ${(!foiAssinadoGeral && !temOsAtivaQuadro) ? `
                             <input type="file" id="inp-pdf-contrato-assinafy-dif" accept="application/pdf,.pdf" style="display:none;"
                                 onchange="window.uploadPdfAssinaturaContrato('assinafy_pdf', this.files, 'btn-upload-pdf-contrato-assinafy')">
                             <button type="button" id="btn-upload-pdf-contrato-assinafy" onclick="window.clicarAnexarPdfAssinaturaContrato('assinafy_pdf')"
@@ -2697,7 +2721,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
         `;
     })() : '';
 
-    const builderHtml = !foiAssinadoGeral ? `
+    const builderHtml = (!foiAssinadoGeral && !temOsAtivaQuadro) ? `
         <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin-bottom:10px;">
             <div style="font-size:0.76rem; font-weight:700; color:#0f766e; margin-bottom:8px; display:flex; align-items:center; gap:6px;">
                 <i class="ph ph-user-plus" style="font-size:0.95rem;"></i> Selecionar Contatos do Cliente e Tipo de Signatário para receber ${labelDocQuadro}:
@@ -2750,7 +2774,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                 ? `<span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800; display:inline-flex; align-items:center; gap:4px;"><i class="ph ph-clock"></i> Aguardando Assinatura</span>`
                 : `<span style="background:#fef9c3; color:#854d0e; border:1px solid #fde047; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800; display:inline-flex; align-items:center; gap:4px;"><i class="ph ph-list-plus"></i> Na lista para envio</span>`);
         const ehAm = String(s.tipo || '').toUpperCase().includes('AMERICA RENTAL') || String(s.tipo || '').toUpperCase().includes('AMÉRICA RENTAL');
-        const colTipoHtml = !foiAssinadoGeral
+        const colTipoHtml = (!foiAssinadoGeral && !temOsAtivaQuadro)
             ? `<select onchange="window.alterarTipoSignatarioLinhaQuadroContrato(${idx}, this.value)" style="padding:3px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#0f172a; font-size:0.76rem; font-weight:700; text-transform:none !important;">
                 ${tipos.map(t => `<option value="${_escHtmlProp(t)}" ${(s.tipo || 'Responsável Legal') === t ? 'selected' : ''}>${_escHtmlProp(t)}</option>`).join('')}
                </select>`
@@ -2763,7 +2787,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                 <td style="padding:8px 10px; color:#475569; text-align:center; white-space:nowrap;">${_escHtmlProp(fmtDtHr(s.enviado_em))}</td>
                 <td style="padding:8px 10px; text-align:center; white-space:nowrap;">${badgeStatus}</td>
                 <td style="padding:8px 10px; color:${isAssin ? '#15803d' : '#94a3b8'}; font-weight:${isAssin ? '700' : '400'}; text-align:center; white-space:nowrap;">${_escHtmlProp(s.assinado_em ? fmtDtHr(s.assinado_em) : '—')}</td>
-                ${!foiAssinadoGeral ? `<td style="padding:8px 10px; text-align:center; white-space:nowrap;">
+                ${(!foiAssinadoGeral && !temOsAtivaQuadro) ? `<td style="padding:8px 10px; text-align:center; white-space:nowrap;">
                     <button type="button" onclick="window.removerSignatarioQuadroContrato(${idx})" title="Remover da lista" style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; width:28px; height:28px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">
                         <i class="ph ph-trash" style="font-size:0.92rem;"></i>
                     </button>
@@ -2775,7 +2799,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
     const tabelaOuVazioHtml = sigs.length === 0
         ? `
             <div style="padding:0.9rem; text-align:center; color:#64748b; font-size:0.82rem; background:#ffffff; border:1px dashed #cbd5e1; border-radius:8px;">
-                Nenhum signatário adicionado na lista ainda. Selecione o tipo de signatário e o contato do cliente acima e clique em <strong>Adicionar à Lista</strong>.
+                ${temOsAtivaQuadro ? 'Nenhum signatário registrado.' : 'Nenhum signatário adicionado na lista ainda. Selecione o tipo de signatário e o contato do cliente acima e clique em <strong>Adicionar à Lista</strong>.'}
             </div>
         `
         : `
@@ -2789,7 +2813,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                             <th style="padding:8px 10px; text-align:center; white-space:nowrap;">Dia / Hora do Envio</th>
                             <th style="padding:8px 10px; text-align:center; white-space:nowrap;">Situação</th>
                             <th style="padding:8px 10px; text-align:center; white-space:nowrap;">Dia / Hora da Assinatura</th>
-                            ${!foiAssinadoGeral ? '<th style="padding:8px 10px; text-align:center; width:60px; white-space:nowrap;">Remover</th>' : ''}
+                            ${(!foiAssinadoGeral && !temOsAtivaQuadro) ? '<th style="padding:8px 10px; text-align:center; width:60px; white-space:nowrap;">Remover</th>' : ''}
                         </tr>
                     </thead>
                     <tbody>
@@ -2805,7 +2829,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
     const infoContratoCompletaQuadro = Boolean(stProntoQuadro && stProntoQuadro.ok);
     const titleBloqQuadro = _escHtmlProp((stProntoQuadro && stProntoQuadro.motivo) || '');
 
-    const rodapeBotaoEnviarHtml = !foiAssinadoGeral ? `
+    const rodapeBotaoEnviarHtml = (!foiAssinadoGeral && !temOsAtivaQuadro) ? `
         <div style="margin-top:10px; display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px;">
             <button type="button" id="btn-quadro-enviar-assinatura-contrato" onclick="window.enviarContratoParaAssinaturaPeloQuadro()"
                 title="${infoContratoCompletaQuadro ? '' : titleBloqQuadro}"
@@ -3209,6 +3233,7 @@ window.propostaEstaAssinadaOuAprovada = function(p) {
 };
 
 window.podeExcluirPropostaAtual = function(p) {
+    if (p && typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(p)) return false;
     return Boolean(window.usuarioLogadoEhThais && window.usuarioLogadoEhThais());
 };
 
@@ -5711,9 +5736,44 @@ window.associarProdutoComEquipamentoResumoComercial = function(it, tipoContexto 
     return { associado: false, icone: '', nome: nomeOriginal, label: nomeOriginal };
 };
 
+window.classificarZonaPorCepPrefixo = function(cepOuTexto) {
+    const m = String(cepOuTexto || '').match(/\b(\d{5})-?(\d{3})\b/);
+    if (!m) return '';
+    const p5 = parseInt(m[1], 10);
+    if (isNaN(p5)) return '';
+    if (p5 < 1000 || p5 > 9999) return 'Outra Região';
+    if ((p5 >= 1000 && p5 <= 1399) || (p5 >= 1500 && p5 <= 1599) || (p5 >= 2000 && p5 <= 2799) || (p5 >= 3000 && p5 <= 3899) || (p5 >= 7000 && p5 <= 7299) || (p5 >= 8000 && p5 <= 8299) || (p5 >= 8400 && p5 <= 8499)) {
+        return 'Zona Central';
+    }
+    if ((p5 >= 1400 && p5 <= 1499) || (p5 >= 2900 && p5 <= 2999) || (p5 >= 3900 && p5 <= 4799) || (p5 >= 5000 && p5 <= 5199) || (p5 >= 5300 && p5 <= 5899) || (p5 >= 6750 && p5 <= 6799) || (p5 >= 7400 && p5 <= 7499) || (p5 >= 8300 && p5 <= 8399) || (p5 >= 8500 && p5 <= 8599) || (p5 >= 9500 && p5 <= 9599)) {
+        return 'Zona Amarela';
+    }
+    return 'Zona Vermelha';
+};
+
 window.classificarZonaEnderecoClient = function(endereco, fallbackRegiao = '') {
-    const raw = String(endereco || '').trim();
-    if (!raw) return '';
+    let raw = '';
+    let cepExtra = '';
+    if (endereco && typeof endereco === 'object') {
+        raw = [endereco.nome_local, endereco.endereco, endereco.numero, endereco.complemento, endereco.bairro, endereco.municipio, endereco.uf, endereco.cep].filter(Boolean).join(' - ').trim();
+        cepExtra = String(endereco.cep || '').trim();
+    } else {
+        raw = String(endereco || '').trim();
+        if (raw && !/\b\d{5}-?\d{3}\b/.test(raw)) {
+            const normCmp = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            const rawNorm = normCmp(raw);
+            const listasEnd = [window._enderecosDoClientePropostaAtual, window._todosEnderecosCache, window._modalEnderecos];
+            for (const lst of listasEnd) {
+                if (!Array.isArray(lst)) continue;
+                const achado = lst.find(it => it && (normCmp(it.texto_completo) === rawNorm || (it.endereco && rawNorm.includes(normCmp(it.endereco)) && (!it.municipio || rawNorm.includes(normCmp(it.municipio))))));
+                if (achado && achado.cep) {
+                    cepExtra = String(achado.cep).trim();
+                    break;
+                }
+            }
+        }
+    }
+    if (!raw && !cepExtra) return '';
     const e = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const classes = [
         {
@@ -5781,6 +5841,8 @@ window.classificarZonaEnderecoClient = function(endereco, fallbackRegiao = '') {
         }
     });
     if (regiao) return regiao;
+    const porCep = window.classificarZonaPorCepPrefixo(cepExtra || raw);
+    if (porCep) return porCep;
     const fb = String(fallbackRegiao || '').replace(/^Região:\s*/i, '').replace(/\s*\(IA\)\s*$/i, '').replace(/Roxa/gi, 'Vermelha').trim();
     if (fb && fb.toLowerCase() !== 'outra' && fb.toLowerCase() !== 'outra região' && fb.toLowerCase() !== 'outra regiao') {
         return fb;
@@ -5799,6 +5861,141 @@ window.obterBadgeZonaResumoHtml = function(zonaRaw) {
     const esc = typeof _escHtmlProp === 'function' ? _escHtmlProp : (s => String(s || ''));
     return `<span style="display:inline-block; background:${bg}; color:${fg}; border:1px solid ${bd}; border-radius:999px; padding:0 6px; font-size:0.66rem; font-weight:800; margin-left:4px; vertical-align:middle; white-space:nowrap;">${esc(z)}</span>`;
 };
+
+window._ESCOPOS_CEP_ZONA = {
+    'modal-end':     { cep: 'modal-end-cep',     rua: 'modal-end-rua',      num: 'modal-end-num',    bairro: 'modal-end-bairro',     cidade: 'modal-end-cidade',    uf: 'modal-end-uf',     badge: 'modal-end-cep-zona-badge',     coordsScope: 'modal' },
+    'modal-new-end': { cep: 'modal-new-end-cep', rua: 'modal-new-end-rua',  num: 'modal-new-end-num',bairro: 'modal-new-end-bairro', cidade: 'modal-new-end-cidade',uf: 'modal-new-end-uf', badge: 'modal-new-end-cep-zona-badge', coordsScope: '' },
+    'modal-cli':     { cep: 'modal-cli-cep',     rua: 'modal-cli-endereco', num: 'modal-cli-numero', bairro: 'modal-cli-bairro',     cidade: 'modal-cli-municipio', uf: 'modal-cli-uf',     pais: 'modal-cli-pais', badge: 'modal-cli-cep-zona-badge', mergeNumInRua: true },
+    'cli':           { cep: 'cli-cep',           rua: 'cli-endereco',       num: 'cli-numero',       bairro: 'cli-bairro',           cidade: 'cli-municipio',       uf: 'cli-uf',           pais: 'cli-pais',       badge: 'cli-cep-zona-badge',       mergeNumInRua: true },
+    'emp':           { cep: 'emp-cep',           rua: 'emp-endereco',       num: 'emp-numero',       bairro: 'emp-bairro',           cidade: 'emp-cidade',          uf: 'emp-uf',           badge: 'emp-cep-zona-badge' },
+    'page-end':      { cep: 'page-end-cep',      rua: 'page-end-rua',       num: 'page-end-num',     bairro: 'page-end-bairro',      cidade: 'page-end-cidade',     uf: 'page-end-uf',      badge: 'page-end-cep-zona-badge',      coordsScope: 'page' }
+};
+
+window.atualizarBadgeZonaCepFormulario = function(escopo) {
+    const cfg = window._ESCOPOS_CEP_ZONA && window._ESCOPOS_CEP_ZONA[escopo];
+    if (!cfg) return;
+    const badgeEl = document.getElementById(cfg.badge);
+    if (!badgeEl) return;
+    const cepRaw = String(document.getElementById(cfg.cep)?.value || '').trim();
+    const cepDigits = cepRaw.replace(/\D/g, '');
+    const rua = String(document.getElementById(cfg.rua)?.value || '').trim();
+    const bairro = String(document.getElementById(cfg.bairro)?.value || '').trim();
+    const cidade = String(document.getElementById(cfg.cidade)?.value || '').trim();
+    const uf = String(document.getElementById(cfg.uf)?.value || '').trim();
+
+    if (cepDigits.length < 8 && !bairro && !cidade) {
+        badgeEl.innerHTML = '';
+        return;
+    }
+    const cepFmt = cepDigits.length === 8 ? `${cepDigits.slice(0, 5)}-${cepDigits.slice(5)}` : cepRaw;
+    const zona = window.classificarZonaEnderecoClient({
+        endereco: rua,
+        bairro,
+        municipio: cidade,
+        uf,
+        cep: cepFmt
+    });
+    badgeEl.innerHTML = zona ? window.obterBadgeZonaResumoHtml(zona) : '';
+};
+
+window.atualizarTodasBadgesZonaCepVisiveis = function() {
+    Object.keys(window._ESCOPOS_CEP_ZONA || {}).forEach(esc => {
+        window.atualizarBadgeZonaCepFormulario(esc);
+    });
+};
+
+window.aoDigitarCepComZona = async function(inputEl, escopo) {
+    if (!inputEl) return;
+    const cfg = window._ESCOPOS_CEP_ZONA && window._ESCOPOS_CEP_ZONA[escopo];
+    const digits = String(inputEl.value || '').replace(/\D/g, '').slice(0, 8);
+    const fmt = digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
+    if (inputEl.value !== fmt) {
+        inputEl.value = fmt;
+    }
+    if (digits.length < 8) {
+        inputEl.dataset.lastAutoCep = '';
+        window.atualizarBadgeZonaCepFormulario(escopo);
+        return;
+    }
+    window.atualizarBadgeZonaCepFormulario(escopo);
+    if (!cfg || inputEl.dataset.lastAutoCep === digits) return;
+    inputEl.dataset.lastAutoCep = digits;
+
+    try {
+        const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || data.erro) return;
+        // Só aplica se o usuário ainda estiver com este mesmo CEP no campo
+        const digitsAtuais = String(document.getElementById(cfg.cep)?.value || '').replace(/\D/g, '');
+        if (digitsAtuais !== digits) return;
+
+        const elRua = document.getElementById(cfg.rua);
+        const elBairro = document.getElementById(cfg.bairro);
+        const elCidade = document.getElementById(cfg.cidade);
+        const elUf = document.getElementById(cfg.uf);
+        const elPais = cfg.pais ? document.getElementById(cfg.pais) : null;
+        if (elRua && data.logradouro !== undefined) {
+            if (cfg.mergeNumInRua) {
+                const numEx = String(document.getElementById(cfg.num)?.value || '').trim();
+                elRua.value = (data.logradouro || '') + (numEx ? ', ' + numEx : '');
+            } else {
+                elRua.value = data.logradouro || '';
+            }
+        }
+        if (elBairro && data.bairro !== undefined) elBairro.value = data.bairro || '';
+        if (elUf && data.uf) elUf.value = data.uf;
+        if (elCidade && data.localidade !== undefined) elCidade.value = data.localidade || '';
+        if (elPais) elPais.value = 'BRASIL';
+
+        window.atualizarBadgeZonaCepFormulario(escopo);
+
+        if (cfg.coordsScope && typeof window.atualizarCoordsPorEnderecoENumero === 'function') {
+            window.atualizarCoordsPorEnderecoENumero(cfg.coordsScope).catch(() => {});
+        }
+    } catch (_) {}
+};
+
+if (!window._cepZonaGlobalListenersBound) {
+    window._cepZonaGlobalListenersBound = true;
+    const mapFieldIdToScope = {};
+    Object.entries(window._ESCOPOS_CEP_ZONA).forEach(([esc, cfg]) => {
+        [cfg.cep, cfg.rua, cfg.bairro, cfg.cidade, cfg.uf].filter(Boolean).forEach(fid => {
+            mapFieldIdToScope[fid] = esc;
+        });
+    });
+    const handlerCepZona = (ev) => {
+        const id = ev.target && ev.target.id;
+        if (id && mapFieldIdToScope[id]) {
+            const esc = mapFieldIdToScope[id];
+            const cfg = window._ESCOPOS_CEP_ZONA[esc];
+            if (cfg && id === cfg.cep) return; // já tratado por aoDigitarCepComZona
+            window.atualizarBadgeZonaCepFormulario(esc);
+        }
+    };
+    document.addEventListener('input', handlerCepZona, true);
+    document.addEventListener('change', handlerCepZona, true);
+    let _cepObsTimer = null;
+    const agendarSyncZonaCep = () => {
+        clearTimeout(_cepObsTimer);
+        _cepObsTimer = setTimeout(() => {
+            if (typeof window.atualizarTodasBadgesZonaCepVisiveis === 'function') {
+                window.atualizarTodasBadgesZonaCepVisiveis();
+            }
+        }, 90);
+    };
+    if (document.body && typeof MutationObserver !== 'undefined') {
+        const obsCep = new MutationObserver((muts) => {
+            for (const m of muts) {
+                if (m.addedNodes && m.addedNodes.length > 0) {
+                    agendarSyncZonaCep();
+                    break;
+                }
+            }
+        });
+        obsCep.observe(document.body, { childList: true, subtree: true });
+    }
+}
 
 window.formatarContatoApenasNomeETelefoneParaResumo = function(textoContatoRaw, clienteNomeContexto = '', propFallback = null, contatosExtras = null) {
     const comTel = window.formatarContatoComTelefoneParaResumo(textoContatoRaw, clienteNomeContexto, propFallback, contatosExtras);
@@ -7437,7 +7634,7 @@ function _renderFormPropostaInt() {
                             </button>
                         </div>
                         <div id="prop-secao-anexos-body" style="display:${(window._contratoSecoesAbertas && window._contratoSecoesAbertas.anexos) ? 'block' : 'none'}; margin-top:0.6rem;">
-                            <div style="background:#ffffff; border:1px solid #fde047; border-radius:8px; padding:0.65rem 0.85rem; margin-bottom:0.6rem;">
+                            <div id="prop-anexo-contrato-upload-box" style="background:#ffffff; border:1px solid #fde047; border-radius:8px; padding:0.65rem 0.85rem; margin-bottom:0.6rem;">
                                 <div style="display:grid; grid-template-columns:1fr auto; gap:0.6rem; align-items:end;">
                                     <div>
                                         <label class="prop-lbl" style="color:#713f12;">Título do Anexo</label>
@@ -7593,6 +7790,9 @@ function _renderFormPropostaInt() {
     if (typeof window.aplicarBloqueioCamposPropostaNoContrato === 'function') {
         window.aplicarBloqueioCamposPropostaNoContrato();
     }
+    if (typeof window.aplicarBloqueioContratoComOsAtiva === 'function') {
+        window.aplicarBloqueioContratoComOsAtiva(prop);
+    }
     const faseUpRender = String(v('fase_negociacao') || '').trim().toUpperCase();
     const foiAssinadaAssinafyRender = window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(prop);
     const virouContratoRender = Boolean(window.propostaVirouContrato && window.propostaVirouContrato(prop));
@@ -7729,6 +7929,73 @@ window.aplicarBloqueioCamposPropostaNoContrato = function() {
             if (el.tagName === 'BUTTON') el.style.pointerEvents = 'none';
             el.title = msgAviso;
         });
+    }
+};
+
+window.aplicarBloqueioContratoComOsAtiva = function(propOpcional = null) {
+    const formEl = document.getElementById('form-proposta');
+    const bannerExist = document.getElementById('prop-banner-lock-os-ativa');
+    if (bannerExist) bannerExist.remove();
+    if (!formEl) return;
+
+    const prop = propOpcional || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
+    if (!window.contratoBloqueadoPorOsAtiva(prop)) return;
+
+    const numOs = String((prop && prop.numero_os) || '').trim();
+    const msgLock = `Contrato bloqueado para edição pois a OS Nº ${numOs} está ativa. Estorne a OS primeiro para editar qualquer informação.`;
+
+    const banner = document.createElement('div');
+    banner.id = 'prop-banner-lock-os-ativa';
+    banner.style.cssText = 'background:#fef2f2; border:1.5px solid #fca5a5; color:#991b1b; border-radius:8px; padding:0.55rem 0.85rem; margin-bottom:0.65rem; font-size:0.8rem; font-weight:700; display:flex; align-items:center; gap:8px;';
+    banner.innerHTML = `<i class="ph ph-lock-key" style="font-size:1.1rem; color:#dc2626; flex-shrink:0;"></i><span>Contrato bloqueado para edição pois a <strong>OS Nº ${_escHtmlProp(numOs)}</strong> está ativa. Para alterar qualquer informação deste contrato, estorne a OS primeiro.</span>`;
+    formEl.insertBefore(banner, formEl.firstChild);
+
+    const uploadBox = document.getElementById('prop-anexo-contrato-upload-box');
+    if (uploadBox) uploadBox.style.display = 'none';
+
+    const chkInt = document.getElementById('prop-chk-interveniente');
+    if (chkInt && chkInt.parentElement && chkInt.parentElement.tagName === 'LABEL') {
+        chkInt.parentElement.style.pointerEvents = 'none';
+        chkInt.parentElement.style.opacity = '0.65';
+        chkInt.parentElement.title = msgLock;
+    }
+
+    formEl.querySelectorAll('input, select, textarea, button').forEach(el => {
+        if (el.id === 'prop-codigo') return;
+        const onclickStr = String(el.getAttribute('onclick') || '');
+        if (
+            onclickStr.includes('pesquisarPropostaPorCodigoInput') ||
+            onclickStr.includes('toggleSecaoContratoAccordion') ||
+            onclickStr.includes('carregarOsContratoAtivo') ||
+            onclickStr.includes('toggleDetalheItemOsContrato') ||
+            onclickStr.includes('abrirOsComercialDaProposta') ||
+            onclickStr.includes('abrirArquivoAnexoContrato') ||
+            onclickStr.includes('visualizarPdfAssinaturaContrato') ||
+            onclickStr.includes('toggleDetalhesDiasProdutoGrid') ||
+            onclickStr.includes('toggleDetalhesDiasLimpaFossaGrid')
+        ) {
+            return;
+        }
+        el.disabled = true;
+        if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') el.readOnly = true;
+        if (el.tagName === 'BUTTON') el.style.pointerEvents = 'none';
+        el.title = msgLock;
+    });
+
+    if (typeof window.sincronizarChipsEnderecosInstalacaoProposta === 'function') {
+        window.sincronizarChipsEnderecosInstalacaoProposta();
+    }
+    if (typeof window.renderizarResponsaveisContratoChips === 'function') {
+        window.renderizarResponsaveisContratoChips();
+    }
+    if (typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') {
+        window.atualizarQuadroAssinaturaDigitalDom();
+    }
+    if (typeof window.renderizarListaAnexosContrato === 'function') {
+        window.renderizarListaAnexosContrato(window._anexosContratoCache || []);
+    }
+    if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+        window.atualizarVisibilidadeBotoesPosSalvoProposta();
     }
 };
 
@@ -7960,8 +8227,9 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
 
     const btnSalvar = document.getElementById('btn-prop-salvar');
     if (btnSalvar) {
+        const bloqOsCtr = Boolean(window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva(prop));
         const podeSalvar = window._modoTelaComercial === 'contrato'
-            ? (Boolean(_propostasEditandoId) && Boolean(window._propFormEditadoNaoSalvo))
+            ? (Boolean(_propostasEditandoId) && Boolean(window._propFormEditadoNaoSalvo) && !bloqOsCtr)
             : (!Boolean(_propostasEditandoId) || Boolean(window._propFormEditadoNaoSalvo));
         if (podeSalvar) {
             btnSalvar.style.display = 'inline-flex';
@@ -8023,6 +8291,10 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
 };
 
 window.marcarPropostaComoEditada = function(opcoes = {}) {
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        window._propFormEditadoNaoSalvo = false;
+        return;
+    }
     window._propFormEditadoNaoSalvo = true;
     if (!_propostasEditandoId) {
         if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
@@ -9360,9 +9632,9 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                     <!-- Linha 5 CEP, Endereço, Complemento (Número oculto) -->
                     <div style="display:grid; grid-template-columns:1.2fr 4fr 1.5fr; gap:0.75rem; margin-top:0.85rem;">
                         <div class="mcli-field">
-                            <label>CEP</label>
+                            <label style="display:flex; align-items:center; justify-content:space-between; gap:4px;"><span>CEP</span><span id="modal-cli-cep-zona-badge"></span></label>
                             <div class="mcli-input-group">
-                                <input type="text" id="modal-cli-cep" value="${client ? (client.cep || '') : ''}" placeholder="00000-000" class="mcli-input" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarCEP();}">
+                                <input type="text" id="modal-cli-cep" value="${client ? (client.cep || '') : ''}" placeholder="00000-000" class="mcli-input" oninput="window.aoDigitarCepComZona(this, 'modal-cli')" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarCEP();}">
                                 <button type="button" onclick="window.modalBuscarCEP()" class="mcli-btn-addon" title="Buscar CEP">
                                     <i class="ph ph-magnifying-glass"></i>
                                 </button>
@@ -9556,9 +9828,9 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                                             <input type="text" id="modal-new-end-nome" class="mcli-input" placeholder="Ex: Obra / Filial / Evento" style="text-transform:none;">
                                         </div>
                                         <div class="mcli-field">
-                                            <label>CEP *</label>
+                                            <label style="display:flex; align-items:center; justify-content:space-between; gap:4px;"><span>CEP *</span><span id="modal-new-end-cep-zona-badge"></span></label>
                                             <div style="display:flex; gap:4px;">
-                                                <input type="text" id="modal-new-end-cep" class="mcli-input" placeholder="00000-000" style="flex:1; text-transform:none;" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarCepEnderecoInline();}">
+                                                <input type="text" id="modal-new-end-cep" class="mcli-input" placeholder="00000-000" style="flex:1; text-transform:none;" oninput="window.aoDigitarCepComZona(this, 'modal-new-end')" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarCepEnderecoInline();}">
                                                 <button type="button" onclick="window.modalBuscarCepEnderecoInline()" title="Buscar CEP" style="background:#2563eb; color:#fff; border:none; padding:0 8px; border-radius:4px; cursor:pointer; height:28px;"><i class="ph ph-magnifying-glass"></i></button>
                                             </div>
                                         </div>
@@ -10313,6 +10585,7 @@ window.modalBuscarCEP = async function() {
         document.getElementById('modal-cli-uf').value = data.uf || '';
         document.getElementById('modal-cli-municipio').value = data.localidade || '';
         document.getElementById('modal-cli-pais').value = 'BRASIL';
+        if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-cli');
         
         if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso('Endereço importado com sucesso!');
@@ -12016,6 +12289,10 @@ window.limparFormPropostaNovo = function() {
 window.salvarPropostaNova = async function() {
     if (window._modoTelaComercial === 'contrato' && !_propostasEditandoId) {
         Swal.fire('Aviso', 'Não é possível criar um contrato pela tela de Contratos. Todo contrato nasce da aprovação de uma proposta.', 'warning');
+        return;
+    }
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada depois que uma OS é gerada pelo contrato. Estorne a OS primeiro.', 'warning');
         return;
     }
     if (_propostasEditandoId && !window._propFormEditadoNaoSalvo) return;
@@ -15531,9 +15808,9 @@ function _renderCadastroClienteInt() {
                     <!-- Endereço (Número oculto) -->
                     <div style="display:grid; grid-template-columns:1.2fr 4fr 1.5fr; gap:0.75rem; margin-top:0.85rem;">
                         <div>
-                            <label class="prop-lbl">CEP</label>
+                            <label class="prop-lbl" style="display:flex; align-items:center; justify-content:space-between; gap:4px;"><span>CEP</span><span id="cli-cep-zona-badge"></span></label>
                             <div style="display:flex; gap:3px;">
-                                <input type="text" id="cli-cep" placeholder="00000-000" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;" onkeydown="if(event.key==='Enter'){event.preventDefault(); buscarCEP();}">
+                                <input type="text" id="cli-cep" placeholder="00000-000" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;" oninput="window.aoDigitarCepComZona(this, 'cli')" onkeydown="if(event.key==='Enter'){event.preventDefault(); buscarCEP();}">
                                 <button type="button" onclick="buscarCEP()" title="Buscar CEP" style="background:#2563eb;color:white;border:none;padding:0.45rem;border-radius:4px;cursor:pointer;display:flex;align-items:center;justify-content:center;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'"><i class="ph ph-magnifying-glass"></i></button>
                             </div>
                         </div>
@@ -16532,6 +16809,7 @@ window.buscarCEP = async function() {
         document.getElementById('cli-uf').value = data.uf || '';
         document.getElementById('cli-municipio').value = data.localidade || '';
         document.getElementById('cli-pais').value = 'BRASIL';
+        if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('cli');
         
         if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso('Endereço importado com sucesso!');
@@ -16674,6 +16952,7 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
         document.getElementById('cli-uf').value = c.uf || '';
         document.getElementById('cli-municipio').value = c.municipio || '';
         document.getElementById('cli-pais').value = c.pais || 'BRASIL';
+        if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('cli');
         document.getElementById('cli-telefone').value = c.telefone || '';
         const setElVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
         setElVal('cli-ramal', c.ramal || '');
@@ -19026,9 +19305,9 @@ function _renderCadastroContatosInt() {
                                 </div>
                             </div>
                             <div class="cc-field">
-                                <label>CEP</label>
+                                <label style="display:flex; align-items:center; justify-content:space-between; gap:4px;"><span>CEP</span><span id="emp-cep-zona-badge"></span></label>
                                 <div class="cc-input-group">
-                                    <input type="text" id="emp-cep" placeholder="00000-000" class="cc-input" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); buscarCEPContatos();}">
+                                    <input type="text" id="emp-cep" placeholder="00000-000" class="cc-input" oninput="window.aoDigitarCepComZona(this, 'emp')" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); buscarCEPContatos();}">
                                     <button type="button" onclick="buscarCEPContatos()" class="cc-btn-addon" title="Buscar CEP"><i class="ph ph-magnifying-glass"></i></button>
                                 </div>
                             </div>
@@ -19322,6 +19601,7 @@ window.buscarCEPContatos = async function() {
         document.getElementById('emp-bairro').value = data.bairro || '';
         document.getElementById('emp-uf').value = data.uf || '';
         document.getElementById('emp-cidade').value = data.localidade || '';
+        if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('emp');
 
         if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso('Endereço importado com sucesso!');
@@ -20280,6 +20560,7 @@ window.abrirFormEnderecoInstalacaoModalInline = function(item = null, origemList
     document.getElementById('modal-new-end-uf').value = item ? (item.uf || '') : '';
     document.getElementById('modal-new-end-cidade').value = item ? (item.municipio || '') : '';
     document.getElementById('modal-new-end-coords').value = item ? (item.coordenadas || '') : '';
+    if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-new-end');
 };
 
 window.modalBuscarCepEnderecoInline = async function() {
@@ -20296,6 +20577,7 @@ window.modalBuscarCepEnderecoInline = async function() {
             if (d.bairro) document.getElementById('modal-new-end-bairro').value = d.bairro;
             if (d.uf) document.getElementById('modal-new-end-uf').value = d.uf;
             if (d.localidade) document.getElementById('modal-new-end-cidade').value = d.localidade;
+            if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-new-end');
         }
     } catch (_) {}
 };
@@ -20620,9 +20902,9 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
 
                     <div class="cc-grid-modal cc-grid-modal-row2" style="margin-bottom: 0.4rem;">
                         <div>
-                            <label class="prop-lbl-modal">CEP *</label>
+                            <label class="prop-lbl-modal" style="display:flex; align-items:center; justify-content:space-between; gap:4px;"><span>CEP *</span><span id="modal-end-cep-zona-badge"></span></label>
                             <div style="display:flex; gap:0.35rem;">
-                                <input type="text" id="modal-end-cep" class="cc-input-modal" placeholder="00000-000" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarCEPEntrega();}">
+                                <input type="text" id="modal-end-cep" class="cc-input-modal" placeholder="00000-000" oninput="window.aoDigitarCepComZona(this, 'modal-end')" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarCEPEntrega();}">
                                 <button type="button" onclick="window.modalBuscarCEPEntrega()" style="background:#2563eb; color:#fff; border:none; padding:0 8px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.2s; height:28px;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" title="Buscar CEP"><i class="ph ph-magnifying-glass" style="font-size:0.9rem;"></i></button>
                             </div>
                         </div>
@@ -20736,6 +21018,7 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
                 document.getElementById('modal-end-contato').value = itemEd.contato || '';
                 document.getElementById('modal-end-fone').value = itemEd.telefone || '';
                 document.getElementById('modal-end-ramal').value = itemEd.ramal || '';
+                if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-end');
             };
 
             if (ehModoRascunhoCli) {
@@ -20861,6 +21144,7 @@ window.modalCarregarEnderecoForm = function(idx) {
     document.getElementById('modal-end-contato').value = e.contato || '';
     document.getElementById('modal-end-fone').value = e.telefone || '';
     document.getElementById('modal-end-ramal').value = e.ramal || '';
+    if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-end');
 };
 
 window.modalNovoEndereco = function() {
@@ -20888,6 +21172,7 @@ window.modalNovoEndereco = function() {
     document.getElementById('modal-end-contato').value = '';
     document.getElementById('modal-end-fone').value = '';
     document.getElementById('modal-end-ramal').value = '';
+    if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-end');
 };
 
 window.modalSalvarEndereco = async function(btnEl = null) {
@@ -21447,9 +21732,9 @@ function _renderEnderecosInt() {
 
                 <div class="cc-grid-end cc-grid-end-row2" style="margin-bottom: 0.75rem;">
                     <div>
-                        <label class="prop-lbl-end">CEP *</label>
+                        <label class="prop-lbl-end" style="display:flex; align-items:center; justify-content:space-between; gap:4px;"><span>CEP *</span><span id="page-end-cep-zona-badge"></span></label>
                         <div style="display:flex; gap:0.35rem;">
-                            <input type="text" id="page-end-cep" class="cc-input-end" placeholder="00000-000" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.pageBuscarCEP();}">
+                            <input type="text" id="page-end-cep" class="cc-input-end" placeholder="00000-000" oninput="window.aoDigitarCepComZona(this, 'page-end')" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.pageBuscarCEP();}">
                             <button type="button" onclick="window.pageBuscarCEP()" style="background:#2563eb; color:#fff; border:none; padding:0 12px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.2s; height:38px;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" title="Buscar CEP"><i class="ph ph-magnifying-glass" style="font-size:1rem;"></i></button>
                         </div>
                     </div>
@@ -22612,6 +22897,11 @@ function obterRegiaoLocal(enderecoCompleto) {
         }
     });
 
+    if (regiao === 'Outra' && typeof window.classificarZonaPorCepPrefixo === 'function') {
+        const porCep = window.classificarZonaPorCepPrefixo(enderecoCompleto);
+        if (porCep && porCep !== 'Outra Região') regiao = porCep;
+    }
+
     return regiao;
 }
 
@@ -22773,8 +23063,9 @@ window._validarCoordenadaContraCepEBairroAsync = async function(e) {
 
 window.obterDadosZonaEKmEndereco = function(e) {
     if (!e) return { regiao: 'Outra', badgeHtml: '—', km: 0, kmFmt: '0.0 km' };
-    const textoClassificacao = [e.nome_local, e.endereco, e.numero, e.complemento, e.bairro, e.municipio, e.uf].filter(Boolean).join(' - ');
+    const textoClassificacao = [e.nome_local, e.endereco, e.numero, e.complemento, e.bairro, e.municipio, e.uf, e.cep].filter(Boolean).join(' - ');
     const regiao = obterRegiaoLocal(textoClassificacao);
+    const labelZonaExib = regiao === 'Outra' ? 'Outra Região' : regiao;
 
     let bg = '#f1f5f9', color = '#475569', border = '#cbd5e1', dot = '#64748b';
     if (regiao === 'Zona Central') {
@@ -22785,7 +23076,7 @@ window.obterDadosZonaEKmEndereco = function(e) {
         bg = '#fee2e2'; color = '#dc2626'; border = '#fecaca'; dot = '#dc2626';
     }
 
-    const badgeHtml = `<span style="background:${bg}; color:${color}; border:1px solid ${border}; padding:2px 8px; border-radius:6px; font-size:0.7rem; font-weight:700; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;"><span style="width:6px; height:6px; border-radius:50%; background:${dot}; display:inline-block;"></span>${regiao}</span>`;
+    const badgeHtml = `<span style="background:${bg}; color:${color}; border:1px solid ${border}; padding:2px 8px; border-radius:6px; font-size:0.7rem; font-weight:700; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;"><span style="width:6px; height:6px; border-radius:50%; background:${dot}; display:inline-block;"></span>${labelZonaExib}</span>`;
 
     let distance = 0;
     let foundCoords = false;
@@ -27425,6 +27716,9 @@ window.atualizarBloqueioProdutoPorContratoBase = function() {
     if (typeof window.aplicarBloqueioCamposPropostaNoContrato === 'function') {
         window.aplicarBloqueioCamposPropostaNoContrato();
     }
+    if (typeof window.aplicarBloqueioContratoComOsAtiva === 'function') {
+        window.aplicarBloqueioContratoComOsAtiva();
+    }
 };
 
 window.onClickProdutoBloqueadoPorContratoBase = function(event) {
@@ -29234,22 +29528,28 @@ window.sincronizarChipsEnderecosInstalacaoProposta = function() {
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
     }
+    const bloqEdicaoEnd = Boolean(inp.disabled) || Boolean(window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva());
     chipsEl.style.display = 'flex';
-    chipsEl.innerHTML = lista.map((end, idx) => `
+    chipsEl.innerHTML = lista.map((end, idx) => {
+        const zonaEnd = typeof window.classificarZonaEnderecoClient === 'function' ? window.classificarZonaEnderecoClient(end) : '';
+        const badgeZonaHtml = typeof window.obterBadgeZonaResumoHtml === 'function' ? window.obterBadgeZonaResumoHtml(zonaEnd) : '';
+        return `
         <span style="display:inline-flex; align-items:center; gap:5px; background:#ecfdf5; border:1px solid #6ee7b7; color:#065f46; padding:2px 8px; border-radius:999px; font-size:0.71rem; font-weight:700; max-width:100%;">
-            <span style="background:#10b981; color:#fff; border-radius:999px; padding:0 5px; font-size:0.65rem; font-weight:800;">${idx + 1}</span>
-            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:440px;" title="${_escHtmlProp(end)}">${_escHtmlProp(end)}</span>
-            <button type="button" onclick="window.removerEnderecoInstalacaoChipProposta(${idx})" title="Remover este endereço de instalação"
-                style="border:none; background:transparent; color:#dc2626; cursor:pointer; font-weight:900; font-size:0.84rem; padding:0 2px; line-height:1; display:inline-flex; align-items:center;">&times;</button>
+            <span style="background:#10b981; color:#fff; border-radius:999px; padding:0 5px; font-size:0.65rem; font-weight:800; flex-shrink:0;">${idx + 1}</span>
+            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:420px;" title="${_escHtmlProp(end)}">${_escHtmlProp(end)}</span>
+            ${badgeZonaHtml}
+            ${!bloqEdicaoEnd ? `<button type="button" onclick="window.removerEnderecoInstalacaoChipProposta(${idx})" title="Remover este endereço de instalação"
+                style="border:none; background:transparent; color:#dc2626; cursor:pointer; font-weight:900; font-size:0.84rem; padding:0 2px; line-height:1; display:inline-flex; align-items:center; flex-shrink:0;">&times;</button>` : ''}
         </span>
-    `).join('') + `
+        `;
+    }).join('') + (!bloqEdicaoEnd ? `
         <button type="button" onclick="window.iniciarAdicaoOutroEnderecoInstalacaoProposta(event)"
             title="Clique para adicionar mais um endereço de instalação"
             style="display:inline-flex; align-items:center; gap:4px; background:#eff6ff; border:1px dashed #3b82f6; color:#1d4ed8; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:800; cursor:pointer; transition:all 0.15s;"
             onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'">
             <i class="ph ph-plus-circle" style="font-size:0.85rem;"></i> Adicionar outro endereço
         </button>
-    `;
+    ` : '');
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
 };
 
@@ -29337,6 +29637,8 @@ window.renderizarDropdownEnderecosProposta = function(termoFiltro = '', mostrarT
         const safeCoords = String(e.coordenadas || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         const jaAdicionado = listaAtuais.some(x => normStr(x) === normStr(e.texto_completo));
         const titulo = e.nome_local ? `${e.nome_local}` : (e.endereco || 'Endereço');
+        const zonaDrop = typeof window.classificarZonaEnderecoClient === 'function' ? window.classificarZonaEnderecoClient(e) : '';
+        const badgeZonaDrop = typeof window.obterBadgeZonaResumoHtml === 'function' ? window.obterBadgeZonaResumoHtml(zonaDrop) : '';
         const sub = [
             e.endereco ? `${e.endereco}${e.numero ? ', ' + e.numero : ''}` : '',
             e.bairro || '',
@@ -29348,7 +29650,7 @@ window.renderizarDropdownEnderecosProposta = function(termoFiltro = '', mostrarT
                 style="padding:0.45rem 0.75rem; cursor:pointer; border-bottom:1px solid #f1f5f9; transition:background 0.12s; background:${jaAdicionado ? '#f0fdf4' : '#fff'};"
                 onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='${jaAdicionado ? '#f0fdf4' : '#fff'}'">
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                    <span style="font-size:0.82rem; font-weight:700; color:#1e293b;">${_escHtmlProp(titulo)}</span>
+                    <span style="font-size:0.82rem; font-weight:700; color:#1e293b; display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap;"><span>${_escHtmlProp(titulo)}</span>${badgeZonaDrop}</span>
                     ${jaAdicionado
                         ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 7px; border-radius:999px; font-size:0.66rem; font-weight:800;">✓ Adicionado</span>`
                         : (listaAtuais.length > 0 ? `<span style="color:#0284c7; font-size:0.7rem; font-weight:800;">+ Adicionar</span>` : '')}
@@ -31068,6 +31370,9 @@ window.renderizarProdutosPropostaGrid = function() {
     }
     if (typeof window.aplicarBloqueioCamposPropostaNoContrato === 'function') {
         window.aplicarBloqueioCamposPropostaNoContrato();
+    }
+    if (typeof window.aplicarBloqueioContratoComOsAtiva === 'function') {
+        window.aplicarBloqueioContratoComOsAtiva();
     }
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
         window.atualizarQuadroResumoPropostaContrato();
@@ -32798,6 +33103,7 @@ window.modalBuscarCEPEntrega = async function() {
         document.getElementById('modal-end-bairro').value = data.bairro || '';
         document.getElementById('modal-end-uf').value = data.uf || '';
         document.getElementById('modal-end-cidade').value = data.localidade || '';
+        if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-end');
 
         await window.atualizarCoordsPorEnderecoENumero('modal');
 
@@ -35434,6 +35740,7 @@ window._enriquecerRotuloRespContratoComEmailETelefone = function(rotuloRaw) {
 
 window.renderizarResponsaveisContratoChips = function() {
     const st = window._garantirEstruturaResponsaveisContrato();
+    const bloqOs = Boolean(window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva());
     ['nfe', 'cobranca', 'os'].forEach(tipo => {
         const box = document.getElementById(`prop-resp-chips-${tipo}`);
         if (!box) return;
@@ -35447,7 +35754,7 @@ window.renderizarResponsaveisContratoChips = function() {
             return `
             <span style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #a5b4fc; border-radius:6px; padding:3px 9px; font-size:0.75rem; font-weight:700; color:#312e81; box-shadow:0 1px 2px rgba(79,70,229,0.06);">
                 <span>${_escHtmlProp(exib)}</span>
-                <button type="button" onclick="window.removerResponsavelContrato('${tipo}', ${idx})" title="Remover responsável" style="background:transparent; border:none; color:#dc2626; cursor:pointer; padding:0 2px; font-size:0.9rem; font-weight:800; line-height:1;">&times;</button>
+                ${!bloqOs ? `<button type="button" onclick="window.removerResponsavelContrato('${tipo}', ${idx})" title="Remover responsável" style="background:transparent; border:none; color:#dc2626; cursor:pointer; padding:0 2px; font-size:0.9rem; font-weight:800; line-height:1;">&times;</button>` : ''}
             </span>
             `;
         }).join('');
@@ -35466,7 +35773,7 @@ window.renderizarResponsaveisContratoChips = function() {
             boxInst.innerHTML = `
                 <span style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #818cf8; border-radius:6px; padding:3px 9px; font-size:0.75rem; font-weight:700; color:#312e81; box-shadow:0 1px 2px rgba(79,70,229,0.08);">
                     <span>${_escHtmlProp(exibInst)}</span>
-                    <button type="button" onclick="window.removerResponsavelContrato('instalacao', 0)" title="Limpar contato de instalação" style="background:transparent; border:none; color:#dc2626; cursor:pointer; padding:0 2px; font-size:0.9rem; font-weight:800; line-height:1;">&times;</button>
+                    ${!bloqOs ? `<button type="button" onclick="window.removerResponsavelContrato('instalacao', 0)" title="Limpar contato de instalação" style="background:transparent; border:none; color:#dc2626; cursor:pointer; padding:0 2px; font-size:0.9rem; font-weight:800; line-height:1;">&times;</button>` : ''}
                 </span>
             `;
         }
@@ -35761,6 +36068,10 @@ window.renderizarListaAnexosContrato = function(lista) {
     const wrap = document.getElementById('prop-anexos-contrato-lista-wrap');
     if (!wrap) return;
 
+    const bloqOsAnexo = Boolean(window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva());
+    const uploadBoxDom = document.getElementById('prop-anexo-contrato-upload-box');
+    if (uploadBoxDom) uploadBoxDom.style.display = bloqOsAnexo ? 'none' : 'block';
+
     if (!arr.length) {
         wrap.innerHTML = `
             <div style="text-align:center; color:#94a3b8; font-size:0.82rem; padding:0.85rem; background:#ffffff; border:1px dashed #cbd5e1; border-radius:8px;">
@@ -35804,8 +36115,8 @@ window.renderizarListaAnexosContrato = function(lista) {
                             <div style="flex:1; min-width:180px;">
                                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                                     <span style="font-size:0.72rem; font-weight:800; color:#854d0e; background:#fef9c3; border:1px solid #fde047; padding:1px 6px; border-radius:4px; white-space:nowrap;">#${idx + 1}</span>
-                                    ${ehAuto
-                                        ? `<span style="font-size:0.84rem; font-weight:800; color:#0f172a;">${_escHtmlProp(a.titulo || a.nome_arquivo || 'Documento Assinado')}</span>${badgeTipoAuto}`
+                                    ${(ehAuto || bloqOsAnexo)
+                                        ? `<span style="font-size:0.84rem; font-weight:800; color:#0f172a;">${_escHtmlProp(a.titulo || a.nome_arquivo || 'Documento Anexado')}</span>${badgeTipoAuto}`
                                         : `<input type="text" id="prop-anexo-titulo-item-${a.id}" value="${_escHtmlProp(a.titulo || '')}"
                                             placeholder="Escreva o título deste anexo..."
                                             onblur="window.salvarTituloAnexoContrato('${idJsSafe}', this.value)"
@@ -35827,7 +36138,7 @@ window.renderizarListaAnexosContrato = function(lista) {
                                 style="background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0; padding:5px 10px; border-radius:6px; font-size:0.76rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
                                 <i class="ph ph-download-simple" style="font-size:0.92rem;"></i> Baixar
                             </button>
-                            ${!ehAuto ? `<button type="button" onclick="window.excluirAnexoContrato('${idJsSafe}', '${_escHtmlProp(a.nome_arquivo || 'anexo').replace(/'/g, "\\'")}')" title="Remover anexo do contrato"
+                            ${(!ehAuto && !bloqOsAnexo) ? `<button type="button" onclick="window.excluirAnexoContrato('${idJsSafe}', '${_escHtmlProp(a.nome_arquivo || 'anexo').replace(/'/g, "\\'")}')" title="Remover anexo do contrato"
                                 style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:5px 9px; border-radius:6px; font-size:0.76rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
                                 <i class="ph ph-trash" style="font-size:0.92rem;"></i>
                             </button>` : ''}
@@ -35843,6 +36154,12 @@ window.enviarArquivosAnexosContrato = async function(fileList) {
     const files = Array.from(fileList || []);
     const fileInp = document.getElementById('prop-anexo-contrato-files-inp');
     if (!files.length) return;
+
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        if (typeof Swal !== 'undefined') Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada enquanto houver uma OS ativa. Estorne a OS primeiro.', 'warning');
+        if (fileInp) fileInp.value = '';
+        return;
+    }
 
     const propId = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
     if (!propId) {
@@ -35895,6 +36212,10 @@ window.enviarArquivosAnexosContrato = async function(fileList) {
 };
 
 window.salvarTituloAnexoContrato = async function(anexoId, novoTitulo) {
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        return;
+    }
+
     const propId = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
     if (!propId || !anexoId) return;
     const itemCache = (window._anexosContratoCache || []).find(x => Number(x.id) === Number(anexoId));
@@ -35924,6 +36245,11 @@ window.abrirArquivoAnexoContrato = function(anexoId, download = false) {
 };
 
 window.excluirAnexoContrato = async function(anexoId, nomeArquivo) {
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        if (typeof Swal !== 'undefined') Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada enquanto houver uma OS ativa. Estorne a OS primeiro.', 'warning');
+        return;
+    }
+
     const propId = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
     if (!propId || !anexoId) return;
 
@@ -36141,6 +36467,9 @@ window.gerarOsComercialDoContrato = async function(propIdOpcional) {
                 _propostasData[idx].status_os = res.status_os || 'EM ELABORAÇÃO';
                 _propostasData[idx].os_criada_em = res.os_criada_em;
                 _propostasData[idx].os_tipo_operacao = res.os_tipo_operacao || 'Envio';
+                if (typeof window.aplicarBloqueioContratoComOsAtiva === 'function') {
+                    window.aplicarBloqueioContratoComOsAtiva(_propostasData[idx]);
+                }
             }
         }
         if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
@@ -36165,7 +36494,7 @@ window.estornarOsComercialDoContrato = async function(propIdOpcional) {
     const numOsExib = String(propRef.numero_os || '').trim() || String(propId);
     const conf = await Swal.fire({
         title: `Estornar OS Nº ${numOsExib}?`,
-        text: 'Deseja realmente estornar esta OS? O status da OS mudará para OS ESTORNADA e a situação do contrato ficará liberada para alteração.',
+        text: 'Deseja realmente estornar esta OS? O status da OS mudará para OS ESTORNADA e o contrato ficará liberado novamente para edição.',
         icon: 'question',
         showCancelButton: true,
         confirmButtonColor: '#dc2626',
@@ -36186,17 +36515,22 @@ window.estornarOsComercialDoContrato = async function(propIdOpcional) {
                 _propostasData[idx].status_os = 'OS ESTORNADA';
             }
         }
-        if (typeof window.reconstruirOpcoesMenuSituacaoContrato === 'function') {
-            window.reconstruirOpcoesMenuSituacaoContrato();
-        }
-        if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
-            window.atualizarVisibilidadeBotoesPosSalvoProposta();
-        }
-        if (typeof window.carregarOsContratoAtivo === 'function') {
-            window.carregarOsContratoAtivo(propId);
+        await carregarPropostas();
+        if (window._modoTelaComercial === 'contrato' && Number(_propostasEditandoId) === propId) {
+            await abrirFormProposta(propId);
+        } else {
+            if (typeof window.reconstruirOpcoesMenuSituacaoContrato === 'function') {
+                window.reconstruirOpcoesMenuSituacaoContrato();
+            }
+            if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+                window.atualizarVisibilidadeBotoesPosSalvoProposta();
+            }
+            if (typeof window.carregarOsContratoAtivo === 'function') {
+                window.carregarOsContratoAtivo(propId);
+            }
         }
         if (typeof mostrarToastSucesso === 'function') {
-            mostrarToastSucesso(`OS Nº ${numOsExib} estornada com sucesso! A situação do contrato já pode ser alterada.`);
+            mostrarToastSucesso(`OS Nº ${numOsExib} estornada com sucesso! O contrato já está liberado para edição.`);
         }
     } catch (e) {
         Swal.fire('Aviso', e.message || 'Erro ao estornar a OS.', 'warning');
