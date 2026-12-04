@@ -61,7 +61,8 @@
         { nome: 'ENTREGUE - ACOMPANHAMENTO OS',  bg: '#e0f2fe', text: '#0369a1', border: '#7dd3fc', icon: 'ph-truck' },
         { nome: 'RETIRADA AGENDADA',             bg: '#fef9c3', text: '#a16207', border: '#fde047', icon: 'ph-calendar-plus' },
         { nome: 'RETIRADA PARCIAL REALIZADA',    bg: '#ffedd5', text: '#c2410c', border: '#fdba74', icon: 'ph-arrows-split' },
-        { nome: 'RETIRADA TOTAL REALIZADA',      bg: '#f1f5f9', text: '#334155', border: '#cbd5e1', icon: 'ph-seal-check' }
+        { nome: 'RETIRADA TOTAL REALIZADA',      bg: '#f1f5f9', text: '#334155', border: '#cbd5e1', icon: 'ph-seal-check' },
+        { nome: 'OS ESTORNADA',                  bg: '#f1f5f9', text: '#475569', border: '#cbd5e1', icon: 'ph-arrow-counter-clockwise', naoClicavelManual: true, ocultoMenuManual: true }
     ];
 
     window.OS_COMERCIAL_TIPOS_CONFIG = OS_COMERCIAL_TIPOS_CONFIG;
@@ -1938,6 +1939,14 @@
                             <i class="ph ph-paper-plane-tilt"></i> Enviar OS para a Logística
                         </button>
 
+                        ${!isNovo && v('numero_os') && normStr(statusOsAtual).toUpperCase() !== 'OS ESTORNADA' ? `
+                            <button type="button" id="btn-cos-estornar" onclick="window._comercialOS.estornarOsAtual()"
+                                title="Estornar esta OS e liberar alteração da situação do contrato vinculado"
+                                style="background:#64748b; color:#ffffff; border:none; font-weight:700; cursor:pointer;">
+                                <i class="ph ph-arrow-counter-clockwise"></i> Estornar OS
+                            </button>
+                        ` : ''}
+
                         <div style="margin-left:auto; display:inline-flex; align-items:center; gap:0.45rem;">
                             ${!isNovo && v('contrato') ? `
                                 <button type="button" onclick="window.abrirContratoDaProposta(${Number(prop.id)})" title="Abrir o Contrato Nº ${esc(v('contrato'))} vinculado a esta OS"
@@ -2099,7 +2108,7 @@
                                     </button>
                                     <input type="hidden" id="cos-status-os" value="${esc(statusOsAtual)}">
                                     <div id="cos-status-custom-menu" style="display:none; position:absolute; top:calc(100% + 4px); left:0; right:0; max-height:280px; overflow-y:auto; background:#fff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 10px 25px rgba(15,23,42,0.14); z-index:1100; padding:6px;">
-                                        ${OS_COMERCIAL_STATUS_CONFIG.map(cfg => {
+                                        ${OS_COMERCIAL_STATUS_CONFIG.filter(cfg => !cfg.ocultoMenuManual || normStr(statusOsAtual).toUpperCase() === normStr(cfg.nome).toUpperCase()).map(cfg => {
                                             const bloqManual = Boolean(cfg.naoClicavelManual);
                                             return `
                                             <div onclick="${bloqManual ? 'event.preventDefault(); event.stopPropagation();' : `window._comercialOS.selecionarStatusOs('${esc(cfg.nome)}', event)`}"
@@ -5587,6 +5596,50 @@
                 } else {
                     Swal.fire('Enviada!', `OS Nº ${numExib} enviada para a Logística com situação ENVIADO PARA LOGÍSTICA.`, 'success');
                 }
+            }
+        },
+
+        async estornarOsAtual() {
+            if (!state.osAtual || !state.osAtual.id) return;
+            const propId = Number(state.osAtual.id);
+            const numExib = String(state.osAtual.numero_os || propId).trim();
+            const conf = await Swal.fire({
+                title: `Estornar OS Nº ${numExib}?`,
+                text: 'Deseja realmente estornar esta OS? O status mudará para OS ESTORNADA e o contrato vinculado ficará liberado para alteração de situação.',
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonColor: '#dc2626',
+                cancelButtonColor: '#64748b',
+                confirmButtonText: 'Sim, estornar OS',
+                cancelButtonText: 'Cancelar'
+            });
+            if (!conf.isConfirmed) return;
+            try {
+                const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+                const r = await fetch(`/api/propostas/${propId}/estornar-os-comercial`, {
+                    method: 'POST',
+                    headers: Object.assign({ 'Content-Type': 'application/json' }, tk ? { 'Authorization': 'Bearer ' + tk } : {}),
+                    body: JSON.stringify({})
+                });
+                const res = await r.json().catch(() => ({}));
+                if (!r.ok || !res.success) {
+                    Swal.fire('Aviso', (res && res.error) || 'Não foi possível estornar a OS.', 'warning');
+                    return;
+                }
+                state.osAtual.status_os = 'OS ESTORNADA';
+                if (state.dadosOs) state.dadosOs.enviada_logistica = false;
+                if (Array.isArray(window._propostasData)) {
+                    const pIdx = window._propostasData.findIndex(pr => Number(pr.id) === propId);
+                    if (pIdx >= 0) {
+                        window._propostasData[pIdx].status_os = 'OS ESTORNADA';
+                    }
+                }
+                renderFormularioOs();
+                if (typeof mostrarToastSucesso === 'function') {
+                    mostrarToastSucesso(`OS Nº ${numExib} estornada com sucesso!`);
+                }
+            } catch (e) {
+                Swal.fire('Aviso', e.message || 'Erro ao estornar a OS.', 'warning');
             }
         },
 

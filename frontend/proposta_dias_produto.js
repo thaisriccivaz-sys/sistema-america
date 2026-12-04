@@ -21,8 +21,7 @@
     const montar = (datas, horarios) => [...new Set(datas)].sort().map(iso => horarios[iso] ? `${iso} ${horarios[iso]}` : iso);
 
     window.manterDiasProximoProduto = function () {
-        const el = document.getElementById('prop-dias-manter');
-        return el ? !!el.checked : true;
+        return false;
     };
 
     /* Atualiza a lista "Copiar diárias de:" com os produtos que já têm diárias */

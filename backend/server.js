@@ -45359,20 +45359,17 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
       if (errP) return res.status(500).json({ error: errP.message });
       if (!prop) return res.status(404).json({ error: 'Contrato não encontrado.' });
 
-      const sitUp = String(prop.situacao_contrato || '').trim().toUpperCase();
-      const assSt = String(prop.assinafy_status || '').trim().toLowerCase();
-      const contratoAssinado = sitUp === 'CONTRATO ASSINADO' ||
-        sitUp === 'CONTRATO DIGITAL ASSINADO' ||
-        sitUp === 'NÃO ASSINA CONTRATO - ENTREGA LIBERADA' ||
-        sitUp === 'NAO ASSINA CONTRATO - ENTREGA LIBERADA' ||
-        assSt === 'assinado' || assSt === 'signed' || assSt === 'certificated' ||
-        Boolean(prop.assinafy_signed_at) || Boolean(prop.assinafy_signed_r2_key);
+      const sitNormGerarOs = String(prop.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const contratoAssinado = sitNormGerarOs === 'CONTRATO ASSINADO' || sitNormGerarOs === 'CONTRATO DIGITAL ASSINADO';
 
       if (!contratoAssinado) {
-        return res.status(400).json({ error: 'O contrato precisa estar assinado para poder gerar a OS.' });
+        return res.status(400).json({ error: 'Salve o contrato com a situação CONTRATO ASSINADO antes de gerar a OS.' });
       }
 
-      if (prop.numero_os && String(prop.numero_os).trim()) {
+      const statusOsExistNorm = String(prop.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const osExistenteEstornada = statusOsExistNorm === 'OS ESTORNADA' || statusOsExistNorm === 'ESTORNADA' || statusOsExistNorm === 'CANCELADA';
+
+      if (prop.numero_os && String(prop.numero_os).trim() && !osExistenteEstornada) {
         const tipoCtrExist = String(prop.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
         const ehLfCtrExist = tipoCtrExist === 'LIMPA FOSSA' || tipoCtrExist.startsWith('LIMPA FOSSA');
         const tipoOpExist = (ehLfCtrExist && (!prop.os_tipo_operacao || String(prop.os_tipo_operacao).trim().toLowerCase() === 'envio'))
@@ -45438,33 +45435,47 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
           return tipoCtr === 'EQUIPAMENTOS' ? 'Equipamentos' : 'Envio';
         };
         const tipoOpInicial = resolverTipoOsComercialDoContrato(prop);
+        const numOsParaGravar = (osExistenteEstornada && String(prop.numero_os || '').trim())
+          ? String(prop.numero_os).trim()
+          : novoNumOs;
+        let dadosOsJsonReset = prop.os_comercial_dados_json || '{}';
+        if (osExistenteEstornada) {
+          try {
+            const parsedDadosOs = JSON.parse(prop.os_comercial_dados_json || '{}') || {};
+            parsedDadosOs.enviada_logistica = false;
+            dadosOsJsonReset = JSON.stringify(parsedDadosOs);
+          } catch (_) {
+            dadosOsJsonReset = '{}';
+          }
+        }
         db.run(
-          'UPDATE propostas SET numero_os = ?, status_os = ?, os_criada_em = ?, os_tipo_operacao = ?, atualizado_em = ? WHERE id = ?',
-          [novoNumOs, statusInicial, dataHojeIso, tipoOpInicial, agora, propId],
+          'UPDATE propostas SET numero_os = ?, status_os = ?, os_criada_em = ?, os_tipo_operacao = ?, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
+          [numOsParaGravar, statusInicial, dataHojeIso, tipoOpInicial, dadosOsJsonReset, agora, propId],
           function(errUp) {
             if (errUp) return res.status(500).json({ error: errUp.message });
             const snap = JSON.stringify(Object.assign({}, prop, {
               _origem_log: 'contrato',
-              numero_os: novoNumOs,
+              numero_os: numOsParaGravar,
               status_os: statusInicial,
               os_criada_em: dataHojeIso,
               os_tipo_operacao: tipoOpInicial
             }));
             db.run(
               `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
-               VALUES (?, 'Proposta', ?, 'OS Gerada do Contrato', '', ?, ?)`,
-              [autor, propId, `OS Nº ${novoNumOs} (${tipoOpInicial} · Status: ${statusInicial})`, snap]
+               VALUES (?, 'Proposta', ?, 'OS Gerada do Contrato', ?, ?, ?)`,
+              [autor, propId, osExistenteEstornada ? 'OS ESTORNADA' : '', `OS Nº ${numOsParaGravar} (${tipoOpInicial} · Status: ${statusInicial})`, snap]
             );
             const propAtualizada = Object.assign({}, prop, {
-              numero_os: novoNumOs,
+              numero_os: numOsParaGravar,
               status_os: statusInicial,
               os_criada_em: dataHojeIso,
-              os_tipo_operacao: tipoOpInicial
+              os_tipo_operacao: tipoOpInicial,
+              os_comercial_dados_json: dadosOsJsonReset
             });
             res.json({
               success: true,
               ja_existia: false,
-              numero_os: novoNumOs,
+              numero_os: numOsParaGravar,
               status_os: statusInicial,
               os_criada_em: dataHojeIso,
               os_tipo_operacao: tipoOpInicial,
@@ -45476,6 +45487,58 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
     });
   } catch (e) {
     res.status(500).json({ error: e.message || 'Erro ao gerar OS.' });
+  }
+});
+
+// POST /api/propostas/:id/estornar-os-comercial - Estorna a OS Comercial vinculada, liberando alteração de situação no Contrato
+app.post('/api/propostas/:id/estornar-os-comercial', authenticateToken, async (req, res) => {
+  try {
+    const propId = Number(req.params.id);
+    if (!propId) return res.status(400).json({ error: 'ID inválido.' });
+    const ctxUser = await resolverContextoUsuarioComercial(req.user);
+    const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
+    const agora = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+
+    db.get('SELECT * FROM propostas WHERE id = ?', [propId], (errP, prop) => {
+      if (errP) return res.status(500).json({ error: errP.message });
+      if (!prop) return res.status(404).json({ error: 'Registro não encontrado.' });
+      const numOs = String(prop.numero_os || '').trim();
+      if (!numOs) return res.status(400).json({ error: 'Não há OS gerada para estornar.' });
+
+      const statusAnt = String(prop.status_os || 'EM ELABORAÇÃO').trim();
+      if (statusAnt.toUpperCase() === 'OS ESTORNADA') {
+        return res.json({ success: true, numero_os: numOs, status_os: 'OS ESTORNADA' });
+      }
+
+      let dadosJsonNovo = prop.os_comercial_dados_json || '{}';
+      try {
+        const parsed = JSON.parse(prop.os_comercial_dados_json || '{}') || {};
+        parsed.enviada_logistica = false;
+        dadosJsonNovo = JSON.stringify(parsed);
+      } catch (_) {}
+
+      db.run(
+        'UPDATE propostas SET status_os = ?, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
+        ['OS ESTORNADA', dadosJsonNovo, agora, propId],
+        function(errUp) {
+          if (errUp) return res.status(500).json({ error: errUp.message });
+          const snap = JSON.stringify(Object.assign({}, prop, {
+            _origem_log: 'os_comercial',
+            status_os: 'OS ESTORNADA',
+            os_comercial_dados_json: dadosJsonNovo
+          }));
+          db.run(
+            `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+             VALUES (?, 'Proposta', ?, 'Estorno da OS', ?, ?, ?)`,
+            [autor, propId, `OS Nº ${numOs} (${statusAnt})`, `OS Nº ${numOs} (OS ESTORNADA)`, snap]
+          );
+          sincronizarContratoDaProposta(propId);
+          res.json({ success: true, numero_os: numOs, status_os: 'OS ESTORNADA' });
+        }
+      );
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message || 'Erro ao estornar OS.' });
   }
 });
 
@@ -47363,6 +47426,16 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
 
       const oldSitNormPut = String(oldRow.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const reqSitNormPut = String(d.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const osStatusNormPut = String(oldRow.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const osAtivaNoContratoPut = Boolean(String(oldRow.numero_os || '').trim()) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(osStatusNormPut);
+      if (osAtivaNoContratoPut) {
+        if (d.acao_estornar) {
+          return res.status(400).json({ error: `Já existe a OS Nº ${oldRow.numero_os} ativa vinculada a este contrato. Estorne a OS primeiro.` });
+        }
+        if (d.modo_contrato && d.situacao_contrato !== undefined && reqSitNormPut && reqSitNormPut !== oldSitNormPut) {
+          return res.status(400).json({ error: `Já existe a OS Nº ${oldRow.numero_os} ativa vinculada a este contrato. Estorne a OS antes de alterar a situação do contrato.` });
+        }
+      }
       const sitsCtrVoltamElabPut = [
         'ENVIADO PARA ASSINATURA DIGITAL',
         'ENVIADO PARA ASSINATURA',
@@ -47379,6 +47452,8 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       ];
       const contratoEditadoVoltaElab = Boolean(
         d.modo_contrato &&
+        !osAtivaNoContratoPut &&
+        !d.situacao_alterada_manual &&
         sitsCtrVoltamElabPut.includes(oldSitNormPut) &&
         (!reqSitNormPut || reqSitNormPut === 'EM ELABORACAO' || reqSitNormPut === oldSitNormPut)
       );
