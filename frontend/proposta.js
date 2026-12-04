@@ -9668,18 +9668,15 @@ window.salvarNovoContatoModalProposta = async function() {
     const conCelular = getVal('mcon-celular');
     const conEmail = getVal('mcon-email');
     const empCnpj = getVal('mcon-emp-cnpj');
-    const empRazao = getVal('mcon-emp-razao-social');
-    const empNomeFantasia = getVal('mcon-emp-nome-fantasia') || empRazao;
+    const rawEmpRazao = getVal('mcon-emp-razao-social');
+    const rawEmpFantasia = getVal('mcon-emp-nome-fantasia');
+    const empRazao = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawEmpRazao) : rawEmpRazao;
+    const empNomeFantasia = (typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawEmpFantasia) : rawEmpFantasia) || empRazao;
 
     if (!conNome) { alert('Por favor, preencha o Nome do Contato.'); return; }
     if (!conCelular) { alert('Por favor, preencha o Celular / WhatsApp do Contato.'); return; }
     if (!window.telefoneCompletoValido(conCelular)) {
         alert('Preencha o telefone/celular completo do contato no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.');
-        return;
-    }
-    const mconEmpTel = getVal('mcon-emp-telefone');
-    if (mconEmpTel && !window.telefoneCompletoValido(mconEmpTel)) {
-        alert('Preencha o Telefone completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.');
         return;
     }
     if (!empRazao) { alert('Por favor, preencha a Razão Social da Empresa Cliente.'); return; }
@@ -9945,92 +9942,22 @@ window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemA
                     </div>
 
                     <div style="font-size:0.82rem; font-weight:800; color:#475569; text-transform:uppercase; border-bottom:2px solid #e2e8f0; padding-bottom:4px; margin-bottom:0.75rem; display:flex; align-items:center; gap:6px;">
-                        <i class="ph ph-buildings" style="color:#7048e8;"></i> Empresa Cliente (Vinculada)
+                        <i class="ph ph-buildings" style="color:#7048e8;"></i> Dados do Cliente
                     </div>
-                    <div style="display:grid; grid-template-columns:2.8fr 2fr 1.6fr 1.2fr; gap:0.65rem; margin-bottom:0.65rem;">
+                    <input type="hidden" id="mcon-emp-codigo" value="${_escHtmlProp(empCod)}">
+                    <input type="hidden" id="mcon-ramo-atividade" value="${_escHtmlProp(empRamo)}">
+                    <div style="display:grid; grid-template-columns:2fr 1.6fr 1.2fr; gap:0.65rem;">
                         <div>
-                            <label class="prop-lbl">Cliente (Razão Social) *</label>
-                            <div style="display:flex; gap:0.35rem;">
-                                <input type="text" id="mcon-emp-codigo" readonly value="${_escHtmlProp(empCod)}" placeholder="Cód" style="width:70px; padding:0.48rem; border:1px solid #e2e8f0; border-radius:6px; background:#f8fafc; font-weight:700; text-align:center; font-size:0.83rem; box-sizing:border-box;">
-                                <input type="text" id="mcon-emp-razao-social" value="${_escHtmlProp(empRazao)}" placeholder="Razão Social" style="flex:1; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                            </div>
+                            <label class="prop-lbl">Razão Social *</label>
+                            <input type="text" id="mcon-emp-razao-social" value="${_escHtmlProp(typeof window.formatarNomeClienteComIcone === 'function' ? window.formatarNomeClienteComIcone(fullCli || empRazao, empGrupo) : empRazao)}" placeholder="Razão Social" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
                         </div>
                         <div>
                             <label class="prop-lbl">Nome Fantasia *</label>
-                            <input type="text" id="mcon-emp-nome-fantasia" value="${_escHtmlProp(empFantasia)}" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
+                            <input type="text" id="mcon-emp-nome-fantasia" value="${_escHtmlProp(empFantasia)}" placeholder="Nome Fantasia" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
                         </div>
                         <div>
                             <label class="prop-lbl">CNPJ / CPF *</label>
                             <input type="text" id="mcon-emp-cnpj" value="${_escHtmlProp(empCnpj)}" placeholder="CPF ou CNPJ" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                        </div>
-                        <div>
-                            <label class="prop-lbl">CEP</label>
-                            <div style="display:flex; gap:0.25rem;">
-                                <input type="text" id="mcon-emp-cep" value="${_escHtmlProp(empCep)}" placeholder="00000-000" style="flex:1; padding:0.48rem 0.5rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box; width:100%;">
-                                <button type="button" onclick="window.buscarCEPModalContatoProposta()" style="background:#2563eb; color:#fff; border:none; border-radius:6px; width:32px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background 0.15s;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'"><i class="ph ph-magnifying-glass"></i></button>
-                            </div>
-                        </div>
-                    </div>
-                    <div style="display:grid; grid-template-columns:3fr 1.8fr 1.8fr 0.8fr; gap:0.65rem; margin-bottom:0.65rem;">
-                        <div>
-                            <label class="prop-lbl">Endereço</label>
-                            <input type="text" id="mcon-emp-endereco" value="${_escHtmlProp(empEnd)}" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                        </div>
-                        <div>
-                            <label class="prop-lbl">Bairro</label>
-                            <input type="text" id="mcon-emp-bairro" value="${_escHtmlProp(empBairro)}" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                        </div>
-                        <div>
-                            <label class="prop-lbl">Cidade</label>
-                            <input type="text" id="mcon-emp-cidade" value="${_escHtmlProp(empCidade)}" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                        </div>
-                        <div>
-                            <label class="prop-lbl">UF</label>
-                            <select id="mcon-emp-uf" style="width:100%; padding:0.48rem 0.4rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                                <option value="">--</option>
-                                ${ufs.map(u => `<option value="${u}" ${empUf === u ? 'selected' : ''}>${u}</option>`).join('')}
-                            </select>
-                        </div>
-                    </div>
-                    <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr 1fr 1.6fr; gap:0.65rem;">
-                        <div>
-                            <label class="prop-lbl">Grupo de Clientes</label>
-                            <select id="mcon-emp-grupo" style="width:100%; padding:0.48rem 0.5rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                                <option value="">-- Selecione --</option>
-                                <option value="1 - Diamante" ${empGrupo === '1 - Diamante' ? 'selected' : ''}>💎Diamante</option>
-                                <option value="2 - Ouro" ${empGrupo === '2 - Ouro' ? 'selected' : ''}>🥇Ouro</option>
-                                <option value="3 - Prata" ${empGrupo === '3 - Prata' ? 'selected' : ''}>🥈Prata</option>
-                                <option value="4 - Bronze" ${empGrupo === '4 - Bronze' ? 'selected' : ''}>🥉Bronze</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="prop-lbl">Cliente Centralizador</label>
-                            <input type="text" id="mcon-emp-centralizador" value="${_escHtmlProp(empCentral)}" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                        </div>
-                        <div>
-                            <label class="prop-lbl">Telefone</label>
-                            <input type="text" id="mcon-emp-telefone" value="${_escHtmlProp(empTel)}" oninput="if(typeof window.aplicarMascaraTelefone === 'function') this.value = window.aplicarMascaraTelefone(this.value);" placeholder="(XX) XXXX-XXXX" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                        </div>
-                        <div>
-                            <label class="prop-lbl">Website (Site)</label>
-                            <input type="text" id="mcon-emp-site" value="${_escHtmlProp(empSite)}" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                        </div>
-                        <div>
-                            <label class="prop-lbl">E-mail Empresa</label>
-                            <input type="email" id="mcon-emp-email" value="${_escHtmlProp(empEmail)}" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
-                        </div>
-                        <div>
-                            <label class="prop-lbl">Ramo de Atividade</label>
-                            <div style="display:flex; gap:0.35rem; align-items:center; flex-wrap:wrap;">
-                                ${[{ val: 'Obra', label: '💙Obra' }, { val: 'Evento', label: '💜Evento' }, { val: 'Outros', label: '💧Outros' }].map(op => {
-                                    const active = empRamoLower.includes(op.val.toLowerCase());
-                                    return `
-                                    <label style="display:inline-flex; align-items:center; gap:0.25rem; padding:0.36rem 0.55rem; border:1px solid ${active ? '#3b82f6' : '#cbd5e1'}; border-radius:6px; background:${active ? '#eff6ff' : '#fff'}; color:${active ? '#1d4ed8' : '#334155'}; font-size:0.75rem; font-weight:600; cursor:pointer;">
-                                        <input type="checkbox" class="mcon-ramo-chk" value="${op.val}" ${active ? 'checked' : ''} onchange="window.toggleModalConRamoAtividade()" style="margin:0;"> ${op.label}
-                                    </label>`;
-                                }).join('')}
-                            </div>
-                            <input type="hidden" id="mcon-ramo-atividade" value="${_escHtmlProp(empRamo)}">
                         </div>
                     </div>
                     <input type="hidden" id="mcon-representante" value="${_escHtmlProp(window.obterNomeUsuarioLogado())}">
@@ -15377,109 +15304,22 @@ window._buildPopupContatoHtml = function(contato, client, isEdit, saveAttr) {
                 </div>
 
                 <div class="mcon-section-title">
-                    <i class="ph ph-buildings"></i> Empresa Cliente
+                    <i class="ph ph-buildings"></i> Dados do Cliente
                 </div>
-                <div class="mcon-grid" style="display:flex; flex-direction:column; gap:0.5rem;">
-                    <div class="mcon-grid mcon-grid-company-row1">
-                        <div class="mcon-field">
-                            <label>Cliente (Razão Social) *</label>
-                            <div class="mcon-input-group">
-                                <input type="text" id="memp-codigo" readonly class="mcon-input" style="width: 80px; font-weight: bold; text-align: center;" value="${esc(cli.codigo)}">
-                                <input type="text" id="memp-razao-social" readonly class="mcon-input" value="${esc(cli.nome_razao_social)}">
-                            </div>
-                        </div>
-                        <div class="mcon-field">
-                            <label>Nome Fantasia *</label>
-                            <input type="text" id="memp-nome-fantasia" readonly class="mcon-input" value="${esc(cli.nome_fantasia || cli.nome_razao_social)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>CNPJ *</label>
-                            <input type="text" id="memp-cnpj" readonly class="mcon-input" value="${esc(cli.cpf_cnpj)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>CEP</label>
-                            <input type="text" id="memp-cep" readonly class="mcon-input" value="${esc(cli.cep)}">
-                        </div>
+                <input type="hidden" id="memp-codigo" value="${esc(cli.codigo)}">
+                <input type="hidden" id="mcon-ramo-atividade" value="${esc(ramoRaw)}">
+                <div class="mcon-grid" style="grid-template-columns: 2fr 1.6fr 1.2fr;">
+                    <div class="mcon-field">
+                        <label>Razão Social *</label>
+                        <input type="text" id="memp-razao-social" readonly class="mcon-input" value="${esc(typeof window.formatarNomeClienteComIcone === 'function' ? window.formatarNomeClienteComIcone(cli, cli.grupo_clientes) : cli.nome_razao_social)}">
                     </div>
-
-                    <div class="mcon-grid mcon-grid-company-row2">
-                        <div class="mcon-field">
-                            <label>Endereço</label>
-                            <input type="text" id="memp-endereco" readonly class="mcon-input" value="${esc((cli.endereco || '') + (cli.numero && !(cli.endereco || '').includes(cli.numero) ? ', ' + cli.numero : ''))}">
-                        </div>
-                        <div class="mcon-field" style="display:none;">
-                            <label>Número</label>
-                            <input type="text" id="memp-numero" readonly class="mcon-input" value="${esc(cli.numero)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>Bairro</label>
-                            <input type="text" id="memp-bairro" readonly class="mcon-input" value="${esc(cli.bairro)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>Cidade</label>
-                            <input type="text" id="memp-cidade" readonly class="mcon-input" value="${esc(cli.municipio)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>UF</label>
-                            <input type="text" id="memp-uf" readonly class="mcon-input" value="${esc(cli.uf)}">
-                        </div>
+                    <div class="mcon-field">
+                        <label>Nome Fantasia *</label>
+                        <input type="text" id="memp-nome-fantasia" readonly class="mcon-input" value="${esc(cli.nome_fantasia || cli.nome_razao_social)}">
                     </div>
-
-                    <div style="display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 0.75rem;">
-                        <div class="mcon-field">
-                            <label>Grupo de Clientes</label>
-                            <input type="text" id="memp-grupo" readonly class="mcon-input" value="${esc(cli.grupo_clientes)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>Cliente Centralizador</label>
-                            <input type="text" id="memp-centralizador" readonly class="mcon-input" value="${esc(cli.cliente_centralizador)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>Ramo de Atividade (Cliente)</label>
-                            <input type="hidden" id="mcon-ramo-atividade" value="${esc(ramoRaw)}">
-                            <div style="display:flex; align-items:center; gap:6px; height:28px; flex-wrap:wrap;">
-                                <label class="ramo-pill-lbl" style="${pillStyle(isObra)}">
-                                    <input type="checkbox" class="mcon-ramo-chk" value="Obra" ${isObra ? 'checked' : ''} onchange="window.toggleMconRamoAtividade(this)" style="margin:0; accent-color:#3b82f6;"> 💙Obra
-                                </label>
-                                <label class="ramo-pill-lbl" style="${pillStyle(isEvento)}">
-                                    <input type="checkbox" class="mcon-ramo-chk" value="Evento" ${isEvento ? 'checked' : ''} onchange="window.toggleMconRamoAtividade(this)" style="margin:0; accent-color:#3b82f6;"> 💜Evento
-                                </label>
-                                <label class="ramo-pill-lbl" style="${pillStyle(isOutros)}">
-                                    <input type="checkbox" class="mcon-ramo-chk" value="Outros" ${isOutros ? 'checked' : ''} onchange="window.toggleMconRamoAtividade(this)" style="margin:0; accent-color:#3b82f6;"> 💧Outros
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="mcon-grid mcon-grid-company-row3">
-                        <div class="mcon-field">
-                            <label>Telefone</label>
-                            <input type="text" id="memp-telefone" readonly class="mcon-input" value="${esc(cli.telefone)}">
-                        </div>
-                        <div class="mcon-field" style="display:none;">
-                            <label>Ramal</label>
-                            <input type="text" id="memp-ramal" readonly class="mcon-input" value="${esc(cli.ramal)}">
-                        </div>
-                        <div class="mcon-field" style="display:none;">
-                            <label>Telefone 2</label>
-                            <input type="text" id="memp-telefone2" readonly class="mcon-input" value="${esc(cli.telefone_2)}">
-                        </div>
-                        <div class="mcon-field" style="display:none;">
-                            <label>Ramal 2</label>
-                            <input type="text" id="memp-ramal2" readonly class="mcon-input" value="${esc(cli.ramal_2)}">
-                        </div>
-                        <div class="mcon-field" style="display:none;">
-                            <label>Fax</label>
-                            <input type="text" id="memp-fax" readonly class="mcon-input" value="${esc(cli.fax)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>Website (Site)</label>
-                            <input type="text" id="memp-site" readonly class="mcon-input" value="${esc(cli.website)}">
-                        </div>
-                        <div class="mcon-field">
-                            <label>Endereço de E-mail</label>
-                            <input type="email" id="memp-email" readonly class="mcon-input" value="${esc(cli.email)}">
-                        </div>
+                    <div class="mcon-field">
+                        <label>CNPJ *</label>
+                        <input type="text" id="memp-cnpj" readonly class="mcon-input" value="${esc(cli.cpf_cnpj)}">
                     </div>
                 </div>
 
@@ -15586,30 +15426,16 @@ window.abrirContatoDeCliente = async function(refId, nomeFallback = '', idx = -1
     }
 
     let client = {
-        id: _clienteEditandoId || contato.cliente_id || null,
-        codigo: document.getElementById('cli-codigo')?.value || '',
-        nome_razao_social: document.getElementById('cli-razao-social')?.value || '',
-        nome_fantasia: document.getElementById('cli-nome-fantasia')?.value || '',
-        cpf_cnpj: document.getElementById('cli-cpf-cnpj')?.value || '',
-        cep: document.getElementById('cli-cep')?.value || '',
-        endereco: document.getElementById('cli-endereco')?.value || '',
-        numero: document.getElementById('cli-numero')?.value || '',
-        bairro: document.getElementById('cli-bairro')?.value || '',
-        municipio: document.getElementById('cli-municipio')?.value || '',
-        uf: document.getElementById('cli-uf')?.value || '',
-        grupo_clientes: document.getElementById('cli-grupo')?.value || '',
-        cliente_centralizador: document.getElementById('cli-centralizador')?.value || '',
-        ramo_atividade: document.getElementById('cli-ramo-atividade')?.value || '',
-        telefone: document.getElementById('cli-telefone')?.value || '',
-        ramal: document.getElementById('cli-ramal')?.value || '',
-        telefone_2: document.getElementById('cli-telefone2')?.value || '',
-        ramal_2: document.getElementById('cli-ramal2')?.value || '',
-        fax: document.getElementById('cli-fax')?.value || '',
-        website: document.getElementById('cli-website')?.value || '',
-        email: document.getElementById('cli-email')?.value || ''
+        id: (origem === 'modal' ? _modalClienteEditandoId : _clienteEditandoId) || contato.cliente_id || null,
+        codigo: document.getElementById(origem === 'modal' ? 'modal-cli-codigo' : 'cli-codigo')?.value || '',
+        nome_razao_social: document.getElementById(origem === 'modal' ? 'modal-cli-razao-social' : 'cli-razao-social')?.value || '',
+        nome_fantasia: document.getElementById(origem === 'modal' ? 'modal-cli-nome-fantasia' : 'cli-nome-fantasia')?.value || '',
+        cpf_cnpj: document.getElementById(origem === 'modal' ? 'modal-cli-cpf-cnpj' : 'cli-cpf-cnpj')?.value || '',
+        grupo_clientes: document.getElementById(origem === 'modal' ? 'modal-cli-grupo' : 'cli-grupo')?.value || '',
+        ramo_atividade: document.getElementById(origem === 'modal' ? 'modal-cli-ramo-atividade' : 'cli-ramo-atividade')?.value || ''
     };
 
-    const targetCliId = _clienteEditandoId || contato.cliente_id;
+    const targetCliId = (origem === 'modal' ? _modalClienteEditandoId : _clienteEditandoId) || contato.cliente_id;
     if (targetCliId && (!client.nome_razao_social || !client.cpf_cnpj)) {
         try {
             const cDb = await apiGet(`/clientes/${targetCliId}`);
@@ -15915,7 +15741,8 @@ window.modalSalvarNovoContato = async function() {
     const conCelular = (document.getElementById('mcon-celular')?.value || '').trim();
     const conEmail = (document.getElementById('mcon-email')?.value || '').trim();
     const empCnpj = (document.getElementById('memp-cnpj')?.value || '').trim();
-    const empRazao = (document.getElementById('memp-razao-social')?.value || '').trim();
+    const rawEmpRazaoNovo = (document.getElementById('memp-razao-social')?.value || '').trim();
+    const empRazao = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawEmpRazaoNovo) : rawEmpRazaoNovo;
 
     if (!conNome) {
         alert('Por favor, preencha o Nome do Contato.');
