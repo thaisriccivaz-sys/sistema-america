@@ -797,8 +797,8 @@ const MENU_HIERARQUIA = [
         grupos: [
             { titulo: 'Relatórios', telas: ['comercial-dashboard', 'comercial-rel-clientes', 'comercial-rel-enderecos', 'comercial-rel-propostas', 'comercial-rel-contratos', 'comercial-rel-os'] },
             { titulo: 'Administração', telas: ['comercial-modelos-propostas', 'comercial-modelos-contrato', 'comercial-tabela-precos', 'estoque-equipamentos', 'comercial-valores-avarias'] },
-            { titulo: 'Telas', telas: ['comercial-prospeccao', 'comercial-proposta', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-comissao', 'comercial-credenciamento'] },
-            { titulo: 'Cadastros', telas: ['comercial-clientes', 'comercial-enderecos', 'comercial-eventos'] }
+            { titulo: 'Telas', telas: ['comercial-proposta', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-comissao', 'comercial-credenciamento'] },
+            { titulo: 'Cadastros', telas: ['comercial-prospeccao', 'comercial-clientes', 'comercial-enderecos', 'comercial-eventos'] }
         ]
     },
     {

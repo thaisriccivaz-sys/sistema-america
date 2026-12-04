@@ -849,7 +849,7 @@ const BREADCRUMB_MAP = {
     'comercial-comissao': { path: 'Comercial → Comissão', code: 'COM003' },
     'comercial-enderecos': { path: 'Comercial → Endereços', code: 'COM004' },
     'comercial-clientes': { path: 'Comercial → Clientes', code: 'COM005' },
-    'comercial-prospeccao': { path: 'Comercial → Prospecção', code: 'COM023' },
+    'comercial-prospeccao': { path: 'Comercial → Cadastros → Prospecção', code: 'COM023' },
     'comercial-contatos': { path: 'Comercial → Contatos', code: 'COM006' },
     'comercial-eventos': { path: 'Comercial → Cadastros → Evento', code: 'COM009' },
     'comercial-modelos-propostas': { path: 'Comercial → Administração → Modelo Proposta', code: 'COM007' },
