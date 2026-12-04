@@ -28,7 +28,8 @@ const TIPOS_NOTIFICACAO = [
     { id: 'avaria_equipamento', nome: 'Avaria de equipamento (Retiradas e Entregas)', icone: 'ph-warning-octagon', descricao: 'Recebe popup no sistema e e-mail quando um líder registrar equipamento com avaria no checklist de Retirada ou Entrega (APP › Liderança). O e-mail traz cliente, nº da OS, motorista e veículo, data, equipamento e as avarias registradas.' },
     { id: 'custos_frota', nome: 'Custos de frota', icone: 'ph-currency-dollar', descricao: 'Recebe popup e e-mail quando um novo veículo aparecer nas telas Financeiro › Compras › Frota › Corretiva (manutenção corretiva concluída) ou Revisão (revisão realizada), para o registro de serviços, peças, notas fiscais e valores.' },
     { id: 'informacoes_adicionais_contrato', nome: 'Informações Adicionais de contrato', icone: 'ph-chats-circle', descricao: 'Recebe popup no sistema e e-mail sempre que um novo comentário for deixado na aba de Comentários da tela de Contrato.' },
-    { id: 'informacoes_adicionais_os', nome: 'Informações Adicionais de OS (Comercial)', icone: 'ph-chats-circle', descricao: 'Recebe popup no sistema e e-mail sempre que um novo comentário for deixado na aba de Comentários da tela de OS do Comercial.' }
+    { id: 'informacoes_adicionais_os', nome: 'Informações Adicionais de OS (Comercial)', icone: 'ph-chats-circle', descricao: 'Recebe popup no sistema e e-mail sempre que um novo comentário for deixado na aba de Comentários da tela de OS do Comercial.' },
+    { id: 'nova_prospeccao', nome: 'Nova Prospecção', icone: 'ph-binoculars', descricao: 'Recebe popup no sistema e e-mail sempre que um novo cliente for cadastrado na tela Comercial › Cadastros › Prospecção.' }
 ];
 
 const TIPOS_NOTIFICACAO_CELULARES = [

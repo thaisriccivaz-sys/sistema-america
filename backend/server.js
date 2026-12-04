@@ -51288,6 +51288,106 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
         }
         const newClientId = this.lastID;
         syncEnderecoFaturamentoCliente(newClientId, () => {
+          if (Number(d.origem_prospeccao) === 1 || d.origem_prospeccao === true) {
+            try {
+              const limparEmojiGrupoCli = (txt) => String(txt == null ? '' : txt).replace(/^[💎🥇🥈🥉]\s*/u, '').trim();
+              const obterIconeGrupoCli = (grp) => {
+                const g = String(grp || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+                if (g === 'diamante') return '💎 ';
+                if (g === 'ouro') return '🥇 ';
+                if (g === 'prata') return '🥈 ';
+                if (g === 'bronze') return '🥉 ';
+                return '';
+              };
+              const razaoLimpa = limparEmojiGrupoCli(d.nome_razao_social || d.nome_fantasia || 'Novo Cliente');
+              const fantasiaLimpa = limparEmojiGrupoCli(d.nome_fantasia || '');
+              const iconeGrupo = obterIconeGrupoCli(d.grupo_clientes);
+              const razaoComIconeInterno = iconeGrupo + razaoLimpa;
+              const usuarioCadastrou = String(d.criado_por || (req.user && (req.user.nome || req.user.username)) || 'Sistema').trim();
+              const dataHoraFmt = agora
+                ? `${agora.substring(8, 10)}/${agora.substring(5, 7)}/${agora.substring(0, 4)} às ${agora.substring(11, 16)}`
+                : '';
+              const cidadeUfStr = [String(d.municipio || '').trim(), String(d.uf || '').trim()].filter(Boolean).join(' / ');
+              const msgNotif = `Novo cliente cadastrado em Prospecção: ${razaoComIconeInterno}${d.cpf_cnpj ? ' (' + d.cpf_cnpj + ')' : ''}.`;
+              const dadosJson = JSON.stringify({
+                cliente_id: newClientId,
+                codigo: codigo || '',
+                grupo_clientes: String(d.grupo_clientes || '').trim(),
+                nome_razao_social: razaoLimpa,
+                nome_fantasia: fantasiaLimpa,
+                cpf_cnpj: String(d.cpf_cnpj || '').trim(),
+                telefone: String(d.telefone || '').trim(),
+                celular: String(d.celular || '').trim(),
+                email: String(d.email || '').trim(),
+                cidade_uf: cidadeUfStr,
+                ramo_atividade: String(d.ramo_atividade || '').trim(),
+                atendente: String(d.atendente || '').trim(),
+                criado_por: usuarioCadastrou,
+                data_hora: dataHoraFmt
+              });
+
+              db.all("SELECT DISTINCT usuario_id FROM config_notificacoes WHERE tipo = ?", ['nova_prospeccao'], (errCN, rowsCN) => {
+                if (!errCN && Array.isArray(rowsCN) && rowsCN.length > 0) {
+                  rowsCN.forEach((r) => {
+                    db.run(
+                      "INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados) VALUES (?, ?, ?, ?)",
+                      [r.usuario_id, 'nova_prospeccao', msgNotif, dadosJson],
+                      () => {}
+                    );
+                  });
+                }
+              });
+
+              const escHtmlMail = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+              const logoPath = require('path').join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
+              const systemUrl = (typeof obterUrlPublicaSistema === 'function') ? obterUrlPublicaSistema(process.env.BASE_URL) : 'https://fluxoar.com.br';
+              const subject = `🔭 Nova Prospecção Cadastrada - ${razaoLimpa}`;
+              const enderecoCompleto = [
+                [String(d.endereco || '').trim(), String(d.numero || '').trim()].filter(Boolean).join(', '),
+                String(d.complemento || '').trim(),
+                String(d.bairro || '').trim(),
+                cidadeUfStr,
+                String(d.cep || '').trim() ? `CEP ${String(d.cep).trim()}` : ''
+              ].filter(Boolean).join(' — ');
+              const obsLimpa = String(d.observacoes || '').trim();
+              const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
+                <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
+                  <img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:600px;height:auto;display:block;">
+                </div>
+                <div style="padding:24px;">
+                  <div style="background:#0891b2;border-radius:10px;padding:14px 20px;margin-bottom:20px;text-align:center;">
+                    <span style="color:#fff;font-size:1.15rem;font-weight:800;">🔭 Nova Prospecção Cadastrada</span>
+                  </div>
+                  <p style="color:#334155;font-size:0.95rem;">Um novo cliente foi adicionado na tela de <strong>Prospecção</strong> do Comercial:</p>
+                  <div style="background:#ecfeff;border-left:4px solid #0891b2;padding:14px 16px;border-radius:6px;margin:16px 0;font-size:0.9rem;color:#1e293b;line-height:1.6;">
+                    <div><strong>Código:</strong> ${escHtmlMail(codigo || '—')}</div>
+                    <div><strong>Nome / Razão Social:</strong> ${escHtmlMail(razaoLimpa)}</div>
+                    ${fantasiaLimpa ? `<div><strong>Nome Fantasia:</strong> ${escHtmlMail(fantasiaLimpa)}</div>` : ''}
+                    <div><strong>CPF / CNPJ:</strong> ${escHtmlMail(d.cpf_cnpj || '—')}</div>
+                    <div><strong>Telefone:</strong> ${escHtmlMail(d.telefone || '—')}</div>
+                    <div><strong>Celular / WhatsApp:</strong> ${escHtmlMail(d.celular || '—')}</div>
+                    ${d.email ? `<div><strong>E-mail:</strong> ${escHtmlMail(d.email)}</div>` : ''}
+                    ${enderecoCompleto ? `<div><strong>Endereço:</strong> ${escHtmlMail(enderecoCompleto)}</div>` : ''}
+                    ${d.ramo_atividade ? `<div><strong>Ramo de Atividade:</strong> ${escHtmlMail(d.ramo_atividade)}</div>` : ''}
+                    ${d.atendente ? `<div><strong>Atendente:</strong> ${escHtmlMail(d.atendente)}</div>` : ''}
+                    <div><strong>Cadastrado por:</strong> ${escHtmlMail(usuarioCadastrou)}</div>
+                    ${dataHoraFmt ? `<div><strong>Data e Hora:</strong> ${escHtmlMail(dataHoraFmt)}</div>` : ''}
+                    ${obsLimpa ? `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #67e8f9;white-space:pre-wrap;"><strong>Observações:</strong><br>${escHtmlMail(obsLimpa)}</div>` : ''}
+                  </div>
+                  <div style="text-align:center;margin-top:22px;">
+                    <a href="${systemUrl}" style="background:#0891b2;color:#fff;text-decoration:none;padding:10px 22px;border-radius:6px;font-weight:700;font-size:0.9rem;display:inline-block;">Acessar Sistema</a>
+                  </div>
+                </div>
+              </div>`;
+              sendEmailParaNotificados('nova_prospeccao', {
+                subject,
+                html,
+                attachments: [{ filename: 'logo-header.png', path: logoPath, cid: 'empresa-logo' }]
+              });
+            } catch (notifErr) {
+              console.error('[NOVA PROSPECCAO NOTIF] Erro ao disparar notificação:', notifErr);
+            }
+          }
           res.json({ success: true, id: newClientId, codigo });
         });
       });
