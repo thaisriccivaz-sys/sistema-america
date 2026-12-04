@@ -462,6 +462,38 @@ if (typeof window !== 'undefined' && !Object.getOwnPropertyDescriptor(window, '_
     });
 }
 
+window._invalidarCachesClientesEContatos = function() {
+    _clientesCache = [];
+    window._ultimoClienteContatosCarregado = null;
+    window._contatosDoClientePropostaAtual = null;
+    window._todosContatosPropostaCache = null;
+    window._contatosDoIntervenienteContratoAtual = null;
+};
+
+window._mesclarContatosTabelaComJson = function(mappedTabela, rawJson) {
+    const base = Array.isArray(mappedTabela) ? [...mappedTabela] : [];
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    let jsonArr = [];
+    try {
+        jsonArr = typeof rawJson === 'string' ? JSON.parse(rawJson || '[]') : (Array.isArray(rawJson) ? rawJson : []);
+    } catch (_) {
+        jsonArr = [];
+    }
+    if (Array.isArray(jsonArr)) {
+        jsonArr.forEach(jc => {
+            if (!jc || !jc.nome) return;
+            // Contatos que possuem id/codigo pertencem à tabela contatos (fonte da verdade) — não ressuscitar versões antigas do JSON
+            if (jc.id || jc.codigo || jc.identificacao) return;
+            const n = norm(jc.nome);
+            if (!n) return;
+            if (!base.some(dc => norm(dc.nome) === n)) {
+                base.push(jc);
+            }
+        });
+    }
+    return base;
+};
+
 // Modo da tela de clientes: 'clientes' (Comercial -> Clientes) ou 'prospeccao' (Comercial -> Prospecção)
 window._modoTelaCliente = window._modoTelaCliente || 'clientes';
 window._snapshotsTelaCliente = window._snapshotsTelaCliente || { clientes: null, prospeccao: null };
@@ -6897,28 +6929,7 @@ window._aplicarIconeGrupoClienteProposta = function(icone) {
 window.aplicarVisualGrupoCliente = function(grupoValor, escopo = 'main') {
     const icone = window.obterIconeApenasGrupoCliente(grupoValor);
     const razaoEl = document.getElementById(escopo === 'modal' ? 'modal-cli-razao-social' : 'cli-razao-social');
-    const fantEl = document.getElementById(escopo === 'modal' ? 'modal-cli-nome-fantasia' : 'cli-nome-fantasia');
     window._aplicarIconeEmInput(razaoEl, escopo === 'modal' ? 'modal-cli-razao-grupo-icone' : 'cli-razao-grupo-icone', icone, '0.45rem');
-    const rVal = (razaoEl?.value || '').trim().toLowerCase();
-    const fVal = (fantEl?.value || '').trim().toLowerCase();
-
-    if (Array.isArray(_clientesCache) && (rVal || fVal)) {
-        _clientesCache.forEach(c => {
-            const cr = String(c.nome_razao_social || '').trim().toLowerCase();
-            const cf = String(c.nome_fantasia || '').trim().toLowerCase();
-            if ((rVal && cr === rVal) || (fVal && cf === fVal)) {
-                c.grupo_clientes = grupoValor || '';
-            }
-        });
-    }
-
-    const propInput = document.getElementById('prop-cliente');
-    if (propInput && propInput.value.trim()) {
-        const propVal = propInput.value.replace(/^[💎🥇🥈🥉]\s*/, '').trim().toLowerCase();
-        if ((rVal && propVal === rVal) || (fVal && propVal === fVal)) {
-            window._aplicarIconeGrupoClienteProposta(icone);
-        }
-    }
 };
 
 window._aplicarEstiloCondPagBloqueado = function(bloqueado) {
@@ -7255,6 +7266,7 @@ window.selecionarContatoParaCliente = async function(contatoJsonStr) {
                 }
             };
             await apiPut(`/contatos/${c.id}`, payload);
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
         } catch (err) {
             console.error('Erro ao atualizar cliente_id do contato:', err);
         }
@@ -7310,7 +7322,7 @@ window.pesquisarClienteProposta = async function(btnEl = null) {
 
     try {
         await new Promise(r => setTimeout(r, 30));
-        let clientes = await window.obterClientesCache();
+        let clientes = await window.obterClientesCache(true);
         if (!clientes || clientes.length === 0) {
             clientes = await apiGet('/clientes') || [];
             _clientesCache = clientes;
@@ -7553,19 +7565,7 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                 situacao: con.inativo === 1 ? 'Inativo' : 'Ativo'
             }))
             : [];
-        let jsonModalCt = [];
-        try {
-            jsonModalCt = JSON.parse(client.contatos || '[]');
-        } catch (e) {}
-        const mergedModalCt = [...mappedModalCt];
-        if (Array.isArray(jsonModalCt)) {
-            jsonModalCt.forEach(jc => {
-                if (jc && jc.nome && !mergedModalCt.some(dc => String(dc.nome || '').toLowerCase() === String(jc.nome || '').toLowerCase())) {
-                    mergedModalCt.push(jc);
-                }
-            });
-        }
-        window._modalClienteContatos = mergedModalCt;
+        window._modalClienteContatos = window._mesclarContatosTabelaComJson(mappedModalCt, client.contatos);
     }
 
     Swal.fire({
@@ -8302,7 +8302,7 @@ window.modalRemoverContato = async function(idx) {
     if (item && item.id) {
         try {
             await apiDelete('/contatos/' + item.id);
-            _clientesCache = [];
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
         } catch (e) {
             console.error('Erro ao excluir contato no banco:', e);
         }
@@ -8348,7 +8348,7 @@ window.obterClientesCache = async function(forceRefresh = false) {
 
 window.modalAbrirPesquisaCliente = async function(initialQuery = '') {
     try {
-        const clientes = await window.obterClientesCache();
+        const clientes = await window.obterClientesCache(true);
         if (!clientes || clientes.length === 0) {
             Swal.fire('Aviso', 'Nenhum cliente cadastrado ainda.', 'info');
             return;
@@ -8533,17 +8533,7 @@ window.modalBuscarCNPJ = async function() {
                             situacao: con.inativo === 1 ? 'Inativo' : 'Ativo'
                         }))
                         : [];
-                    let jsonModalCt = [];
-                    try { jsonModalCt = JSON.parse(fullCli.contatos || '[]'); } catch (e) {}
-                    const mergedModalCt = [...mappedModalCt];
-                    if (Array.isArray(jsonModalCt)) {
-                        jsonModalCt.forEach(jc => {
-                            if (jc && jc.nome && !mergedModalCt.some(dc => String(dc.nome || '').toLowerCase() === String(jc.nome || '').toLowerCase())) {
-                                mergedModalCt.push(jc);
-                            }
-                        });
-                    }
-                    window._modalClienteContatos = mergedModalCt;
+                    window._modalClienteContatos = window._mesclarContatosTabelaComJson(mappedModalCt, fullCli.contatos);
                     window.modalRenderTabelaContatos();
                 }
             }
@@ -8709,8 +8699,10 @@ window.modalBuscarCEP = async function() {
 
 window.modalSalvarCliente = async function(clientId) {
     const cpfCnpj = (document.getElementById('modal-cli-cpf-cnpj')?.value || '').trim();
-    const razaoSocial = (document.getElementById('modal-cli-razao-social')?.value || '').trim();
-    const nomeFantasia = (document.getElementById('modal-cli-nome-fantasia')?.value || '').trim();
+    const rawRazaoModal = (document.getElementById('modal-cli-razao-social')?.value || '').trim();
+    const rawFantModal = (document.getElementById('modal-cli-nome-fantasia')?.value || '').trim();
+    const razaoSocial = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawRazaoModal) : rawRazaoModal;
+    const nomeFantasia = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawFantModal) : rawFantModal;
     const endereco = (document.getElementById('modal-cli-endereco')?.value || '').trim();
     const telefone = (document.getElementById('modal-cli-telefone')?.value || '').trim();
     const celular = (document.getElementById('modal-cli-celular')?.value || '').trim();
@@ -8802,7 +8794,7 @@ window.modalSalvarCliente = async function(clientId) {
         cliente_centralizador: centModalVal,
         tipo_vinculo_grupo: tipoVinculoModal || undefined,
         nome_razao_social: razaoSocial,
-        nome_fantasia: document.getElementById('modal-cli-nome-fantasia')?.value || '',
+        nome_fantasia: nomeFantasia,
         atendente: (document.getElementById('modal-cli-atendente')?.value || '').trim(),
         cep: document.getElementById('modal-cli-cep')?.value || '',
         endereco: (() => {
@@ -8850,7 +8842,7 @@ window.modalSalvarCliente = async function(clientId) {
         }
 
         if (res && res.success) {
-            _clientesCache = []; // Limpar cache para atualizar centralizadores
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             const finalModalCliId = clientId || res.id;
             if (window._modalCliAnexosPendentes && window._modalCliAnexosPendentes.length > 0 && finalModalCliId) {
                 await window.salvarAnexosCliente('modal', finalModalCliId, true);
@@ -9057,6 +9049,7 @@ window.pesquisarContatoProposta = async function(btnEl = null) {
             if (!Array.isArray(arr)) return;
             arr.forEach(ct => {
                 if (!ct || !ct.nome) return;
+                if (ct.id || ct.codigo || ct.identificacao) return;
                 const key = `${normStr(ct.nome)}|${normStr(cl.nome_razao_social)}`;
                 const ctNfe = ct.email_nfe === 1 || ct.nfe === 'Sim' ? 1 : 0;
                 const ctCob = ct.email_cobranca === 1 || ct.cobranca === 'Sim' ? 1 : 0;
@@ -9431,6 +9424,7 @@ window._obterDadosContatosClienteProposta = async function(clienteNomeRaw) {
         if (!Array.isArray(arr)) return;
         arr.forEach(ct => {
             if (!ct || !ct.nome) return;
+            if (ct.id || ct.codigo || ct.identificacao) return;
             const key = `${normStr(ct.nome)}|${normStr(cl.nome_razao_social)}`;
             const ctNfe = ct.email_nfe === 1 || ct.nfe === 'Sim' ? 1 : 0;
             const ctCob = ct.email_cobranca === 1 || ct.cobranca === 'Sim' ? 1 : 0;
@@ -9484,6 +9478,7 @@ window._obterDadosContatosClienteProposta = async function(clienteNomeRaw) {
     window._contatosDoClientePropostaAtual = contatosDoCliente;
     window._todosContatosPropostaCache = listaUnificada;
     window._ultimoClienteContatosCarregado = clienteNome;
+    window._ultimoTimestampContatosProposta = Date.now();
     return { foundCli, clienteNome, contatosDoCliente, listaUnificada };
 };
 
@@ -9551,7 +9546,8 @@ window.abrirDropdownContatosProposta = async function(mostrarTodos = true) {
     if (Date.now() < (window._ignorarAberturaDropdownContatoAte || 0)) return;
     const reqSeq = (window._dropdownContatoSeq = (window._dropdownContatoSeq || 0) + 1);
     const clienteNome = (document.getElementById('prop-cliente')?.value || '').trim();
-    if (window._ultimoClienteContatosCarregado !== clienteNome || !Array.isArray(window._contatosDoClientePropostaAtual)) {
+    const cacheExpirado = (Date.now() - (window._ultimoTimestampContatosProposta || 0)) > 2000;
+    if (cacheExpirado || window._ultimoClienteContatosCarregado !== clienteNome || !Array.isArray(window._contatosDoClientePropostaAtual)) {
         await window._obterDadosContatosClienteProposta(clienteNome);
     }
     if (reqSeq !== window._dropdownContatoSeq || Date.now() < (window._ignorarAberturaDropdownContatoAte || 0)) return;
@@ -9765,7 +9761,7 @@ window.salvarNovoContatoModalProposta = async function() {
     try {
         const res = await apiPost('/contatos', payload);
         if (res && res.success) {
-            _clientesCache = [];
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             if (window._novoContatoModalOrigemTarget === 'interveniente') {
                 const inpIntCon = document.getElementById('prop-interveniente-contato');
                 if (inpIntCon) inpIntCon.value = conNome;
@@ -14826,7 +14822,7 @@ window.abrirWhatsApp = function() {
 
 window.abrirModalPesquisaCliente = async function(initialQuery = '') {
     try {
-        const clientesBase = await window.obterClientesCache();
+        const clientesBase = await window.obterClientesCache(true);
         const clientes = window._filtrarClientesParaModoTela(clientesBase);
         if (!clientes || clientes.length === 0) {
             Swal.fire('Aviso', window._ehModoProspeccaoCliente() ? 'Nenhum cliente cadastrado por esta tela de Prospecção ainda.' : 'Nenhum cliente cadastrado ainda.', 'info');
@@ -14988,20 +14984,7 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
                 inativo: con.inativo === 1 ? 'Sim' : 'Não'
             }));
 
-            let jsonContatos = [];
-            try {
-                jsonContatos = JSON.parse(c.contatos || '[]');
-            } catch(e) {}
-
-            const merged = [...mappedContatos];
-            if (Array.isArray(jsonContatos)) {
-                jsonContatos.forEach(jc => {
-                    if (jc && jc.nome && !merged.some(dc => String(dc.nome || '').toLowerCase() === String(jc.nome || '').toLowerCase())) {
-                        merged.push(jc);
-                    }
-                });
-            }
-            _clienteContatos = merged;
+            _clienteContatos = window._mesclarContatosTabelaComJson(mappedContatos, c.contatos);
         } catch(e) {
             console.error('Erro ao carregar contatos da tabela:', e);
             try {
@@ -15757,6 +15740,7 @@ window.modalSalvarEdicaoContato = async function(contatoId, idx = -1, origem = '
             const foundIdx = _clienteContatos.findIndex(c => Number(c.id) === Number(savedId));
             if (foundIdx >= 0) _clienteContatos[foundIdx] = mapped;
         }
+        if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
         _renderTabelaContatos();
 
         Swal.close();
@@ -16032,7 +16016,7 @@ window.modalSalvarNovoContato = async function() {
     try {
         const res = await apiPost('/contatos', payload);
         if (res && res.success) {
-            _clientesCache = []; // Limpar cache
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             Swal.close();
 
             try {
@@ -16058,17 +16042,7 @@ window.modalSalvarNovoContato = async function() {
                             inativo: con.inativo === 1 ? 'Sim' : 'Não'
                         }))
                         : [];
-                    let contatosJson = [];
-                    try { contatosJson = JSON.parse(c.contatos || '[]'); } catch (e) {}
-                    const merged = [...contatosDaTabela];
-                    if (Array.isArray(contatosJson)) {
-                        contatosJson.forEach(jc => {
-                            if (jc && jc.nome && !merged.some(dc => String(dc.nome || '').toLowerCase() === String(jc.nome || '').toLowerCase())) {
-                                merged.push(jc);
-                            }
-                        });
-                    }
-                    _clienteContatos = merged;
+                    _clienteContatos = window._mesclarContatosTabelaComJson(contatosDaTabela, c.contatos);
                     _renderTabelaContatos();
                 }
             } catch (errRefresh) {
@@ -16643,7 +16617,7 @@ window.removerContato = async function(idx) {
     if (item && item.id) {
         try {
             await apiDelete('/contatos/' + item.id);
-            _clientesCache = [];
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
         } catch (e) {
             console.error('Erro ao excluir contato no banco:', e);
         }
@@ -16786,8 +16760,10 @@ window.abrirModalNovoContato = function() {
 window.salvarCliente = async function(btnEl = null) {
     const btnSalvarCli = btnEl || document.getElementById('btn-salvar-cliente-main');
     const cpfCnpj = (document.getElementById('cli-cpf-cnpj')?.value || '').trim();
-    const razaoSocial = (document.getElementById('cli-razao-social')?.value || '').trim();
-    const nomeFantasia = (document.getElementById('cli-nome-fantasia')?.value || '').trim();
+    const rawRazaoMain = (document.getElementById('cli-razao-social')?.value || '').trim();
+    const rawFantMain = (document.getElementById('cli-nome-fantasia')?.value || '').trim();
+    const razaoSocial = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawRazaoMain) : rawRazaoMain;
+    const nomeFantasia = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawFantMain) : rawFantMain;
     const endereco = (document.getElementById('cli-endereco')?.value || '').trim();
     const telefone = (document.getElementById('cli-telefone')?.value || '').trim();
     const celular = (document.getElementById('cli-celular')?.value || '').trim();
@@ -16877,7 +16853,7 @@ window.salvarCliente = async function(btnEl = null) {
         cliente_centralizador: centMainVal,
         tipo_vinculo_grupo: tipoVinculoMain || undefined,
         nome_razao_social: razaoSocial,
-        nome_fantasia: document.getElementById('cli-nome-fantasia')?.value || '',
+        nome_fantasia: nomeFantasia,
         atendente: (document.getElementById('cli-atendente')?.value || '').trim(),
         cep: document.getElementById('cli-cep')?.value || '',
         endereco: (() => {
@@ -16929,7 +16905,7 @@ window.salvarCliente = async function(btnEl = null) {
         }
 
         if (res && res.success) {
-            _clientesCache = []; // Limpar cache para atualizar centralizadores
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             if (!_clienteEditandoId && res.id) {
                 _clienteEditandoId = res.id;
                 document.getElementById('cli-codigo').value = res.codigo || '';
@@ -16986,7 +16962,7 @@ window.excluirCliente = async function() {
     try {
         const res = await apiDelete(`/clientes/${_clienteEditandoId}`);
         if (res && res.success) {
-            _clientesCache = []; // Limpar cache
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             limparFormCliente();
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso('Cliente excluído com sucesso.');
@@ -18349,7 +18325,7 @@ window.salvarContato = async function() {
         }
 
         if (res && res.success) {
-            _clientesCache = []; // Limpar cache
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             if (!_contatoEditandoId && res.id) {
                 _contatoEditandoId = res.id;
             }
@@ -18398,7 +18374,7 @@ window.excluirContato = async function() {
     try {
         const res = await apiDelete('/contatos/' + _contatoEditandoId);
         if (res && res.success) {
-            _clientesCache = []; // Limpar cache
+            if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             limparFormContato();
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso('Contato excluído com sucesso.');

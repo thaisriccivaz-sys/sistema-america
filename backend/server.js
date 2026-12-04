@@ -49496,8 +49496,8 @@ app.get('/api/clientes/:id', authenticateToken, (req, res) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!row) return res.status(404).json({ error: 'Cliente não encontrado' });
     db.all(
-      'SELECT * FROM contatos WHERE cliente_id = ? OR (codigo = ? AND ? IS NOT NULL) ORDER BY id ASC',
-      [row.id, row.codigo, row.codigo],
+      'SELECT * FROM contatos WHERE cliente_id = ? ORDER BY id ASC',
+      [row.id],
       (errCt, ctRows) => {
         row.contatos_tabela = (!errCt && Array.isArray(ctRows)) ? ctRows : [];
         db.all(
@@ -50938,223 +50938,110 @@ app.post('/api/comercial/precificacao-viabilidade', authenticateToken, (req, res
 });
 
 
-// ── Migração e Seed Automático da Planilha Clientes Eloca (6.935 clientes) ──
+// ── Migração e Seed Inicial da Planilha Clientes Eloca (executa APENAS em banco vazio) ──
 (function migrateAndSeedClientesEloca() {
   const zlib = require('zlib');
   const seedGzPath = path.join(__dirname, 'data', 'clientes_eloca_seed.json.gz');
 
-  const repararClientesSobrescritosPorColisaoIdCodigo = () => {
-    try {
-      if (!fs.existsSync(seedGzPath)) return;
-      const gzBuf = fs.readFileSync(seedGzPath);
-      const registros = JSON.parse(zlib.gunzipSync(gzBuf).toString('utf8'));
-      if (!Array.isArray(registros) || registros.length === 0) return;
-      const seedPorCodigo = new Map();
-      for (const r of registros) {
-        if (r && r[0] != null) seedPorCodigo.set(Number(r[0]), r);
-      }
-      db.all('SELECT id, codigo, nome_razao_social, cpf_cnpj FROM clientes', [], (errRows, rows) => {
-        if (errRows || !Array.isArray(rows) || rows.length === 0) return;
-        const rowPorId = new Map();
-        const countPorNome = new Map();
-        for (const rw of rows) {
-          rowPorId.set(Number(rw.id), rw);
-          const nm = String(rw.nome_razao_social || '').trim().toUpperCase();
-          if (nm) countPorNome.set(nm, (countPorNome.get(nm) || 0) + 1);
-        }
-        const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
-        for (const rw of rows) {
-          const codNum = Number(rw.codigo);
-          const idNum = Number(rw.id);
-          if (!codNum || codNum === idNum) continue;
-          const seedRec = seedPorCodigo.get(codNum);
-          if (!seedRec) continue;
-          const [
-            codigo, razao, fantasia, cpf_cnpj, rg, telefone, fax, ie, cidade, uf,
-            rep, obs, dataCadIso, tel2, celular, dataNasc, emailContato, nomeContato,
-            website, classificacao, centralizador
-          ] = seedRec;
-          const nomeAtual = String(rw.nome_razao_social || '').trim().toUpperCase();
-          const nomeSeed = String(razao || '').trim().toUpperCase();
-          if (!nomeSeed || nomeAtual === nomeSeed) continue;
-          const outroClienteNoIdIgualCodigo = rowPorId.get(codNum);
-          const nomeOutro = outroClienteNoIdIgualCodigo ? String(outroClienteNoIdIgualCodigo.nome_razao_social || '').trim().toUpperCase() : '';
-          const colidiuComId = (nomeOutro && nomeAtual === nomeOutro) || (countPorNome.get(nomeAtual) || 0) > 1 || codNum === 6225 || codNum === 6224;
-          if (!colidiuComId) continue;
-
-          const contatosArr = (nomeContato || emailContato) ? [{
-            codigo: codigo,
-            nome: nomeContato || razao,
-            email: emailContato || '',
-            telefone: telefone || '',
-            celular: celular || '',
-            dono: rep || '',
-            representante: rep || '',
-            cargo: '',
-            departamento: ''
-          }] : [];
-
-          console.log(`[Clientes Eloca] Restaurando cliente código ${codNum} (id=${idNum}) sobrescrito por colisão para "${razao}"`);
-          db.run(`
-            UPDATE clientes SET
-              data_cadastro = ?, inativo = 0, cpf_cnpj = ?, inscricao_estadual = ?,
-              rg = ?, data_nascimento = ?, grupo_clientes = ?, cliente_centralizador = ?,
-              nome_razao_social = ?, nome_fantasia = ?, cep = '', endereco = '', numero = '', complemento = '', bairro = '',
-              uf = ?, municipio = ?, pais = 'Brasil',
-              telefone = ?, telefone_2 = ?, fax = ?, website = ?, celular = ?,
-              parametros = '', contatos = ?, observacoes = ?, criado_por = ?, atualizado_em = ?
-            WHERE id = ?
-          `, [
-            dataCadIso || '', cpf_cnpj || '', ie || '',
-            rg || '', dataNasc || '', classificacao || '', centralizador || '',
-            razao || '', fantasia || razao || '',
-            uf || '', cidade || '',
-            telefone || '', tel2 || '', fax || '', website || '', celular || '',
-            JSON.stringify(contatosArr), obs || '', rep || '', agora,
-            idNum
-          ]);
-        }
-      });
-    } catch (eRep) {
-      console.error('[Clientes Eloca] Erro ao verificar colisão de clientes:', eRep.message);
-    }
-  };
-
   const runSeed = () => {
     if (!fs.existsSync(seedGzPath)) return;
-    db.get("SELECT COUNT(*) as total FROM clientes WHERE codigo = 7165 AND criado_por = 'THAYNAMARQUES'", [], (errCheck, rowCheck) => {
-      db.get("SELECT COUNT(*) as totalAdmin FROM clientes WHERE codigo <= 7165 AND criado_por = 'Administrador'", [], (errAdm, rowAdm) => {
-        db.get("SELECT COUNT(*) as totalAll FROM clientes", [], (errAll, rowAll) => {
-          if (!errAll && rowAll && rowAll.totalAll >= 6935 && rowCheck && rowCheck.total > 0 && (!rowAdm || rowAdm.totalAdmin === 0)) {
-            repararClientesSobrescritosPorColisaoIdCodigo();
-            return; // Já importado completamente com criado_por da planilha
+    db.get("SELECT COUNT(*) as totalAll FROM clientes", [], (errAll, rowAll) => {
+      if (errAll || !rowAll || Number(rowAll.totalAll) > 0) {
+        return; // Banco já populado — nunca reexecutar seed nem sobrescrever/recriar clientes ou contatos
+      }
+      try {
+        const gzBuf = fs.readFileSync(seedGzPath);
+        const registros = JSON.parse(zlib.gunzipSync(gzBuf).toString('utf8'));
+        if (!Array.isArray(registros) || registros.length === 0) return;
+
+        console.log(`[Clientes Eloca] Banco vazio detectado — importando seed inicial de ${registros.length} clientes...`);
+        const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
+
+        db.serialize(() => {
+          db.run('BEGIN TRANSACTION');
+          const stmtCli = db.prepare(`
+            INSERT OR IGNORE INTO clientes (
+              codigo, data_cadastro, inativo, cpf_cnpj, inscricao_estadual,
+              rg, data_nascimento, grupo_clientes, cliente_centralizador,
+              nome_razao_social, nome_fantasia, uf, municipio, pais,
+              telefone, telefone_2, fax, website, celular,
+              contatos, observacoes, criado_por, criado_em, atualizado_em
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          `);
+
+          for (const r of registros) {
+            const [
+              codigo, razao, fantasia, cpf_cnpj, rg, telefone, fax, ie, cidade, uf,
+              rep, obs, dataCadIso, tel2, celular, dataNasc, emailContato, nomeContato,
+              website, classificacao, centralizador
+            ] = r;
+            const contatosArr = (nomeContato || emailContato) ? [{
+              codigo: codigo,
+              nome: nomeContato || razao,
+              email: emailContato || '',
+              telefone: telefone || '',
+              celular: celular || '',
+              dono: rep || '',
+              representante: rep || '',
+              cargo: '',
+              departamento: ''
+            }] : [];
+            stmtCli.run([
+              codigo, dataCadIso || '', 0, cpf_cnpj || '', ie || '',
+              rg || '', dataNasc || '', classificacao || '', centralizador || '',
+              razao || '', fantasia || '', uf || '', cidade || '', 'Brasil',
+              telefone || '', tel2 || '', fax || '', website || '', celular || '',
+              JSON.stringify(contatosArr), obs || '', rep || '', agora, agora
+            ]);
           }
-          try {
-            const gzBuf = fs.readFileSync(seedGzPath);
-            const registros = JSON.parse(zlib.gunzipSync(gzBuf).toString('utf8'));
-            if (!Array.isArray(registros) || registros.length === 0) return;
+          stmtCli.finalize();
+          db.run('COMMIT', (errCommit) => {
+            if (errCommit) {
+              console.error('[Clientes Eloca] Erro ao commitar clientes:', errCommit.message);
+              return;
+            }
+            db.all('SELECT id, codigo FROM clientes', [], (errMap, cliRows) => {
+              if (errMap || !cliRows) return;
+              const mapCodToId = new Map();
+              for (const c of cliRows) mapCodToId.set(Number(c.codigo), c.id);
 
-            console.log(`[Clientes Eloca] Importando/atualizando ${registros.length} clientes e contatos vinculados...`);
-            const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
-
-            db.serialize(() => {
-              db.run('BEGIN TRANSACTION');
-              const stmtCli = db.prepare(`
-                INSERT INTO clientes (
-                  codigo, data_cadastro, inativo, cpf_cnpj, inscricao_estadual,
-                  rg, data_nascimento, grupo_clientes, cliente_centralizador,
-                  nome_razao_social, nome_fantasia, uf, municipio, pais,
-                  telefone, telefone_2, fax, website, celular,
-                  contatos, observacoes, criado_por, criado_em, atualizado_em
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(codigo) DO UPDATE SET
-                  data_cadastro = CASE WHEN excluded.data_cadastro != '' THEN excluded.data_cadastro ELSE clientes.data_cadastro END,
-                  cpf_cnpj = CASE WHEN excluded.cpf_cnpj != '' THEN excluded.cpf_cnpj ELSE clientes.cpf_cnpj END,
-                  inscricao_estadual = CASE WHEN excluded.inscricao_estadual != '' THEN excluded.inscricao_estadual ELSE clientes.inscricao_estadual END,
-                  rg = CASE WHEN excluded.rg != '' THEN excluded.rg ELSE clientes.rg END,
-                  data_nascimento = CASE WHEN excluded.data_nascimento != '' THEN excluded.data_nascimento ELSE clientes.data_nascimento END,
-                  grupo_clientes = CASE WHEN excluded.grupo_clientes != '' THEN excluded.grupo_clientes ELSE clientes.grupo_clientes END,
-                  cliente_centralizador = excluded.cliente_centralizador,
-                  nome_razao_social = excluded.nome_razao_social,
-                  nome_fantasia = CASE WHEN excluded.nome_fantasia != '' THEN excluded.nome_fantasia ELSE clientes.nome_fantasia END,
-                  uf = CASE WHEN excluded.uf != '' THEN excluded.uf ELSE clientes.uf END,
-                  municipio = CASE WHEN excluded.municipio != '' THEN excluded.municipio ELSE clientes.municipio END,
-                  telefone = CASE WHEN excluded.telefone != '' THEN excluded.telefone ELSE clientes.telefone END,
-                  telefone_2 = CASE WHEN excluded.telefone_2 != '' THEN excluded.telefone_2 ELSE clientes.telefone_2 END,
-                  fax = CASE WHEN excluded.fax != '' THEN excluded.fax ELSE clientes.fax END,
-                  website = CASE WHEN excluded.website != '' THEN excluded.website ELSE clientes.website END,
-                  celular = CASE WHEN excluded.celular != '' THEN excluded.celular ELSE clientes.celular END,
-                  contatos = CASE WHEN excluded.contatos != '[]' THEN excluded.contatos ELSE clientes.contatos END,
-                  observacoes = CASE WHEN excluded.observacoes != '' THEN excluded.observacoes ELSE COALESCE(clientes.observacoes, '') END,
-                  criado_por = excluded.criado_por,
-                  atualizado_em = excluded.atualizado_em
-              `);
-
-              for (const r of registros) {
-                const [
-                  codigo, razao, fantasia, cpf_cnpj, rg, telefone, fax, ie, cidade, uf,
-                  rep, obs, dataCadIso, tel2, celular, dataNasc, emailContato, nomeContato,
-                  website, classificacao, centralizador
-                ] = r;
-                const contatosArr = (nomeContato || emailContato) ? [{
-                  codigo: codigo,
-                  nome: nomeContato || razao,
-                  email: emailContato || '',
-                  telefone: telefone || '',
-                  celular: celular || '',
-                  dono: rep || '',
-                  representante: rep || '',
-                  cargo: '',
-                  departamento: ''
-                }] : [];
-                stmtCli.run([
-                  codigo, dataCadIso || '', 0, cpf_cnpj || '', ie || '',
-                  rg || '', dataNasc || '', classificacao || '', centralizador || '',
-                  razao || '', fantasia || '', uf || '', cidade || '', 'Brasil',
-                  telefone || '', tel2 || '', fax || '', website || '', celular || '',
-                  JSON.stringify(contatosArr), obs || '', rep || '', agora, agora
-                ]);
-              }
-              stmtCli.finalize();
-              db.run('COMMIT', (errCommit) => {
-                if (errCommit) {
-                  console.error('[Clientes Eloca] Erro ao commitar clientes:', errCommit.message);
-                  return;
+              db.serialize(() => {
+                db.run('BEGIN TRANSACTION');
+                const stmtCont = db.prepare(`
+                  INSERT OR IGNORE INTO contatos (
+                    codigo, nome, representante, data_nascimento, celular, telefone,
+                    email, inativo, cliente_id, criado_por, criado_em, atualizado_em
+                  ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                `);
+                for (const r of registros) {
+                  const [
+                    codigo, razao, , , , telefone, , , , ,
+                    rep, , , , celular, dataNasc, emailContato, nomeContato
+                  ] = r;
+                  if (!nomeContato && !emailContato) continue;
+                  const cliId = mapCodToId.get(Number(codigo));
+                  if (!cliId) continue;
+                  stmtCont.run([
+                    codigo, nomeContato || razao, rep || '', dataNasc || '',
+                    celular || '', telefone || '', emailContato || '', 0,
+                    cliId, rep || '', agora, agora
+                  ]);
                 }
-                // Vincular contatos na tabela contatos usando o id real de cada cliente
-                db.all('SELECT id, codigo FROM clientes', [], (errMap, cliRows) => {
-                  if (errMap || !cliRows) return;
-                  const mapCodToId = new Map();
-                  for (const c of cliRows) mapCodToId.set(Number(c.codigo), c.id);
-
-                  db.serialize(() => {
-                    db.run('BEGIN TRANSACTION');
-                    const stmtCont = db.prepare(`
-                      INSERT INTO contatos (
-                        codigo, nome, representante, data_nascimento, celular, telefone,
-                        email, inativo, cliente_id, criado_por, criado_em, atualizado_em
-                      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-                      ON CONFLICT(codigo) DO UPDATE SET
-                        nome = excluded.nome,
-                        representante = excluded.representante,
-                        criado_por = excluded.criado_por,
-                        celular = CASE WHEN excluded.celular != '' THEN excluded.celular ELSE contatos.celular END,
-                        telefone = CASE WHEN excluded.telefone != '' THEN excluded.telefone ELSE contatos.telefone END,
-                        email = CASE WHEN excluded.email != '' THEN excluded.email ELSE contatos.email END,
-                        cliente_id = excluded.cliente_id,
-                        atualizado_em = excluded.atualizado_em
-                    `);
-                    for (const r of registros) {
-                      const [
-                        codigo, razao, , , , telefone, , , , ,
-                        rep, , , , celular, dataNasc, emailContato, nomeContato
-                      ] = r;
-                      if (!nomeContato && !emailContato) continue;
-                      const cliId = mapCodToId.get(Number(codigo));
-                      if (!cliId) continue;
-                      stmtCont.run([
-                        codigo, nomeContato || razao, rep || '', dataNasc || '',
-                        celular || '', telefone || '', emailContato || '', 0,
-                        cliId, rep || '', agora, agora
-                      ]);
-                    }
-                    stmtCont.finalize();
-                    db.run('COMMIT', (errC2) => {
-                      if (errC2) console.error('[Clientes Eloca] Erro ao commitar contatos:', errC2.message);
-                      else console.log(`[Clientes Eloca] ${registros.length} clientes e contatos vinculados com sucesso!`);
-                      if (typeof syncTodosEnderecosFaturamentoClientes === 'function') {
-                        syncTodosEnderecosFaturamentoClientes();
-                      }
-                    });
-                  });
+                stmtCont.finalize();
+                db.run('COMMIT', (errC2) => {
+                  if (errC2) console.error('[Clientes Eloca] Erro ao commitar contatos:', errC2.message);
+                  else console.log(`[Clientes Eloca] ${registros.length} clientes e contatos vinculados com sucesso!`);
+                  if (typeof syncTodosEnderecosFaturamentoClientes === 'function') {
+                    syncTodosEnderecosFaturamentoClientes();
+                  }
                 });
               });
             });
-          } catch (e) {
-            console.error('[Clientes Eloca] Falha ao processar seed:', e.message);
-          }
+          });
         });
-      });
+      } catch (e) {
+        console.error('[Clientes Eloca] Falha ao processar seed:', e.message);
+      }
     });
   };
 
@@ -51263,6 +51150,8 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Preencha o Telefone 2 completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
+  d.nome_razao_social = String(d.nome_razao_social == null ? '' : d.nome_razao_social).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+  d.nome_fantasia = String(d.nome_fantasia == null ? '' : d.nome_fantasia).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
   const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
 
   const proceedCreate = () => {
@@ -51446,10 +51335,12 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Preencha o Telefone 2 completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
+  d.nome_razao_social = String(d.nome_razao_social == null ? '' : d.nome_razao_social).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+  d.nome_fantasia = String(d.nome_fantasia == null ? '' : d.nome_fantasia).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
   const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
 
   db.get(
-    'SELECT id, codigo, cpf_cnpj, nome_razao_social, ramo_atividade, tipo_vinculo_grupo, atendente, origem_prospeccao FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
+    'SELECT id, codigo, cpf_cnpj, nome_razao_social, grupo_clientes, ramo_atividade, tipo_vinculo_grupo, atendente, origem_prospeccao FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
     [req.params.id, req.params.id, req.params.id],
     (curErr, curRow) => {
       if (curErr) return res.status(500).json({ error: curErr.message });
@@ -51484,11 +51375,21 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
           if (this.changes === 0) return res.status(404).json({ error: 'Cliente não encontrado' });
           const razaoSync = String(d.nome_razao_social || '').trim().toUpperCase();
           if (razaoSync) {
-            db.run(
-              `UPDATE clientes SET grupo_clientes = ?, parametros = ?, atualizado_em = ? WHERE UPPER(TRIM(IFNULL(nome_razao_social, ''))) = ?`,
-              [d.grupo_clientes || '', d.parametros || '', agora, razaoSync],
-              () => {}
-            );
+            const novoGrupoTrim = String(d.grupo_clientes || '').trim();
+            const curGrupoTrim = String(curRow.grupo_clientes || '').trim();
+            if (novoGrupoTrim !== '' || novoGrupoTrim !== curGrupoTrim) {
+              db.run(
+                `UPDATE clientes SET grupo_clientes = ?, parametros = ?, atualizado_em = ? WHERE UPPER(TRIM(IFNULL(nome_razao_social, ''))) = ?`,
+                [novoGrupoTrim, d.parametros || '', agora, razaoSync],
+                () => {}
+              );
+            } else {
+              db.run(
+                `UPDATE clientes SET parametros = ?, atualizado_em = ? WHERE UPPER(TRIM(IFNULL(nome_razao_social, ''))) = ?`,
+                [d.parametros || '', agora, razaoSync],
+                () => {}
+              );
+            }
           }
           syncEnderecoFaturamentoCliente(targetId, () => res.json({ success: true }));
         });
@@ -51591,13 +51492,11 @@ app.delete('/api/clientes/:id', authenticateToken, (req, res) => {
     const targetId = cliRow.id;
     db.all('SELECT id, r2_key, file_path FROM clientes_anexos WHERE cliente_id = ?', [targetId], async (errAnx, anxRows) => {
       if (Array.isArray(anxRows) && anxRows.length > 0) {
-        const r2 = require('./utils/r2');
         for (const anx of anxRows) {
           try {
-            if (anx.r2_key && r2.isReady()) await r2.deleteFromR2(anx.r2_key);
             if (anx.file_path && fs.existsSync(anx.file_path)) fs.unlinkSync(anx.file_path);
           } catch (e) {
-            console.error('[CLIENTES] Erro ao remover anexo na exclusão do cliente:', e);
+            console.error('[CLIENTES] Erro ao remover anexo local na exclusão do cliente:', e);
           }
         }
       }
@@ -51799,6 +51698,69 @@ app.get('/api/contatos/:id', authenticateToken, (req, res) => {
   });
 });
 
+// Sincroniza a coluna JSON clientes.contatos com a tabela contatos (evitando contatos antigos/duplicados)
+function sincronizarJsonContatosDoCliente(clienteId, opcoesRemove, cb) {
+  const done = typeof cb === 'function' ? cb : () => {};
+  const cid = Number(clienteId);
+  if (!cid || !Number.isFinite(cid)) return done();
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const oldNomeNorm = opcoesRemove && opcoesRemove.oldNome ? norm(opcoesRemove.oldNome) : '';
+  const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
+
+  db.all('SELECT * FROM contatos WHERE cliente_id = ? ORDER BY id ASC', [cid], (errCt, ctRows) => {
+    if (errCt) return done();
+    const mapped = (Array.isArray(ctRows) ? ctRows : []).map(con => ({
+      id: con.id,
+      codigo: con.codigo || '',
+      identificacao: con.codigo || '',
+      nome: con.nome || '',
+      departamento: con.departamento || '',
+      celular: con.celular || con.telefone || '',
+      telefone: con.telefone || '',
+      telefone_ramal: con.telefone ? (con.ramal ? `${con.telefone} Ramal ${con.ramal}` : con.telefone) : '',
+      email: con.email || '',
+      dono: con.representante || '',
+      representante: con.representante || '',
+      cargo: con.cargo || '',
+      situacao: con.inativo === 1 ? 'Inativo' : 'Ativo',
+      nfe: con.email_nfe === 1 ? 'Sim' : 'Não',
+      cobranca: con.email_cobranca === 1 ? 'Sim' : 'Não',
+      os: con.email_os === 1 ? 'Sim' : 'Não',
+      contrato: con.email_contrato === 1 ? 'Sim' : 'Não',
+      email_nfe: con.email_nfe === 1 ? 1 : 0,
+      email_cobranca: con.email_cobranca === 1 ? 1 : 0,
+      email_os: con.email_os === 1 ? 1 : 0,
+      email_contrato: con.email_contrato === 1 ? 1 : 0,
+      origem: con.origem || '',
+      inativo: con.inativo === 1 ? 'Sim' : 'Não'
+    }));
+
+    db.get('SELECT contatos FROM clientes WHERE id = ?', [cid], (errCli, cliRow) => {
+      if (errCli || !cliRow) return done();
+      let jsonAntigo = [];
+      try { jsonAntigo = JSON.parse(cliRow.contatos || '[]'); } catch (_) { jsonAntigo = []; }
+      const merged = [...mapped];
+      if (Array.isArray(jsonAntigo)) {
+        jsonAntigo.forEach(jc => {
+          if (!jc || !jc.nome) return;
+          // Descarta itens antigos que já tinham vínculo/código da tabela contatos ou seed Eloca
+          if (jc.id || jc.codigo || jc.identificacao) return;
+          const n = norm(jc.nome);
+          if (!n || (oldNomeNorm && n === oldNomeNorm)) return;
+          if (!merged.some(m => norm(m.nome) === n)) {
+            merged.push(jc);
+          }
+        });
+      }
+      db.run(
+        'UPDATE clientes SET contatos = ?, atualizado_em = ? WHERE id = ?',
+        [JSON.stringify(merged), agora, cid],
+        () => done()
+      );
+    });
+  });
+}
+
 // POST /api/contatos - Criar novo contato
 app.post('/api/contatos', authenticateToken, (req, res) => {
   const d = req.body;
@@ -51832,7 +51794,10 @@ app.post('/api/contatos', authenticateToken, (req, res) => {
           }
           return res.status(500).json({ error: err2.message });
         }
-        res.json({ success: true, id: this.lastID, codigo, cliente_id: clienteId });
+        const insertedId = this.lastID;
+        sincronizarJsonContatosDoCliente(clienteId, null, () => {
+          res.json({ success: true, id: insertedId, codigo, cliente_id: clienteId });
+        });
       });
     };
 
@@ -51860,7 +51825,7 @@ app.put('/api/contatos/:id', authenticateToken, (req, res) => {
   salvarOuAtualizarEmpresa(d.empresa_cliente, (err, clienteId) => {
     if (err) return res.status(500).json({ error: 'Erro ao salvar empresa cliente: ' + err.message });
 
-    db.get('SELECT id FROM contatos WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1', [req.params.id, req.params.id, req.params.id], (errCt, ctRow) => {
+    db.get('SELECT id, codigo, nome, cliente_id FROM contatos WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1', [req.params.id, req.params.id, req.params.id], (errCt, ctRow) => {
       if (errCt) return res.status(500).json({ error: errCt.message });
       if (!ctRow || !ctRow.id) return res.status(404).json({ error: 'Contato não encontrado' });
       db.run(`UPDATE contatos SET
@@ -51877,7 +51842,17 @@ app.put('/api/contatos/:id', authenticateToken, (req, res) => {
       ], function(err2) {
         if (err2) return res.status(500).json({ error: err2.message });
         if (this.changes === 0) return res.status(404).json({ error: 'Contato não encontrado' });
-        res.json({ success: true, cliente_id: clienteId });
+        const removeInfo = { oldId: ctRow.id, oldCodigo: ctRow.codigo, oldNome: ctRow.nome };
+        const finalizarSync = () => {
+          sincronizarJsonContatosDoCliente(clienteId, removeInfo, () => {
+            res.json({ success: true, cliente_id: clienteId });
+          });
+        };
+        if (ctRow.cliente_id && Number(ctRow.cliente_id) !== Number(clienteId)) {
+          sincronizarJsonContatosDoCliente(ctRow.cliente_id, removeInfo, finalizarSync);
+        } else {
+          finalizarSync();
+        }
       });
     });
   });
@@ -51885,13 +51860,15 @@ app.put('/api/contatos/:id', authenticateToken, (req, res) => {
 
 // DELETE /api/contatos/:id - Excluir contato
 app.delete('/api/contatos/:id', authenticateToken, (req, res) => {
-  db.get('SELECT id FROM contatos WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1', [req.params.id, req.params.id, req.params.id], (errCt, ctRow) => {
+  db.get('SELECT id, codigo, nome, cliente_id FROM contatos WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1', [req.params.id, req.params.id, req.params.id], (errCt, ctRow) => {
     if (errCt) return res.status(500).json({ error: errCt.message });
     if (!ctRow || !ctRow.id) return res.status(404).json({ error: 'Contato não encontrado' });
     db.run('DELETE FROM contatos WHERE id = ?', [ctRow.id], function(err) {
       if (err) return res.status(500).json({ error: err.message });
       if (this.changes === 0) return res.status(404).json({ error: 'Contato não encontrado' });
-      res.json({ success: true });
+      sincronizarJsonContatosDoCliente(ctRow.cliente_id, { oldId: ctRow.id, oldCodigo: ctRow.codigo, oldNome: ctRow.nome }, () => {
+        res.json({ success: true });
+      });
     });
   });
 });
