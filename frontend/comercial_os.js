@@ -1198,6 +1198,11 @@
             : ct));
 
         const listaEnds = obterListaEnderecosEstadoAtualOs(prop, d);
+        const zonasEnds = listaEnds.map(end => (
+            typeof window.classificarZonaEnderecoClient === 'function'
+                ? window.classificarZonaEnderecoClient(end, prop?.regiao || '')
+                : ''
+        ));
 
         const prodsLinhas = [];
         const itensAtivos = regrasPS.mostrarQuadroProdutos
@@ -1255,6 +1260,8 @@
 
         const infoComprasDom = document.getElementById('cos-info-importantes-compras');
         const infoComprasTxt = String(infoComprasDom ? infoComprasDom.value : (d.informacoes_importantes || '')).trim();
+        const obsOsDom = document.getElementById('cos-obs');
+        const observacoesTxt = String(obsOsDom ? obsOsDom.value : ((prop && prop.id) ? (prop.observacoes || '') : (d.observacoes_draft || ''))).trim();
 
         return {
             ehCompras,
@@ -1265,10 +1272,12 @@
             clienteInterno,
             ctsInst,
             listaEnds,
+            zonasEnds,
             distPorEnd,
             prodsLinhas,
             servsLinhas,
-            infoComprasTxt
+            infoComprasTxt,
+            observacoesTxt
         };
     }
 
@@ -1301,14 +1310,24 @@
                 <div style="${valorStyle}">${r.listaEnds.length > 0
                     ? r.listaEnds.map((end, idx) => {
                         const prefixo = r.listaEnds.length > 1 ? `<strong>#${idx + 1}:</strong> ` : '';
+                        const badgeZona = (typeof window.obterBadgeZonaResumoHtml === 'function')
+                            ? window.obterBadgeZonaResumoHtml(r.zonasEnds[idx])
+                            : '';
                         const subDist = r.distPorEnd[idx]
                             ? `<div style="font-size:0.7rem; color:#1d4ed8; font-weight:700; margin-top:1px;">↳ ${esc(r.distPorEnd[idx])}</div>`
                             : '';
-                        return `<div style="${idx > 0 ? 'margin-top:3px;' : ''}">${prefixo}${esc(end)}${subDist}</div>`;
+                        return `<div style="${idx > 0 ? 'margin-top:3px;' : ''}">${prefixo}${esc(end)}${badgeZona}${subDist}</div>`;
                     }).join('')
                     : vazioSpan('Não informado')}</div>
             </div>
         `;
+
+        const htmlObservacoes = r.observacoesTxt ? `
+            <div style="${blocoStyle}">
+                <span style="${rotuloStyle}">Observações</span>
+                <div style="${valorStyle}; white-space:pre-line;">${esc(r.observacoesTxt)}</div>
+            </div>
+        ` : '';
 
         const partesProdServ = [];
         if (r.mostrarProdutos) {
@@ -1331,23 +1350,23 @@
                 </div>
             `);
         }
-        if (r.mostrarInfoCompras) {
+        if (r.mostrarInfoCompras && r.infoComprasTxt) {
             partesProdServ.push(`
                 <div>
                     <span style="font-size:0.69rem; font-weight:700; color:#475569;">Informações Importantes:</span>
-                    <div style="${valorStyle}; white-space:pre-line;">${r.infoComprasTxt ? esc(r.infoComprasTxt) : vazioSpan('Não preenchido')}</div>
+                    <div style="${valorStyle}; white-space:pre-line;">${esc(r.infoComprasTxt)}</div>
                 </div>
             `);
         }
 
-        const htmlProdServ = `
+        const htmlProdServ = partesProdServ.length > 0 ? `
             <div style="padding:5px 0 0 0; line-height:1.35;">
                 <span style="${rotuloStyle}">${r.mostrarInfoCompras ? 'Detalhes da Retirada' : 'Produtos e Serviços'}</span>
                 ${partesProdServ.join('')}
             </div>
-        `;
+        ` : '';
 
-        return `${htmlCliente}${htmlContatoInst}${htmlEndereco}${htmlProdServ}`;
+        return `${htmlCliente}${htmlContatoInst}${htmlEndereco}${htmlObservacoes}${htmlProdServ}`;
     }
 
     function atualizarQuadroResumoOs() {
@@ -1579,6 +1598,7 @@
                             style="width:22px !important; height:22px !important; padding:0 !important; background:#e2e8f0; color:#334155; border:none; font-weight:800;">-</button>
                         <input type="number" id="cos-dist-inp-${eIdx}-${pIdx}" min="0" max="${qtdTotal}" value="${valAtual}" ${!tipoOk ? 'disabled' : ''}
                             oninput="window._comercialOS.atualizarQtdProdutoNoEndereco(${eIdx}, ${pIdx}, this.value)"
+                            onblur="if(String(this.value).trim()==='') this.value='0';"
                             style="width:48px !important; height:22px !important; text-align:center; font-weight:800; padding:0 4px !important;">
                         <button type="button" ${!tipoOk ? 'disabled' : ''} onclick="window._comercialOS.ajustarDeltaDistribuicao(${eIdx}, ${pIdx}, 1)"
                             style="width:22px !important; height:22px !important; padding:0 !important; background:#dbeafe; color:#1d4ed8; border:none; font-weight:800;">+</button>
@@ -1624,7 +1644,6 @@
                 </div>
             </div>
             <div id="cos-secao-distribuicao-body" style="display:${distAberto ? 'block' : 'none'}; margin-top:8px; padding-top:7px; border-top:1px dashed #fcd34d;">
-                <div style="font-size:0.7rem; color:#78350f; font-weight:600; margin-bottom:6px;">Altere a quantidade em um endereço para calcular o restante automaticamente:</div>
                 <div id="cos-dist-resumo-bar" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:7px;">
                     ${badgesResumoHtml}
                 </div>
@@ -2565,10 +2584,9 @@
                                                 { d: 'Dom', id: 'cos-chk-manut-dom', c: '#ec4899' }
                                             ].map(item => {
                                                 const marcado = Array.isArray(d.dias_semana_manutencao) && d.dias_semana_manutencao.some(x => normStr(x) === normStr(item.d));
-                                                return `<label id="lbl-${item.id}" data-cor="${item.c}" onclick="event.stopPropagation()" style="display:inline-flex !important; align-items:center !important; gap:3px !important; height:26px !important; padding:0 7px !important; margin-bottom:0 !important; font-size:0.72rem !important; font-weight:700 !important; border-radius:4px !important; border:1.5px solid ${item.c} !important; background:${marcado ? item.c : '#fff'} !important; color:${marcado ? '#fff' : item.c} !important; cursor:${!tipoOsPreenchido ? 'not-allowed' : 'pointer'} !important; user-select:none !important; box-sizing:border-box !important;">
-                                                    <input type="checkbox" id="${item.id}" ${marcado ? 'checked' : ''} ${!tipoOsPreenchido ? 'disabled' : ''}
-                                                        onchange="window._comercialOS.toggleDiaSemanaManutencao('${item.d}', this.checked, this.closest('label'))"
-                                                        style="margin:0 !important; width:13px !important; height:13px !important; accent-color:${item.c}; cursor:pointer;">
+                                                return `<label id="lbl-${item.id}" data-cor="${item.c}" title="Os dias da semana da manutenção são definidos pela Logística" style="display:inline-flex !important; align-items:center !important; gap:3px !important; height:26px !important; padding:0 7px !important; margin-bottom:0 !important; font-size:0.72rem !important; font-weight:700 !important; border-radius:4px !important; border:1.5px solid ${item.c} !important; background:${marcado ? item.c : '#fff'} !important; color:${marcado ? '#fff' : item.c} !important; cursor:default !important; pointer-events:none !important; user-select:none !important; box-sizing:border-box !important;">
+                                                    <input type="checkbox" id="${item.id}" ${marcado ? 'checked' : ''} disabled tabindex="-1"
+                                                        style="margin:0 !important; width:13px !important; height:13px !important; accent-color:${item.c}; cursor:default; pointer-events:none;">
                                                     <span>${item.d}</span>
                                                 </label>`;
                                             }).join('')}
@@ -3754,19 +3772,9 @@
             renderFormOS();
         },
 
-        toggleDiaSemanaManutencao(dia, checked, lblEl) {
-            if (!state.dadosOs) state.dadosOs = {};
-            const atuais = Array.isArray(state.dadosOs.dias_semana_manutencao) ? [...state.dadosOs.dias_semana_manutencao] : [];
-            const idx = atuais.findIndex(x => normStr(x) === normStr(dia));
-            if (checked && idx === -1) atuais.push(dia);
-            if (!checked && idx >= 0) atuais.splice(idx, 1);
-            state.dadosOs.dias_semana_manutencao = atuais;
-            if (lblEl && lblEl.dataset && lblEl.dataset.cor) {
-                lblEl.style.setProperty('background', checked ? lblEl.dataset.cor : '#fff', 'important');
-                lblEl.style.setProperty('color', checked ? '#fff' : lblEl.dataset.cor, 'important');
-            }
-            this.marcarEditado();
-            this.salvarSnapshotAba();
+        toggleDiaSemanaManutencao() {
+            // Na tela de OS do Comercial não é permitido selecionar/alterar os dias da semana manualmente.
+            return;
         },
 
         async buscarAgendaEnderecoOs(event) {
@@ -3789,6 +3797,27 @@
             if (btn) btn.innerHTML = '<i class="ph ph-spinner ph-spin" style="font-size:1rem;"></i>';
             try {
                 const params = new URLSearchParams({ endereco });
+                const linkMapsDom = document.getElementById('cos-end-maps-link-0')?.value || '';
+                const linkMaps = String(linkMapsDom || obterLinkMapsDoEnderecoOs(endereco, state.dadosOs) || '').trim();
+                if (linkMaps) {
+                    params.set('link_maps', linkMaps);
+                    if (typeof window.extractCoordinates === 'function') {
+                        const cExt = window.extractCoordinates(linkMaps);
+                        if (cExt && cExt.lat && cExt.lng) {
+                            params.set('lat', String(cExt.lat));
+                            params.set('lng', String(cExt.lng));
+                        }
+                    }
+                    if (!params.get('lat')) {
+                        const mUrlCoord = linkMaps.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/)
+                            || linkMaps.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)
+                            || linkMaps.match(/[?&](?:q|ll)=(-?\d+\.\d+),(-?\d+\.\d+)/);
+                        if (mUrlCoord) {
+                            params.set('lat', mUrlCoord[1]);
+                            params.set('lng', mUrlCoord[2]);
+                        }
+                    }
+                }
                 const cliNome = this._obterNomeClienteAtualOs();
                 if ((!Array.isArray(this._enderecosCacheAtualOs) || !this._enderecosCacheAtualOs.length) && cliNome && typeof window._obterDadosEnderecosClienteProposta === 'function') {
                     const resEnds = await window._obterDadosEnderecosClienteProposta(cliNome).catch(() => ({ enderecosDoCliente: [] }));
@@ -3798,7 +3827,7 @@
                     normStr(e.texto_completo) === normStr(endereco) ||
                     (e.endereco && normStr(endereco).includes(normStr(e.endereco)))
                 );
-                if (matchEnd && matchEnd.coordenadas) {
+                if (!params.get('lat') && matchEnd && matchEnd.coordenadas) {
                     const mCoord = String(matchEnd.coordenadas).match(/(-?\d+(?:[.,]\d+)?)\s*[,;\s]\s*(-?\d+(?:[.,]\d+)?)/);
                     if (mCoord) {
                         params.set('lat', mCoord[1].replace(',', '.'));
@@ -4220,6 +4249,12 @@
                             autocomplete="off" spellcheck="false"
                             oninput="window._comercialOS.atualizarLinkMapsEnderecoOs(${idx}, '${endSafeJs}', this.value)"
                             style="flex:1; min-width:150px; height:25px !important; padding:2px 8px !important; font-size:0.73rem !important; border:1px solid ${linkValido ? '#86efac' : '#cbd5e1'} !important; border-radius:6px !important; background:#fff !important; text-transform:none !important;">
+                        <button type="button" id="cos-end-maps-search-${idx}"
+                            onclick="window._comercialOS.buscarEnderecoNoGoogleMapsOs('${endSafeJs}')"
+                            title="Buscar este endereço direto no Google Maps"
+                            style="display:inline-flex !important; align-items:center !important; justify-content:center !important; height:25px !important; width:28px !important; padding:0 !important; border-radius:6px !important; font-size:0.82rem !important; font-weight:700 !important; border:1px solid #86efac !important; background:#dcfce7 !important; color:#15803d !important; cursor:pointer; flex-shrink:0;">
+                            <i class="ph ph-map-pin" style="font-size:0.9rem;"></i>
+                        </button>
                         <button type="button" id="cos-end-maps-open-${idx}"
                             onclick="window._comercialOS.abrirLinkMapsEnderecoOs(${idx}, '${endSafeJs}')"
                             title="${linkValido ? 'Abrir localização no Google Maps em nova aba' : 'Informe um link do Google Maps para abrir'}"
@@ -4272,6 +4307,18 @@
             atualizarVisibilidadeBotaoEnviarLogistica();
         },
 
+        buscarEnderecoNoGoogleMapsOs(enderecoTexto) {
+            let txt = String(enderecoTexto || '').trim();
+            if (!txt) return;
+            // Remove apelido/identificação antes do logradouro (ex: "ENDEREÇO DE FATURAMENTO - RUA ...")
+            const mLogr = txt.match(/^(?:.{1,50}?)\s+-\s+((?:RUA|R\.|AV\.?|AVENIDA|ESTRADA|EST\.?|RODOVIA|ROD\.?|ALAMEDA|AL\.?|PRA[CÇ]A|P[CÇ]A\.?|TRAVESSA|TV\.?|LARGO|VIELA|VIA)\b.*)$/i);
+            if (mLogr && mLogr[1]) {
+                txt = mLogr[1].trim();
+            }
+            const urlBusca = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(txt)}`;
+            window.open(urlBusca, '_blank', 'noopener,noreferrer');
+        },
+
         abrirLinkMapsEnderecoOs(idx, enderecoTexto) {
             const inpLink = document.getElementById(`cos-end-maps-link-${idx}`);
             const raw = inpLink ? inpLink.value : obterLinkMapsDoEnderecoOs(enderecoTexto, state.dadosOs);
@@ -4315,38 +4362,26 @@
 
             const dist = normalizarEstruturaDistribuicaoEnderecos(prop, state.dadosOs);
             const qtdTotal = Math.max(1, parseInt(itensAtivos[prodIdx].quantidade ?? itensAtivos[prodIdx].qtde ?? 1, 10) || 1);
-            let novoVal = Math.max(0, parseInt(valorRaw, 10) || 0);
-            if (novoVal > qtdTotal) novoVal = qtdTotal;
+            const strRaw = String(valorRaw ?? '').trim();
+            let somaOutros = 0;
+            for (let i = 0; i < listaEnds.length; i++) {
+                if (i !== endIdx) somaOutros += (parseInt(dist[i]?.quantidades?.[prodIdx] ?? 0, 10) || 0);
+            }
+            const maxPermitidoAqui = Math.max(0, qtdTotal - somaOutros);
+            let novoVal = strRaw === '' ? 0 : (parseInt(strRaw, 10) || 0);
+            if (novoVal < 0) novoVal = 0;
+            const excedeuMax = novoVal > maxPermitidoAqui;
+            if (excedeuMax) novoVal = maxPermitidoAqui;
 
-            if (listaEnds.length === 2) {
-                // Com 2 endereços, ao atualizar um endereço o outro recebe automaticamente o restante!
-                const outroIdx = endIdx === 0 ? 1 : 0;
-                dist[endIdx].quantidades[prodIdx] = novoVal;
-                dist[outroIdx].quantidades[prodIdx] = Math.max(0, qtdTotal - novoVal);
-            } else {
-                // Com 3+ endereços, se editar qualquer endereço antes do último, calcula o saldo restante automaticamente no último endereço
-                const lastIdx = listaEnds.length - 1;
-                if (endIdx !== lastIdx) {
-                    let somaOutrosFixos = 0;
-                    for (let i = 0; i < lastIdx; i++) {
-                        if (i !== endIdx) somaOutrosFixos += (parseInt(dist[i]?.quantidades?.[prodIdx] ?? 0, 10) || 0);
-                    }
-                    const maxPermitidoAqui = Math.max(0, qtdTotal - somaOutrosFixos);
-                    if (novoVal > maxPermitidoAqui) novoVal = maxPermitidoAqui;
-                    dist[endIdx].quantidades[prodIdx] = novoVal;
-                    dist[lastIdx].quantidades[prodIdx] = Math.max(0, qtdTotal - somaOutrosFixos - novoVal);
-                } else {
-                    let somaAnteriores = 0;
-                    for (let i = 0; i < lastIdx; i++) {
-                        somaAnteriores += (parseInt(dist[i]?.quantidades?.[prodIdx] ?? 0, 10) || 0);
-                    }
-                    const maxNoUltimo = Math.max(0, qtdTotal - somaAnteriores);
-                    if (novoVal > maxNoUltimo) novoVal = maxNoUltimo;
-                    dist[lastIdx].quantidades[prodIdx] = novoVal;
-                }
+            // Preenchimento manual: atualiza apenas o endereço editado (sem redistribuir o saldo automaticamente nos outros endereços)
+            dist[endIdx].quantidades[prodIdx] = novoVal;
+
+            const inpEditado = document.getElementById(`cos-dist-inp-${endIdx}-${prodIdx}`);
+            if (inpEditado && strRaw !== '' && (excedeuMax || String(parseInt(strRaw, 10)) !== String(novoVal))) {
+                inpEditado.value = String(novoVal);
             }
 
-            // Atualiza resumo_itens e reflete valores no DOM em tempo real sem perder o foco do campo digitado
+            // Atualiza resumo_itens e reflete contadores/badges no DOM de forma responsiva em tempo real
             dist.forEach((entry, eIdx) => {
                 entry.resumo_itens = itensAtivos.map((it, pI) => {
                     const q = entry.quantidades[pI] || 0;
@@ -4355,10 +4390,6 @@
                     return { produto: assoc.nome, icone: assoc.icone || '', quantidade: q };
                 }).filter(Boolean);
 
-                const inpCell = document.getElementById(`cos-dist-inp-${eIdx}-${prodIdx}`);
-                if (inpCell && String(inpCell.value) !== String(entry.quantidades[prodIdx])) {
-                    inpCell.value = String(entry.quantidades[prodIdx]);
-                }
                 const somaEnd = itensAtivos.reduce((acc, _, pI) => acc + (parseInt(entry.quantidades?.[pI] ?? 0, 10) || 0), 0);
                 const badgeEnd = document.getElementById(`cos-dist-total-end-${eIdx}`);
                 if (badgeEnd) {
@@ -4369,20 +4400,20 @@
                 }
             });
 
-            const assocProd = associarProdutoComEquipamentoOsLogistica(itensAtivos[prodIdx], prop);
-            const alocadoProd = dist.reduce((acc, d) => acc + (parseInt(d.quantidades?.[prodIdx] ?? 0, 10) || 0), 0);
-            const faltaProd = qtdTotal - alocadoProd;
-            const completoProd = faltaProd === 0;
-            const resProdEl = document.getElementById(`cos-dist-resumo-prod-${prodIdx}`);
-            if (resProdEl) {
-                resProdEl.style.background = completoProd ? '#dcfce7' : '#ffedd5';
-                resProdEl.style.color = completoProd ? '#15803d' : '#c2410c';
-                resProdEl.style.borderColor = completoProd ? '#86efac' : '#fdba74';
-                resProdEl.innerHTML = `<span>${assocProd.icone ? assocProd.icone + ' ' : ''}${esc(assocProd.nome)}:</span> <span>${alocadoProd} / ${qtdTotal}</span> <span>${completoProd ? '✓' : `(Falta ${faltaProd})`}</span>`;
-            }
-
-            // Atualiza em tempo real na tabela de Produtos a quantidade de endereços em que cada produto tem qtd > 0
-            itensAtivos.forEach((_, pI) => {
+            // Atualiza responsivamente todos os badges superiores de cada produto (ex: 💙 STD OBRA: 1 / 1 ✓)
+            itensAtivos.forEach((itP, pI) => {
+                const qtdTotP = Math.max(1, parseInt(itP.quantidade ?? itP.qtde ?? 1, 10) || 1);
+                const assocProd = associarProdutoComEquipamentoOsLogistica(itP, prop);
+                const alocadoProd = dist.reduce((acc, d) => acc + (parseInt(d.quantidades?.[pI] ?? 0, 10) || 0), 0);
+                const faltaProd = qtdTotP - alocadoProd;
+                const completoProd = faltaProd === 0;
+                const resProdEl = document.getElementById(`cos-dist-resumo-prod-${pI}`);
+                if (resProdEl) {
+                    resProdEl.style.background = completoProd ? '#dcfce7' : '#ffedd5';
+                    resProdEl.style.color = completoProd ? '#15803d' : '#c2410c';
+                    resProdEl.style.borderColor = completoProd ? '#86efac' : '#fdba74';
+                    resProdEl.innerHTML = `<span>${assocProd.icone ? assocProd.icone + ' ' : ''}${esc(assocProd.nome)}:</span> <span>${alocadoProd} / ${qtdTotP}</span> <span>${completoProd ? '✓' : `(Falta ${faltaProd})`}</span>`;
+                }
                 const cellCnt = document.getElementById(`cos-prod-endcount-${pI}`);
                 if (cellCnt) {
                     const qtdEndsP = obterContagemEnderecosDoProdutoOs(prop, { ...state.dadosOs, distribuicao_enderecos: dist }, pI, listaEnds);

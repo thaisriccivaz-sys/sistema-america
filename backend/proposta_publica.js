@@ -1091,7 +1091,11 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                     dados.aprovado_em = (logAp && logAp.data_hora) || p.aprovado_em || p.atualizado_em || null;
                 }
             }
-            res.json({ success: true, dados, proposta: p });
+            let documento_contrato_atual = null;
+            if (typeof global.resolverDocumentoContratoMaisAtual === 'function') {
+                documento_contrato_atual = await global.resolverDocumentoContratoMaisAtual(p.id, p).catch(() => null);
+            }
+            res.json({ success: true, dados, proposta: p, documento_contrato_atual });
         } catch (e) {
             console.error('[PROPOSTA-PUBLICA] Erro ao montar documento assinado:', e.message);
             res.status(500).json({ error: e.message || 'Erro ao carregar documento assinado.' });

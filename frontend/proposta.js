@@ -227,7 +227,114 @@ window.propostaTemOsAtiva = function(prop) {
     const stNorm = String(prop.status_os || '')
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .toUpperCase().replace(/\s+/g, ' ').trim();
+    if (!stNorm) return false;
     return stNorm !== 'OS ESTORNADA' && stNorm !== 'ESTORNADA' && stNorm !== 'CANCELADA';
+};
+
+window.contratoPossuiDocumentoVisualizavelNoOlho = function(prop) {
+    if (!prop) return false;
+    if (prop.contrato_fisico_assinado_r2_key && String(prop.contrato_fisico_assinado_r2_key).trim()) return true;
+    if (prop.assinafy_signed_r2_key && String(prop.assinafy_signed_r2_key).trim()) return true;
+    if (prop.pdf_enviado_assinafy_r2_key && String(prop.pdf_enviado_assinafy_r2_key).trim()) return true;
+    if (window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(prop)) return true;
+    const sitNorm = String(prop.situacao_contrato || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase().replace(/\s+/g, ' ').trim();
+    return sitNorm === 'CONTRATO ASSINADO' || sitNorm === 'CONTRATO DIGITAL ASSINADO';
+};
+
+window.obterAditivosVinculadosAoContrato = function(propContrato) {
+    if (!propContrato || !Array.isArray(window._propostasData)) return [];
+    const idCt = Number(propContrato.id || 0);
+    const numCtNorm = String(propContrato.contrato || propContrato.numero_contrato || '').trim().replace(/^0+/, '').toUpperCase();
+    if (!idCt && !numCtNorm) return [];
+    return window._propostasData.filter(p => {
+        if (!p || Number(p.id) === idCt) return false;
+        const t = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+        if (t !== 'ADITIVO') return false;
+        const vincId = Number(p.contrato_vinculado_id || 0);
+        const vincNum = (typeof window.extrairNumeroContratoBaseLimpo === 'function'
+            ? window.extrairNumeroContratoBaseLimpo(p.contrato_vinculado || '')
+            : String(p.contrato_vinculado || '').trim()
+        ).replace(/^0+/, '').toUpperCase();
+        return (idCt > 0 && vincId === idCt) || (numCtNorm && vincNum && vincNum === numCtNorm);
+    }).sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+};
+
+window.gerarHtmlBotoesAditivosTopoContrato = function(propContrato) {
+    if (!propContrato || window._modoTelaComercial !== 'contrato') return '';
+    const aditivos = window.obterAditivosVinculadosAoContrato(propContrato);
+    if (!aditivos.length) return '';
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    if (aditivos.length <= 2) {
+        return aditivos.map(ad => {
+            const cod = String(ad.codigo || ad.id || '').padStart(2, '0');
+            return `<button type="button" onclick="window.abrirPropostaDiretoId(${Number(ad.id)})" title="Abrir Proposta do Aditivo nº ${esc(cod)}" style="background:#f59e0b; color:#0f172a; border:1px solid #d97706; padding:0.45rem 0.85rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#d97706'; this.style.color='#ffffff';" onmouseout="this.style.background='#f59e0b'; this.style.color='#0f172a';" onfocus="this.blur()"><i class="ph ph-file-plus" style="font-size:1rem;"></i> <span>Aditivo nº ${esc(cod)}</span></button>`;
+        }).join('');
+    }
+    return `<button type="button" onclick="window.abrirPopupAditivosDoContrato(${Number(propContrato.id)})" title="Visualizar os ${aditivos.length} aditivos vinculados a este contrato" style="background:#f59e0b; color:#0f172a; border:1px solid #d97706; padding:0.45rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#d97706'; this.style.color='#ffffff';" onmouseout="this.style.background='#f59e0b'; this.style.color='#0f172a';" onfocus="this.blur()"><i class="ph ph-files" style="font-size:1rem;"></i> <span>Aditivos</span></button>`;
+};
+
+window.renderizarBotoesAditivosTopoContrato = function(propOverride = null) {
+    const wrap = document.getElementById('wrap-btns-aditivos-contrato-topo');
+    if (!wrap) return;
+    if (window._modoTelaComercial !== 'contrato' || !_propostasEditandoId) {
+        wrap.innerHTML = '';
+        wrap.style.display = 'none';
+        return;
+    }
+    const prop = propOverride || (_propostasData || []).find(x => Number(x.id) === Number(_propostasEditandoId));
+    const html = window.gerarHtmlBotoesAditivosTopoContrato(prop);
+    wrap.innerHTML = html;
+    wrap.style.display = html ? 'inline-flex' : 'none';
+};
+
+window.abrirPopupAditivosDoContrato = function(contratoId) {
+    const idCt = Number(contratoId || _propostasEditandoId || 0);
+    const prop = (_propostasData || []).find(x => Number(x.id) === idCt);
+    const aditivos = window.obterAditivosVinculadosAoContrato(prop);
+    if (!aditivos.length) {
+        Swal.fire('Aditivos', 'Nenhum aditivo vinculado a este contrato.', 'info');
+        return;
+    }
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const numCt = String((prop && (prop.contrato || prop.codigo)) || '').padStart(2, '0');
+    const rowsHtml = aditivos.map(ad => {
+        const cod = String(ad.codigo || ad.id || '').padStart(2, '0');
+        const fase = String(ad.fase_negociacao || 'Em Elaboração').trim();
+        const faseUp = fase.toUpperCase();
+        const assinado = faseUp.includes('ASSINAD') || faseUp.includes('APROVAD') || Boolean(ad.assinafy_signed_r2_key);
+        const corBg = assinado ? '#dcfce7' : '#fef3c7';
+        const corTxt = assinado ? '#166534' : '#92400e';
+        const opRaw = String(ad.aditivo_operacao || 'adicionar').trim().toLowerCase();
+        const opLbl = opRaw === 'substituir' ? 'Substituir' : (opRaw === 'adicionar_manutencao' ? 'Adicionar Manutenção' : 'Adicionar');
+        const dataCad = ad.data_cadastro ? String(ad.data_cadastro).split('T')[0].split('-').reverse().join('/') : '';
+        return `
+            <button type="button" onclick="Swal.close(); window.abrirPropostaDiretoId(${Number(ad.id)});" style="width:100%; text-align:left; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; transition:all 0.15s;" onmouseover="this.style.borderColor='#2563eb'; this.style.background='#eff6ff';" onmouseout="this.style.borderColor='#cbd5e1'; this.style.background='#ffffff';">
+                <div style="display:flex; flex-direction:column; gap:3px;">
+                    <div style="font-weight:800; font-size:0.9rem; color:#0f172a; display:flex; align-items:center; gap:6px;">
+                        <i class="ph ph-file-plus" style="color:#d97706; font-size:1.05rem;"></i>
+                        <span>Aditivo nº ${esc(cod)}</span>
+                        <span style="font-size:0.7rem; font-weight:700; padding:1px 7px; border-radius:999px; background:#e0f2fe; color:#0369a1;">${esc(opLbl)}</span>
+                    </div>
+                    ${dataCad ? `<div style="font-size:0.75rem; color:#64748b;">Cadastrado em ${esc(dataCad)}</div>` : ''}
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span style="font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:999px; background:${corBg}; color:${corTxt};">${esc(fase)}</span>
+                    <i class="ph ph-arrow-square-out" style="font-size:1.05rem; color:#2563eb;"></i>
+                </div>
+            </button>
+        `;
+    }).join('');
+    Swal.fire({
+        title: `Aditivos do Contrato Nº ${esc(numCt)}`,
+        width: '560px',
+        html: `<div style="display:flex; flex-direction:column; gap:8px; margin-top:6px; max-height:60vh; overflow-y:auto; padding-right:2px; font-family:'Inter',sans-serif;">${rowsHtml}</div>`,
+        showConfirmButton: false,
+        showCloseButton: true,
+        cancelButtonText: 'Fechar',
+        showCancelButton: true
+    });
 };
 
 window.contratoSalvoPermiteGerarOs = function(prop, sitTelaOpcional) {
@@ -5604,6 +5711,103 @@ window.associarProdutoComEquipamentoResumoComercial = function(it, tipoContexto 
     return { associado: false, icone: '', nome: nomeOriginal, label: nomeOriginal };
 };
 
+window.classificarZonaEnderecoClient = function(endereco, fallbackRegiao = '') {
+    const raw = String(endereco || '').trim();
+    if (!raw) return '';
+    const e = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const classes = [
+        {
+            name: 'Zona Central',
+            keywords: [
+                'guarulhos', 'gopouva', 'cumbica', 'pimentas', 'macedo', 'cecilia',
+                'gru', 'bosque maia', 'taboao', 'vila galvao', 'bonsucesso',
+                'lavras', 'soberana', 'haras', 'recreio', 'cecap',
+                'mooca', 'belem', 'belenzinho', 'bras', 'pari', 'cambuci', 'se', 'republica',
+                'bela vista', 'consolacao', 'santa cecilia', 'bom retiro',
+                'santana', 'tucuruvi', 'casa verde', 'limao', 'freguesia do o', 'tremembe',
+                'mandaqui', 'vila maria', 'vila guilherme', 'medeiros', 'vila medeiros', 'parada inglesa',
+                'jardim sao paulo',
+                'penha', 'tatuape', 'carrao', 'vila formosa', 'aricanduva', 'cangaiba',
+                'vila prudente', 'itaquera', 'artur alvim', 'patriarca', 'sao miguel',
+                'itaim paulista', 'ermelino matarazzo', 'ermelino', 'cidade lider', 'cidade tiradentes',
+                'tiradentes', 'guaianases', 'jardim helena', 'helena', 'parque do carmo'
+            ]
+        },
+        {
+            name: 'Zona Amarela',
+            keywords: [
+                'butanta', 'rio pequeno', 'raposo tavares', 'bonfiglioli', 'vila sonia',
+                'jaguare', 'jardim paulista', 'cerqueira cesar',
+                'campo limpo', 'capao redondo', 'vila andrade', 'andrade',
+                'jabaquara', 'cidade ademar', 'socorro',
+                'sapopemba', 'sao rafael', 'iguatemi',
+                'pirituba',
+                'aruja', 'itaquaquecetuba', 'itaqua', 'poa', 'ferraz de vasconcelos', 'ferraz',
+                'taboao da serra',
+                'sao caetano do sul', 'sao caetano',
+                'lapa', 'perdizes', 'barra funda', 'pinheiros', 'alto de pinheiros', 'vila madalena',
+                'vila mariana', 'ipiranga', 'sacoma', 'cursino', 'saude', 'moema', 'itaim bibi',
+                'vila olimpia', 'chacara santo antonio', 'brooklin', 'campo belo', 'santo amaro',
+                'sao mateus'
+            ]
+        },
+        {
+            name: 'Zona Vermelha',
+            keywords: [
+                'osasco', 'barueri', 'santana de parnaiba', 'cajamar', 'caieiras',
+                'franco da rocha', 'francisco morato', 'mairipora', 'santa isabel',
+                'cotia', 'granja viana', 'itapevi', 'jandira', 'carapicuiba', 'alphaville',
+                'tambore', 'embu das artes', 'embu', 'itapecerica da serra', 'itapecerica',
+                'embu-guacu', 'sao lourenco da serra',
+                'diadema', 'sao bernardo do campo', 'sbc', 'santo andre',
+                'maua', 'ribeirao pires', 'rio grande da serra',
+                'suzano', 'mogi das cruzes', 'mogi',
+                'perus', 'jaragua', 'anhaguera', 'brasilandia', 'cachoeirinha',
+                'grajau', 'parelheiros', 'marsilac', 'cidade dutra', 'jardim angela', 'pedreira'
+            ]
+        }
+    ];
+    let maxScore = -1;
+    let regiao = '';
+    classes.forEach(c => {
+        let score = 0;
+        c.keywords.forEach(kw => {
+            const m = e.match(new RegExp('\\b' + kw + '\\b', 'gi'));
+            if (m) score += m.length;
+        });
+        if (score > maxScore && score > 0) {
+            maxScore = score;
+            regiao = c.name;
+        }
+    });
+    if (regiao) return regiao;
+    const fb = String(fallbackRegiao || '').replace(/^Região:\s*/i, '').replace(/\s*\(IA\)\s*$/i, '').replace(/Roxa/gi, 'Vermelha').trim();
+    if (fb && fb.toLowerCase() !== 'outra' && fb.toLowerCase() !== 'outra região' && fb.toLowerCase() !== 'outra regiao') {
+        return fb;
+    }
+    return 'Outra Região';
+};
+
+window.obterBadgeZonaResumoHtml = function(zonaRaw) {
+    const z = String(zonaRaw || '').trim();
+    if (!z) return '';
+    const zn = z.toLowerCase();
+    let bg = '#f1f5f9', fg = '#475569', bd = '#cbd5e1';
+    if (zn.includes('central')) { bg = '#e0f2fe'; fg = '#0369a1'; bd = '#7dd3fc'; }
+    else if (zn.includes('amarela')) { bg = '#fef9c3'; fg = '#a16207'; bd = '#fde047'; }
+    else if (zn.includes('vermelha') || zn.includes('roxa')) { bg = '#fee2e2'; fg = '#dc2626'; bd = '#fecaca'; }
+    const esc = typeof _escHtmlProp === 'function' ? _escHtmlProp : (s => String(s || ''));
+    return `<span style="display:inline-block; background:${bg}; color:${fg}; border:1px solid ${bd}; border-radius:999px; padding:0 6px; font-size:0.66rem; font-weight:800; margin-left:4px; vertical-align:middle; white-space:nowrap;">${esc(z)}</span>`;
+};
+
+window.formatarContatoApenasNomeETelefoneParaResumo = function(textoContatoRaw, clienteNomeContexto = '', propFallback = null, contatosExtras = null) {
+    const comTel = window.formatarContatoComTelefoneParaResumo(textoContatoRaw, clienteNomeContexto, propFallback, contatosExtras);
+    if (!comTel) return '';
+    const partes = comTel.split(/\s+-\s+|\s+•\s+/).map(p => String(p || '').trim()).filter(Boolean);
+    const semEmail = partes.filter(p => !p.includes('@'));
+    return semEmail.length > 0 ? semEmail.join(' - ') : partes[0] || comTel;
+};
+
 window.formatarContatoComTelefoneParaResumo = function(textoContatoRaw, clienteNomeContexto = '', propFallback = null, contatosExtras = null) {
     const bruto = String(textoContatoRaw || '').trim();
     if (!bruto) return '';
@@ -5750,9 +5954,9 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
     const intervCliLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
         ? window.limparPrefixoGrupoCliente(intervCliRaw)
         : intervCliRaw.replace(/^[💎🥇🥈🥉]\s*/, '').trim();
-    const intervInterno = (intervCliLimpo && typeof window.formatarNomeClienteComIcone === 'function')
-        ? window.formatarNomeClienteComIcone(intervCliLimpo)
-        : intervCliLimpo;
+    const intervCliSemDocSufixo = intervCliLimpo.replace(/\s+(?:\d{11}|\d{14}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})$/, '').trim() || intervCliLimpo;
+    const icoInterv = typeof window.obterIconeGrupoPorNomeCliente === 'function' ? window.obterIconeGrupoPorNomeCliente(intervCliLimpo) : '';
+    const intervInterno = intervCliSemDocSufixo ? (icoInterv ? `${icoInterv} ${intervCliSemDocSufixo}` : intervCliSemDocSufixo) : '';
     const intervContatoRaw = (ehContrato && chkInterv) ? lerCampo('prop-interveniente-contato', 'interveniente_contato_nome', '') : '';
     const intervContato = intervContatoRaw
         ? window.formatarContatoComTelefoneParaResumo(intervContatoRaw, intervCliLimpo, prop, window._contatosDoIntervenienteContratoCache)
@@ -5772,6 +5976,10 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
             ? window.obterListaEnderecosInstalacao(endRaw)
             : endRaw.split(/\s*\|\|\s*/).map(s => s.trim()).filter(Boolean))
         : [];
+    const regiaoFallbackResumo = (usarDom && typeof _propRegiaoIdentificada !== 'undefined' && _propRegiaoIdentificada)
+        ? _propRegiaoIdentificada
+        : ((prop && prop.regiao) || '');
+    const zonasEnds = listaEnds.map(end => window.classificarZonaEnderecoClient(end, regiaoFallbackResumo));
 
     let respCtr = { nfe: [], cobranca: [], os: [], instalacao: '' };
     if (ehContrato) {
@@ -5799,7 +6007,7 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
                 arrFinal = [...baseArr, digNfe];
             }
         }
-        return arrFinal.map(item => window.formatarContatoComTelefoneParaResumo(item, cliLimpo, prop));
+        return arrFinal.map(item => window.formatarContatoApenasNomeETelefoneParaResumo(item, cliLimpo, prop));
     })();
     const contatoInstalacaoCtr = (() => {
         if (!ehContrato) return '';
@@ -5810,7 +6018,7 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         if (!rawInst) {
             rawInst = String((prop && prop.contato_instalacao_contrato) || '').trim();
         }
-        return rawInst ? window.formatarContatoComTelefoneParaResumo(rawInst, cliLimpo, prop) : '';
+        return rawInst ? window.formatarContatoApenasNomeETelefoneParaResumo(rawInst, cliLimpo, prop) : '';
     })();
 
     const isComparativa = usarDom
@@ -5864,8 +6072,10 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         servsLinhas.push(`${nomeS}${sufixoVal}${obsS ? ` — ${obsS}` : ''}`);
     });
 
-    let valorTotalFinal = somaProdutos + somaServicos;
-    if (valorTotalFinal <= 0 && prop && Number(prop.valor_total) > 0 && listaProds.length === 0 && listaServs.length === 0) {
+    const tipoEfResumo = String((typeof window.obterTipoEfetivoProposta === 'function' ? window.obterTipoEfetivoProposta(tipoRaw) : tipoRaw) || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    const ehObraResumo = tipoEfResumo.includes('OBRA');
+    let valorTotalFinal = ehObraResumo ? somaProdutos : (somaProdutos + somaServicos);
+    if (valorTotalFinal <= 0 && prop && Number(prop.valor_total) > 0 && listaProds.length === 0 && (ehObraResumo || listaServs.length === 0)) {
         valorTotalFinal = Number(prop.valor_total) || 0;
     }
 
@@ -5902,6 +6112,7 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         condPagVermelho,
         nomeEvento,
         listaEnds,
+        zonasEnds,
         responsaveisFinanceirosCtr,
         contatoInstalacaoCtr,
         prodsLinhas,
@@ -5935,7 +6146,10 @@ window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, u
             </div>
             ${(r.ehContrato && r.chkInterv) ? `
                 <div style="font-size:0.72rem; color:#5b21b6; margin-top:2px;">
-                    Interveniente: <strong>${r.intervInterno ? _escHtmlProp(r.intervInterno) : '—'}</strong>${r.intervContato ? ` (${_escHtmlProp(r.intervContato)})` : ''}
+                    Interveniente: <strong>${r.intervInterno ? _escHtmlProp(r.intervInterno) : '—'}</strong>
+                </div>
+                <div style="font-size:0.72rem; color:#5b21b6; margin-top:1px;">
+                    Contato interveniente: <strong>${r.intervContato ? _escHtmlProp(r.intervContato) : '—'}</strong>
                 </div>
             ` : ''}
         </div>
@@ -5973,17 +6187,20 @@ window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, u
         <div style="${blocoStyle}">
             <span style="${rotuloStyle}">Endereço(s) de Instalação</span>
             <div style="${valorStyle}">${r.listaEnds.length > 0
-                ? r.listaEnds.map((end, idx) => `<div style="${idx > 0 ? 'margin-top:2px;' : ''}">${r.listaEnds.length > 1 ? `<strong>#${idx + 1}:</strong> ` : ''}${_escHtmlProp(end)}</div>`).join('')
+                ? r.listaEnds.map((end, idx) => {
+                    const badgeZona = window.obterBadgeZonaResumoHtml((r.zonasEnds && r.zonasEnds[idx]) || '');
+                    return `<div style="${idx > 0 ? 'margin-top:2px;' : ''}">${r.listaEnds.length > 1 ? `<strong>#${idx + 1}:</strong> ` : ''}${_escHtmlProp(end)}${badgeZona}</div>`;
+                }).join('')
                 : vazioSpan('Não informado')}</div>
         </div>
     ` : '';
 
-    const htmlObservacoes = `
+    const htmlObservacoes = r.observacoesTxt ? `
         <div style="${blocoStyle}">
             <span style="${rotuloStyle}">Observações</span>
-            <div style="${valorStyle}; white-space:pre-line;">${r.observacoesTxt ? _escHtmlProp(r.observacoesTxt) : vazioSpan('Nenhuma observação')}</div>
+            <div style="${valorStyle}; white-space:pre-line;">${_escHtmlProp(r.observacoesTxt)}</div>
         </div>
-    `;
+    ` : '';
 
     const htmlProdServ = `
         <div style="padding:5px 0 0 0; line-height:1.35;">
@@ -6245,10 +6462,10 @@ function _renderFormPropostaInt() {
                         const ehCtrT = window._modoTelaComercial === 'contrato';
                         const usaAssT = Boolean(window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(v('tipo')));
                         const foiAssT = Boolean(window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(prop));
-                        if (ehCtrT) return 'Visualizar Contrato Assinado (Assinafy)';
+                        if (ehCtrT) return 'Visualizar Contrato Assinado';
                         if (usaAssT) return foiAssT ? 'Visualizar Proposta Assinada (Assinafy)' : 'Ver PDF da Proposta';
                         return 'Visualizar Proposta Aprovada';
-                    })()}" style="display:${(!isNovo && (window._modoTelaComercial === 'contrato' ? Boolean(window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(prop)) : window.propostaEstaAssinadaOuAprovada(prop))) ? 'inline-flex' : 'none'}; background:#0d9488; color:white; border:none; padding:0.45rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#0f766e'" onmouseout="this.style.background='#0d9488'" onfocus="this.blur()">
+                    })()}" style="display:${(!isNovo && (window._modoTelaComercial === 'contrato' ? Boolean(window.contratoPossuiDocumentoVisualizavelNoOlho && window.contratoPossuiDocumentoVisualizavelNoOlho(prop)) : window.propostaEstaAssinadaOuAprovada(prop))) ? 'inline-flex' : 'none'}; background:#0d9488; color:white; border:none; padding:0.45rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#0f766e'" onmouseout="this.style.background='#0d9488'" onfocus="this.blur()">
                         <i class="ph ph-eye" style="font-size:1rem;"></i> <span id="lbl-btn-prop-doc-assinado">${(() => {
                             const ehCtrL = window._modoTelaComercial === 'contrato';
                             const usaAssL = Boolean(window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(v('tipo')));
@@ -6258,6 +6475,7 @@ function _renderFormPropostaInt() {
                             return 'Proposta Aprovada';
                         })()}</span>
                     </button>
+                    <span id="wrap-btns-aditivos-contrato-topo" style="display:${(!isNovo && window._modoTelaComercial === 'contrato' && typeof window.gerarHtmlBotoesAditivosTopoContrato === 'function' && window.gerarHtmlBotoesAditivosTopoContrato(prop)) ? 'inline-flex' : 'none'}; align-items:center; gap:0.45rem; flex-wrap:wrap;">${(!isNovo && window._modoTelaComercial === 'contrato' && typeof window.gerarHtmlBotoesAditivosTopoContrato === 'function') ? window.gerarHtmlBotoesAditivosTopoContrato(prop) : ''}</span>
                     <button onclick="fecharFormProposta()" style="display:none; background:#dc2626; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#b91c1c'" onmouseout="this.style.background='#dc2626'" onfocus="this.blur()">
                         <i class="ph ph-prohibit" style="font-size:1rem;"></i> Cancelar
                     </button>
@@ -7703,14 +7921,18 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
                 : (ehDocAssinafyLabel ? (foiAssinadaAssinafy ? 'Proposta Assinada' : 'Ver PDF da Proposta') : 'Proposta Aprovada');
         }
         btnDocAssinado.title = isModoContratoBtn
-            ? 'Visualizar Contrato Assinado (Assinafy)'
+            ? 'Visualizar Contrato Assinado'
             : (ehDocAssinafyLabel ? (foiAssinadaAssinafy ? 'Visualizar Proposta Assinada (Assinafy)' : 'Ver PDF da Proposta') : 'Visualizar Proposta Aprovada');
         if (!_propostasEditandoId) {
             btnDocAssinado.style.display = 'none';
         } else if (isModoContratoBtn) {
             const sitCtrUp = String(document.getElementById('prop-fase')?.value || (prop && prop.situacao_contrato) || '').trim().toUpperCase();
-            const ctrAssinado = Boolean(mostrar && (sitCtrUp === 'CONTRATO ASSINADO' || sitCtrUp === 'CONTRATO DIGITAL ASSINADO'));
-            btnDocAssinado.style.display = ctrAssinado ? 'inline-flex' : 'none';
+            const temDocCtr = Boolean(
+                (window.contratoPossuiDocumentoVisualizavelNoOlho && window.contratoPossuiDocumentoVisualizavelNoOlho(prop))
+                || sitCtrUp === 'CONTRATO ASSINADO'
+                || sitCtrUp === 'CONTRATO DIGITAL ASSINADO'
+            );
+            btnDocAssinado.style.display = (mostrar && temDocCtr) ? 'inline-flex' : 'none';
         } else if (jaAssinadaReal) {
             btnDocAssinado.style.display = 'inline-flex';
         } else if (!mostrar) {
@@ -7718,6 +7940,9 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
         } else {
             btnDocAssinado.style.display = window.propostaEstaAssinadaOuAprovada(prop) ? 'inline-flex' : 'none';
         }
+    }
+    if (typeof window.renderizarBotoesAditivosTopoContrato === 'function') {
+        window.renderizarBotoesAditivosTopoContrato(prop);
     }
 
     const btnExcluir = document.getElementById('btn-prop-excluir');
@@ -13248,10 +13473,14 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
             (pRow.pdf_enviado_assinafy_r2_key && String(pRow.pdf_enviado_assinafy_r2_key).trim()) ||
             (window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(pRow))
         );
+        const docCtrAtual = resp.documento_contrato_atual || null;
         const temContratoFisicoPdf = Boolean(
-            ehModoContrato && pRow.contrato_fisico_assinado_r2_key && String(pRow.contrato_fisico_assinado_r2_key).trim()
+            ehModoContrato && (
+                (pRow.contrato_fisico_assinado_r2_key && String(pRow.contrato_fisico_assinado_r2_key).trim())
+                || (docCtrAtual && docCtrAtual.r2_key)
+            )
         );
-        // Na tela de Contrato mostra o Contrato (Assinafy ou Físico Assinado); na tela de Proposta só mostra PDF Assinafy quando a própria proposta é do tipo Assinafy (Aditivo/Venda/Avaria)
+        // Na tela de Contrato mostra o Contrato mais atual (Assinafy ou PDF assinado anexado — nunca aditivos); na tela de Proposta só mostra PDF Assinafy quando a própria proposta é do tipo Assinafy (Aditivo/Venda/Avaria)
         const deveCarregarPdfAssinafy = Boolean(temContratoFisicoPdf || (temAssinafy && (ehModoContrato || ehPropostaQueUsaAssinafy)));
 
         let pdfBlobUrl = '';
@@ -13259,7 +13488,8 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
             try {
                 const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
                 const apiUrl = window.API_URL || '/api';
-                const rPdf = await fetch(`${apiUrl}/propostas/${targetId}/aditivo-assinado-pdf`, {
+                const queryTipo = ehModoContrato ? '?escopo=contrato' : '';
+                const rPdf = await fetch(`${apiUrl}/propostas/${targetId}/aditivo-assinado-pdf${queryTipo}`, {
                     headers: token ? { 'Authorization': `Bearer ${token}` } : {}
                 });
                 if (rPdf.ok) {
@@ -13290,11 +13520,33 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
         };
 
         if (pdfBlobUrl) {
-            const foiAssinado = Boolean(window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(pRow));
-            const statusBadge = foiAssinado
-                ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">ASSINADO VIA ASSINAFY</span>'
-                : '<span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">AGUARDANDO ASSINATURA (ASSINAFY)</span>';
-            const infoHeader = `
+            const origemDocCtr = ehModoContrato && docCtrAtual && docCtrAtual.origem
+                ? String(docCtrAtual.origem)
+                : (ehModoContrato && pRow.contrato_modo_assinatura === 'fisico_assinado' && temContratoFisicoPdf ? 'fisico_assinado' : '');
+            const ehFisicoAssinadoModal = ehModoContrato && origemDocCtr === 'fisico_assinado';
+            const foiAssinado = ehFisicoAssinadoModal
+                ? true
+                : (ehModoContrato && origemDocCtr === 'assinafy_enviado'
+                    ? false
+                    : Boolean((docCtrAtual && docCtrAtual.origem === 'assinafy_assinado') || (window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(pRow))));
+            const statusBadge = ehFisicoAssinadoModal
+                ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">CONTRATO ASSINADO (PDF ANEXADO)</span>'
+                : (foiAssinado
+                    ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">ASSINADO VIA ASSINAFY</span>'
+                    : '<span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">AGUARDANDO ASSINATURA (ASSINAFY)</span>');
+            const nomeArqExib = (docCtrAtual && docCtrAtual.nome_arquivo) || pRow.contrato_fisico_assinado_nome || 'Contrato_Assinado.pdf';
+            const dataAnexoExib = (docCtrAtual && docCtrAtual.criado_em) || pRow.contrato_fisico_assinado_em || '';
+            const infoHeader = ehFisicoAssinadoModal
+                ? `
+                <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:10px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; font-size:0.8rem; color:#1e293b;">
+                    <div style="display:flex; flex-wrap:wrap; gap:14px; align-items:center;">
+                        ${statusBadge}
+                        <span><strong>Arquivo:</strong> ${_escHtmlProp(typeof window.normalizarNomeArquivoExibicao === 'function' ? window.normalizarNomeArquivoExibicao(nomeArqExib) : nomeArqExib)}</span>
+                        ${dataAnexoExib ? `<span><strong>Anexado em:</strong> ${_escHtmlProp(fmtDataHoraAssin(dataAnexoExib))}</span>` : ''}
+                    </div>
+                </div>
+                `
+                : `
                 <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:10px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; font-size:0.8rem; color:#1e293b;">
                     <div style="display:flex; flex-wrap:wrap; gap:14px; align-items:center;">
                         ${statusBadge}
@@ -13304,7 +13556,7 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
                         ${pRow.assinafy_signed_at ? `<span><strong>Assinado em:</strong> ${_escHtmlProp(fmtDataHoraAssin(pRow.assinafy_signed_at))}</span>` : ''}
                     </div>
                 </div>
-            `;
+                `;
             const tituloDocModal = ehModoContrato
                 ? ((foiAssinado ? 'Contrato Assinado' : 'Documento Assinafy') + ' — Contrato Nº ' + _escHtmlProp(pRow.contrato || d.codigo_proposta || pRow.codigo || ''))
                 : ('Documento Assinafy — Proposta Nº ' + _escHtmlProp(d.codigo_proposta || pRow.codigo || ''));
@@ -27705,6 +27957,9 @@ window.sincronizarEMesclarAditivosContratoAberto = async function(contratoId) {
         if (typeof window.carregarAnexosContratoAtivo === 'function') {
             window.carregarAnexosContratoAtivo(idNum);
         }
+        if (typeof window.renderizarBotoesAditivosTopoContrato === 'function') {
+            window.renderizarBotoesAditivosTopoContrato(propContrato);
+        }
     } catch (e) {
         console.warn('[Contrato] Erro ao sincronizar aditivos do contrato aberto:', e);
     }
@@ -33407,19 +33662,42 @@ window.obterContatosDoIntervenienteAtual = async function() {
         clientes = await window.obterClientesCache().catch(() => []);
     }
     const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    const cli = clientes.find(c => norm(c.nome_razao_social) === norm(intervNome) || norm(c.nome_fantasia) === norm(intervNome));
+    const intervNorm = norm(intervNome);
+    const intervSemDoc = norm(intervNome.replace(/\s+(?:\d{11}|\d{14})$/, ''));
+    const cli = clientes.find(c =>
+        norm(c.nome_razao_social) === intervNorm ||
+        norm(c.nome_fantasia) === intervNorm ||
+        (intervSemDoc && (norm(c.nome_razao_social).startsWith(intervSemDoc) || norm(c.nome_fantasia) === intervSemDoc))
+    );
     let contatos = [];
     if (cli && cli.id) {
         try {
             contatos = await apiGet(`/contatos?cliente_id=${cli.id}`).catch(() => []);
         } catch (_) {}
     }
+    if ((!Array.isArray(contatos) || contatos.length === 0) && typeof window._obterDadosContatosClienteProposta === 'function') {
+        try {
+            const resUnif = await window._obterDadosContatosClienteProposta(intervNome);
+            if (resUnif && Array.isArray(resUnif.contatosDoCliente) && resUnif.contatosDoCliente.length > 0) {
+                contatos = [...resUnif.contatosDoCliente];
+            }
+        } catch (_) {}
+    }
+    if (!Array.isArray(contatos)) contatos = [];
     if (cli && cli.contatos) {
         try {
             const arr = typeof cli.contatos === 'string' ? JSON.parse(cli.contatos) : cli.contatos;
             if (Array.isArray(arr)) {
                 arr.forEach(ct => {
-                    if (ct && ct.nome && !contatos.some(x => norm(x.nome) === norm(ct.nome))) {
+                    if (!ct || !ct.nome) return;
+                    const ex = contatos.find(x => norm(x.nome) === norm(ct.nome));
+                    if (ex) {
+                        if (!ex.email && ct.email) ex.email = ct.email;
+                        if (!ex.celular && ct.celular) ex.celular = ct.celular;
+                        if (!ex.telefone && ct.telefone) ex.telefone = ct.telefone;
+                        if (!ex.telefone_ramal && ct.telefone_ramal) ex.telefone_ramal = ct.telefone_ramal;
+                        if (!ex.cargo && (ct.cargo || ct.departamento)) ex.cargo = ct.cargo || ct.departamento;
+                    } else {
                         contatos.push(ct);
                     }
                 });
@@ -33439,19 +33717,33 @@ window.filtrarDropdownContatosIntervenienteContrato = async function(termo = '')
     const contatos = await window.obterContatosDoIntervenienteAtual();
     const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     const q = norm(termo);
-    const filtrados = (!q ? contatos : contatos.filter(c => norm(c.nome).includes(q) || norm(c.email).includes(q) || norm(c.cargo).includes(q)));
+    const filtrados = (!q ? contatos : contatos.filter(c =>
+        norm(c.nome).includes(q) ||
+        norm(c.cargo || c.departamento).includes(q) ||
+        norm(c.celular).includes(q) ||
+        norm(c.telefone).includes(q) ||
+        norm(c.email).includes(q)
+    ));
     if (!filtrados.length) {
-        drop.innerHTML = '<div style="padding:8px 10px; font-size:0.78rem; color:#94a3b8;">Nenhum contato encontrado para este interveniente.</div>';
+        drop.innerHTML = '<div style="padding:0.65rem 0.75rem; font-size:0.78rem; color:#64748b; text-align:center;">Nenhum contato encontrado para este interveniente. Clique no botão + para cadastrar.</div>';
         drop.style.display = 'block';
         return;
     }
     drop.innerHTML = filtrados.map(c => {
         const nomeEsc = String(c.nome || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const telsFmt = typeof window.formatarTelefonesContatoDropdown === 'function'
+            ? window.formatarTelefonesContatoDropdown(c).map(t => `📞 ${t}`)
+            : ([c.celular, c.telefone].filter(Boolean).map(t => `📞 ${t}`));
+        const subInfo = [c.cargo || c.departamento, ...telsFmt, c.email].filter(Boolean).join(' • ');
+        const badgesHtml = typeof window.obterBadgesOpcoesContato === 'function' ? window.obterBadgesOpcoesContato(c) : '';
         return `<div onmousedown="event.preventDefault(); const el=document.getElementById('prop-interveniente-contato'); if(el){ el.value='${nomeEsc}'; } document.getElementById('prop-interveniente-contato-dropdown').style.display='none'; if(typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') window.atualizarQuadroAssinaturaDigitalDom(); if(typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();"
-            style="padding:7px 10px; cursor:pointer; border-bottom:1px solid #f1f5f9; font-size:0.82rem; display:flex; justify-content:space-between; gap:8px;"
-            onmouseover="this.style.background='#f5f3ff'" onmouseout="this.style.background='#fff'">
-            <span style="font-weight:700; color:#1e293b;">${_escHtmlProp(c.nome || '')}</span>
-            <span style="color:#64748b; font-size:0.75rem;">${_escHtmlProp(c.email || c.celular || '')}</span>
+            style="padding:0.45rem 0.75rem; cursor:pointer; border-bottom:1px solid #f1f5f9; transition:background 0.12s;"
+            onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='#fff'">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+                <span style="font-size:0.83rem; font-weight:600; color:#1e293b;">${_escHtmlProp(c.nome || '')}</span>
+                ${badgesHtml}
+            </div>
+            ${subInfo ? `<div style="font-size:0.72rem; color:#64748b;">${_escHtmlProp(subInfo)}</div>` : ''}
         </div>`;
     }).join('');
     drop.style.display = 'block';
@@ -34424,6 +34716,37 @@ window._garantirEstruturaResponsaveisContrato = function() {
     return window._propResponsaveisContrato;
 };
 
+window._enriquecerRotuloRespContratoComEmailETelefone = function(rotuloRaw) {
+    const bruto = String(rotuloRaw || '').trim();
+    if (!bruto) return '';
+    const temEmail = bruto.includes('@');
+    const temTel = /\(\d{2}\)\s*\d{4,5}[-\s]?\d{4}/.test(bruto) || /\b\d{4,5}-\d{4}\b/.test(bruto) || /\b\d{10,11}\b/.test(bruto);
+    if (temEmail && temTel) return bruto;
+
+    const norm = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const cliRaw = document.getElementById('prop-cliente')?.value || '';
+    const cliNorm = norm(typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(cliRaw) : cliRaw);
+    const nomeBase = bruto.split(/\s*-\s*/)[0].trim();
+    const nomeNorm = norm(nomeBase);
+    if (!nomeNorm) return bruto;
+
+    const fontes = [];
+    if (Array.isArray(window._contatosDoClientePropostaAtual) && window._contatosDoClientePropostaAtual.length > 0) {
+        fontes.push(window._contatosDoClientePropostaAtual);
+    }
+    if (Array.isArray(window._todosContatosPropostaCache) && window._todosContatosPropostaCache.length > 0) {
+        if (cliNorm) fontes.push(window._todosContatosPropostaCache.filter(c => c && norm(c.cliente_nome) === cliNorm));
+        fontes.push(window._todosContatosPropostaCache);
+    }
+    for (let i = 0; i < fontes.length; i++) {
+        const match = fontes[i].find(c => c && norm(c.nome) === nomeNorm);
+        if (match) {
+            return window._montarRotuloContatoRespContrato(match, 'completo') || bruto;
+        }
+    }
+    return bruto;
+};
+
 window.renderizarResponsaveisContratoChips = function() {
     const st = window._garantirEstruturaResponsaveisContrato();
     ['nfe', 'cobranca', 'os'].forEach(tipo => {
@@ -34434,12 +34757,15 @@ window.renderizarResponsaveisContratoChips = function() {
             box.innerHTML = `<span style="font-size:0.74rem; color:#94a3b8; font-style:italic;">Nenhum responsável selecionado.</span>`;
             return;
         }
-        box.innerHTML = arr.map((txt, idx) => `
+        box.innerHTML = arr.map((txt, idx) => {
+            const exib = window._enriquecerRotuloRespContratoComEmailETelefone(txt);
+            return `
             <span style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #a5b4fc; border-radius:6px; padding:3px 9px; font-size:0.75rem; font-weight:700; color:#312e81; box-shadow:0 1px 2px rgba(79,70,229,0.06);">
-                <span>${_escHtmlProp(txt)}</span>
+                <span>${_escHtmlProp(exib)}</span>
                 <button type="button" onclick="window.removerResponsavelContrato('${tipo}', ${idx})" title="Remover responsável" style="background:transparent; border:none; color:#dc2626; cursor:pointer; padding:0 2px; font-size:0.9rem; font-weight:800; line-height:1;">&times;</button>
             </span>
-        `).join('');
+            `;
+        }).join('');
     });
     const boxInst = document.getElementById('prop-resp-chips-instalacao');
     const inpInst = document.getElementById('prop-resp-inp-instalacao');
@@ -34451,9 +34777,10 @@ window.renderizarResponsaveisContratoChips = function() {
         if (!valInst) {
             boxInst.innerHTML = `<span style="font-size:0.74rem; color:#94a3b8; font-style:italic;">Nenhum contato de instalação selecionado.</span>`;
         } else {
+            const exibInst = window._enriquecerRotuloRespContratoComEmailETelefone(valInst);
             boxInst.innerHTML = `
                 <span style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #818cf8; border-radius:6px; padding:3px 9px; font-size:0.75rem; font-weight:700; color:#312e81; box-shadow:0 1px 2px rgba(79,70,229,0.08);">
-                    <span>${_escHtmlProp(valInst)}</span>
+                    <span>${_escHtmlProp(exibInst)}</span>
                     <button type="button" onclick="window.removerResponsavelContrato('instalacao', 0)" title="Limpar contato de instalação" style="background:transparent; border:none; color:#dc2626; cursor:pointer; padding:0 2px; font-size:0.9rem; font-weight:800; line-height:1;">&times;</button>
                 </span>
             `;
@@ -34468,14 +34795,15 @@ window._montarRotuloContatoRespContrato = function(c, tipo) {
     if (!c) return '';
     const nome = String(c.nome || '').trim();
     const email = String(c.email || '').trim();
-    const tel = String(c.celular || c.telefone || '').trim();
-    if (tipo === 'instalacao') {
-        return [nome, tel || email].filter(Boolean).join(' - ');
+    let telFmt = '';
+    if (typeof window.formatarTelefonesContatoDropdown === 'function') {
+        const arrT = window.formatarTelefonesContatoDropdown(c);
+        if (Array.isArray(arrT) && arrT.length > 0) telFmt = arrT[0];
     }
-    if (tipo === 'nfe' || tipo === 'cobranca') {
-        return [nome, email || tel].filter(Boolean).join(' - ');
+    if (!telFmt) {
+        telFmt = String(c.celular || c.telefone || '').trim();
     }
-    return [nome, tel || email].filter(Boolean).join(' - ');
+    return [nome, email, telFmt].filter(Boolean).join(' - ');
 };
 
 window._obterElDropdownRespContrato = function(tipo) {

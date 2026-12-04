@@ -26294,21 +26294,104 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 }
 
 
+// Limpa apelido/identificação antes do logradouro (ex: "ENDEREÇO DE FATURAMENTO - RUA SALTO DA DIVISA, 97...")
+function limparPrefixoApelidoEndereco(enderecoRaw) {
+    let txt = String(enderecoRaw || '').trim();
+    if (!txt) return '';
+    const mLogr = txt.match(/^(?:.{1,60}?)\s+-\s+((?:RUA|R\.|AV\.?|AVENIDA|ESTRADA|EST\.?|RODOVIA|ROD\.?|ALAMEDA|AL\.?|PRA[CÇ]A|P[CÇ]A\.?|TRAVESSA|TV\.?|LARGO|VIELA|VIA)\b.*)$/i);
+    if (mLogr && mLogr[1]) {
+        txt = mLogr[1].trim();
+    }
+    return txt;
+}
+
+function extrairCoordenadasDeTextoOuUrl(str) {
+    const s = String(str || '').trim();
+    if (!s) return null;
+    let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)
+        || s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/)
+        || s.match(/[?&](?:q|ll|query)=(-?\d+\.\d+)%2C(-?\d+\.\d+)/i)
+        || s.match(/[?&](?:q|ll|query)=(-?\d+\.\d+),(-?\d+\.\d+)/i)
+        || s.match(/^\s*(-?\d+(?:[.,]\d+)?)\s*[,;\s]\s*(-?\d+(?:[.,]\d+)?)\s*$/);
+    if (!m) return null;
+    const latNum = parseFloat(String(m[1]).replace(',', '.'));
+    const lngNum = parseFloat(String(m[2]).replace(',', '.'));
+    if (isNaN(latNum) || isNaN(lngNum) || Math.abs(latNum) > 90 || Math.abs(lngNum) > 180) return null;
+    return { lat: latNum, lng: lngNum };
+}
+
+async function resolverCoordenadasParaAgendaEndereco(endLimpo, linkMaps) {
+    // 1. Tenta extrair direto do link do Google Maps (incluindo links curtos maps.app.goo.gl)
+    if (linkMaps) {
+        const direto = extrairCoordenadasDeTextoOuUrl(linkMaps);
+        if (direto) return direto;
+        if (/^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(String(linkMaps).trim()) && typeof fetch === 'function') {
+            try {
+                const rRedir = await fetch(String(linkMaps).trim(), {
+                    method: 'GET',
+                    redirect: 'follow',
+                    headers: { 'User-Agent': 'Mozilla/5.0' },
+                    signal: AbortSignal.timeout(3500)
+                });
+                const deUrlFinal = extrairCoordenadasDeTextoOuUrl(rRedir.url || '');
+                if (deUrlFinal) return deUrlFinal;
+                const htmlCurto = await rRedir.text().catch(() => '');
+                const deHtml = extrairCoordenadasDeTextoOuUrl(htmlCurto);
+                if (deHtml) return deHtml;
+            } catch (_) {}
+        }
+    }
+    // 2. Geocodifica o endereço limpo no Nominatim (mesma base usada na Logística)
+    if (endLimpo && typeof fetch === 'function') {
+        const consultas = [endLimpo];
+        // Variação simplificada (logradouro + número + cidade/UF) sem bairro/CEP caso o endereço completo tenha hífens extras
+        const partesHifen = endLimpo.split(/\s+-\s+/).map(p => p.trim()).filter(Boolean);
+        if (partesHifen.length >= 2) {
+            const logrNum = partesHifen[0].replace(/CEP\s*:?\s*\d{5}-?\d{3}/ig, '').trim();
+            const cidUf = partesHifen[partesHifen.length - 1].replace(/\//g, ', ').replace(/CEP\s*:?\s*\d{5}-?\d{3}/ig, '').trim();
+            const simplif = `${logrNum}, ${cidUf}`;
+            if (simplif && simplif !== endLimpo) consultas.push(simplif);
+        }
+        for (const q of consultas) {
+            try {
+                const u = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(q)}`;
+                const rGeo = await fetch(u, {
+                    headers: { 'User-Agent': 'SistemaAmericaRental/1.0', 'Accept-Language': 'pt-BR' },
+                    signal: AbortSignal.timeout(4000)
+                });
+                if (rGeo.ok) {
+                    const jGeo = await rGeo.json().catch(() => []);
+                    if (Array.isArray(jGeo) && jGeo[0] && jGeo[0].lat && jGeo[0].lon) {
+                        const la = parseFloat(jGeo[0].lat);
+                        const ln = parseFloat(jGeo[0].lon);
+                        if (!isNaN(la) && !isNaN(ln)) return { lat: la, lng: ln };
+                    }
+                }
+            } catch (_) {}
+        }
+    }
+    return null;
+}
+
 // GET /api/logistica/os/agenda-endereco
-// Busca OS de manutenção pelo endereço (exata e parcial).
-// Retorna os dias da semana programados para o mesmo endereço.
-app.get('/api/logistica/os/agenda-endereco', authenticateToken, (req, res) => {
-    const { endereco, lat, lng } = req.query;
+// Busca OS de manutenção pelo endereço (exata e parcial) ou raio de 3km por coordenadas.
+app.get('/api/logistica/os/agenda-endereco', authenticateToken, async (req, res) => {
+    const { endereco, lat, lng, link_maps } = req.query;
     if (!endereco && (!lat || !lng)) {
-        return res.status(400).json({ error: 'Forne??a "endereco" ou "lat" e "lng".' });
+        return res.status(400).json({ error: 'Forneça "endereco" ou "lat" e "lng".' });
     }
 
-    // 1. Busca exata e parcial pelo texto do endereço
-    const endTrimmed = (endereco || '').trim();
-    // Separa por espa??os/v??rgulas e pega até os 6 primeiros termos (inclui nºmero da casa)
-    const endTokens = endTrimmed.split(/[\s,]+/).filter(t => t.length >= 1).slice(0, 6);
+    // 1. Limpa apelido inicial (ex: "ENDEREÇO DE FATURAMENTO - RUA ...") e gera tokens limpos
+    const endTrimmed = limparPrefixoApelidoEndereco(endereco || '');
+    const stopWords = new Set(['de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas', 'cep', 'sp']);
+    const endTokens = endTrimmed
+        .replace(/[\/|–—-]+/g, ' ')
+        .split(/[\s,]+/)
+        .map(t => t.trim())
+        .filter(t => t.length >= 2 || /^\d+$/.test(t))
+        .filter(t => !stopWords.has(t.toLowerCase()))
+        .slice(0, 5);
 
-    // Gera condi????es LIKE dinºmicas para todos os tokens extra??dos
     const likeConditions = endTokens.map(() => `endereco LIKE ?`).join(' AND ');
     const likeParams = endTokens.map(t => `%${t}%`);
 
@@ -26321,38 +26404,49 @@ app.get('/api/logistica/os/agenda-endereco', authenticateToken, (req, res) => {
 
     const finalParams = likeConditions ? likeParams : [`%${endTrimmed}%`];
 
-    db.all(sqlExato, finalParams, (err, rowsExatos) => {
+    db.all(sqlExato, finalParams, async (err, rowsExatos) => {
         if (err) return res.status(500).json({ error: err.message });
 
-        // 2. Se tiver coordenadas, busca e classifica APENAS por dist??ncia (haversine)
-        if (lat && lng) {
-            const userLat = typeof lat === 'string' ? parseFloat(lat.replace(',', '.')) : parseFloat(lat);
-            const userLng = typeof lng === 'string' ? parseFloat(lng.replace(',', '.')) : parseFloat(lng);
+        let userLat = lat !== undefined && lat !== '' ? parseFloat(String(lat).replace(',', '.')) : NaN;
+        let userLng = lng !== undefined && lng !== '' ? parseFloat(String(lng).replace(',', '.')) : NaN;
 
+        // Se o cliente não enviou coordenadas, tenta: (a) OS já salva no mesmo endereço com lat/lng, (b) link_maps / geocodificação automática
+        if (isNaN(userLat) || isNaN(userLng)) {
+            const osComCoord = (rowsExatos || []).find(r => r.lat !== null && r.lat !== undefined && r.lng !== null && r.lng !== undefined && !isNaN(parseFloat(r.lat)) && !isNaN(parseFloat(r.lng)));
+            if (osComCoord) {
+                userLat = parseFloat(osComCoord.lat);
+                userLng = parseFloat(osComCoord.lng);
+            } else {
+                const resolved = await resolverCoordenadasParaAgendaEndereco(endTrimmed, link_maps).catch(() => null);
+                if (resolved) {
+                    userLat = resolved.lat;
+                    userLng = resolved.lng;
+                }
+            }
+        }
+
+        // 2. Se tiver coordenadas, busca e classifica por distância real (Haversine até 3km)
+        if (!isNaN(userLat) && !isNaN(userLng)) {
             db.all(`SELECT id, numero_os, cliente, endereco, tipo_servico, dias_semana, lat, lng, hora_inicio, hora_fim, turno
                     FROM os_logistica WHERE status = 'ativo' AND lat IS NOT NULL AND lng IS NOT NULL`, [], (err2, todasOs) => {
                 if (err2) return res.status(500).json({ error: err2.message });
 
-                // Classifica TODAS as OS por dist??ncia real (ignora texto) e filtra apenas RECORRENTES
                 const todasComDistancia = (todasOs || [])
                     .filter(os => isRecorrente(os.tipo_servico))
                     .map(os => {
                         const distancia = haversineKm(userLat, userLng, os.lat, os.lng);
                         return { ...os, distancia_km: Math.round(distancia * 100) / 100 };
                     })
-                    .filter(os => os.distancia_km <= 3) // só retorna até 3km
+                    .filter(os => os.distancia_km <= 3)
                     .sort((a, b) => a.distancia_km - b.distancia_km);
 
-                // Faixas de dist??ncia: ???1km (muito próximo), 1-3km (próximo)
                 const os1km = todasComDistancia.filter(os => os.distancia_km <= 1);
                 const os3km = todasComDistancia.filter(os => os.distancia_km > 1 && os.distancia_km <= 3);
 
-                // "Exatos por coordenada": OS a menos de 0.1km (100m) ??? realmente no mesmo local
                 const exatosCoord = todasComDistancia
                     .filter(os => os.distancia_km <= 0.1)
                     .slice(0, 15);
 
-                // "Pr??ximos" = tudo de 0.1km até 3km
                 const proximosCoord = todasComDistancia
                     .filter(os => os.distancia_km > 0.1)
                     .slice(0, 15)
@@ -26362,18 +26456,17 @@ app.get('/api/logistica/os/agenda-endereco', authenticateToken, (req, res) => {
                 const diasSugeridos3km = agregaDias(os3km);
 
                 res.json({
-                    exatos: exatosCoord,                    // OS a ???100m (coordenada)
-                    dias_sugeridos_2km: diasSugeridos1km,  // mant??m nome do campo para compat. frontend
-                    dias_sugeridos_5km: diasSugeridos3km,  // mant??m nome do campo para compat. frontend
-                    proximos: proximosCoord,               // 0.1 a 3km
+                    exatos: exatosCoord,
+                    dias_sugeridos_2km: diasSugeridos1km,
+                    dias_sugeridos_5km: diasSugeridos3km,
+                    proximos: proximosCoord,
                     total_exatos: exatosCoord.length,
                     total_proximos: proximosCoord.length,
-                    modo: 'coordenadas',                   // indica ao frontend que está usando coordenadas
+                    modo: 'coordenadas',
                     faixas: { verde: 1, amarelo: 3 }
                 });
             });
         } else {
-            // Sem coordenadas: usa s?? busca por texto
             const exatosFiltrados = (rowsExatos || []).filter(os => isRecorrente(os.tipo_servico));
             const diasAgregados = agregaDias(exatosFiltrados);
             res.json({
@@ -44039,6 +44132,10 @@ db.run(`CREATE TABLE IF NOT EXISTS propostas (
     db.run("ALTER TABLE propostas ADD COLUMN contrato_assinafy_eh_diferenciado INTEGER DEFAULT 0", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN contrato_fisico_assinado_r2_key TEXT", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN contrato_fisico_assinado_nome TEXT", () => {});
+    db.run("ALTER TABLE propostas ADD COLUMN contrato_fisico_assinado_em TEXT", () => {});
+    db.run("ALTER TABLE propostas ADD COLUMN numero_os_fixo TEXT", () => {
+      db.run("UPDATE propostas SET numero_os_fixo = numero_os WHERE (numero_os_fixo IS NULL OR TRIM(numero_os_fixo) = '') AND numero_os IS NOT NULL AND TRIM(numero_os) != ''", () => {});
+    });
     db.run("ALTER TABLE propostas ADD COLUMN observacoes_contrato TEXT", () => {});
     db.run("ALTER TABLE contratos ADD COLUMN titulo_contrato TEXT", () => {});
     // Limpar datas de período de cobrança que foram pré-preenchidas automaticamente a partir do período da proposta
@@ -44149,14 +44246,16 @@ function gerarCodigoContrato(cb) {
 
 // Gerar código único sequencial próprio para OS Comercial (01, 02, 03...)
 function gerarCodigoOsComercial(cb) {
-  db.all("SELECT numero_os FROM propostas WHERE numero_os IS NOT NULL AND TRIM(numero_os) != ''", [], (err, rowsProp) => {
+  db.all("SELECT numero_os, numero_os_fixo FROM propostas WHERE (numero_os IS NOT NULL AND TRIM(numero_os) != '') OR (numero_os_fixo IS NOT NULL AND TRIM(numero_os_fixo) != '')", [], (err, rowsProp) => {
     let maxSeq = 0;
     (rowsProp || []).forEach(r => {
-      const c = String(r.numero_os || '').trim();
-      if (/^\d+$/.test(c)) {
-        const n = parseInt(c, 10);
-        if (n > maxSeq) maxSeq = n;
-      }
+      [r.numero_os, r.numero_os_fixo].forEach(val => {
+        const c = String(val || '').trim();
+        if (/^\d+$/.test(c)) {
+          const n = parseInt(c, 10);
+          if (n > maxSeq) maxSeq = n;
+        }
+      });
     });
     const seq = maxSeq + 1;
     cb(String(seq).padStart(2, '0'));
@@ -45072,8 +45171,14 @@ app.get('/api/propostas/:id/anexos-contrato', authenticateToken, (req, res) => {
               if (!errAds && Array.isArray(adRows)) {
                 adRows.forEach(ad => {
                   const faseAd = String(ad.fase_negociacao || '').trim().toUpperCase();
-                  const adAprovado = faseAd === 'APROVADA' || faseAd === 'APROVADO' || faseAd === 'APROVADO - ADITIVO ASSINADO';
-                  if (!adAprovado) return;
+                  const statusAssAd = String(ad.assinafy_status || '').trim().toLowerCase();
+                  const adAssinado = Boolean(ad.assinafy_signed_r2_key && String(ad.assinafy_signed_r2_key).trim())
+                    || statusAssAd === 'assinado'
+                    || faseAd === 'PROPOSTA ASSINADA'
+                    || faseAd === 'APROVADA'
+                    || faseAd === 'APROVADO'
+                    || faseAd === 'APROVADO - ADITIVO ASSINADO';
+                  if (!adAssinado) return;
                   const r2Ad = ad.assinafy_signed_r2_key || ad.pdf_enviado_assinafy_r2_key || null;
                   if (r2Ad && !keysJaRegistradas.has(String(r2Ad).trim())) {
                     keysJaRegistradas.add(String(r2Ad).trim());
@@ -45576,11 +45681,12 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
            SET contrato_modo_assinatura = 'fisico_assinado',
                contrato_fisico_assinado_r2_key = ?,
                contrato_fisico_assinado_nome = ?,
+               contrato_fisico_assinado_em = ?,
                situacao_contrato = 'CONTRATO ASSINADO',
                aprovado_em = COALESCE(aprovado_em, ?),
                atualizado_em = ?
            WHERE id = ?`,
-          [savedR2Key, nomeOriginal, agoraSql, agoraSql, propId],
+          [savedR2Key, nomeOriginal, agoraSql, agoraSql, agoraSql, propId],
           (errUp) => errUp ? reject(errUp) : resolve()
         );
       });
@@ -45773,7 +45879,7 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
       }
 
       const statusOsExistNorm = String(prop.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-      const osExistenteEstornada = statusOsExistNorm === 'OS ESTORNADA' || statusOsExistNorm === 'ESTORNADA' || statusOsExistNorm === 'CANCELADA';
+      const osExistenteEstornada = !statusOsExistNorm || statusOsExistNorm === 'OS ESTORNADA' || statusOsExistNorm === 'ESTORNADA' || statusOsExistNorm === 'CANCELADA';
 
       if (prop.numero_os && String(prop.numero_os).trim() && !osExistenteEstornada) {
         const tipoCtrExist = String(prop.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
@@ -45799,102 +45905,143 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
       const agora = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
       const dataHojeIso = agora.substring(0, 10);
 
-      gerarCodigoOsComercial((novoNumOs) => {
-        const statusInicial = 'EM ELABORAÇÃO';
-        // Regra do Tipo de OS Comercial ao gerar pelo contrato:
-        // - Quando for um contrato do tipo EQUIPAMENTOS que não tenha nenhum equipamento da OS da Logística → tipo 'Equipamentos'
-        // - Quando tiver algum equipamento da tela de OS da Logística → tipo 'Envio' (entrega: obra, evento, equipamentos, interveniente)
-        // - Quando for contrato de LIMPA FOSSA → 'Limpa fossa'
-        const resolverTipoOsComercialDoContrato = (propRow) => {
-          const tipoCtr = String(propRow?.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
-          if (tipoCtr === 'LIMPA FOSSA' || tipoCtr.startsWith('LIMPA FOSSA')) return 'Limpa fossa';
-          let itensArr = [];
-          try {
-            itensArr = typeof propRow?.itens === 'string' ? JSON.parse(propRow.itens || '[]') : (Array.isArray(propRow?.itens) ? propRow.itens : []);
-          } catch (_) { itensArr = []; }
-          const temEquipLogistica = (Array.isArray(itensArr) ? itensArr : []).some(it => {
-            if (!it || it._substituido_por_aditivo) return false;
-            const n = String(it.produto || it.descricao || it.nome || '')
-              .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-            return (
-              n.includes('standard') || n.includes('standart') || /\bstd\b/.test(n) ||
-              n.includes('luxo') || n.includes('luxury') || /\blx\b/.test(n) ||
-              n.includes('extra lux') || /\b(exl|elx)\b/.test(n) ||
-              n.includes('pcd') || n.includes('pne') || n.includes('deficiente') || n.includes('acessivel') ||
-              n.includes('chuveiro') ||
-              n.includes('hidraulic') ||
-              n.includes('mictorio') || n.includes('kros') ||
-              n.includes('pia') || n.includes('pbii') || n.includes('pbiii') || n.includes('lavatorio') ||
-              n.includes('guarita') ||
-              n.includes('fossa') || n.includes('succao') || n.includes('caminhao') ||
-              n.includes('carrinho') ||
-              (n.includes('caixa') && n.includes('agua')) ||
-              n.includes('banheiro') || n.includes('cabine')
-            );
-          });
-          if (tipoCtr === 'EQUIPAMENTOS' && !temEquipLogistica) {
-            return 'Equipamentos';
-          }
-          if (temEquipLogistica) {
-            return 'Envio';
-          }
-          return tipoCtr === 'EQUIPAMENTOS' ? 'Equipamentos' : 'Envio';
+      // Descobre se este contrato já teve algum número de OS vinculado anteriormente (para mantê-lo fixo até o fim)
+      const resolverNumeroOsFixoDoContrato = (cbFixo) => {
+        const direto = String(prop.numero_os_fixo || prop.numero_os || '').trim();
+        if (direto) return cbFixo(direto);
+        const numCtrVinc = String(prop.contrato || '').trim();
+        const buscarNoHistorico = () => {
+          db.all(
+            `SELECT snapshot_json FROM auditoria WHERE programa = 'Proposta' AND registro_id = ? AND snapshot_json LIKE '%"numero_os"%' ORDER BY id DESC LIMIT 10`,
+            [propId],
+            (eAud, rAuds) => {
+              if (!eAud && Array.isArray(rAuds)) {
+                for (const ra of rAuds) {
+                  try {
+                    const sn = JSON.parse(ra.snapshot_json || '{}');
+                    const nHist = String(sn.numero_os || '').trim();
+                    if (nHist) return cbFixo(nHist);
+                  } catch (_) {}
+                }
+              }
+              cbFixo('');
+            }
+          );
         };
-        const tipoOpInicial = resolverTipoOsComercialDoContrato(prop);
-        const numOsParaGravar = (osExistenteEstornada && String(prop.numero_os || '').trim())
-          ? String(prop.numero_os).trim()
-          : novoNumOs;
-        let dadosOsJsonReset = prop.os_comercial_dados_json || '{}';
-        if (osExistenteEstornada) {
-          try {
-            const parsedDadosOs = JSON.parse(prop.os_comercial_dados_json || '{}') || {};
-            parsedDadosOs.enviada_logistica = false;
-            dadosOsJsonReset = JSON.stringify(parsedDadosOs);
-          } catch (_) {
-            dadosOsJsonReset = '{}';
-          }
-        }
-        db.run(
-          'UPDATE propostas SET numero_os = ?, status_os = ?, os_criada_em = ?, os_tipo_operacao = ?, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
-          [numOsParaGravar, statusInicial, dataHojeIso, tipoOpInicial, dadosOsJsonReset, agora, propId],
-          function(errUp) {
-            if (errUp) return res.status(500).json({ error: errUp.message });
-            const snap = JSON.stringify(Object.assign({}, prop, {
-              _origem_log: 'contrato',
-              numero_os: numOsParaGravar,
-              status_os: statusInicial,
-              os_criada_em: dataHojeIso,
-              os_tipo_operacao: tipoOpInicial
-            }));
-            db.run(
-              `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
-               VALUES (?, 'Proposta', ?, 'OS Gerada do Contrato', ?, ?, ?)`,
-              [autor, propId, osExistenteEstornada ? 'OS ESTORNADA' : '', `OS Nº ${numOsParaGravar} (${tipoOpInicial} · Status: ${statusInicial})`, snap]
-            );
-            const snapOs = JSON.stringify({ _origem_log: 'os_comercial', numero_os: numOsParaGravar, status_os: statusInicial, os_tipo_operacao: tipoOpInicial });
-            db.run(
-              `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
-               VALUES (?, 'Proposta', ?, 'Geração da OS', ?, ?, ?)`,
-              [autor, propId, osExistenteEstornada ? 'OS ESTORNADA' : '', `OS Nº ${numOsParaGravar} (${tipoOpInicial} · Status: ${statusInicial})`, snapOs]
-            );
-            const propAtualizada = Object.assign({}, prop, {
-              numero_os: numOsParaGravar,
-              status_os: statusInicial,
-              os_criada_em: dataHojeIso,
-              os_tipo_operacao: tipoOpInicial,
-              os_comercial_dados_json: dadosOsJsonReset
-            });
-            res.json({
-              success: true,
-              ja_existia: false,
-              numero_os: numOsParaGravar,
-              status_os: statusInicial,
-              os_criada_em: dataHojeIso,
-              os_tipo_operacao: tipoOpInicial,
-              proposta: propAtualizada
-            });
+        if (!numCtrVinc) return buscarNoHistorico();
+        db.get(
+          `SELECT numero_os_fixo, numero_os FROM propostas
+           WHERE LTRIM(TRIM(COALESCE(contrato, '')), '0') = LTRIM(?, '0')
+             AND ((numero_os_fixo IS NOT NULL AND TRIM(numero_os_fixo) != '') OR (numero_os IS NOT NULL AND TRIM(numero_os) != ''))
+           ORDER BY id DESC LIMIT 1`,
+          [numCtrVinc],
+          (eC, rC) => {
+            const achado = rC ? String(rC.numero_os_fixo || rC.numero_os || '').trim() : '';
+            if (achado) return cbFixo(achado);
+            buscarNoHistorico();
           }
         );
+      };
+
+      resolverNumeroOsFixoDoContrato((numFixoExistente) => {
+        const prosseguirGravacaoOs = (numOsParaGravar) => {
+          const statusInicial = 'EM ELABORAÇÃO';
+          const resolverTipoOsComercialDoContrato = (propRow) => {
+            const tipoCtr = String(propRow?.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+            if (tipoCtr === 'LIMPA FOSSA' || tipoCtr.startsWith('LIMPA FOSSA')) return 'Limpa fossa';
+            let itensArr = [];
+            try {
+              itensArr = typeof propRow?.itens === 'string' ? JSON.parse(propRow.itens || '[]') : (Array.isArray(propRow?.itens) ? propRow.itens : []);
+            } catch (_) { itensArr = []; }
+            const temEquipLogistica = (Array.isArray(itensArr) ? itensArr : []).some(it => {
+              if (!it || it._substituido_por_aditivo) return false;
+              const n = String(it.produto || it.descricao || it.nome || '')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+              return (
+                n.includes('standard') || n.includes('standart') || /\bstd\b/.test(n) ||
+                n.includes('luxo') || n.includes('luxury') || /\blx\b/.test(n) ||
+                n.includes('extra lux') || /\b(exl|elx)\b/.test(n) ||
+                n.includes('pcd') || n.includes('pne') || n.includes('deficiente') || n.includes('acessivel') ||
+                n.includes('chuveiro') ||
+                n.includes('hidraulic') ||
+                n.includes('mictorio') || n.includes('kros') ||
+                n.includes('pia') || n.includes('pbii') || n.includes('pbiii') || n.includes('lavatorio') ||
+                n.includes('guarita') ||
+                n.includes('fossa') || n.includes('succao') || n.includes('caminhao') ||
+                n.includes('carrinho') ||
+                (n.includes('caixa') && n.includes('agua')) ||
+                n.includes('banheiro') || n.includes('cabine')
+              );
+            });
+            if (tipoCtr === 'EQUIPAMENTOS' && !temEquipLogistica) {
+              return 'Equipamentos';
+            }
+            if (temEquipLogistica) {
+              return 'Envio';
+            }
+            return tipoCtr === 'EQUIPAMENTOS' ? 'Equipamentos' : 'Envio';
+          };
+          const tipoOpInicial = resolverTipoOsComercialDoContrato(prop);
+          let dadosOsJsonReset = prop.os_comercial_dados_json || '{}';
+          if (osExistenteEstornada) {
+            try {
+              const parsedDadosOs = JSON.parse(prop.os_comercial_dados_json || '{}') || {};
+              parsedDadosOs.enviada_logistica = false;
+              dadosOsJsonReset = JSON.stringify(parsedDadosOs);
+            } catch (_) {
+              dadosOsJsonReset = '{}';
+            }
+          }
+          db.run(
+            'UPDATE propostas SET numero_os = ?, numero_os_fixo = ?, status_os = ?, os_criada_em = ?, os_tipo_operacao = ?, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
+            [numOsParaGravar, numOsParaGravar, statusInicial, dataHojeIso, tipoOpInicial, dadosOsJsonReset, agora, propId],
+            function(errUp) {
+              if (errUp) return res.status(500).json({ error: errUp.message });
+              const snap = JSON.stringify(Object.assign({}, prop, {
+                _origem_log: 'contrato',
+                numero_os: numOsParaGravar,
+                numero_os_fixo: numOsParaGravar,
+                status_os: statusInicial,
+                os_criada_em: dataHojeIso,
+                os_tipo_operacao: tipoOpInicial
+              }));
+              db.run(
+                `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+                 VALUES (?, 'Proposta', ?, 'OS Gerada do Contrato', ?, ?, ?)`,
+                [autor, propId, (numFixoExistente && osExistenteEstornada) ? 'OS ESTORNADA' : '', `OS Nº ${numOsParaGravar} (${tipoOpInicial} · Status: ${statusInicial})`, snap]
+              );
+              const snapOs = JSON.stringify({ _origem_log: 'os_comercial', numero_os: numOsParaGravar, status_os: statusInicial, os_tipo_operacao: tipoOpInicial });
+              db.run(
+                `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+                 VALUES (?, 'Proposta', ?, 'Geração da OS', ?, ?, ?)`,
+                [autor, propId, (numFixoExistente && osExistenteEstornada) ? 'OS ESTORNADA' : '', `OS Nº ${numOsParaGravar} (${tipoOpInicial} · Status: ${statusInicial})`, snapOs]
+              );
+              const propAtualizada = Object.assign({}, prop, {
+                numero_os: numOsParaGravar,
+                numero_os_fixo: numOsParaGravar,
+                status_os: statusInicial,
+                os_criada_em: dataHojeIso,
+                os_tipo_operacao: tipoOpInicial,
+                os_comercial_dados_json: dadosOsJsonReset
+              });
+              res.json({
+                success: true,
+                ja_existia: false,
+                numero_os: numOsParaGravar,
+                status_os: statusInicial,
+                os_criada_em: dataHojeIso,
+                os_tipo_operacao: tipoOpInicial,
+                proposta: propAtualizada
+              });
+            }
+          );
+        };
+
+        if (numFixoExistente) {
+          prosseguirGravacaoOs(numFixoExistente);
+        } else {
+          gerarCodigoOsComercial((novoNumOs) => prosseguirGravacaoOs(novoNumOs));
+        }
       });
     });
   } catch (e) {
@@ -45930,8 +46077,8 @@ app.post('/api/propostas/:id/estornar-os-comercial', authenticateToken, async (r
       } catch (_) {}
 
       db.run(
-        'UPDATE propostas SET status_os = ?, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
-        ['OS ESTORNADA', dadosJsonNovo, agora, propId],
+        'UPDATE propostas SET numero_os_fixo = COALESCE(NULLIF(TRIM(numero_os_fixo), \'\'), ?), status_os = ?, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
+        [numOs, 'OS ESTORNADA', dadosJsonNovo, agora, propId],
         function(errUp) {
           if (errUp) return res.status(500).json({ error: errUp.message });
           const snap = JSON.stringify(Object.assign({}, prop, {
@@ -46247,7 +46394,7 @@ app.delete('/api/comercial/os/:id', authenticateToken, async (req, res) => {
         });
       } else {
         db.run(
-          `UPDATE propostas SET numero_os = '', status_os = '', os_criada_em = '', os_tipo_operacao = '', os_comercial_dados_json = '{}' WHERE id = ?`,
+          `UPDATE propostas SET numero_os_fixo = COALESCE(NULLIF(TRIM(numero_os_fixo), ''), NULLIF(TRIM(numero_os), '')), numero_os = '', status_os = '', os_criada_em = '', os_tipo_operacao = '', os_comercial_dados_json = '{}' WHERE id = ?`,
           [propId],
           function(errUp) {
             if (errUp) return res.status(500).json({ error: errUp.message });
@@ -49252,6 +49399,51 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
           }
         }
 
+        // Quando um Aditivo é assinado via Assinafy, anexar automaticamente um NOVO registro em comercial_contratos_anexos do contrato base (sem substituir anteriores)
+        if (ehAditivoPoll && signedR2Key) {
+          try {
+            const vincIdAd = Number(prop.contrato_vinculado_id || 0);
+            const vincNumAd = String(prop.contrato_vinculado || '').trim().replace(/^0+/, '');
+            if (vincIdAd > 0 || vincNumAd) {
+              const baseCtRow = await new Promise((resB) => {
+                db.get(
+                  `SELECT id FROM propostas
+                   WHERE UPPER(TRIM(COALESCE(tipo, ''))) NOT IN ('ADITIVO', 'PROPOSTA ADITIVO')
+                     AND (id = ? OR (? != '' AND LTRIM(TRIM(COALESCE(contrato, '')), '0') = LTRIM(?, '0')))
+                   ORDER BY id DESC LIMIT 1`,
+                  [vincIdAd, vincNumAd, vincNumAd],
+                  (eB, rB) => resB(rB || null)
+                );
+              });
+              if (baseCtRow && baseCtRow.id) {
+                const jaTemMesmaKeyAd = await new Promise((resKA) => {
+                  db.get(
+                    'SELECT id FROM comercial_contratos_anexos WHERE proposta_id = ? AND r2_key = ? LIMIT 1',
+                    [baseCtRow.id, signedR2Key],
+                    (eKA, rKA) => resKA(rKA || null)
+                  );
+                });
+                if (!jaTemMesmaKeyAd) {
+                  const codAdPoll = String(prop.codigo || prop.id).padStart(2, '0');
+                  const tituloAdAnx = `Proposta de Aditivo Nº ${codAdPoll} — Assinada Digitalmente`;
+                  const nomeArqAdAnx = `Proposta_Aditivo_${codAdPoll}_Assinada.pdf`;
+                  const docTagAd = `aditivo:${prop.id}:${prop.assinafy_id || Date.now()}`;
+                  await new Promise((resIA) => {
+                    db.run(
+                      `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, assinafy_doc_id, criado_por, criado_em, atualizado_em)
+                       VALUES (?, ?, ?, 'application/pdf', 0, ?, ?, 'Assinafy (Automático)', ?, ?)`,
+                      [baseCtRow.id, tituloAdAnx, nomeArqAdAnx, signedR2Key, docTagAd, signedAtVal || agoraIsoBr, agoraIsoBr],
+                      () => resIA()
+                    );
+                  });
+                }
+              }
+            }
+          } catch (errAdAnx) {
+            console.warn('[POLL-ASSINAFY-ADITIVO-ANEXO]', errAdAnx.message);
+          }
+        }
+
         if (!jaEstavaAssinado) {
           const ehCtrPoll = Boolean(!ehAssinafyTipoPoll && contratoAssinadoFinal);
           const snapAssinado = JSON.stringify(Object.assign({}, prop, {
@@ -49756,11 +49948,95 @@ setTimeout(() => {
   }, 15 * 60 * 1000);
 }, 10000);
 
+// Resolve qual é o PDF de CONTRATO mais atual (nunca retorna aditivos), comparando anexos de contrato e colunas da proposta
+global.resolverDocumentoContratoMaisAtual = async function(propId, rowProp = null) {
+  const idNum = Number(propId || (rowProp && rowProp.id) || 0);
+  if (!idNum) return null;
+  const p = rowProp || await new Promise((resP) => {
+    db.get(
+      `SELECT id, codigo, tipo, contrato, assinafy_id, assinafy_status, assinafy_sent_at, assinafy_signed_at,
+              assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura,
+              contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_fisico_assinado_em, atualizado_em
+       FROM propostas WHERE id = ?`,
+      [idNum],
+      (eP, rP) => resP(rP || null)
+    );
+  });
+  if (!p) return null;
+
+  // 1. Busca o anexo de CONTRATO mais recente em comercial_contratos_anexos (excluindo estritamente qualquer aditivo)
+  const anxRecente = await new Promise((resA) => {
+    db.get(
+      `SELECT id, titulo, nome_arquivo, r2_key, assinafy_doc_id, criado_em, atualizado_em
+       FROM comercial_contratos_anexos
+       WHERE proposta_id = ?
+         AND r2_key IS NOT NULL AND TRIM(r2_key) != ''
+         AND (assinafy_doc_id IS NULL OR assinafy_doc_id NOT LIKE 'aditivo:%')
+         AND LOWER(COALESCE(titulo, '')) NOT LIKE '%aditivo%'
+         AND (
+           LOWER(COALESCE(titulo, '')) LIKE '%contrato%assinado%'
+           OR LOWER(COALESCE(titulo, '')) LIKE '%assinado digitalmente%'
+           OR LOWER(COALESCE(titulo, '')) LIKE '%enviado para assinatura%'
+           OR assinafy_doc_id IS NOT NULL
+         )
+       ORDER BY COALESCE(atualizado_em, criado_em) DESC, id DESC
+       LIMIT 1`,
+      [idNum],
+      (eA, rA) => resA(rA || null)
+    );
+  });
+
+  if (anxRecente && anxRecente.r2_key) {
+    const titLow = String(anxRecente.titulo || '').toLowerCase();
+    let origem = 'assinafy_assinado';
+    if (titLow.includes('físico') || titLow.includes('fisico') || (!anxRecente.assinafy_doc_id && p.contrato_fisico_assinado_r2_key && anxRecente.r2_key === p.contrato_fisico_assinado_r2_key)) {
+      origem = 'fisico_assinado';
+    } else if (titLow.includes('enviado para assinatura') && !(p.assinafy_signed_r2_key && anxRecente.r2_key === p.assinafy_signed_r2_key)) {
+      origem = 'assinafy_enviado';
+    }
+    return {
+      r2_key: anxRecente.r2_key,
+      nome_arquivo: anxRecente.nome_arquivo || p.contrato_fisico_assinado_nome || `Contrato_${p.contrato || p.codigo || p.id}.pdf`,
+      origem,
+      criado_em: anxRecente.atualizado_em || anxRecente.criado_em || ''
+    };
+  }
+
+  // 2. Fallback para colunas de propostas (registros anteriores à tabela de anexos), comparando timestamps
+  const candidatos = [];
+  if (p.contrato_fisico_assinado_r2_key && String(p.contrato_fisico_assinado_r2_key).trim()) {
+    candidatos.push({
+      r2_key: String(p.contrato_fisico_assinado_r2_key).trim(),
+      nome_arquivo: p.contrato_fisico_assinado_nome || `Contrato_Fisico_Assinado_${p.contrato || p.codigo || p.id}.pdf`,
+      origem: 'fisico_assinado',
+      criado_em: p.contrato_fisico_assinado_em || (p.contrato_modo_assinatura === 'fisico_assinado' ? (p.atualizado_em || '') : '')
+    });
+  }
+  if (p.assinafy_signed_r2_key && String(p.assinafy_signed_r2_key).trim()) {
+    candidatos.push({
+      r2_key: String(p.assinafy_signed_r2_key).trim(),
+      nome_arquivo: `Contrato_${p.contrato || p.codigo || p.id}_Assinado.pdf`,
+      origem: 'assinafy_assinado',
+      criado_em: p.assinafy_signed_at || p.assinafy_sent_at || ''
+    });
+  } else if (p.pdf_enviado_assinafy_r2_key && String(p.pdf_enviado_assinafy_r2_key).trim()) {
+    candidatos.push({
+      r2_key: String(p.pdf_enviado_assinafy_r2_key).trim(),
+      nome_arquivo: `Contrato_${p.contrato || p.codigo || p.id}_Enviado_Assinatura.pdf`,
+      origem: 'assinafy_enviado',
+      criado_em: p.assinafy_sent_at || ''
+    });
+  }
+  if (!candidatos.length) return null;
+  candidatos.sort((a, b) => String(b.criado_em || '').localeCompare(String(a.criado_em || '')));
+  return candidatos[0];
+};
+
 app.post('/api/propostas/:id/sync-assinafy', authenticateToken, async (req, res) => {
   try {
     const propId = Number(req.params.id);
     await pollPropostasAditivoAssinafy(propId);
-    db.get('SELECT id, codigo, tipo, fase_negociacao, situacao_contrato, contrato, titulo_contrato, assinafy_id, assinafy_status, assinafy_url, assinafy_sent_at, assinafy_signed_at, assinafy_signed_r2_key, assinafy_email, assinafy_signer_name, assinafy_signatarios_json, contrato_modo_assinatura, contrato_pdf_assinafy_r2_key, contrato_pdf_assinafy_nome, contrato_assinafy_eh_diferenciado, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome FROM propostas WHERE id = ?', [propId], (err, row) => {
+    db.get('SELECT id, codigo, tipo, fase_negociacao, situacao_contrato, contrato, titulo_contrato, assinafy_id, assinafy_status, assinafy_url, assinafy_sent_at, assinafy_signed_at, assinafy_signed_r2_key, assinafy_email, assinafy_signer_name, assinafy_signatarios_json, contrato_modo_assinatura, contrato_pdf_assinafy_r2_key, contrato_pdf_assinafy_nome, contrato_assinafy_eh_diferenciado, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_fisico_assinado_em FROM propostas WHERE id = ?', [propId], (err, row) => {
       if (err || !row) return res.status(404).json({ error: 'Proposta não encontrada.' });
       res.json({ success: true, proposta: row });
     });
@@ -49773,22 +50049,38 @@ app.get('/api/propostas/:id/aditivo-assinado-pdf', authenticateToken, async (req
   try {
     const propId = Number(req.params.id);
     let row = await new Promise((resolve) => {
-      db.get('SELECT id, codigo, contrato, assinafy_id, assinafy_status, assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+      db.get('SELECT id, codigo, tipo, contrato, assinafy_id, assinafy_status, assinafy_sent_at, assinafy_signed_at, assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_fisico_assinado_em, atualizado_em FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
     });
     if (row && row.assinafy_id && !row.assinafy_signed_r2_key) {
       await pollPropostasAditivoAssinafy(propId).catch(() => {});
       row = await new Promise((resolve) => {
-        db.get('SELECT id, codigo, contrato, assinafy_id, assinafy_status, assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+        db.get('SELECT id, codigo, tipo, contrato, assinafy_id, assinafy_status, assinafy_sent_at, assinafy_signed_at, assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_fisico_assinado_em, atualizado_em FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
       });
     }
-    const r2Key = row && (row.assinafy_signed_r2_key || row.contrato_fisico_assinado_r2_key || row.pdf_enviado_assinafy_r2_key);
+    if (!row) return res.status(404).send('Registro não encontrado.');
+    const tipoUp = String(row.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    const ehContratoDoc = String(req.query.escopo || '').toLowerCase() === 'contrato'
+      || (tipoUp !== 'ADITIVO' && tipoUp !== 'VENDA' && !tipoUp.includes('AVARIA') && Boolean(row.contrato && String(row.contrato).trim()));
+
+    let r2Key = null;
+    let nomeDoc = `Documento_Assinado_${row.contrato || row.codigo || row.id}.pdf`;
+    if (ehContratoDoc && typeof global.resolverDocumentoContratoMaisAtual === 'function') {
+      const docMaisAtual = await global.resolverDocumentoContratoMaisAtual(propId, row);
+      if (docMaisAtual && docMaisAtual.r2_key) {
+        r2Key = docMaisAtual.r2_key;
+        nomeDoc = docMaisAtual.nome_arquivo || nomeDoc;
+      }
+    }
+    if (!r2Key) {
+      r2Key = row.assinafy_signed_r2_key || row.contrato_fisico_assinado_r2_key || row.pdf_enviado_assinafy_r2_key;
+      if (row.contrato_fisico_assinado_r2_key && r2Key === row.contrato_fisico_assinado_r2_key) {
+        nomeDoc = row.contrato_fisico_assinado_nome || `Contrato_Fisico_Assinado_${row.contrato || row.codigo || row.id}.pdf`;
+      }
+    }
     if (!r2Key) return res.status(404).send('PDF do documento não encontrado no armazenamento.');
     const r2 = require('./utils/r2');
     const { montarContentDisposition } = require('./utils/filenames');
     const { stream, contentType } = await r2.downloadStreamFromR2(r2Key);
-    const nomeDoc = (row.contrato_fisico_assinado_r2_key && r2Key === row.contrato_fisico_assinado_r2_key)
-      ? (row.contrato_fisico_assinado_nome || `Contrato_Fisico_Assinado_${row.contrato || row.codigo || row.id}.pdf`)
-      : `Documento_Assinado_${row.contrato || row.codigo || row.id}.pdf`;
     res.setHeader('Content-Type', contentType || 'application/pdf');
     res.setHeader('Content-Disposition', montarContentDisposition('inline', nomeDoc, 'Documento_Assinado.pdf'));
     stream.pipe(res);
