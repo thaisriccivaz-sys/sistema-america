@@ -50615,6 +50615,12 @@ db.run('ALTER TABLE clientes ADD COLUMN origem_prospeccao INTEGER DEFAULT 0', (e
     console.error('[Migration] clientes.origem_prospeccao:', err.message);
   }
 });
+// Migration idempotente: informação específica do cliente (exibida em vermelho na Proposta e Contrato)
+db.run("ALTER TABLE clientes ADD COLUMN info_especifica_comercial TEXT DEFAULT ''", (err) => {
+  if (err && !String(err.message || '').includes('duplicate column')) {
+    console.error('[Migration] clientes.info_especifica_comercial:', err.message);
+  }
+});
 
 // GET /api/clientes - Listar todos os clientes (otimizado com LEFT JOIN indexado)
 app.get('/api/clientes', authenticateToken, (req, res) => {
@@ -50656,7 +50662,16 @@ app.get('/api/clientes/:id', authenticateToken, (req, res) => {
               ...a,
               url: `/api/clientes/anexo-arquivo/${a.id}`
             })) : [];
-            res.json(row);
+            syncEnderecoFaturamentoCliente(row.id, () => {
+              db.all(
+                'SELECT * FROM clientes_enderecos_entrega WHERE cliente_id = ? ORDER BY sequencia ASC, id ASC',
+                [row.id],
+                (errEnd, endRows) => {
+                  row.enderecos_tabela = (!errEnd && Array.isArray(endRows)) ? endRows : [];
+                  res.json(row);
+                }
+              );
+            });
           }
         );
       }
@@ -52310,15 +52325,15 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
         nome_fantasia, cep, endereco, numero, complemento, bairro, uf, municipio,
         pais, telefone, ramal, telefone_2, ramal_2, fax, website, email, celular_ddi,
         celular, parametros, fiscal, contatos, validacao_dados, anexo_arquivos,
-        observacoes, ramo_atividade, atendente, origem_prospeccao, criado_por, criado_em, atualizado_em
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        observacoes, info_especifica_comercial, ramo_atividade, atendente, origem_prospeccao, criado_por, criado_em, atualizado_em
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         codigo, d.data_cadastro, d.inativo||0, d.cpf_cnpj, d.inscricao_estadual, d.inscricao_municipal,
         d.rg, d.data_nascimento, d.grupo_clientes, d.cliente_centralizador, d.tipo_vinculo_grupo || '', d.nome_razao_social,
         d.nome_fantasia, d.cep, d.endereco, d.numero, d.complemento, d.bairro, d.uf, d.municipio,
         d.pais, d.telefone, d.ramal, d.telefone_2, d.ramal_2, d.fax, d.website, d.email || '', d.celular_ddi,
         d.celular, d.parametros, d.fiscal, d.contatos, d.validacao_dados, d.anexo_arquivos,
-        d.observacoes || '', d.ramo_atividade || '', String(d.atendente || '').trim(), d.origem_prospeccao ? 1 : 0, d.criado_por, agora, agora
+        d.observacoes || '', d.info_especifica_comercial || '', d.ramo_atividade || '', String(d.atendente || '').trim(), d.origem_prospeccao ? 1 : 0, d.criado_por, agora, agora
       ], function(err) {
         if (err) {
           return res.status(500).json({ error: err.message });
@@ -52488,7 +52503,7 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
   const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
 
   db.get(
-    'SELECT id, codigo, cpf_cnpj, nome_razao_social, grupo_clientes, ramo_atividade, tipo_vinculo_grupo, atendente, origem_prospeccao FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
+    'SELECT id, codigo, cpf_cnpj, nome_razao_social, grupo_clientes, ramo_atividade, tipo_vinculo_grupo, atendente, origem_prospeccao, info_especifica_comercial FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
     [req.params.id, req.params.id, req.params.id],
     (curErr, curRow) => {
       if (curErr) return res.status(500).json({ error: curErr.message });
@@ -52502,7 +52517,7 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
           nome_fantasia=?, cep=?, endereco=?, numero=?, complemento=?, bairro=?, uf=?, municipio=?,
           pais=?, telefone=?, ramal=?, telefone_2=?, ramal_2=?, fax=?, website=?, email=?, celular_ddi=?,
           celular=?, parametros=?, fiscal=?, contatos=?, validacao_dados=?, anexo_arquivos=?,
-          observacoes=?, ramo_atividade=?, atendente=?, origem_prospeccao=?, atualizado_em=?
+          observacoes=?, info_especifica_comercial=?, ramo_atividade=?, atendente=?, origem_prospeccao=?, atualizado_em=?
           WHERE id=?`,
         [
           d.data_cadastro, d.inativo||0, d.cpf_cnpj, d.inscricao_estadual, d.inscricao_municipal,
@@ -52512,7 +52527,9 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
           d.nome_fantasia, d.cep, d.endereco, d.numero, d.complemento, d.bairro, d.uf, d.municipio,
           d.pais, d.telefone, d.ramal, d.telefone_2, d.ramal_2, d.fax, d.website, d.email || '', d.celular_ddi,
           d.celular, d.parametros, d.fiscal, d.contatos, d.validacao_dados, d.anexo_arquivos,
-          d.observacoes || '', d.ramo_atividade !== undefined ? (d.ramo_atividade || '') : (curRow.ramo_atividade || ''),
+          d.observacoes || '',
+          d.info_especifica_comercial !== undefined ? String(d.info_especifica_comercial || '') : (curRow.info_especifica_comercial || ''),
+          d.ramo_atividade !== undefined ? (d.ramo_atividade || '') : (curRow.ramo_atividade || ''),
           d.atendente !== undefined ? String(d.atendente || '').trim() : (curRow.atendente || ''),
           d.origem_prospeccao !== undefined ? (d.origem_prospeccao ? 1 : 0) : (curRow.origem_prospeccao || 0),
           agora, targetId
@@ -54871,23 +54888,46 @@ app.get('/api/comercial/enderecos-por-cliente', authenticateToken, (req, res) =>
             return (nE && nomesAlvo.has(nE)) || (nCR && nomesAlvo.has(nCR)) || (nCF && nomesAlvo.has(nCF));
           });
 
-          const resultado = filtrados.map(e => ({
-            ...e,
-            zona: classificarZonaEnderecoServer([e.endereco, e.bairro, e.municipio, e.uf, e.cep].filter(Boolean).join(' '))
-          }));
+          const chaveUnicaEnd = (obj) => {
+            const sep = extrairRuaENumeroCliente(obj.endereco, obj.numero);
+            return [
+              normNomeClienteHist(obj.nome_local || ''),
+              normNomeClienteHist(sep.rua || ''),
+              normNomeClienteHist(sep.numero || ''),
+              normNomeClienteHist(obj.municipio || '')
+            ].join('::');
+          };
+
+          const chavesVistas = new Set();
+          const resultado = [];
+          filtrados.forEach(e => {
+            const ch = chaveUnicaEnd(e);
+            if (chavesVistas.has(ch)) return;
+            chavesVistas.add(ch);
+            resultado.push({
+              ...e,
+              zona: classificarZonaEnderecoServer([e.endereco, e.bairro, e.municipio, e.uf, e.cep].filter(Boolean).join(' '))
+            });
+          });
 
           clientesMatchedFinal.forEach(c => {
             if (c.endereco && String(c.endereco).trim()) {
-              const endCadNorm = normNomeClienteHist(c.endereco);
-              const jaExiste = resultado.some(r => normNomeClienteHist(r.endereco) === endCadNorm);
+              const sepCli = extrairRuaENumeroCliente(c.endereco, c.numero);
+              const ruaCliNorm = normNomeClienteHist(sepCli.rua);
+              const numCliNorm = normNomeClienteHist(sepCli.numero);
+              const jaExiste = resultado.some(r => {
+                if (normNomeClienteHist(r.nome_local) === 'endereco de faturamento') return true;
+                const sepR = extrairRuaENumeroCliente(r.endereco, r.numero);
+                return normNomeClienteHist(sepR.rua) === ruaCliNorm && (!numCliNorm || normNomeClienteHist(sepR.numero) === numCliNorm);
+              });
               if (!jaExiste) {
-                resultado.push({
+                const objPrincipal = {
                   id: `principal_${c.id}`,
                   sequencia: 0,
                   cliente_id: c.id,
                   nome_local: 'Endereço de Faturamento',
-                  endereco: c.endereco,
-                  numero: c.numero || '',
+                  endereco: sepCli.rua || c.endereco,
+                  numero: sepCli.numero || c.numero || '',
                   complemento: c.complemento || '',
                   bairro: c.bairro || '',
                   municipio: c.municipio || '',
@@ -54895,7 +54935,12 @@ app.get('/api/comercial/enderecos-por-cliente', authenticateToken, (req, res) =>
                   cep: c.cep || '',
                   coordenadas: '',
                   zona: classificarZonaEnderecoServer([c.endereco, c.bairro, c.municipio, c.uf, c.cep].filter(Boolean).join(' '))
-                });
+                };
+                const chP = chaveUnicaEnd(objPrincipal);
+                if (!chavesVistas.has(chP)) {
+                  chavesVistas.add(chP);
+                  resultado.push(objPrincipal);
+                }
               }
             }
           });

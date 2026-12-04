@@ -966,7 +966,7 @@ window.carregarPermissoesOnline = async function () {
         window.uniAmericaPerms = { isAdmin: true, isUsuario: false };
         document.querySelectorAll('.nav-item').forEach(el => {
             const tgt = el.getAttribute('data-target');
-            if (['comercial-contatos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(tgt)) {
+            if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(tgt)) {
                 el.style.cssText = 'display: none !important;';
             } else if (tgt === 'gestao-sorteio') {
                 el.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
@@ -1102,7 +1102,7 @@ window.carregarPermissoesOnline = async function () {
         document.querySelectorAll('.nav-item[data-target]').forEach(link => {
             const pathId = link.getAttribute('data-target');
 
-            if (['comercial-contatos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(pathId)) {
+            if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(pathId)) {
                 link.style.cssText = 'display: none !important;';
                 return;
             }
@@ -1815,6 +1815,7 @@ window.closeAppTab = async function (tabId, forceClose = false) {
 // Para colaborador/prontuário, use openColaboradorTab / openProntuarioTab.
 function navigateTo(target) {
     if (target === 'comercial-propostas') target = 'comercial-proposta';
+    if (target === 'comercial-enderecos') target = 'comercial-clientes';
     if (target === 'gestao-sorteio') {
         const _usrAtual = String((window.currentUser && window.currentUser.username) || '').trim().toLowerCase();
         if (_usrAtual !== 'thais.ricci') return;
@@ -19708,7 +19709,7 @@ function getNormalizedPageSearchData() {
     const EXCLUDED_SEARCH_KEYS = new Set([
         'form-colaborador', 'form-usuario', 'integracao', 'avaliacoes',
         'experiencia-rh', 'terapias-rh', 'palestras-rh', 'logistica-frota-resumo',
-        'gestao-departamentos', 'comercial-contatos'
+        'gestao-departamentos', 'comercial-contatos', 'comercial-enderecos'
     ]);
     const pages = [];
     for (const [key, obj] of Object.entries(BREADCRUMB_MAP)) {

@@ -6769,7 +6769,15 @@ function _renderFormPropostaInt() {
                         </h4>
                         <div id="prop-dados-cliente-grid" style="display:grid; grid-template-columns:${(window.tipoPropostaUsaContratoBase && window.tipoPropostaUsaContratoBase(v('tipo'))) ? '1.2fr 1.2fr 0.9fr' : '1fr 1fr'}; gap:0.5rem 0.75rem;">
                             <div>
-                                <label class="prop-lbl">Cliente <span style="color:#ef4444;">*</span></label>
+                                <label class="prop-lbl" style="display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;">
+                                    <span>Cliente <span style="color:#ef4444;">*</span></span>
+                                    ${(() => {
+                                        const infoIni = typeof window._obterInfoEspecificaClienteSincrono === 'function'
+                                            ? window._obterInfoEspecificaClienteSincrono(v('cliente_nome'))
+                                            : '';
+                                        return `<span id="prop-cliente-info-especifica-alerta" style="display:${infoIni ? 'inline' : 'none'}; color:#dc2626; font-weight:700; font-size:0.76rem; text-transform:none; line-height:1.25;">${_escHtmlProp(infoIni)}</span>`;
+                                    })()}
+                                </label>
                                 <div style="display:flex; gap:0.4rem; align-items:center;">
                                     <div id="prop-cliente-input-wrap" style="position:relative; flex:1; display:flex; align-items:center;">
                                         <input type="text" id="prop-cliente" value="${v('cliente_nome')}"
@@ -8447,6 +8455,37 @@ window._aplicarEstiloCondPagBloqueado = function(bloqueado) {
     }
 };
 
+window._obterInfoEspecificaClienteSincrono = function(nomeOuTermo) {
+    const raw = String(nomeOuTermo || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+    if (!raw) return '';
+    const normStr = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const qNorm = normStr(raw);
+    const qDigits = raw.replace(/\D/g, '');
+    const cliRazaoDom = normStr(document.getElementById('cli-razao-social')?.value || '');
+    const cliFantDom = normStr(document.getElementById('cli-nome-fantasia')?.value || '');
+    const cliInfoDom = document.getElementById('cli-info-especifica');
+    if (cliInfoDom && (cliRazaoDom === qNorm || (cliFantDom && cliFantDom === qNorm))) {
+        const valDom = String(cliInfoDom.value || '').trim();
+        if (valDom) return valDom;
+    }
+    const lista = Array.isArray(window._clientesCache) ? window._clientesCache : [];
+    const found = lista.find(c =>
+        normStr(c.nome_razao_social) === qNorm ||
+        normStr(c.nome_fantasia) === qNorm ||
+        String(c.codigo) === raw ||
+        (qDigits.length >= 11 && String(c.cpf_cnpj || '').replace(/\D/g, '') === qDigits)
+    );
+    return found ? String(found.info_especifica_comercial || '').trim() : '';
+};
+
+window._aplicarInfoEspecificaClienteProposta = function(texto) {
+    const el = document.getElementById('prop-cliente-info-especifica-alerta');
+    if (!el) return;
+    const limpo = String(texto || '').trim();
+    el.textContent = limpo;
+    el.style.display = limpo ? 'inline' : 'none';
+};
+
 window.verificarBloqueioFaturamentoProposta = async function(nomeOuTermo) {
     const reqSeq = (window._verifBloqReqSeq = (window._verifBloqReqSeq || 0) + 1);
     const propInput = document.getElementById('prop-cliente');
@@ -8456,6 +8495,7 @@ window.verificarBloqueioFaturamentoProposta = async function(nomeOuTermo) {
         window._aplicarEstiloInputBloqueado(propInput, false);
         window._aplicarEstiloCondPagBloqueado(false);
         window._aplicarIconeGrupoClienteProposta('');
+        window._aplicarInfoEspecificaClienteProposta('');
         if (typeof window.atualizarEstadoBotaoCreditHubContrato === 'function') {
             window.atualizarEstadoBotaoCreditHubContrato('');
         }
@@ -8507,10 +8547,25 @@ window.verificarBloqueioFaturamentoProposta = async function(nomeOuTermo) {
             iconeGrupo = matches.map(c => window.obterIconeApenasGrupoCliente(c.grupo_clientes)).find(Boolean) || '';
         }
 
+        let infoEspecifica = matches.map(c => String(c.info_especifica_comercial || '').trim()).find(Boolean) || '';
+        const cliRazaoDomInfo = normStr(document.getElementById('cli-razao-social')?.value || '');
+        const cliFantDomInfo = normStr(document.getElementById('cli-nome-fantasia')?.value || '');
+        const cliInfoEl = document.getElementById('cli-info-especifica');
+        if (cliInfoEl && (cliRazaoDomInfo === qNorm || (cliFantDomInfo && cliFantDomInfo === qNorm))) {
+            infoEspecifica = String(cliInfoEl.value || '').trim();
+        }
+        const mRazaoDomInfo = normStr(document.getElementById('modal-cli-razao-social')?.value || '');
+        const mFantDomInfo = normStr(document.getElementById('modal-cli-nome-fantasia')?.value || '');
+        const mInfoEl = document.getElementById('modal-cli-info-especifica');
+        if (mInfoEl && (mRazaoDomInfo === qNorm || (mFantDomInfo && mFantDomInfo === qNorm))) {
+            infoEspecifica = String(mInfoEl.value || '').trim();
+        }
+
         const isBloq = matches.some(c => window.clienteTemFaturamentoBloqueado(c));
         window._aplicarEstiloInputBloqueado(propInputAfterCache, isBloq);
         window._aplicarEstiloCondPagBloqueado(isBloq);
         window._aplicarIconeGrupoClienteProposta(iconeGrupo);
+        window._aplicarInfoEspecificaClienteProposta(infoEspecifica);
         if (typeof window.atualizarEstadoBotaoCreditHubContrato === 'function') {
             window.atualizarEstadoBotaoCreditHubContrato(raw);
         }
@@ -9376,8 +9431,8 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                         </div>
                     </div>
 
-                    <!-- Ramo de Atividade e Observações -->
-                    <div style="display:grid; grid-template-columns:280px 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
+                    <!-- Ramo de Atividade, Observações e Informação Específica do Cliente -->
+                    <div style="display:grid; grid-template-columns:260px 1fr 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
                         <div class="mcli-field">
                             <label>Ramo de Atividade</label>
                             <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap; min-height:28px;">
@@ -9396,7 +9451,11 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                         </div>
                         <div class="mcli-field">
                             <label>Observações</label>
-                            <textarea id="modal-cli-observacoes" rows="2" placeholder="Digite uma observação sobre o cliente..." class="mcli-input" style="height:auto; min-height:52px; padding:0.45rem; resize:vertical; font-family:inherit;">${client ? (client.observacoes || '') : ''}</textarea>
+                            <textarea id="modal-cli-observacoes" rows="2" placeholder="Digite uma observação sobre o cliente..." class="mcli-input" style="height:auto; min-height:52px; padding:0.45rem; resize:vertical; font-family:inherit; text-transform:none;">${client ? (client.observacoes || '') : ''}</textarea>
+                        </div>
+                        <div class="mcli-field">
+                            <label style="color:#dc2626;">Informação Específica (alerta em vermelho na Proposta/Contrato)</label>
+                            <textarea id="modal-cli-info-especifica" rows="2" placeholder="Informação importante que aparecerá em vermelho ao lado de Cliente *..." class="mcli-input" style="height:auto; min-height:52px; padding:0.45rem; resize:vertical; font-family:inherit; border-color:#fca5a5; color:#b91c1c; font-weight:600; text-transform:none;">${client ? (client.info_especifica_comercial || '') : ''}</textarea>
                         </div>
                     </div>
 
@@ -9468,6 +9527,102 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                                         </thead>
                                         <tbody id="modal-cli-contatos-tbody">
                                             <!-- Populado dinamicamente -->
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Endereços de Instalação (Expandido por padrão, abaixo de Contatos) -->
+                        <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
+                            <div onclick="window.modalToggleAccordion('modal-acc-enderecos-instalacao')" style="background:#f8fafc; padding:0.75rem 1rem; display:flex; justify-content:space-between; align-items:center; cursor:pointer; font-weight:bold; font-size:0.88rem; color:#475569;">
+                                <span>▼ Endereços de Instalação <i class="ph ph-map-pin"></i></span>
+                                <span id="modal-acc-enderecos-instalacao-arrow" style="transition:transform 0.2s;">▼</span>
+                            </div>
+                            <div id="modal-acc-enderecos-instalacao" style="display:block; padding:1.2rem; border-top:1px solid #e2e8f0; font-size:0.85rem;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.85rem; flex-wrap:wrap; gap:0.5rem;">
+                                    <input type="text" id="modal-cli-busca-enderecos-instalacao" placeholder="Filtrar endereços deste cliente..." oninput="window.renderEnderecosInstalacaoCliente('modal')" class="mcli-input" style="max-width:300px; text-transform:none;">
+                                    <button type="button" onclick="window.abrirFormEnderecoInstalacaoModalInline()" style="background:#3b82f6; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; font-weight:600; font-size:0.83rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px; height:28px;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'">
+                                        <i class="ph ph-plus" style="font-size:1rem;"></i> Novo Endereço de Instalação
+                                    </button>
+                                </div>
+
+                                <!-- Formulário Inline de Novo/Edição Endereço no Modal de Cliente -->
+                                <div id="modal-cli-endereco-inst-form" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:0.8rem; margin-bottom:1rem; gap:0.55rem; flex-direction:column; text-align:left;">
+                                    <input type="hidden" id="modal-new-end-edit-idx" value="-1">
+                                    <div style="display:grid; grid-template-columns:1.6fr 1fr 2.2fr 0.8fr; gap:0.65rem;">
+                                        <div class="mcli-field">
+                                            <label>Nome do Local *</label>
+                                            <input type="text" id="modal-new-end-nome" class="mcli-input" placeholder="Ex: Obra / Filial / Evento" style="text-transform:none;">
+                                        </div>
+                                        <div class="mcli-field">
+                                            <label>CEP *</label>
+                                            <div style="display:flex; gap:4px;">
+                                                <input type="text" id="modal-new-end-cep" class="mcli-input" placeholder="00000-000" style="flex:1; text-transform:none;" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarCepEnderecoInline();}">
+                                                <button type="button" onclick="window.modalBuscarCepEnderecoInline()" title="Buscar CEP" style="background:#2563eb; color:#fff; border:none; padding:0 8px; border-radius:4px; cursor:pointer; height:28px;"><i class="ph ph-magnifying-glass"></i></button>
+                                            </div>
+                                        </div>
+                                        <div class="mcli-field">
+                                            <label>Endereço *</label>
+                                            <input type="text" id="modal-new-end-rua" class="mcli-input" style="text-transform:none;">
+                                        </div>
+                                        <div class="mcli-field">
+                                            <label>Número *</label>
+                                            <input type="text" id="modal-new-end-num" class="mcli-input" style="text-transform:none;">
+                                        </div>
+                                    </div>
+                                    <div style="display:grid; grid-template-columns:1.2fr 1.4fr 0.6fr 1.4fr 1.4fr; gap:0.65rem;">
+                                        <div class="mcli-field">
+                                            <label>Complemento</label>
+                                            <input type="text" id="modal-new-end-comp" class="mcli-input" style="text-transform:none;">
+                                        </div>
+                                        <div class="mcli-field">
+                                            <label>Bairro *</label>
+                                            <input type="text" id="modal-new-end-bairro" class="mcli-input" style="text-transform:none;">
+                                        </div>
+                                        <div class="mcli-field">
+                                            <label>UF *</label>
+                                            <input type="text" id="modal-new-end-uf" maxlength="2" class="mcli-input" style="text-align:center;">
+                                        </div>
+                                        <div class="mcli-field">
+                                            <label>Município *</label>
+                                            <input type="text" id="modal-new-end-cidade" class="mcli-input" style="text-transform:none;">
+                                        </div>
+                                        <div class="mcli-field">
+                                            <label>Lat/Long (opcional)</label>
+                                            <input type="text" id="modal-new-end-coords" class="mcli-input" placeholder="-23.5505, -46.6333" style="text-transform:none;">
+                                        </div>
+                                    </div>
+                                    <div style="display:flex; justify-content:flex-end; gap:0.4rem; margin-top:0.4rem;">
+                                        <button type="button" id="btn-modal-confirmar-end-inline" onclick="window.modalSalvarEnderecoInstalacaoInline(this)" style="background:#16a34a; color:white; border:none; padding:0.35rem 0.75rem; border-radius:4px; font-weight:600; font-size:0.78rem; cursor:pointer; height:28px;">Confirmar</button>
+                                        <button type="button" onclick="document.getElementById('modal-cli-endereco-inst-form').style.display='none'" style="background:#dc2626; color:white; border:none; padding:0.35rem 0.75rem; border-radius:4px; font-weight:600; font-size:0.78rem; cursor:pointer; height:28px;">Cancelar</button>
+                                    </div>
+                                </div>
+
+                                <div style="background:#fff; border-radius:10px; border:1px solid #e2e8f0; overflow-x:auto; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
+                                    <table style="width:880px; min-width:100%; table-layout:fixed; border-collapse:collapse; font-size:0.8rem; font-family:'Inter', sans-serif;">
+                                        <colgroup>
+                                            <col style="width:50px;">
+                                            <col style="width:170px;">
+                                            <col style="width:270px;">
+                                            <col style="width:140px;">
+                                            <col style="width:110px;">
+                                            <col style="width:70px;">
+                                            <col style="width:70px;">
+                                        </colgroup>
+                                        <thead>
+                                            <tr style="background:#f8fafc; border-bottom:2px solid #cbd5e1; text-align:left; color:#475569; font-size:0.73rem; text-transform:uppercase; letter-spacing:0.02em;">
+                                                <th style="padding:0.65rem 0.6rem; font-weight:700; text-align:center;">#</th>
+                                                <th style="padding:0.65rem 0.75rem; font-weight:700;">Nome do Local</th>
+                                                <th style="padding:0.65rem 0.75rem; font-weight:700;">Endereço</th>
+                                                <th style="padding:0.65rem 0.75rem; font-weight:700;">Município / UF</th>
+                                                <th style="padding:0.65rem 0.6rem; font-weight:700; text-align:center;">Zona</th>
+                                                <th style="padding:0.65rem 0.6rem; font-weight:700; text-align:center;">KM</th>
+                                                <th style="padding:0.65rem 0.6rem; font-weight:700; text-align:center;">Ações</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="modal-cli-enderecos-instalacao-tbody">
+                                            <tr><td colspan="7" style="padding:1rem; text-align:center; color:#94a3b8;">Nenhum endereço de instalação cadastrado.</td></tr>
                                         </tbody>
                                     </table>
                                 </div>
@@ -9628,8 +9783,19 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                 console.error('Erro ao carregar centralizadores no modal:', e);
             }
 
-            // Populate contacts table and attachments
+            // Populate contacts table, addresses and attachments
             window.modalRenderTabelaContatos();
+            window._modalCliEnderecosSalvos = (client && Array.isArray(client.enderecos_tabela)) ? client.enderecos_tabela : [];
+            window._modalCliEnderecosPendentes = [];
+            if (_modalClienteEditandoId && (!window._modalCliEnderecosSalvos || window._modalCliEnderecosSalvos.length === 0)) {
+                apiGet(`/clientes/${_modalClienteEditandoId}/enderecos`).then(resE => {
+                    window._modalCliEnderecosSalvos = Array.isArray(resE) ? resE : [];
+                    if (typeof window.renderEnderecosInstalacaoCliente === 'function') window.renderEnderecosInstalacaoCliente('modal');
+                }).catch(() => {});
+            }
+            if (typeof window.renderEnderecosInstalacaoCliente === 'function') {
+                window.renderEnderecosInstalacaoCliente('modal');
+            }
             if (typeof window.renderTabelaClientesGrupoIntervenientes === 'function') {
                 window.renderTabelaClientesGrupoIntervenientes('modal', client);
             }
@@ -9974,6 +10140,11 @@ window.modalBuscarCNPJ = async function() {
                     if (document.getElementById('modal-cli-website') && fullCli.website) document.getElementById('modal-cli-website').value = fullCli.website;
                     if (document.getElementById('modal-cli-email') && fullCli.email) document.getElementById('modal-cli-email').value = fullCli.email;
                     if (document.getElementById('modal-cli-observacoes') && fullCli.observacoes) document.getElementById('modal-cli-observacoes').value = fullCli.observacoes;
+                    if (document.getElementById('modal-cli-info-especifica') && fullCli.info_especifica_comercial) document.getElementById('modal-cli-info-especifica').value = fullCli.info_especifica_comercial;
+                    if (Array.isArray(fullCli.enderecos_tabela)) {
+                        window._modalCliEnderecosSalvos = fullCli.enderecos_tabela;
+                        if (typeof window.renderEnderecosInstalacaoCliente === 'function') window.renderEnderecosInstalacaoCliente('modal');
+                    }
                     const mappedModalCt = Array.isArray(fullCli.contatos_tabela)
                         ? fullCli.contatos_tabela.map(con => ({
                             id: con.id,
@@ -10284,6 +10455,7 @@ window.modalSalvarCliente = async function(clientId) {
         validacao_dados: '',
         anexo_arquivos: '',
         observacoes: document.getElementById('modal-cli-observacoes')?.value || '',
+        info_especifica_comercial: document.getElementById('modal-cli-info-especifica')?.value || '',
         ramo_atividade: document.getElementById('modal-cli-ramo-atividade')?.value || '',
         criado_por: document.getElementById('modal-cli-cad-usuario')?.value || (clientId ? '' : window.obterNomeUsuarioLogado())
     };
@@ -10299,6 +10471,9 @@ window.modalSalvarCliente = async function(clientId) {
         if (res && res.success) {
             if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             const finalModalCliId = clientId || res.id;
+            if (window._modalCliEnderecosPendentes && window._modalCliEnderecosPendentes.length > 0 && finalModalCliId && typeof window.salvarEnderecosPendentesCliente === 'function') {
+                await window.salvarEnderecosPendentesCliente('modal', finalModalCliId);
+            }
             if (window._modalCliAnexosPendentes && window._modalCliAnexosPendentes.length > 0 && finalModalCliId) {
                 await window.salvarAnexosCliente('modal', finalModalCliId, true);
             }
@@ -15426,8 +15601,8 @@ function _renderCadastroClienteInt() {
                         </div>
                     </div>
 
-                    <!-- Ramo de Atividade e Observações -->
-                    <div style="display:grid; grid-template-columns:300px 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
+                    <!-- Ramo de Atividade, Observações e Informação Específica do Cliente -->
+                    <div style="display:grid; grid-template-columns:280px 1fr 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
                         <div>
                             <label class="prop-lbl">Ramo de Atividade</label>
                             <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap; min-height:28px;">
@@ -15442,7 +15617,11 @@ function _renderCadastroClienteInt() {
                         </div>
                         <div>
                             <label class="prop-lbl">Observações</label>
-                            <textarea id="cli-observacoes" rows="2" placeholder="Digite uma observação sobre o cliente..." style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;resize:vertical;font-family:inherit;"></textarea>
+                            <textarea id="cli-observacoes" rows="2" placeholder="Digite uma observação sobre o cliente..." style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;resize:vertical;font-family:inherit;text-transform:none;"></textarea>
+                        </div>
+                        <div>
+                            <label class="prop-lbl" style="color:#dc2626 !important;">Informação Específica (alerta em vermelho na Proposta/Contrato)</label>
+                            <textarea id="cli-info-especifica" rows="2" placeholder="Informação importante que aparecerá em vermelho ao lado de Cliente *..." style="width:100%;padding:0.45rem;border:1px solid #fca5a5;border-radius:4px;font-size:0.85rem;box-sizing:border-box;resize:vertical;font-family:inherit;color:#b91c1c;font-weight:600;text-transform:none;"></textarea>
                         </div>
                     </div>
                 </form>
@@ -15491,6 +15670,51 @@ function _renderCadastroClienteInt() {
                                     </thead>
                                     <tbody id="cli-contatos-tbody">
                                         <!-- Populado dinamicamente -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Endereços de Instalação (Expandido por padrão, abaixo de Contatos) -->
+                    <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
+                        <div onclick="toggleAccordion('acc-enderecos-instalacao')" style="background:#f8fafc; padding:0.75rem 1rem; display:flex; justify-content:space-between; align-items:center; cursor:pointer; font-weight:bold; font-size:0.88rem; color:#475569;">
+                            <span>▼ Endereços de Instalação <i class="ph ph-map-pin"></i></span>
+                            <span id="acc-enderecos-instalacao-arrow" style="transform:rotate(90deg); transition:transform 0.2s;">▶</span>
+                        </div>
+                        <div id="acc-enderecos-instalacao" style="display:block; padding:1.2rem; border-top:1px solid #e2e8f0; font-size:0.85rem;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
+                                <input type="text" id="cli-busca-enderecos-instalacao" placeholder="Filtrar endereços deste cliente..." oninput="window.renderEnderecosInstalacaoCliente('main')" style="max-width:320px; width:100%; padding:0.4rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem; font-family:'Inter', sans-serif; text-transform:none;">
+                                <div style="display:flex; gap:0.5rem; align-items:center;">
+                                    <button type="button" id="btn-novo-endereco-inst-cli" onclick="window.abrirNovoEnderecoInstalacaoCliente('main', this)" style="background:#3b82f6; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; font-weight:600; font-size:0.83rem; cursor:pointer; display:flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'">
+                                        <i class="ph ph-plus" style="font-size:1rem;"></i> Novo Endereço de Instalação
+                                    </button>
+                                </div>
+                            </div>
+                            <div style="max-height:260px; overflow-y:auto; background:#fff; border-radius:10px; border:1px solid #e2e8f0; overflow-x:auto; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
+                                <table style="width:940px; min-width:100%; table-layout:fixed; border-collapse:collapse; font-size:0.82rem; font-family:'Inter', sans-serif;">
+                                    <colgroup>
+                                        <col style="width:55px;">
+                                        <col style="width:190px;">
+                                        <col style="width:295px;">
+                                        <col style="width:150px;">
+                                        <col style="width:115px;">
+                                        <col style="width:70px;">
+                                        <col style="width:65px;">
+                                    </colgroup>
+                                    <thead>
+                                        <tr style="background:#f8fafc; border-bottom:2px solid #cbd5e1; text-align:left;">
+                                            <th style="position:sticky; top:0; z-index:2; background:#f8fafc; padding:0.75rem 0.6rem; font-weight:700; color:#475569; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em; text-align:center;">#</th>
+                                            <th style="position:sticky; top:0; z-index:2; background:#f8fafc; padding:0.75rem 1rem; font-weight:700; color:#475569; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em;">Nome do Local</th>
+                                            <th style="position:sticky; top:0; z-index:2; background:#f8fafc; padding:0.75rem 1rem; font-weight:700; color:#475569; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em;">Endereço</th>
+                                            <th style="position:sticky; top:0; z-index:2; background:#f8fafc; padding:0.75rem 1rem; font-weight:700; color:#475569; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em;">Município / UF</th>
+                                            <th style="position:sticky; top:0; z-index:2; background:#f8fafc; padding:0.75rem 0.6rem; font-weight:700; color:#475569; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em; text-align:center;">Zona</th>
+                                            <th style="position:sticky; top:0; z-index:2; background:#f8fafc; padding:0.75rem 0.6rem; font-weight:700; color:#475569; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em; text-align:center;">KM</th>
+                                            <th style="position:sticky; top:0; z-index:2; background:#f8fafc; padding:0.75rem 0.6rem; font-weight:700; color:#475569; font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em; text-align:center;">Ações</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="cli-enderecos-instalacao-tbody">
+                                        <tr><td colspan="7" style="padding:1rem; text-align:center; color:#94a3b8;">Nenhum endereço de instalação cadastrado.</td></tr>
                                     </tbody>
                                 </table>
                             </div>
@@ -16461,6 +16685,7 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
         setElVal('cli-celular-ddi', c.celular_ddi || '+55 (BRASIL)');
         document.getElementById('cli-celular').value = c.celular || '';
         setElVal('cli-observacoes', c.observacoes || '');
+        setElVal('cli-info-especifica', c.info_especifica_comercial || '');
         if (typeof window.setRamoAtividadeCheckboxes === 'function') {
             window.setRamoAtividadeCheckboxes('.cli-ramo-chk', 'cli-ramo-atividade', c.ramo_atividade || '');
         }
@@ -16506,6 +16731,13 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
         if (accContatos) accContatos.style.display = 'block';
         if (accContatosArrow) accContatosArrow.innerText = '▼';
         _renderTabelaContatos();
+        window._cliEnderecosSalvos = Array.isArray(c.enderecos_tabela)
+            ? c.enderecos_tabela
+            : (await apiGet(`/clientes/${c.id}/enderecos`).catch(() => []));
+        window._cliEnderecosPendentes = [];
+        if (typeof window.renderEnderecosInstalacaoCliente === 'function') {
+            window.renderEnderecosInstalacaoCliente('main');
+        }
         if (typeof window.renderTabelaClientesGrupoIntervenientes === 'function') {
             window.renderTabelaClientesGrupoIntervenientes('main', c);
         }
@@ -16549,6 +16781,8 @@ window.limparFormCliente = function() {
     _clienteContatos = [];
     window._cliAnexosSalvos = [];
     window._cliAnexosPendentes = [];
+    window._cliEnderecosSalvos = [];
+    window._cliEnderecosPendentes = [];
     
     const form = document.getElementById('form-cadastro-cliente');
     if (form) form.reset();
@@ -16566,6 +16800,10 @@ window.limparFormCliente = function() {
     }
     const obsEl = document.getElementById('cli-observacoes');
     if (obsEl) obsEl.value = '';
+    const infoEspEl = document.getElementById('cli-info-especifica');
+    if (infoEspEl) infoEspEl.value = '';
+    const buscaEndEl = document.getElementById('cli-busca-enderecos-instalacao');
+    if (buscaEndEl) buscaEndEl.value = '';
     if (typeof window.setRamoAtividadeCheckboxes === 'function') {
         window.setRamoAtividadeCheckboxes('.cli-ramo-chk', 'cli-ramo-atividade', '');
     }
@@ -16598,6 +16836,9 @@ window.limparFormCliente = function() {
     }
 
     _renderTabelaContatos();
+    if (typeof window.renderEnderecosInstalacaoCliente === 'function') {
+        window.renderEnderecosInstalacaoCliente('main');
+    }
     if (typeof window.renderTabelaClientesGrupoIntervenientes === 'function') {
         window.renderTabelaClientesGrupoIntervenientes('main', null);
     }
@@ -18296,6 +18537,7 @@ window.salvarCliente = async function(btnEl = null) {
         validacao_dados: '',
         anexo_arquivos: '',
         observacoes: document.getElementById('cli-observacoes')?.value || '',
+        info_especifica_comercial: document.getElementById('cli-info-especifica')?.value || '',
         ramo_atividade: document.getElementById('cli-ramo-atividade')?.value || '',
         origem_prospeccao: !_clienteEditandoId ? (window._ehModoProspeccaoCliente() ? 1 : 0) : undefined,
         criado_por: document.getElementById('cli-cad-usuario')?.value || (_clienteEditandoId ? '' : window.obterNomeUsuarioLogado())
@@ -18317,6 +18559,12 @@ window.salvarCliente = async function(btnEl = null) {
             if (!_clienteEditandoId && res.id) {
                 _clienteEditandoId = res.id;
                 document.getElementById('cli-codigo').value = res.codigo || '';
+            }
+            if (window._cliEnderecosPendentes && window._cliEnderecosPendentes.length > 0 && _clienteEditandoId && typeof window.salvarEnderecosPendentesCliente === 'function') {
+                await window.salvarEnderecosPendentesCliente('main', _clienteEditandoId);
+            }
+            if (_clienteEditandoId && typeof window.recarregarEnderecosInstalacaoCliente === 'function') {
+                await window.recarregarEnderecosInstalacaoCliente('main', _clienteEditandoId);
             }
             if (window._cliAnexosPendentes && window._cliAnexosPendentes.length > 0 && _clienteEditandoId) {
                 await window.salvarAnexosCliente('main', _clienteEditandoId, true);
@@ -19797,19 +20045,372 @@ window.excluirContato = async function() {
     }
 };
 
-window.abrirModalEnderecosEntrega = async function(preSelectedClient = null) {
-    const propClienteInput = document.getElementById('prop-cliente');
-    const clientName = propClienteInput ? propClienteInput.value.trim() : '';
+// ── Endereços de Instalação dentro do Cadastro de Cliente (main e modal) ──
+window._obterListaUnificadaEnderecosCliente = function(escopo = 'main') {
+    const salvos = escopo === 'modal'
+        ? (Array.isArray(window._modalCliEnderecosSalvos) ? window._modalCliEnderecosSalvos : [])
+        : (Array.isArray(window._cliEnderecosSalvos) ? window._cliEnderecosSalvos : []);
+    const pendentes = escopo === 'modal'
+        ? (Array.isArray(window._modalCliEnderecosPendentes) ? window._modalCliEnderecosPendentes : [])
+        : (Array.isArray(window._cliEnderecosPendentes) ? window._cliEnderecosPendentes : []);
+    const lista = [];
+    salvos.forEach((e, i) => lista.push({ ...e, _origem_lista: 'salvo', _idx_origem: i }));
+    pendentes.forEach((e, i) => lista.push({ ...e, _origem_lista: 'pendente', _idx_origem: i }));
+    return lista;
+};
 
-    let matchedClient = preSelectedClient;
-    if (!matchedClient && clientName) {
+window.recarregarEnderecosInstalacaoCliente = async function(escopo = 'main', clienteIdOverride = null) {
+    const cid = Number(clienteIdOverride || (escopo === 'modal' ? _modalClienteEditandoId : _clienteEditandoId) || 0);
+    if (!cid) {
+        window.renderEnderecosInstalacaoCliente(escopo);
+        return;
+    }
+    try {
+        const ends = await apiGet(`/clientes/${cid}/enderecos`).catch(() => []);
+        if (escopo === 'modal') {
+            window._modalCliEnderecosSalvos = Array.isArray(ends) ? ends : [];
+        } else {
+            window._cliEnderecosSalvos = Array.isArray(ends) ? ends : [];
+        }
+    } catch (_) {}
+    window.renderEnderecosInstalacaoCliente(escopo);
+};
+
+window.renderEnderecosInstalacaoCliente = function(escopo = 'main') {
+    const tbodyId = escopo === 'modal' ? 'modal-cli-enderecos-instalacao-tbody' : 'cli-enderecos-instalacao-tbody';
+    const buscaId = escopo === 'modal' ? 'modal-cli-busca-enderecos-instalacao' : 'cli-busca-enderecos-instalacao';
+    const tbody = document.getElementById(tbodyId);
+    if (!tbody) return;
+
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const q = norm(document.getElementById(buscaId)?.value || '');
+    const todos = window._obterListaUnificadaEnderecosCliente(escopo);
+    const filtrados = !q
+        ? todos
+        : todos.filter(e =>
+            norm(e.nome_local).includes(q) ||
+            norm(e.endereco).includes(q) ||
+            norm(e.numero).includes(q) ||
+            norm(e.bairro).includes(q) ||
+            norm(e.municipio).includes(q) ||
+            norm(e.uf).includes(q) ||
+            norm(e.cep).includes(q)
+        );
+
+    if (filtrados.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="padding:1rem; text-align:center; color:#94a3b8;">${q ? 'Nenhum endereço encontrado para o filtro digitado.' : 'Nenhum endereço de instalação cadastrado.'}</td></tr>`;
+        return;
+    }
+
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    tbody.innerHTML = filtrados.map((e, rowIdx) => {
+        const infoZonaKm = typeof window.obterDadosZonaEKmEndereco === 'function'
+            ? window.obterDadosZonaEKmEndereco(e)
+            : { badgeHtml: '—', kmFmt: '—' };
+        const endLinha = `${e.endereco || ''}${e.numero ? ', ' + e.numero : ''}${e.complemento ? ' (' + e.complemento + ')' : ''}${e.bairro ? ' - ' + e.bairro : ''}`;
+        const cidUf = [e.municipio || '', e.uf || ''].filter(Boolean).join(' / ') || '—';
+        const badgePend = e._origem_lista === 'pendente'
+            ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 6px; border-radius:999px; font-size:0.65rem; font-weight:700; margin-left:5px;">Novo (salvar cliente)</span>`
+            : '';
+        return `
+            <tr onclick="window.editarEnderecoInstalacaoCliente('${escopo}', '${e._origem_lista}', ${e._idx_origem})" style="border-bottom:1px solid #f1f5f9; transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''" title="Clique para editar este endereço de instalação">
+                <td style="padding:0.65rem 0.5rem; text-align:center; color:#475569; font-weight:700;">${esc(e.sequencia || (rowIdx + 1))}</td>
+                <td style="padding:0.65rem 0.75rem; overflow-wrap:break-word;">
+                    <span style="color:#2563eb; font-weight:700; text-decoration:underline;">${esc(e.nome_local || '—')}</span>${badgePend}
+                </td>
+                <td style="padding:0.65rem 0.75rem; color:#334155; overflow-wrap:break-word;">${esc(endLinha || '—')}</td>
+                <td style="padding:0.65rem 0.75rem; color:#475569; overflow-wrap:break-word;">${esc(cidUf)}</td>
+                <td style="padding:0.65rem 0.5rem; text-align:center;">${infoZonaKm.badgeHtml || '—'}</td>
+                <td style="padding:0.65rem 0.5rem; text-align:center; font-weight:700; color:#334155; white-space:nowrap;">${infoZonaKm.kmFmt || '—'}</td>
+                <td style="padding:0.65rem 0.5rem; text-align:center; white-space:nowrap;">
+                    <button type="button" onclick="event.stopPropagation(); window.excluirEnderecoInstalacaoCliente('${escopo}', '${e._origem_lista}', ${e._idx_origem})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;" title="Excluir Endereço">
+                        <i class="ph ph-trash" style="font-size:0.9rem;"></i>
+                    </button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+};
+
+window.abrirNovoEnderecoInstalacaoCliente = async function(escopo = 'main') {
+    if (escopo === 'modal') {
+        window.abrirFormEnderecoInstalacaoModalInline();
+        return;
+    }
+    const razaoTela = String(document.getElementById('cli-razao-social')?.value || '').trim();
+    const fantTela = String(document.getElementById('cli-nome-fantasia')?.value || '').trim();
+    const codTela = String(document.getElementById('cli-codigo')?.value || '').trim();
+    const dataTela = String(document.getElementById('cli-cad-data')?.value || '').trim();
+    if (_clienteEditandoId) {
+        await window.abrirModalEnderecosEntrega(
+            {
+                id: _clienteEditandoId,
+                codigo: codTela,
+                nome_razao_social: razaoTela,
+                nome_fantasia: fantTela,
+                data_cadastro: dataTela
+            },
+            null,
+            { origemTelaCliente: 'main', travarCliente: true }
+        );
+    } else {
+        await window.abrirModalEnderecosEntrega(
+            {
+                id: null,
+                codigo: 'NOVO',
+                nome_razao_social: razaoTela || 'Novo Cliente (será vinculado ao salvar)',
+                nome_fantasia: fantTela,
+                data_cadastro: dataTela,
+                _isDraftClient: true
+            },
+            null,
+            { origemTelaCliente: 'main', modoRascunhoCli: 'main', travarCliente: true }
+        );
+    }
+};
+
+window.editarEnderecoInstalacaoCliente = async function(escopo, origemLista, idxOrigem) {
+    if (escopo === 'modal') {
+        const arr = origemLista === 'pendente' ? (window._modalCliEnderecosPendentes || []) : (window._modalCliEnderecosSalvos || []);
+        const item = arr[idxOrigem];
+        if (!item) return;
+        window.abrirFormEnderecoInstalacaoModalInline(item, origemLista, idxOrigem);
+        return;
+    }
+    const arr = origemLista === 'pendente' ? (window._cliEnderecosPendentes || []) : (window._cliEnderecosSalvos || []);
+    const item = arr[idxOrigem];
+    if (!item) return;
+    const razaoTela = String(document.getElementById('cli-razao-social')?.value || '').trim();
+    const fantTela = String(document.getElementById('cli-nome-fantasia')?.value || '').trim();
+    const codTela = String(document.getElementById('cli-codigo')?.value || '').trim();
+    const dataTela = String(document.getElementById('cli-cad-data')?.value || '').trim();
+    if (_clienteEditandoId && origemLista === 'salvo') {
+        await window.abrirModalEnderecosEntrega(
+            {
+                id: _clienteEditandoId,
+                codigo: codTela,
+                nome_razao_social: razaoTela,
+                nome_fantasia: fantTela,
+                data_cadastro: dataTela
+            },
+            item,
+            { origemTelaCliente: 'main', travarCliente: true }
+        );
+    } else {
+        await window.abrirModalEnderecosEntrega(
+            {
+                id: _clienteEditandoId || null,
+                codigo: codTela || 'NOVO',
+                nome_razao_social: razaoTela || 'Novo Cliente (será vinculado ao salvar)',
+                nome_fantasia: fantTela,
+                data_cadastro: dataTela,
+                _isDraftClient: true
+            },
+            { ...item, _draftEditIdx: idxOrigem },
+            { origemTelaCliente: 'main', modoRascunhoCli: 'main', travarCliente: true }
+        );
+    }
+};
+
+window.excluirEnderecoInstalacaoCliente = async function(escopo, origemLista, idxOrigem) {
+    const arr = escopo === 'modal'
+        ? (origemLista === 'pendente' ? (window._modalCliEnderecosPendentes || []) : (window._modalCliEnderecosSalvos || []))
+        : (origemLista === 'pendente' ? (window._cliEnderecosPendentes || []) : (window._cliEnderecosSalvos || []));
+    const item = arr[idxOrigem];
+    if (!item) return;
+    if (!confirm(`Deseja realmente excluir o endereço "${item.nome_local || item.endereco || ''}"?`)) return;
+
+    if (origemLista === 'pendente') {
+        arr.splice(idxOrigem, 1);
+        window.renderEnderecosInstalacaoCliente(escopo);
+        return;
+    }
+    const cid = escopo === 'modal' ? _modalClienteEditandoId : _clienteEditandoId;
+    if (!cid || !item.id) return;
+    try {
+        const res = await apiDelete(`/clientes/${cid}/enderecos/${item.id}`);
+        if (res && res.success) {
+            if (typeof mostrarToastSucesso === 'function') mostrarToastSucesso('Endereço excluído com sucesso!');
+            await window.recarregarEnderecosInstalacaoCliente(escopo, cid);
+        }
+    } catch (e) {
+        alert('Erro ao excluir endereço: ' + (e.message || 'Erro de comunicação.'));
+    }
+};
+
+window.salvarEnderecosPendentesCliente = async function(escopo, clienteId) {
+    const cid = Number(clienteId || 0);
+    if (!cid) return;
+    const pendentes = escopo === 'modal'
+        ? (Array.isArray(window._modalCliEnderecosPendentes) ? window._modalCliEnderecosPendentes : [])
+        : (Array.isArray(window._cliEnderecosPendentes) ? window._cliEnderecosPendentes : []);
+    if (!pendentes.length) return;
+    for (const item of pendentes) {
         try {
-            const clientes = await apiGet('/clientes') || [];
-            matchedClient = clientes.find(c => c.nome_razao_social && c.nome_razao_social.trim() === clientName);
-        } catch(e) {
-            console.error('Erro ao buscar cliente da proposta:', e);
+            const copia = { ...item };
+            delete copia.id;
+            delete copia._origem_lista;
+            delete copia._idx_origem;
+            delete copia._draftEditIdx;
+            await apiPost(`/clientes/${cid}/enderecos`, copia);
+        } catch (e) {
+            console.error('[CLIENTES] Erro ao salvar endereço de instalação pendente:', e);
         }
     }
+    if (escopo === 'modal') window._modalCliEnderecosPendentes = [];
+    else window._cliEnderecosPendentes = [];
+};
+
+window.abrirFormEnderecoInstalacaoModalInline = function(item = null, origemLista = 'pendente', idxOrigem = -1) {
+    const formEl = document.getElementById('modal-cli-endereco-inst-form');
+    if (!formEl) return;
+    formEl.style.display = 'flex';
+    formEl.dataset.origemLista = item ? origemLista : 'novo';
+    formEl.dataset.editId = item && item.id ? String(item.id) : '';
+    document.getElementById('modal-new-end-edit-idx').value = item ? String(idxOrigem) : '-1';
+    document.getElementById('modal-new-end-nome').value = item ? (item.nome_local || '') : '';
+    document.getElementById('modal-new-end-cep').value = item ? (item.cep || '') : '';
+    const parsed = (item && typeof window._separarRuaENumeroEnderecos === 'function')
+        ? window._separarRuaENumeroEnderecos(item.endereco, item.numero)
+        : { rua: item?.endereco || '', numero: item?.numero || '' };
+    document.getElementById('modal-new-end-rua').value = parsed.rua || '';
+    document.getElementById('modal-new-end-num').value = parsed.numero || '';
+    document.getElementById('modal-new-end-comp').value = item ? (item.complemento || '') : '';
+    document.getElementById('modal-new-end-bairro').value = item ? (item.bairro || '') : '';
+    document.getElementById('modal-new-end-uf').value = item ? (item.uf || '') : '';
+    document.getElementById('modal-new-end-cidade').value = item ? (item.municipio || '') : '';
+    document.getElementById('modal-new-end-coords').value = item ? (item.coordenadas || '') : '';
+};
+
+window.modalBuscarCepEnderecoInline = async function() {
+    const cep = String(document.getElementById('modal-new-end-cep')?.value || '').replace(/\D/g, '');
+    if (cep.length !== 8) {
+        alert('Informe um CEP válido com 8 dígitos.');
+        return;
+    }
+    try {
+        const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+        const d = await r.json();
+        if (d && !d.erro) {
+            if (d.logradouro) document.getElementById('modal-new-end-rua').value = d.logradouro;
+            if (d.bairro) document.getElementById('modal-new-end-bairro').value = d.bairro;
+            if (d.uf) document.getElementById('modal-new-end-uf').value = d.uf;
+            if (d.localidade) document.getElementById('modal-new-end-cidade').value = d.localidade;
+        }
+    } catch (_) {}
+};
+
+window.modalSalvarEnderecoInstalacaoInline = async function(btnEl) {
+    const formEl = document.getElementById('modal-cli-endereco-inst-form');
+    const nome = String(document.getElementById('modal-new-end-nome')?.value || '').trim();
+    const cep = String(document.getElementById('modal-new-end-cep')?.value || '').trim();
+    const rua = String(document.getElementById('modal-new-end-rua')?.value || '').trim();
+    const num = String(document.getElementById('modal-new-end-num')?.value || '').trim();
+    const comp = String(document.getElementById('modal-new-end-comp')?.value || '').trim();
+    const bairro = String(document.getElementById('modal-new-end-bairro')?.value || '').trim();
+    const uf = String(document.getElementById('modal-new-end-uf')?.value || '').trim().toUpperCase();
+    const cidade = String(document.getElementById('modal-new-end-cidade')?.value || '').trim();
+    const coords = String(document.getElementById('modal-new-end-coords')?.value || '').trim();
+
+    if (!nome || !cep || !rua || !num || !bairro || !uf || !cidade) {
+        alert('Preencha Nome do Local, CEP, Endereço, Número, Bairro, UF e Município.');
+        return;
+    }
+    const objEnd = {
+        id: formEl?.dataset?.editId ? Number(formEl.dataset.editId) : null,
+        nome_local: nome,
+        cep,
+        endereco: rua,
+        numero: num,
+        complemento: comp,
+        bairro,
+        uf,
+        municipio: cidade,
+        coordenadas: coords
+    };
+    const origemLista = formEl?.dataset?.origemLista || 'novo';
+    const editIdx = parseInt(document.getElementById('modal-new-end-edit-idx')?.value || '-1', 10);
+
+    if (_modalClienteEditandoId && (origemLista === 'salvo' || origemLista === 'novo')) {
+        if (btnEl && typeof window.ativarLoadingBotao === 'function') window.ativarLoadingBotao(btnEl, 'Salvando...');
+        try {
+            const res = await apiPost(`/clientes/${_modalClienteEditandoId}/enderecos`, objEnd);
+            if (res && res.success) {
+                await window.recarregarEnderecosInstalacaoCliente('modal', _modalClienteEditandoId);
+                if (formEl) formEl.style.display = 'none';
+                if (typeof mostrarToastSucesso === 'function') mostrarToastSucesso('Endereço vinculado ao cliente com sucesso!');
+            }
+        } catch (e) {
+            alert('Erro ao salvar endereço: ' + (e.message || 'Erro de comunicação.'));
+        } finally {
+            if (btnEl && typeof window.restaurarLoadingBotao === 'function') window.restaurarLoadingBotao(btnEl);
+        }
+        return;
+    }
+
+    if (!Array.isArray(window._modalCliEnderecosPendentes)) window._modalCliEnderecosPendentes = [];
+    if (origemLista === 'pendente' && editIdx >= 0 && window._modalCliEnderecosPendentes[editIdx]) {
+        window._modalCliEnderecosPendentes[editIdx] = objEnd;
+    } else {
+        window._modalCliEnderecosPendentes.push(objEnd);
+    }
+    if (formEl) formEl.style.display = 'none';
+    window.renderEnderecosInstalacaoCliente('modal');
+};
+
+window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, enderecoParaEditar = null, opcoesExtras = {}) {
+    const normCli = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const propClienteInput = document.getElementById('prop-cliente');
+    const rawPropCli = propClienteInput ? propClienteInput.value.trim() : '';
+    const clientNameClean = typeof window.limparPrefixoGrupoCliente === 'function'
+        ? window.limparPrefixoGrupoCliente(rawPropCli)
+        : rawPropCli.replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+
+    const ehModoRascunhoCli = opcoesExtras && opcoesExtras.modoRascunhoCli === 'main';
+    let matchedClient = preSelectedClient;
+
+    // Resolve o cadastro completo do cliente (com ID) mesmo quando vem da Proposta/Contrato/OS com ícone de grupo ou sem ID
+    if (!ehModoRascunhoCli && (!matchedClient || !matchedClient.id)) {
+        const nomeAlvo = matchedClient
+            ? (typeof window.limparPrefixoGrupoCliente === 'function'
+                ? window.limparPrefixoGrupoCliente(matchedClient.nome_razao_social || matchedClient.nome_fantasia || '')
+                : String(matchedClient.nome_razao_social || matchedClient.nome_fantasia || '').trim())
+            : clientNameClean;
+        const idAlvo = matchedClient && matchedClient.id ? Number(matchedClient.id) : 0;
+        if (idAlvo || nomeAlvo) {
+            try {
+                const clientes = await window.obterClientesCache().catch(() => null) || await apiGet('/clientes') || [];
+                const nAlvo = normCli(nomeAlvo);
+                const dAlvo = String(nomeAlvo || '').replace(/\D/g, '').replace(/^0+/, '');
+                matchedClient = (clientes || []).find(c =>
+                    (idAlvo && Number(c.id) === idAlvo) ||
+                    (nAlvo && (normCli(c.nome_razao_social) === nAlvo || normCli(c.nome_fantasia) === nAlvo)) ||
+                    (dAlvo.length >= 11 && String(c.cpf_cnpj || '').replace(/\D/g, '').replace(/^0+/, '') === dAlvo)
+                ) || (clientes || []).find(c =>
+                    nAlvo && (normCli(c.nome_razao_social).includes(nAlvo) || normCli(c.nome_fantasia).includes(nAlvo))
+                ) || null;
+            } catch (e) {
+                console.error('Erro ao buscar cliente para vincular endereço:', e);
+            }
+        }
+    }
+
+    if (!ehModoRascunhoCli && !preSelectedClient && (!matchedClient || !matchedClient.id)) {
+        Swal.fire({
+            icon: 'warning',
+            title: 'Selecione o Cliente',
+            text: 'Selecione um cliente cadastrado antes de cadastrar um endereço de instalação vinculado a ele.',
+            confirmButtonColor: '#2563eb'
+        });
+        return;
+    }
+
+    window._modalEnderecosOpcoesAtuais = {
+        modoRascunhoCli: ehModoRascunhoCli ? 'main' : '',
+        origemTelaCliente: (opcoesExtras && opcoesExtras.origemTelaCliente) || '',
+        travarCliente: Boolean(ehModoRascunhoCli || (matchedClient && matchedClient.id) || (opcoesExtras && opcoesExtras.travarCliente))
+    };
+    const clienteTravadoNoModal = window._modalEnderecosOpcoesAtuais.travarCliente;
 
     Swal.fire({
         title: '',
@@ -19962,7 +20563,7 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null) {
                         <button type="button" onclick="window.modalNovoEndereco()" style="background:#3b82f6; color:white; border:none; padding:0 0.65rem; border-radius:4px; height:28px; cursor:pointer; font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:6px; transition:background 0.15s;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'">
                             <i class="ph ph-file-text" style="font-size:1.0rem;"></i> Novo
                         </button>
-                        <button type="button" onclick="window.modalSalvarEndereco()" style="background:#16a34a; color:white; border:none; padding:0 0.65rem; border-radius:4px; height:28px; cursor:pointer; font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:6px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
+                        <button type="button" id="btn-modal-salvar-endereco" onclick="window.modalSalvarEndereco(this)" style="background:#16a34a; color:white; border:none; padding:0 0.65rem; border-radius:4px; height:28px; cursor:pointer; font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:6px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
                             <i class="ph ph-check" style="font-size:1.0rem;"></i> Salvar
                         </button>
                     </div>
@@ -19982,9 +20583,11 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null) {
                         <div>
                             <label class="prop-lbl-modal">Razão Social</label>
                             <div style="display:flex; gap:0.35rem;">
-                                <input type="text" id="modal-cli-razao" class="cc-input-modal" placeholder="Pesquisar Razão Social..." style="flex:1;" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarCliente(this.value);}">
+                                <input type="text" id="modal-cli-razao" ${clienteTravadoNoModal ? 'readonly' : ''} class="cc-input-modal" placeholder="Pesquisar Razão Social..." style="flex:1; text-transform:none;" onkeydown="if(!${clienteTravadoNoModal} && event.key==='Enter'){event.preventDefault(); window.modalBuscarCliente(this.value);}">
+                                ${!clienteTravadoNoModal ? `
                                 <button type="button" onclick="window.modalBuscarCliente(document.getElementById('modal-cli-razao')?.value || '')" style="background:#2563eb; color:#fff; border:none; padding:0 8px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.2s; height:28px;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" title="Pesquisar Cliente na Base"><i class="ph ph-magnifying-glass" style="font-size:0.9rem;"></i></button>
                                 <button type="button" onclick="window.modalCadastrarNovoClienteEnderecos()" style="background:#eab308; color:#fff; border:none; padding:0 8px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.2s; height:28px;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'" title="Cadastrar Novo Cliente"><i class="ph ph-plus" style="font-size:0.95rem;"></i></button>
+                                ` : ''}
                             </div>
                         </div>
                         <div>
@@ -20107,20 +20710,56 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null) {
         customClass: {
             popup: 'custom-swal-height-large'
         },
-        didOpen: () => {
+        didOpen: async () => {
             window._modalSelectedClienteId = null;
             window._modalEnderecos = [];
             window._modalEnderecoEditandoId = null;
+            window._modalDraftEditIdx = null;
 
-            if (matchedClient) {
+            const preencherItemParaEdicaoModal = (itemEd) => {
+                if (!itemEd) return;
+                window._modalEnderecoEditandoId = itemEd.id || null;
+                window._modalDraftEditIdx = itemEd._draftEditIdx !== undefined ? itemEd._draftEditIdx : null;
+                document.getElementById('modal-end-seq').value = itemEd.sequencia || 1;
+                document.getElementById('modal-end-nome').value = itemEd.nome_local || '';
+                if (document.getElementById('modal-end-cnpj')) document.getElementById('modal-end-cnpj').value = itemEd.cpf_cnpj || '';
+                if (document.getElementById('modal-end-ie')) document.getElementById('modal-end-ie').value = itemEd.inscricao_estadual || '';
+                document.getElementById('modal-end-cep').value = itemEd.cep || '';
+                const parsedEnd = window._separarRuaENumeroEnderecos(itemEd.endereco, itemEd.numero);
+                document.getElementById('modal-end-rua').value = parsedEnd.rua;
+                document.getElementById('modal-end-num').value = parsedEnd.numero;
+                document.getElementById('modal-end-comp').value = itemEd.complemento || '';
+                document.getElementById('modal-end-bairro').value = itemEd.bairro || '';
+                document.getElementById('modal-end-uf').value = itemEd.uf || '';
+                document.getElementById('modal-end-cidade').value = itemEd.municipio || '';
+                document.getElementById('modal-end-coords').value = itemEd.coordenadas || '';
+                document.getElementById('modal-end-contato').value = itemEd.contato || '';
+                document.getElementById('modal-end-fone').value = itemEd.telefone || '';
+                document.getElementById('modal-end-ramal').value = itemEd.ramal || '';
+            };
+
+            if (ehModoRascunhoCli) {
+                document.getElementById('modal-cli-codigo').value = (matchedClient && matchedClient.codigo) || 'NOVO';
+                document.getElementById('modal-cli-razao').value = (matchedClient && matchedClient.nome_razao_social) || '';
+                document.getElementById('modal-cli-fantasia').value = (matchedClient && matchedClient.nome_fantasia) || '';
+                document.getElementById('modal-cli-data').value = (matchedClient && matchedClient.data_cadastro) || '';
+                window._modalEnderecos = Array.isArray(window._cliEnderecosPendentes) ? [...window._cliEnderecosPendentes] : [];
+                window.modalRenderEnderecos();
+                window.modalNovoEndereco();
+                if (enderecoParaEditar) preencherItemParaEdicaoModal(enderecoParaEditar);
+            } else if (matchedClient) {
                 window._modalSelectedClienteId = matchedClient.id;
                 document.getElementById('modal-cli-codigo').value = matchedClient.codigo || '';
-                document.getElementById('modal-cli-razao').value = matchedClient.nome_razao_social || '';
+                document.getElementById('modal-cli-razao').value = typeof window.formatarNomeClienteComIcone === 'function'
+                    ? window.formatarNomeClienteComIcone(matchedClient.nome_razao_social || '', matchedClient.grupo_clientes)
+                    : (matchedClient.nome_razao_social || '');
                 document.getElementById('modal-cli-fantasia').value = matchedClient.nome_fantasia || '';
                 document.getElementById('modal-cli-data').value = matchedClient.data_cadastro ? (matchedClient.data_cadastro.includes('-') ? matchedClient.data_cadastro.split('-').reverse().join('/') : matchedClient.data_cadastro) : '';
-                window.modalCarregarEnderecos(matchedClient.id);
+                await window.modalCarregarEnderecos(matchedClient.id);
+                if (enderecoParaEditar) preencherItemParaEdicaoModal(enderecoParaEditar);
             } else {
-                window.modalCarregarEnderecos(null);
+                await window.modalCarregarEnderecos(null);
+                if (enderecoParaEditar) preencherItemParaEdicaoModal(enderecoParaEditar);
             }
         }
     });
@@ -20251,9 +20890,11 @@ window.modalNovoEndereco = function() {
     document.getElementById('modal-end-ramal').value = '';
 };
 
-window.modalSalvarEndereco = async function() {
-    if (!window._modalSelectedClienteId) {
-        window.mostrarAvisoSemFecharModal('Aviso', 'O cliente deve estar cadastrado no sistema para cadastrar um novo endereço vinculado a ele. Pesquise o cliente na lupa ao lado de Razão Social ou clique no botão + para cadastrá-lo.', 'warning');
+window.modalSalvarEndereco = async function(btnEl = null) {
+    const opcoesModal = window._modalEnderecosOpcoesAtuais || {};
+    const ehRascunhoCli = opcoesModal.modoRascunhoCli === 'main';
+    if (!ehRascunhoCli && !window._modalSelectedClienteId) {
+        window.mostrarAvisoSemFecharModal('Aviso', 'O cliente deve estar cadastrado no sistema para cadastrar um novo endereço vinculado a ele.', 'warning');
         return;
     }
     const cid = window._modalSelectedClienteId;
@@ -20267,34 +20908,17 @@ window.modalSalvarEndereco = async function() {
     const ufVal = document.getElementById('modal-end-uf').value.trim().toUpperCase();
     const cidadeVal = document.getElementById('modal-end-cidade').value.trim();
 
-    if (!nomeVal) {
-        alert('Por favor, preencha o Nome do Local.');
-        return;
-    }
-    if (!cepVal) {
-        alert('Por favor, preencha o CEP.');
-        return;
-    }
-    if (!ruaVal) {
-        alert('Por favor, preencha o Endereço.');
-        return;
-    }
-    if (!numVal) {
-        alert('Por favor, preencha o Número.');
-        return;
-    }
-    if (!bairroVal) {
-        alert('Por favor, preencha o Bairro.');
-        return;
-    }
-    if (!ufVal) {
-        alert('Por favor, preencha a UF.');
-        return;
-    }
-    if (!cidadeVal) {
-        alert('Por favor, preencha o Município.');
-        return;
-    }
+    if (!nomeVal) { alert('Por favor, preencha o Nome do Local.'); return; }
+    if (!cepVal) { alert('Por favor, preencha o CEP.'); return; }
+    if (!ruaVal) { alert('Por favor, preencha o Endereço.'); return; }
+    if (!numVal) { alert('Por favor, preencha o Número.'); return; }
+    if (!bairroVal) { alert('Por favor, preencha o Bairro.'); return; }
+    if (!ufVal) { alert('Por favor, preencha a UF.'); return; }
+    if (!cidadeVal) { alert('Por favor, preencha o Município.'); return; }
+
+    const limparPrefixo = (s) => typeof window.limparPrefixoGrupoCliente === 'function'
+        ? window.limparPrefixoGrupoCliente(s || '')
+        : String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
 
     const payload = {
         id: window._modalEnderecoEditandoId,
@@ -20313,20 +20937,40 @@ window.modalSalvarEndereco = async function() {
         contato: document.getElementById('modal-end-contato').value.trim(),
         telefone: document.getElementById('modal-end-fone').value.trim(),
         ramal: document.getElementById('modal-end-ramal').value.trim(),
-        razao_social: (document.getElementById('modal-cli-razao')?.value || '').trim(),
-        nome_fantasia: (document.getElementById('modal-cli-fantasia')?.value || '').trim(),
+        razao_social: limparPrefixo(document.getElementById('modal-cli-razao')?.value || ''),
+        nome_fantasia: limparPrefixo(document.getElementById('modal-cli-fantasia')?.value || ''),
         data_cadastro: (document.getElementById('modal-cli-data')?.value || '').trim()
     };
 
+    if (ehRascunhoCli) {
+        if (!Array.isArray(window._cliEnderecosPendentes)) window._cliEnderecosPendentes = [];
+        if (window._modalDraftEditIdx !== null && window._modalDraftEditIdx >= 0 && window._cliEnderecosPendentes[window._modalDraftEditIdx]) {
+            window._cliEnderecosPendentes[window._modalDraftEditIdx] = payload;
+        } else {
+            payload.sequencia = window._cliEnderecosPendentes.length + 1;
+            window._cliEnderecosPendentes.push(payload);
+        }
+        window.renderEnderecosInstalacaoCliente('main');
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso('Endereço adicionado! Ele será salvo junto com o cliente.');
+        }
+        Swal.close();
+        return;
+    }
+
+    const btnSalvarEnd = btnEl || document.getElementById('btn-modal-salvar-endereco');
+    if (btnSalvarEnd && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnSalvarEnd, 'Salvando...');
+    }
     try {
         const res = await apiPost(`/clientes/${cid}/enderecos`, payload);
         if (res && res.success) {
             if (typeof mostrarToastSucesso === 'function') {
-                mostrarToastSucesso('Endereço salvo com sucesso!');
+                mostrarToastSucesso('Endereço salvo e vinculado ao cliente com sucesso!');
             }
             const parsedEnd = window._separarRuaENumeroEnderecos(payload.endereco, payload.numero);
             const endComNum = parsedEnd.numero ? `${parsedEnd.rua}, ${parsedEnd.numero}` : parsedEnd.rua;
-            const fullAddress = `${payload.nome_local ? payload.nome_local + ' - ' : ''}${endComNum}${payload.complemento ? ' (' + payload.complemento + ')' : ''}${payload.bairro ? ' - ' + payload.bairro : ''}${payload.municipio ? ' - ' + payload.municipio : ''}${payload.uf ? '/' + payload.uf : ''}`;
+            const fullAddress = `${payload.nome_local ? payload.nome_local + ' - ' : ''}${endComNum}${payload.complemento ? ' (' + payload.complemento + ')' : ''}${payload.bairro ? ' - ' + payload.bairro : ''}${payload.municipio ? ' - ' + payload.municipio : ''}${payload.uf ? '/' + payload.uf : ''}`.toUpperCase();
 
             if (payload.coordenadas && payload.coordenadas.trim()) {
                 const parts = payload.coordenadas.split(',');
@@ -20340,9 +20984,27 @@ window.modalSalvarEndereco = async function() {
                 }
             }
 
+            if (_clienteEditandoId && Number(_clienteEditandoId) === Number(cid) && typeof window.recarregarEnderecosInstalacaoCliente === 'function') {
+                await window.recarregarEnderecosInstalacaoCliente('main', cid);
+            }
+
+            const veioDaTelaCliente = opcoesModal.origemTelaCliente === 'main';
             const propEnderecoInput = document.getElementById('prop-endereco');
-            if (propEnderecoInput) {
-                propEnderecoInput.value = fullAddress;
+            if (!veioDaTelaCliente && propEnderecoInput && !window._onOsComercialEnderecoSalvo && !window._onAprovacaoEnderecoSalvo) {
+                const normEnd = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+                const listaAtuais = typeof window.obterListaEnderecosInstalacao === 'function'
+                    ? window.obterListaEnderecosInstalacao(propEnderecoInput.value)
+                    : [];
+                if (!listaAtuais.some(x => normEnd(x) === normEnd(fullAddress))) {
+                    listaAtuais.push(fullAddress);
+                }
+                propEnderecoInput.value = listaAtuais.join(' | ');
+                if (typeof window.sincronizarChipsEnderecosInstalacaoProposta === 'function') {
+                    window.sincronizarChipsEnderecosInstalacaoProposta();
+                }
+                if (typeof window.marcarPropostaComoEditada === 'function') {
+                    window.marcarPropostaComoEditada();
+                }
                 if (typeof window.classificarRegiaoEDias === 'function') {
                     window.classificarRegiaoEDias();
                 }
@@ -20356,6 +21018,7 @@ window.modalSalvarEndereco = async function() {
                 cbOsEnd(fullAddress);
             }
 
+            window._ultimoClienteEnderecosCarregado = '';
             if (typeof window.carregarEnderecosVinculadosClienteProposta === 'function') {
                 window.carregarEnderecosVinculadosClienteProposta(document.getElementById('prop-cliente')?.value || '', false);
             }
@@ -20366,6 +21029,10 @@ window.modalSalvarEndereco = async function() {
     } catch(err) {
         console.error(err);
         alert('Erro ao salvar endereço: ' + err.message);
+    } finally {
+        if (btnSalvarEnd && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnSalvarEnd);
+        }
     }
 };
 
@@ -28494,12 +29161,15 @@ window._obterDadosEnderecosClienteProposta = async function(clienteNomeRaw) {
         }
         // Se o cliente possui endereço principal no cadastro e não está na lista de entrega, inclui também como opção
         if (foundCli.endereco && String(foundCli.endereco).trim()) {
+            const sepCli = typeof window._separarRuaENumeroEnderecos === 'function'
+                ? window._separarRuaENumeroEnderecos(foundCli.endereco, foundCli.numero)
+                : { rua: foundCli.endereco, numero: foundCli.numero || '' };
             const endCadObj = {
                 id: 'principal_' + foundCli.id,
                 sequencia: 0,
-                nome_local: 'Sede / Faturamento',
-                endereco: foundCli.endereco,
-                numero: foundCli.numero || '',
+                nome_local: 'Endereço de Faturamento',
+                endereco: sepCli.rua || foundCli.endereco,
+                numero: sepCli.numero || foundCli.numero || '',
                 complemento: foundCli.complemento || '',
                 bairro: foundCli.bairro || '',
                 municipio: foundCli.municipio || '',
@@ -28508,11 +29178,26 @@ window._obterDadosEnderecosClienteProposta = async function(clienteNomeRaw) {
                 coordenadas: ''
             };
             endCadObj.texto_completo = window._formatarEnderecoEntregaProposta(endCadObj);
-            const jaExiste = enderecosDoCliente.some(x => normStr(x.endereco) === normStr(foundCli.endereco));
+            const ruaCliNorm = normStr(sepCli.rua);
+            const numCliNorm = normStr(sepCli.numero);
+            const jaExiste = enderecosDoCliente.some(x => {
+                if (normStr(x.nome_local) === 'endereco de faturamento') return true;
+                const sepX = typeof window._separarRuaENumeroEnderecos === 'function'
+                    ? window._separarRuaENumeroEnderecos(x.endereco, x.numero)
+                    : { rua: x.endereco || '', numero: x.numero || '' };
+                return normStr(sepX.rua) === ruaCliNorm && (!numCliNorm || normStr(sepX.numero) === numCliNorm);
+            });
             if (!jaExiste && endCadObj.texto_completo) {
                 enderecosDoCliente.push(endCadObj);
             }
         }
+        const vistosTxtProp = new Set();
+        enderecosDoCliente = enderecosDoCliente.filter(e => {
+            const kTxt = normStr(e && e.texto_completo);
+            if (!kTxt || vistosTxtProp.has(kTxt)) return false;
+            vistosTxtProp.add(kTxt);
+            return true;
+        });
     }
 
     window._enderecosDoClientePropostaAtual = enderecosDoCliente;

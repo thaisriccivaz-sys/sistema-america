@@ -91,9 +91,7 @@ const TELAS_SISTEMA = [
     { modulo: 'Comercial', pagina_id: 'comercial-proposta', pagina_nome: 'Proposta', icone: 'ph-file-text' },
     { modulo: 'Comercial', pagina_id: 'comercial-contratos', pagina_nome: 'Contratos', icone: 'ph-files' }, { modulo: 'Comercial', pagina_id: 'comercial-os', pagina_nome: 'OS', icone: 'ph-clipboard-text' },
     { modulo: 'Comercial', pagina_id: 'comercial-assinaturas', pagina_nome: 'Assinaturas', icone: 'ph-signature' },
-    { modulo: 'Comercial', pagina_id: 'comercial-enderecos', pagina_nome: 'Endereços', icone: 'ph-map-pin' },
     { modulo: 'Comercial', pagina_id: 'comercial-clientes', pagina_nome: 'Cadastro de Cliente', icone: 'ph-user-plus' },
-    { modulo: 'Comercial', pagina_id: 'comercial-contatos', pagina_nome: 'Cadastro de Contato', icone: 'ph-address-book' },
     { modulo: 'Comercial', pagina_id: 'comercial-eventos', pagina_nome: 'Cadastro de Evento', icone: 'ph-calendar-star' },
     { modulo: 'Comercial', pagina_id: 'comercial-comissao', pagina_nome: 'Comissão', icone: 'ph-currency-circle-dollar' },
     // Módulo Administrativo
@@ -798,7 +796,7 @@ const MENU_HIERARQUIA = [
             { titulo: 'Relatórios', telas: ['comercial-dashboard', 'comercial-rel-clientes', 'comercial-rel-enderecos', 'comercial-rel-propostas', 'comercial-rel-contratos', 'comercial-rel-os'] },
             { titulo: 'Administração', telas: ['comercial-modelos-propostas', 'comercial-modelos-contrato', 'comercial-tabela-precos', 'estoque-equipamentos', 'comercial-valores-avarias'] },
             { titulo: 'Telas', telas: ['comercial-proposta', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-comissao', 'comercial-credenciamento'] },
-            { titulo: 'Cadastros', telas: ['comercial-prospeccao', 'comercial-clientes', 'comercial-enderecos', 'comercial-eventos'] }
+            { titulo: 'Cadastros', telas: ['comercial-prospeccao', 'comercial-clientes', 'comercial-eventos'] }
         ]
     },
     {

@@ -5094,6 +5094,13 @@
                     const res = await window._obterDadosEnderecosClienteProposta(cliNome).catch(() => ({ enderecosDoCliente: [] }));
                     ends = Array.isArray(res?.enderecosDoCliente) ? res.enderecosDoCliente : [];
                 }
+                const vistosTxt = new Set();
+                ends = (Array.isArray(ends) ? ends : []).filter(e => {
+                    const kTxt = normStr(e && e.texto_completo);
+                    if (!kTxt || vistosTxt.has(kTxt)) return false;
+                    vistosTxt.add(kTxt);
+                    return true;
+                });
                 this._enderecosCacheAtualOs = ends;
                 this._enderecosCacheKeyOs = key;
                 return ends;
