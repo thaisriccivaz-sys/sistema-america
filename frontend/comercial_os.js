@@ -1183,9 +1183,13 @@
             ? window.formatarNomeClienteComIcone(clienteLimpo)
             : clienteLimpo;
 
-        const ctsInst = Array.isArray(d.contatos_instalacao)
+        const ctsInstBase = Array.isArray(d.contatos_instalacao)
             ? d.contatos_instalacao.map(x => String(x || '').trim()).filter(Boolean)
             : extrairContatosInstalacaoIniciaisOs(prop, d);
+        const digContatoInst = String(document.getElementById('cos-contato-inst')?.value || '').trim();
+        const ctsInst = (digContatoInst && !ctsInstBase.some(x => normStr(x) === normStr(digContatoInst) || normStr(x.split(' - ')[0]) === normStr(digContatoInst)))
+            ? [...ctsInstBase, digContatoInst]
+            : ctsInstBase;
 
         const listaEnds = obterListaEnderecosEstadoAtualOs(prop, d);
 
@@ -4018,6 +4022,7 @@
         },
 
         async filtrarDropdownContatosInstalacaoOs(termo) {
+            atualizarQuadroResumoOs();
             const cliNome = this._obterNomeClienteAtualOs();
             if (!Array.isArray(this._contatosCacheAtualOs) && cliNome && typeof window._obterDadosContatosClienteProposta === 'function') {
                 const res = await window._obterDadosContatosClienteProposta(cliNome).catch(() => ({ contatosDoCliente: [] }));
@@ -4142,12 +4147,21 @@
                 return;
             }
             const nomeDigitado = String(document.getElementById('cos-contato-inst')?.value || '').trim();
-            window._onOsComercialContatoInstalacaoSalvo = (contatoRotulo, empRazao) => {
+            window._onOsComercialContatoInstalacaoSalvo = (contatoOuObj, empRazaoArg) => {
                 this._contatosCacheAtualOs = null;
-                if (empRazao && !this._obterNomeClienteAtualOs()) {
-                    this.selecionarClienteNaOs(empRazao, '', null);
+                const ehObj = contatoOuObj && typeof contatoOuObj === 'object';
+                const empFinal = ehObj ? (contatoOuObj.empRazao || empRazaoArg || '') : (empRazaoArg || '');
+                const contatoRotulo = ehObj
+                    ? [contatoOuObj.nome, contatoOuObj.celular || contatoOuObj.email].map(x => String(x || '').trim()).filter(Boolean).join(' - ')
+                    : String(contatoOuObj || '').trim();
+                if (empFinal && !this._obterNomeClienteAtualOs()) {
+                    this.selecionarClienteNaOs(empFinal, '', null);
                 }
-                this.selecionarContatoInstalacaoOs(contatoRotulo);
+                if (contatoRotulo) {
+                    this.selecionarContatoInstalacaoOs(contatoRotulo);
+                } else {
+                    atualizarQuadroResumoOs();
+                }
                 window._onOsComercialContatoInstalacaoSalvo = null;
             };
             await window.cadastrarNovoContatoProposta(nomeDigitado, false, 'os_comercial_instalacao');

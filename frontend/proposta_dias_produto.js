@@ -276,6 +276,7 @@
                 p.dias_evento = [...origem.dias_evento];
             }
         });
+        if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
         window.renderizarProdutosPropostaGrid();
         if (typeof mostrarToastSucesso === 'function') mostrarToastSucesso(`Diárias replicadas em ${outros} produto(s).`);
     };

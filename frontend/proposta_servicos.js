@@ -898,7 +898,7 @@
                 const descColor = !podeDescServGrid ? '#94a3b8' : (!temDescAtivo ? '#334155' : (descTipoAtual === 'pct' ? '#b45309' : '#15803d'));
                 const inputDescServHtml = descTipoAtual === 'pct'
                     ? `<input type="number" step="0.01" min="0" max="100" value="${temDescAtivo ? Number(descValAtual.toFixed(2)) : ''}" placeholder="0"
-                            ${!podeDescServGrid ? 'disabled readonly' : `onchange="window.atualizarDescontoItemServicoProposta(${idx}, 'pct', this.value)"`}
+                            ${!podeDescServGrid ? 'disabled readonly' : `oninput="window.atualizarDescontoItemServicoProposta(${idx}, 'pct', this.value, false)" onchange="window.atualizarDescontoItemServicoProposta(${idx}, 'pct', this.value)"`}
                             title="${!podeDescServGrid ? titleSemPermDescServ : 'Editar desconto (%)'}"
                             style="width:72px; border:none; border-left:1px solid ${descBorder}; background:rgba(255,255,255,0.65); color:${descColor}; font-weight:700; font-size:0.78rem; padding:2px 6px; height:100%; text-align:right; outline:none; box-sizing:border-box; ${!podeDescServGrid ? 'cursor:not-allowed;' : ''} ${styleRiscadoServ}">`
                     : `<input type="text" inputmode="numeric" value="${fmtM(descValAtual)}" placeholder="0,00"
@@ -930,7 +930,7 @@
                     </label>` : ''}
                 </td>
                 <td style="padding:8px 10px;">
-                    <input type="text" value="${esc(s.observacao || '')}" onchange="window.atualizarItemServicoProposta(${idx}, 'observacao', this.value)" placeholder="Observação..."
+                    <input type="text" value="${esc(s.observacao || '')}" oninput="window.atualizarItemServicoProposta(${idx}, 'observacao', this.value, false)" onchange="window.atualizarItemServicoProposta(${idx}, 'observacao', this.value)" placeholder="Observação..."
                         style="width:100%; padding:4px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.8rem; box-sizing:border-box; ${styleRiscadoServ}">
                 </td>
                 <td style="padding:8px 10px; text-align:center;">${descHtml}</td>

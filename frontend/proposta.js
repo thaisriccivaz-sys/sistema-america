@@ -5592,10 +5592,27 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
             respCtr = window._propResponsaveisContrato;
         }
     }
-    const responsaveisFinanceirosCtr = ehContrato && Array.isArray(respCtr.nfe)
-        ? respCtr.nfe.map(x => String(x || '').trim()).filter(Boolean)
-        : [];
-    const contatoInstalacaoCtr = ehContrato ? String(respCtr.instalacao || prop.contato_instalacao_contrato || '').trim() : '';
+    const responsaveisFinanceirosCtr = (() => {
+        if (!ehContrato) return [];
+        const baseArr = Array.isArray(respCtr.nfe) ? respCtr.nfe.map(x => String(x || '').trim()).filter(Boolean) : [];
+        if (usarDom) {
+            const digNfe = String(document.getElementById('prop-resp-inp-nfe')?.value || '').trim();
+            if (digNfe && !baseArr.some(x => x.toLowerCase() === digNfe.toLowerCase())) {
+                return [...baseArr, digNfe];
+            }
+        }
+        return baseArr;
+    })();
+    const contatoInstalacaoCtr = (() => {
+        if (!ehContrato) return '';
+        const salvoChip = String(respCtr.instalacao || '').trim();
+        if (salvoChip) return salvoChip;
+        if (usarDom) {
+            const digInst = String(document.getElementById('prop-resp-inp-instalacao')?.value || '').trim();
+            if (digInst) return digInst;
+        }
+        return String((prop && prop.contato_instalacao_contrato) || '').trim();
+    })();
 
     const isComparativa = usarDom
         ? Boolean(document.getElementById('prop-comparativa')?.checked)
@@ -5734,9 +5751,10 @@ window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, u
         </div>
     ` : '';
 
+    const baseDatasPeriodo = [r.perIni, r.perFim].filter(Boolean).join(' até ');
     const textoPeriodo = r.ehVenda
         ? (r.perIni ? `Entrega: ${r.perIni}` : '')
-        : ([r.perIni, r.perFim].filter(Boolean).join(' até ') + (r.diasCtr > 0 ? ` (${r.diasCtr}d)` : ''));
+        : (baseDatasPeriodo ? (baseDatasPeriodo + (r.diasCtr > 0 ? ` (${r.diasCtr}d)` : '')) : '');
 
     const htmlPeriodoCond = `
         <div style="${blocoStyle}">
@@ -7068,6 +7086,9 @@ function _renderFormPropostaInt() {
     if (typeof window._ctrMontarDrawerComentarios === 'function') {
         window._ctrMontarDrawerComentarios();
     }
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
+    }
     if (window._modoTelaComercial === 'contrato' && _propostasEditandoId) {
         if (typeof window.carregarAnexosContratoAtivo === 'function') {
             window.carregarAnexosContratoAtivo(_propostasEditandoId);
@@ -7570,6 +7591,9 @@ window.marcarPropostaComoEditada = function(opcoes = {}) {
         if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
             window.atualizarEstadoBotaoEnviarAssinaturaQuadro();
         }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
         return;
     }
     const prop = (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null;
@@ -7613,6 +7637,9 @@ window.marcarPropostaComoEditada = function(opcoes = {}) {
     const btnDocAssinado = document.getElementById('btn-prop-doc-assinado');
     if (btnDocAssinado && (isModoCtrEdicao || !foiAssinadaAssinafy)) btnDocAssinado.style.display = 'none';
     window.atualizarVisibilidadeBotoesPosSalvoProposta();
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
+    }
 };
 
 window._onEdicaoCampoFormProposta = function(event) {
@@ -7733,6 +7760,9 @@ window.onChangeClientePropostaInput = function(novoValor) {
     }
     if (typeof window.atualizarEstadoBotaoCreditHubContrato === 'function') {
         window.atualizarEstadoBotaoCreditHubContrato(novoValor);
+    }
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
     }
 };
 
@@ -9854,6 +9884,9 @@ window.modalSalvarCliente = async function(clientId) {
                     if (typeof window.onChangeIntervenienteContratoInput === 'function') {
                         window.onChangeIntervenienteContratoInput(nomeFormatado);
                     }
+                    if (typeof window.marcarPropostaComoEditada === 'function') {
+                        window.marcarPropostaComoEditada();
+                    }
                 }
             } else {
                 // Atualizar o input de cliente na tela de proposta principal
@@ -9937,7 +9970,12 @@ window.modalExcluirCliente = async function(clientId) {
                 mostrarToastSucesso('Cliente excluído com sucesso.');
             }
             const propClienteInput = document.getElementById('prop-cliente');
-            if (propClienteInput) propClienteInput.value = '';
+            if (propClienteInput) {
+                propClienteInput.value = '';
+                if (typeof window.onChangeClientePropostaInput === 'function') {
+                    window.onChangeClientePropostaInput('');
+                }
+            }
             
             Swal.close();
         } else {
@@ -10131,14 +10169,15 @@ window.pesquisarContatoProposta = async function(btnEl = null) {
                 const unico = matches[0];
                 const jaSelecionado = normStr(unico.nome) === normStr(query);
                 if (!jaSelecionado) {
-                    const propContatoEl = document.getElementById('prop-contato');
-                    if (propContatoEl) propContatoEl.value = unico.nome;
                     const propCliEl = document.getElementById('prop-cliente');
                     if (propCliEl && !propCliEl.value.trim() && unico.cliente_nome) {
                         propCliEl.value = unico.cliente_nome;
                         propCliEl.dispatchEvent(new Event('input'));
                         propCliEl.dispatchEvent(new Event('change'));
                     }
+                    const propContatoEl = document.getElementById('prop-contato');
+                    if (propContatoEl) propContatoEl.value = unico.nome;
+                    if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
                     return;
                 }
             }
@@ -10154,11 +10193,6 @@ window.pesquisarContatoProposta = async function(btnEl = null) {
         window.selectContatoProposta = function(nome, empNome) {
             window._dropdownContatoSeq = (window._dropdownContatoSeq || 0) + 1;
             window._ignorarAberturaDropdownContatoAte = Date.now() + 800;
-            const propContatoEl = document.getElementById('prop-contato');
-            if (propContatoEl) {
-                propContatoEl.value = nome;
-                propContatoEl.blur();
-            }
             const dropEl = document.getElementById('prop-contato-dropdown');
             if (dropEl) dropEl.style.display = 'none';
             const propCliEl = document.getElementById('prop-cliente');
@@ -10168,6 +10202,12 @@ window.pesquisarContatoProposta = async function(btnEl = null) {
                     window.onChangeClientePropostaInput(empNome);
                 }
             }
+            const propContatoEl = document.getElementById('prop-contato');
+            if (propContatoEl) {
+                propContatoEl.value = nome;
+                propContatoEl.blur();
+            }
+            if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
             Swal.close();
         };
 
@@ -10577,12 +10617,6 @@ window.selecionarOpcaoDropdownContatoProposta = function(nome, empNome) {
     window._ignorarAberturaDropdownContatoAte = Date.now() + 800;
     const dropEl = document.getElementById('prop-contato-dropdown');
     if (dropEl) dropEl.style.display = 'none';
-    const inp = document.getElementById('prop-contato');
-    if (inp) {
-        inp.value = nome;
-        inp.blur();
-    }
-    if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
     const cliInp = document.getElementById('prop-cliente');
     if (cliInp && !cliInp.value.trim() && empNome) {
         cliInp.value = empNome;
@@ -10590,6 +10624,12 @@ window.selecionarOpcaoDropdownContatoProposta = function(nome, empNome) {
             window.onChangeClientePropostaInput(empNome);
         }
     }
+    const inp = document.getElementById('prop-contato');
+    if (inp) {
+        inp.value = nome;
+        inp.blur();
+    }
+    if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
 };
 
 window.onKeyDownContatoProposta = function(event) {
@@ -10747,13 +10787,14 @@ window.salvarNovoContatoModalProposta = async function() {
         if (res && res.success) {
             if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             if (window._novoContatoModalOrigemTarget === 'interveniente') {
-                const inpIntCon = document.getElementById('prop-interveniente-contato');
-                if (inpIntCon) inpIntCon.value = conNome;
                 const inpIntCli = document.getElementById('prop-interveniente');
                 if (inpIntCli && !inpIntCli.value.trim() && empRazao) {
                     inpIntCli.value = typeof window.formatarNomeClienteComIcone === 'function' ? window.formatarNomeClienteComIcone(empRazao) : empRazao;
                 }
+                const inpIntCon = document.getElementById('prop-interveniente-contato');
+                if (inpIntCon) inpIntCon.value = conNome;
                 window._contatosDoIntervenienteContratoAtual = null;
+                if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
             } else if (window._novoContatoModalOrigemTarget && String(window._novoContatoModalOrigemTarget).startsWith('resp_')) {
                 const tipoResp = String(window._novoContatoModalOrigemTarget).replace('resp_', '');
                 const rotuloNovo = typeof window._montarRotuloContatoRespContrato === 'function'
@@ -10785,14 +10826,15 @@ window.salvarNovoContatoModalProposta = async function() {
                     window._onOsComercialContatoInstalacaoSalvo({ nome: conNome, celular: conCelular, email: conEmail, empRazao });
                 }
             } else {
-                const propContatoInput = document.getElementById('prop-contato');
-                if (propContatoInput) propContatoInput.value = conNome;
                 const propCliInput = document.getElementById('prop-cliente');
                 if (propCliInput && !propCliInput.value.trim() && empRazao) {
                     propCliInput.value = empRazao;
                     propCliInput.dispatchEvent(new Event('input'));
                     propCliInput.dispatchEvent(new Event('change'));
                 }
+                const propContatoInput = document.getElementById('prop-contato');
+                if (propContatoInput) propContatoInput.value = conNome;
+                if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
                 if (typeof window._onAprovacaoContatoSalvo === 'function') {
                     window._onAprovacaoContatoSalvo(conNome, empRazao);
                 }
@@ -11114,9 +11156,13 @@ window.calcularDiasContrato = function() {
         const prevEntrega = document.getElementById('prop-periodo-ini')?.value;
         const fimVendaEl = document.getElementById('prop-periodo-fim');
         if (fimVendaEl && prevEntrega) fimVendaEl.value = prevEntrega;
-        if (!dataCad || !prevEntrega || !diasEl) return;
+        if (!dataCad || !prevEntrega || !diasEl) {
+            if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
+            return;
+        }
         const diffVenda = Math.round((new Date(prevEntrega + 'T12:00:00') - new Date(dataCad + 'T12:00:00')) / (1000 * 60 * 60 * 24));
         diasEl.value = Math.max(0, diffVenda);
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
     }
     const ini = document.getElementById('prop-periodo-ini')?.value;
@@ -11124,12 +11170,14 @@ window.calcularDiasContrato = function() {
     if (!ini || !fim || !diasEl) {
         if (typeof window.sincronizarDiasEventoComPeriodoProposta === 'function') window.sincronizarDiasEventoComPeriodoProposta();
         if (typeof window.atualizarPrecosContainerPorDiasContrato === 'function') window.atualizarPrecosContainerPorDiasContrato();
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
     }
     const diff = Math.ceil((new Date(fim + 'T12:00:00') - new Date(ini + 'T12:00:00')) / (1000 * 60 * 60 * 24));
     if (diff >= 0) diasEl.value = Math.max(1, diff);
     if (typeof window.sincronizarDiasEventoComPeriodoProposta === 'function') window.sincronizarDiasEventoComPeriodoProposta();
     if (typeof window.atualizarPrecosContainerPorDiasContrato === 'function') window.atualizarPrecosContainerPorDiasContrato();
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
 };
 
 window.calcularFimContrato = function() {
@@ -11138,12 +11186,16 @@ window.calcularFimContrato = function() {
         const diasVenda = parseInt(document.getElementById('prop-dias')?.value || 0, 10);
         const iniVendaEl = document.getElementById('prop-periodo-ini');
         const fimVendaEl = document.getElementById('prop-periodo-fim');
-        if (!dataCad || !iniVendaEl || isNaN(diasVenda) || diasVenda < 0) return;
+        if (!dataCad || !iniVendaEl || isNaN(diasVenda) || diasVenda < 0) {
+            if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
+            return;
+        }
         const dtEntrega = new Date(dataCad + 'T12:00:00');
         dtEntrega.setDate(dtEntrega.getDate() + diasVenda);
         const isoEntrega = dtEntrega.getFullYear() + '-' + String(dtEntrega.getMonth() + 1).padStart(2, '0') + '-' + String(dtEntrega.getDate()).padStart(2, '0');
         iniVendaEl.value = isoEntrega;
         if (fimVendaEl) fimVendaEl.value = isoEntrega;
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
     }
     const ini = document.getElementById('prop-periodo-ini')?.value;
@@ -11152,12 +11204,14 @@ window.calcularFimContrato = function() {
     if (typeof window.atualizarPrecosContainerPorDiasContrato === 'function') window.atualizarPrecosContainerPorDiasContrato();
     if (!ini || !fimEl || dias <= 0) {
         if (typeof window.renderizarProdutosPropostaGrid === 'function') window.renderizarProdutosPropostaGrid();
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
     }
     const date = new Date(ini + 'T12:00:00');
     date.setDate(date.getDate() + dias);
     fimEl.value = date.toISOString().split('T')[0];
     if (typeof window.sincronizarDiasEventoComPeriodoProposta === 'function') window.sincronizarDiasEventoComPeriodoProposta();
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
 };
 
 function calcularDescontoReais() {
@@ -11233,12 +11287,18 @@ window.calcularValorTotalProposta = function() {
         ? window.parseMoedaProposta(document.getElementById('prop-prod-valor')?.value)
         : parseFloat(document.getElementById('prop-prod-valor')?.value || 0);
     if (prodInputAtivo || unitInputAtivo > 0) {
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
         return;
     }
 
     if ((!servicoSelect || !servicoSelect.value) && somaProdutos <= 0) {
         totalEl.removeAttribute('readonly');
         totalEl.style.background = '#fff';
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
         return;
     }
 
@@ -19226,6 +19286,7 @@ window.salvarContato = async function() {
                 const propContatoInput = document.getElementById('prop-contato');
                 if (propContatoInput) propContatoInput.value = conNome;
                 window.switchPropostaTab('form');
+                if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
                 if (typeof window.carregarContatosVinculadosClienteProposta === 'function') {
                     window.carregarContatosVinculadosClienteProposta(document.getElementById('prop-cliente')?.value || '', false);
                 }
@@ -26390,12 +26451,18 @@ window.onBlurContratoAditivoInput = async function() {
         if (typeof window.atualizarBloqueioProdutoPorContratoBase === 'function') {
             window.atualizarBloqueioProdutoPorContratoBase();
         }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
         return;
     }
     if (inp.getAttribute('data-contrato-id')) {
         const tipoAttr = inp.getAttribute('data-contrato-tipo') || '';
         if (typeof window.formatarNumeroContratoAditivoComTipo === 'function') {
             inp.value = window.formatarNumeroContratoAditivoComTipo(termo, tipoAttr, inp.getAttribute('data-contrato-id'));
+        }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
         }
         return;
     }
@@ -26917,6 +26984,9 @@ window.selecionarContratoAditivoBusca = async function(numContrato, idContrato, 
     }
     if (typeof window._ctrMontarDrawerComentarios === 'function') {
         window._ctrMontarDrawerComentarios();
+    }
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
     }
     if (window._modoTelaComercial === 'contrato' && _propostasEditandoId) {
         if (typeof window.carregarAnexosContratoAtivo === 'function') {
@@ -27724,6 +27794,9 @@ window.onChangeTipoPropostaPrecos = async function(novoTipo) {
     if (typeof window.atualizarVisibilidadeQuadroAssinaturaDigital === 'function') {
         window.atualizarVisibilidadeQuadroAssinaturaDigital(tipoLimpo);
     }
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
+    }
     await window._garantirTabelasPrecoCarregadas(false);
     const inputProd = document.getElementById('prop-prod-codigo');
     const inputValor = document.getElementById('prop-prod-valor');
@@ -27787,6 +27860,9 @@ window.onChangeTipoPropostaPrecos = async function(novoTipo) {
     }
     if (typeof window._ctrMontarDrawerComentarios === 'function') {
         window._ctrMontarDrawerComentarios();
+    }
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
     }
     if (window._modoTelaComercial === 'contrato' && _propostasEditandoId) {
         if (typeof window.carregarAnexosContratoAtivo === 'function') {
@@ -27874,6 +27950,9 @@ window.onChangeTabelaPrecosManual = async function(novaTabela) {
     }
     if (typeof window._ctrMontarDrawerComentarios === 'function') {
         window._ctrMontarDrawerComentarios();
+    }
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
     }
     if (window._modoTelaComercial === 'contrato' && _propostasEditandoId) {
         if (typeof window.carregarAnexosContratoAtivo === 'function') {
@@ -29722,7 +29801,7 @@ window.renderizarProdutosPropostaGrid = function() {
         const descColor = !podeDescGrid ? '#94a3b8' : (!temDescAtivo ? '#334155' : (descTipoAtual === 'pct' ? '#b45309' : '#15803d'));
         const inputDescHtml = descTipoAtual === 'pct'
             ? `<input type="number" step="0.01" min="0" max="100" value="${temDescAtivo ? Number(descValAtual.toFixed(2)) : ''}" placeholder="0"
-                    ${!podeDescGrid ? 'disabled readonly' : `onchange="window.atualizarDescontoItemProdutoProposta(${idx}, 'pct', this.value)"`}
+                    ${!podeDescGrid ? 'disabled readonly' : `oninput="window.atualizarDescontoItemProdutoProposta(${idx}, 'pct', this.value, false)" onchange="window.atualizarDescontoItemProdutoProposta(${idx}, 'pct', this.value)"`}
                     title="${!podeDescGrid ? titleSemPermDesc : 'Editar desconto (%)'}"
                     style="width:72px; border:none; border-left:1px solid ${descBorder}; background:rgba(255,255,255,0.65); color:${descColor}; font-weight:700; font-size:0.78rem; padding:2px 6px; height:100%; text-align:right; outline:none; box-sizing:border-box; ${!podeDescGrid ? 'cursor:not-allowed;' : ''} ${styleRiscadoGrid}">`
             : `<input type="text" inputmode="numeric" value="${window.formatarMoedaCentavosProposta(descValAtual)}" placeholder="0,00"
@@ -29756,17 +29835,17 @@ window.renderizarProdutosPropostaGrid = function() {
                     ${diasChipsHtml}
                 </td>
                 <td style="padding:8px 8px;">
-                    <input type="text" value="${_escHtmlProp(obsProd)}" onchange="window.atualizarItemProdutoProposta(${idx}, 'observacao', this.value)"
+                    <input type="text" value="${_escHtmlProp(obsProd)}" oninput="window.atualizarItemProdutoProposta(${idx}, 'observacao', this.value, false)" onchange="window.atualizarItemProdutoProposta(${idx}, 'observacao', this.value)"
                         placeholder="Observação..." style="width:100%; padding:4px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.8rem; box-sizing:border-box; ${styleRiscadoGrid}">
                 </td>
                 <td style="padding:8px 6px; text-align:center;">
-                    <input type="number" min="${(typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) ? 10 : 1}" value="${qtd}" onchange="window.atualizarItemProdutoProposta(${idx}, 'quantidade', this.value)"
+                    <input type="number" min="${(typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) ? 10 : 1}" value="${qtd}" oninput="window.atualizarItemProdutoProposta(${idx}, 'quantidade', this.value, false)" onchange="window.atualizarItemProdutoProposta(${idx}, 'quantidade', this.value)"
                         style="width:58px; padding:4px 4px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.8rem; text-align:center; font-weight:700; ${styleRiscadoGrid}">
                 </td>
                 ${usaManutGrid ? `
                 <td style="padding:8px 6px; text-align:center;">
                     <input type="text" inputmode="numeric" value="${manutValItem > 0 ? manutValItem + ' x' : ''}" placeholder="—"
-                        oninput="if(typeof window.formatarManutSemanaInput === 'function') window.formatarManutSemanaInput(this);"
+                        oninput="if(typeof window.formatarManutSemanaInput === 'function') window.formatarManutSemanaInput(this); window.atualizarItemProdutoProposta(${idx}, 'manut_semana', this.value, false);"
                         onchange="window.atualizarItemProdutoProposta(${idx}, 'manut_semana', this.value)"
                         title="Quantidade de manutenções por semana"
                         style="width:64px; padding:4px 4px; border:1px solid #93c5fd; border-radius:5px; font-size:0.8rem; text-align:center; font-weight:800; color:#1e40af; background:#eff6ff; ${styleRiscadoGrid}">
@@ -32412,6 +32491,9 @@ window.onToggleContratoInterveniente = function(checked) {
     if (typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') {
         window.atualizarQuadroAssinaturaDigitalDom();
     }
+    if (typeof window.marcarPropostaComoEditada === 'function') {
+        window.marcarPropostaComoEditada();
+    }
 };
 
 window.atualizarVisibilidadeIntervenienteContrato = function(tipoVal) {
@@ -33037,6 +33119,7 @@ window.selecionarClienteIntervenienteDropdown = async function(idCli, razaoComIc
     const inpCt = document.getElementById('prop-interveniente-contato');
     if (inpCt) inpCt.value = '';
     if (typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') window.atualizarQuadroAssinaturaDigitalDom();
+    if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
     const cliBase = document.getElementById('prop-cliente')?.value || '';
     if (cliBase.trim()) {
         await window.vincularIntervenienteAoClienteCentralizador({ id: idCli, nome_razao_social: razaoComIcone }, cliBase);
@@ -33140,7 +33223,7 @@ window.filtrarDropdownContatosIntervenienteContrato = async function(termo = '')
     }
     drop.innerHTML = filtrados.map(c => {
         const nomeEsc = String(c.nome || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        return `<div onmousedown="event.preventDefault(); const el=document.getElementById('prop-interveniente-contato'); if(el){ el.value='${nomeEsc}'; } document.getElementById('prop-interveniente-contato-dropdown').style.display='none'; if(typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') window.atualizarQuadroAssinaturaDigitalDom();"
+        return `<div onmousedown="event.preventDefault(); const el=document.getElementById('prop-interveniente-contato'); if(el){ el.value='${nomeEsc}'; } document.getElementById('prop-interveniente-contato-dropdown').style.display='none'; if(typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') window.atualizarQuadroAssinaturaDigitalDom(); if(typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();"
             style="padding:7px 10px; cursor:pointer; border-bottom:1px solid #f1f5f9; font-size:0.82rem; display:flex; justify-content:space-between; gap:8px;"
             onmouseover="this.style.background='#f5f3ff'" onmouseout="this.style.background='#fff'">
             <span style="font-weight:700; color:#1e293b;">${_escHtmlProp(c.nome || '')}</span>
@@ -39405,6 +39488,9 @@ window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEsc
 window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
     const el = selectEl || document.getElementById('prop-cond-pag');
     if (!el) return;
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
+    }
     if (window._modoTelaComercial === 'contrato') {
         el.setAttribute('data-valor-anterior', el.value || '');
         return;
@@ -39429,11 +39515,17 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
             : 'PIX 100% ANTECIPADO';
         el.value = fallbackCond;
         el.setAttribute('data-valor-anterior', fallbackCond);
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
         return;
     }
 
     el.setAttribute('data-senha-gestor-liberada', normNova);
     el.setAttribute('data-valor-anterior', novaCond);
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+        window.atualizarQuadroResumoPropostaContrato();
+    }
     const detalheHist = `Condição de Pagamento "${novaCond}" liberada na Proposta mediante Senha do Gestor`;
     if (_propostasEditandoId) {
         try {
@@ -39462,6 +39554,9 @@ window.validarSenhaGestorCondicaoPagamentoProposta = async function() {
         if (el) {
             el.value = 'PIX 100% ANTECIPADO';
             el.setAttribute('data-valor-anterior', 'PIX 100% ANTECIPADO');
+            if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+                window.atualizarQuadroResumoPropostaContrato();
+            }
             el.focus();
         }
         return false;
