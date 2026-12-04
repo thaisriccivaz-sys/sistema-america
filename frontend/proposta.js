@@ -2072,8 +2072,12 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         Swal.close();
         if (respAssinafy && respAssinafy.success) {
             window._propFormEditadoNaoSalvo = false;
+            window._forcarNovoEnvioAssinaturaContrato = false;
             await carregarPropostas();
             await abrirFormProposta(finalId);
+            if (ehModoContrato && typeof window.carregarAnexosContratoAtivo === 'function') {
+                await window.carregarAnexosContratoAtivo(finalId, true);
+            }
             const descTipoPdfEnviado = ehModoContrato
                 ? (modoAssinEnvio === 'assinafy_pdf' ? 'PDF diferenciado anexado ao contrato' : 'PDF do contrato (modelo do sistema)')
                 : 'PDF da proposta';
@@ -2209,7 +2213,22 @@ if (!window._assinafyAutoRefreshInterval15m) {
     }, 15 * 60 * 1000);
 }
 
+window.iniciarNovoEnvioAssinaturaContrato = function() {
+    window._forcarNovoEnvioAssinaturaContrato = true;
+    if (Array.isArray(window._propSignatariosContratoDraft)) {
+        window._propSignatariosContratoDraft = window._propSignatariosContratoDraft.map(s => Object.assign({}, s, {
+            status: 'Na lista para envio',
+            enviado_em: '',
+            assinado_em: ''
+        }));
+    }
+    window.atualizarQuadroAssinaturaDigitalDom();
+};
+
 window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = false) {
+    if (!usarDraft) {
+        window._forcarNovoEnvioAssinaturaContrato = false;
+    }
     if (!usarDraft || !Array.isArray(window._propSignatariosContratoDraft)) {
         window._propSignatariosContratoDraft = window.obterListaSignatariosProposta(prop);
     }
@@ -2220,13 +2239,14 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
     const modoAssinContrato = ehModoContratoQuadro
         ? window.obterModoAssinaturaContratoAtual(prop)
         : 'sistema';
+    const temOsAtivaQuadro = ehModoContratoQuadro && typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(prop);
 
     const sigs = Array.isArray(window._propSignatariosContratoDraft) ? window._propSignatariosContratoDraft : [];
     const tipos = typeof window.obterTiposSignatarioPermitidos === 'function'
         ? window.obterTiposSignatarioPermitidos(prop)
         : (window.ASSINAFY_TIPOS_SIGNATARIO || ['Responsável Legal', 'América Rental', 'Testemunha', 'Interveniente', 'Procurador']);
     const labelDocQuadro = ehModoContratoQuadro ? 'o Contrato' : 'a Proposta';
-    const foiAssinadoGeral = Boolean(
+    const foiAssinadoBanco = Boolean(
         prop && (
             String(prop.assinafy_status || '').trim().toLowerCase() === 'assinado' ||
             (prop.assinafy_signed_r2_key && String(prop.assinafy_signed_r2_key).trim()) ||
@@ -2235,6 +2255,9 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
             (!ehModoContratoQuadro && ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(prop.fase_negociacao || '').trim().toUpperCase()))
         )
     );
+    const foiAssinadoGeral = ehModoContratoQuadro
+        ? Boolean(foiAssinadoBanco && !window._forcarNovoEnvioAssinaturaContrato)
+        : foiAssinadoBanco;
     const fmtDtHr = (s) => {
         if (!s) return '—';
         try {
@@ -2253,7 +2276,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
             : _escHtmlProp(nNorm);
     };
 
-    const seletorModoContratoHtml = (ehModoContratoQuadro && !foiAssinadoGeral) ? (() => {
+    const seletorModoContratoHtml = (ehModoContratoQuadro && !temOsAtivaQuadro) ? (() => {
         const mkCard = (modoKey, icone, titulo, desc) => {
             const ativo = modoAssinContrato === modoKey;
             return `
@@ -2318,7 +2341,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                                 onchange="window.uploadPdfAssinaturaContrato('fisico_assinado', this.files, 'btn-upload-pdf-contrato-fisico')">
                             <button type="button" id="btn-upload-pdf-contrato-fisico" onclick="document.getElementById('inp-pdf-contrato-fisico-assinado')?.click()"
                                 style="background:#0f766e; color:#ffffff; border:none; height:36px; padding:0 14px; border-radius:6px; font-weight:800; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(15,118,110,0.2);">
-                                <i class="ph ph-upload-simple" style="font-size:1rem;"></i> ${temFisicoSalvo ? 'Substituir PDF Assinado' : 'Anexar Contrato Assinado (PDF)'}
+                                <i class="ph ph-upload-simple" style="font-size:1rem;"></i> ${temFisicoSalvo ? 'Anexar Novo Contrato Assinado (PDF)' : 'Anexar Contrato Assinado (PDF)'}
                             </button>
                         ` : ''}
                     </div>
@@ -2352,12 +2375,12 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                                 <i class="ph ph-eye" style="font-size:0.95rem;"></i> Visualizar PDF Anexado
                             </button>
                         ` : ''}
-                        ${!foiAssinadoGeral ? `
+                        ${(!foiAssinadoGeral || !temOsAtivaQuadro) ? `
                             <input type="file" id="inp-pdf-contrato-assinafy-dif" accept="application/pdf,.pdf" style="display:none;"
                                 onchange="window.uploadPdfAssinaturaContrato('assinafy_pdf', this.files, 'btn-upload-pdf-contrato-assinafy')">
-                            <button type="button" id="btn-upload-pdf-contrato-assinafy" onclick="document.getElementById('inp-pdf-contrato-assinafy-dif')?.click()"
+                            <button type="button" id="btn-upload-pdf-contrato-assinafy" onclick="window.iniciarNovoEnvioAssinaturaContrato(); setTimeout(()=>document.getElementById('inp-pdf-contrato-assinafy-dif')?.click(), 20);"
                                 style="background:#0284c7; color:#ffffff; border:none; height:34px; padding:0 13px; border-radius:6px; font-weight:700; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
-                                <i class="ph ph-upload-simple" style="font-size:0.96rem;"></i> ${temPdfDif ? 'Trocar PDF' : 'Anexar PDF para Assinafy'}
+                                <i class="ph ph-upload-simple" style="font-size:0.96rem;"></i> ${temPdfDif ? 'Anexar Novo PDF para Assinafy' : 'Anexar PDF para Assinafy'}
                             </button>
                         ` : ''}
                     </div>
@@ -2484,7 +2507,14 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                 <i class="ph ph-paper-plane-tilt" style="font-size:1.05rem;"></i> Enviar para Assinatura
             </button>
         </div>
-    ` : '';
+    ` : ((ehModoContratoQuadro && !temOsAtivaQuadro) ? `
+        <div style="margin-top:10px; display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px;">
+            <button type="button" onclick="window.iniciarNovoEnvioAssinaturaContrato()"
+                style="background:#0f766e; color:#ffffff; border:none; padding:0.5rem 1.1rem; border-radius:7px; font-weight:800; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                <i class="ph ph-plus-circle" style="font-size:1rem;"></i> Enviar Novo Contrato para Assinatura
+            </button>
+        </div>
+    ` : '');
 
     return seletorModoContratoHtml + blocoPdfDiferenciadoAssinafyHtml + builderHtml + tabelaOuVazioHtml + rodapeBotaoEnviarHtml;
 };

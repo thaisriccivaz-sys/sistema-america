@@ -44922,11 +44922,13 @@ db.run(`CREATE TABLE IF NOT EXISTS comercial_contratos_anexos (
   tamanho INTEGER DEFAULT 0,
   r2_key TEXT,
   file_path TEXT,
+  assinafy_doc_id TEXT,
   criado_por TEXT,
   criado_em DATETIME DEFAULT CURRENT_TIMESTAMP,
   atualizado_em DATETIME DEFAULT CURRENT_TIMESTAMP
 )`, (errAnx) => {
   if (errAnx) console.error('[CONTRATOS_ANEXOS] Erro ao criar tabela comercial_contratos_anexos:', errAnx.message);
+  db.run("ALTER TABLE comercial_contratos_anexos ADD COLUMN assinafy_doc_id TEXT", () => {});
 });
 
 const uploadAnexosContratoMem = multer({
@@ -44939,56 +44941,74 @@ app.get('/api/propostas/:id/anexos-contrato', authenticateToken, (req, res) => {
   const propId = Number(req.params.id);
   if (!propId) return res.status(400).json({ error: 'ID inválido' });
   db.all(
-    'SELECT id, proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, atualizado_em FROM comercial_contratos_anexos WHERE proposta_id = ? ORDER BY id ASC',
+    'SELECT id, proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, assinafy_doc_id, criado_por, criado_em, atualizado_em FROM comercial_contratos_anexos WHERE proposta_id = ? ORDER BY id ASC',
     [propId],
     (err, rows) => {
       if (err) return res.status(500).json({ error: err.message });
       const manuais = Array.isArray(rows) ? rows : [];
-      db.get('SELECT id, codigo, contrato, fase_negociacao, situacao_contrato, assinafy_status, assinafy_signed_r2_key, assinafy_signed_at, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura, contrato_pdf_assinafy_r2_key, contrato_pdf_assinafy_nome, contrato_assinafy_eh_diferenciado, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, atualizado_em FROM propostas WHERE id = ?', [propId], (errP, propRow) => {
+      const keysJaRegistradas = new Set(manuais.map(m => String(m?.r2_key || '').trim()).filter(Boolean));
+      db.get('SELECT id, codigo, contrato, fase_negociacao, situacao_contrato, assinafy_id, assinafy_status, assinafy_signed_r2_key, assinafy_signed_at, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura, contrato_pdf_assinafy_r2_key, contrato_pdf_assinafy_nome, contrato_assinafy_eh_diferenciado, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, atualizado_em FROM propostas WHERE id = ?', [propId], (errP, propRow) => {
         if (errP || !propRow) return res.json(manuais);
         const automaticos = [];
         const codContratoNorm = String(propRow.contrato || '').trim().replace(/^0+/, '') || String(propRow.contrato || '').trim();
+        const numCt = String(propRow.contrato || propRow.codigo || propId).padStart(2, '0');
 
-        const finalizarListagemAnexos = (r2KeyContratoAssinado, dataContratoAssinado, ehDiferenciadoContrato = false) => {
-          if (r2KeyContratoAssinado) {
-            const numCt = String(propRow.contrato || propRow.codigo || propId).padStart(2, '0');
-            const isDif = Boolean(ehDiferenciadoContrato || Number(propRow.contrato_assinafy_eh_diferenciado) === 1);
+        const finalizarListagemAnexos = (listaHistoricoAssinados = []) => {
+          listaHistoricoAssinados.forEach((itemH, idxH) => {
+            const kH = String(itemH?.r2_key || '').trim();
+            if (!kH || keysJaRegistradas.has(kH)) return;
+            keysJaRegistradas.add(kH);
+            const isDif = Boolean(itemH.eh_diferenciado);
             automaticos.push({
-              id: `auto_contrato_${propId}`,
+              id: itemH.log_id ? `auto_contrato_hist_${itemH.log_id}` : `auto_contrato_${propId}_${idxH}`,
               proposta_id: propId,
               titulo: isDif ? 'Contrato Diferenciado assinado' : `Contrato Nº ${numCt} — Assinado Digitalmente`,
               nome_arquivo: isDif ? 'Contrato_Diferenciado_Assinado.pdf' : `Contrato_${numCt}_Assinado.pdf`,
               mime_type: 'application/pdf',
               tamanho: 0,
-              r2_key: r2KeyContratoAssinado,
+              r2_key: kH,
               criado_por: 'Assinafy (Automático)',
-              criado_em: dataContratoAssinado || propRow.assinafy_signed_at || propRow.atualizado_em || '',
+              criado_em: itemH.criado_em || propRow.assinafy_signed_at || propRow.atualizado_em || '',
               automatico: true,
               tipo_automatico: isDif ? 'contrato_diferenciado_assinado' : 'contrato_assinado'
             });
+          });
+
+          if (propRow.assinafy_signed_r2_key && !keysJaRegistradas.has(String(propRow.assinafy_signed_r2_key).trim())) {
+            const kAtu = String(propRow.assinafy_signed_r2_key).trim();
+            keysJaRegistradas.add(kAtu);
+            const isDifAtu = Number(propRow.contrato_assinafy_eh_diferenciado) === 1;
+            automaticos.push({
+              id: `auto_contrato_${propId}`,
+              proposta_id: propId,
+              titulo: isDifAtu ? 'Contrato Diferenciado assinado' : `Contrato Nº ${numCt} — Assinado Digitalmente`,
+              nome_arquivo: isDifAtu ? 'Contrato_Diferenciado_Assinado.pdf' : `Contrato_${numCt}_Assinado.pdf`,
+              mime_type: 'application/pdf',
+              tamanho: 0,
+              r2_key: kAtu,
+              criado_por: 'Assinafy (Automático)',
+              criado_em: propRow.assinafy_signed_at || propRow.atualizado_em || '',
+              automatico: true,
+              tipo_automatico: isDifAtu ? 'contrato_diferenciado_assinado' : 'contrato_assinado'
+            });
           }
 
-          if (propRow.contrato_fisico_assinado_r2_key) {
-            const jaTemFisicoManual = manuais.some(m =>
-              (m && m.r2_key && String(m.r2_key) === String(propRow.contrato_fisico_assinado_r2_key)) ||
-              String(m?.titulo || '').trim().toLowerCase() === 'contrato físico assinado' ||
-              String(m?.titulo || '').trim().toLowerCase() === 'contrato fisico assinado'
-            );
-            if (!jaTemFisicoManual) {
-              automaticos.push({
-                id: `auto_contrato_fisico_${propId}`,
-                proposta_id: propId,
-                titulo: 'Contrato físico assinado',
-                nome_arquivo: propRow.contrato_fisico_assinado_nome || 'Contrato_Fisico_Assinado.pdf',
-                mime_type: 'application/pdf',
-                tamanho: 0,
-                r2_key: propRow.contrato_fisico_assinado_r2_key,
-                criado_por: 'Contrato Físico',
-                criado_em: propRow.atualizado_em || '',
-                automatico: true,
-                tipo_automatico: 'contrato_fisico_assinado'
-              });
-            }
+          if (propRow.contrato_fisico_assinado_r2_key && !keysJaRegistradas.has(String(propRow.contrato_fisico_assinado_r2_key).trim())) {
+            const kFis = String(propRow.contrato_fisico_assinado_r2_key).trim();
+            keysJaRegistradas.add(kFis);
+            automaticos.push({
+              id: `auto_contrato_fisico_${propId}`,
+              proposta_id: propId,
+              titulo: 'Contrato físico assinado',
+              nome_arquivo: propRow.contrato_fisico_assinado_nome || 'Contrato_Fisico_Assinado.pdf',
+              mime_type: 'application/pdf',
+              tamanho: 0,
+              r2_key: kFis,
+              criado_por: 'Contrato Físico',
+              criado_em: propRow.atualizado_em || '',
+              automatico: true,
+              tipo_automatico: 'contrato_fisico_assinado'
+            });
           }
 
           db.all(
@@ -45010,7 +45030,8 @@ app.get('/api/propostas/:id/anexos-contrato', authenticateToken, (req, res) => {
                   const adAprovado = faseAd === 'APROVADA' || faseAd === 'APROVADO' || faseAd === 'APROVADO - ADITIVO ASSINADO';
                   if (!adAprovado) return;
                   const r2Ad = ad.assinafy_signed_r2_key || ad.pdf_enviado_assinafy_r2_key || null;
-                  if (r2Ad) {
+                  if (r2Ad && !keysJaRegistradas.has(String(r2Ad).trim())) {
+                    keysJaRegistradas.add(String(r2Ad).trim());
                     const codAd = String(ad.codigo || ad.id).padStart(2, '0');
                     automaticos.push({
                       id: `auto_aditivo_${ad.id}`,
@@ -45034,34 +45055,29 @@ app.get('/api/propostas/:id/anexos-contrato', authenticateToken, (req, res) => {
           );
         };
 
-        if (propRow.assinafy_signed_r2_key) {
-          finalizarListagemAnexos(propRow.assinafy_signed_r2_key, propRow.assinafy_signed_at, Number(propRow.contrato_assinafy_eh_diferenciado) === 1);
-        } else {
-          // Buscar no histórico de auditoria caso o contrato tenha sido reaberto mas já teve versão assinada
-          db.all(
-            `SELECT data_hora, snapshot_json FROM auditoria WHERE programa = 'Proposta' AND registro_id = ? AND snapshot_json IS NOT NULL AND snapshot_json != '' ORDER BY id DESC`,
-            [propId],
-            (errAud, audRows) => {
-              let r2Hist = null;
-              let dtHist = null;
-              let ehDifHist = false;
-              if (!errAud && Array.isArray(audRows)) {
-                for (const ar of audRows) {
-                  try {
-                    const snap = JSON.parse(ar.snapshot_json);
-                    if (snap && snap.assinafy_signed_r2_key && String(snap._origem_log || '').toLowerCase() === 'contrato') {
-                      r2Hist = snap.assinafy_signed_r2_key;
-                      dtHist = ar.data_hora;
-                      ehDifHist = Number(snap.contrato_assinafy_eh_diferenciado) === 1;
-                      break;
-                    }
-                  } catch (_) {}
-                }
+        db.all(
+          `SELECT id, data_hora, snapshot_json FROM auditoria WHERE programa = 'Proposta' AND registro_id = ? AND snapshot_json IS NOT NULL AND snapshot_json != '' ORDER BY id ASC`,
+          [propId],
+          (errAud, audRows) => {
+            const histList = [];
+            if (!errAud && Array.isArray(audRows)) {
+              for (const ar of audRows) {
+                try {
+                  const snap = JSON.parse(ar.snapshot_json);
+                  if (snap && snap.assinafy_signed_r2_key && String(snap._origem_log || '').toLowerCase() === 'contrato') {
+                    histList.push({
+                      log_id: ar.id,
+                      r2_key: snap.assinafy_signed_r2_key,
+                      criado_em: ar.data_hora,
+                      eh_diferenciado: Number(snap.contrato_assinafy_eh_diferenciado) === 1
+                    });
+                  }
+                } catch (_) {}
               }
-              finalizarListagemAnexos(r2Hist, dtHist, ehDifHist);
             }
-          );
-        }
+            finalizarListagemAnexos(histList);
+          }
+        );
       });
     }
   );
@@ -45224,6 +45240,23 @@ app.get('/api/propostas/:id/anexos-contrato/:anexoId/arquivo', authenticateToken
     return db.get('SELECT id, codigo, contrato, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome FROM propostas WHERE id = ?', [propId], (errPf, propRowF) => {
       if (errPf || !propRowF || !propRowF.contrato_fisico_assinado_r2_key) return res.status(404).send('Contrato físico assinado não encontrado.');
       return servirArquivoR2(propRowF.contrato_fisico_assinado_r2_key, propRowF.contrato_fisico_assinado_nome || 'Contrato_Fisico_Assinado.pdf', 'application/pdf');
+    });
+  }
+
+  if (rawAnexoId.startsWith('auto_contrato_hist_')) {
+    const logIdHist = Number(rawAnexoId.replace('auto_contrato_hist_', ''));
+    return db.get("SELECT snapshot_json FROM auditoria WHERE id = ? AND programa = 'Proposta' AND registro_id = ?", [logIdHist, propId], (errL, logR) => {
+      if (errL || !logR || !logR.snapshot_json) return res.status(404).send('Registro histórico não encontrado.');
+      try {
+        const snap = JSON.parse(logR.snapshot_json);
+        const r2H = snap && snap.assinafy_signed_r2_key;
+        if (!r2H) return res.status(404).send('Documento assinado não encontrado neste histórico.');
+        const ehDifH = Number(snap.contrato_assinafy_eh_diferenciado) === 1;
+        const numH = String(snap.contrato || snap.codigo || propId).padStart(2, '0');
+        return servirArquivoR2(r2H, ehDifH ? 'Contrato_Diferenciado_Assinado.pdf' : `Contrato_${numH}_Assinado.pdf`, 'application/pdf');
+      } catch (_) {
+        return res.status(500).send('Erro ao ler histórico do contrato.');
+      }
     });
   }
 
@@ -45436,50 +45469,18 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
         );
       });
 
-      // Registrar automaticamente em Anexos do contrato com o título exato "Contrato físico assinado" (sem apagar R2 anterior)
-      const rowExistente = await new Promise((resolve) => {
-        db.get(
-          `SELECT id FROM comercial_contratos_anexos
-           WHERE proposta_id = ?
-             AND LOWER(TRIM(COALESCE(titulo, ''))) IN ('contrato físico assinado', 'contrato fisico assinado')
-           ORDER BY id DESC LIMIT 1`,
-          [propId],
-          (e, r) => resolve(r || null)
+      // Sempre criar um NOVO anexo em comercial_contratos_anexos (NUNCA sobrescrever anexo anterior e NUNCA apagar do R2)
+      const anexoIdFinal = await new Promise((resolve, reject) => {
+        db.run(
+          `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, atualizado_em)
+           VALUES (?, 'Contrato físico assinado', ?, 'application/pdf', ?, ?, ?, ?, ?, ?)`,
+          [propId, nomeOriginal, tamanho, savedR2Key, savedLocalPath, autor, agoraSql, agoraSql],
+          function(errI) {
+            if (errI) return reject(errI);
+            resolve(this.lastID);
+          }
         );
       });
-
-      let anexoIdFinal = null;
-      if (rowExistente && rowExistente.id) {
-        await new Promise((resolve, reject) => {
-          db.run(
-            `UPDATE comercial_contratos_anexos
-             SET titulo = 'Contrato físico assinado',
-                 nome_arquivo = ?,
-                 mime_type = 'application/pdf',
-                 tamanho = ?,
-                 r2_key = ?,
-                 file_path = ?,
-                 criado_por = ?,
-                 atualizado_em = ?
-             WHERE id = ? AND proposta_id = ?`,
-            [nomeOriginal, tamanho, savedR2Key, savedLocalPath, autor, agoraSql, rowExistente.id, propId],
-            (errU) => errU ? reject(errU) : resolve()
-          );
-        });
-        anexoIdFinal = rowExistente.id;
-      } else {
-        anexoIdFinal = await new Promise((resolve, reject) => {
-          db.run(
-            `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, atualizado_em)
-             VALUES (?, 'Contrato físico assinado', ?, 'application/pdf', ?, ?, ?, ?, ?, ?)`,
-            [propId, nomeOriginal, tamanho, savedR2Key, savedLocalPath, autor, agoraSql, agoraSql],
-            function(errI) {
-              if (errI) return reject(errI);
-              resolve(this.lastID);
-            }
-          );
-        });
-      }
 
       sincronizarContratoDaProposta(propId);
 
@@ -48898,6 +48899,54 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
 
         if (!ehAssinafyTipoPoll && contratoAssinadoFinal) {
           sincronizarContratoDaProposta(prop.id);
+          if (signedR2Key) {
+            try {
+              const numCtPoll = String(contratoAssinadoFinal || prop.codigo || prop.id).padStart(2, '0');
+              const isDifPoll = Number(prop.contrato_assinafy_eh_diferenciado) === 1;
+              const tituloFinalAnx = isDifPoll ? 'Contrato Diferenciado assinado' : `Contrato Nº ${numCtPoll} — Assinado Digitalmente`;
+              const nomeArqFinalAnx = isDifPoll ? 'Contrato_Diferenciado_Assinado.pdf' : `Contrato_${numCtPoll}_Assinado.pdf`;
+              const rowAnxDoc = prop.assinafy_id
+                ? await new Promise((resA) => {
+                    db.get(
+                      'SELECT id FROM comercial_contratos_anexos WHERE proposta_id = ? AND assinafy_doc_id = ? ORDER BY id DESC LIMIT 1',
+                      [prop.id, String(prop.assinafy_id)],
+                      (eA, rA) => resA(rA || null)
+                    );
+                  })
+                : null;
+              if (rowAnxDoc && rowAnxDoc.id) {
+                await new Promise((resU) => {
+                  db.run(
+                    `UPDATE comercial_contratos_anexos
+                     SET titulo = ?, nome_arquivo = ?, r2_key = ?, criado_por = 'Assinafy (Automático)', atualizado_em = ?
+                     WHERE id = ? AND proposta_id = ?`,
+                    [tituloFinalAnx, nomeArqFinalAnx, signedR2Key, agoraIsoBr, rowAnxDoc.id, prop.id],
+                    () => resU()
+                  );
+                });
+              } else {
+                const rowMesmaKey = await new Promise((resK) => {
+                  db.get(
+                    'SELECT id FROM comercial_contratos_anexos WHERE proposta_id = ? AND r2_key = ? LIMIT 1',
+                    [prop.id, signedR2Key],
+                    (eK, rK) => resK(rK || null)
+                  );
+                });
+                if (!rowMesmaKey) {
+                  await new Promise((resI) => {
+                    db.run(
+                      `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, assinafy_doc_id, criado_por, criado_em, atualizado_em)
+                       VALUES (?, ?, ?, 'application/pdf', 0, ?, ?, 'Assinafy (Automático)', ?, ?)`,
+                      [prop.id, tituloFinalAnx, nomeArqFinalAnx, signedR2Key, prop.assinafy_id || null, signedAtVal || agoraIsoBr, agoraIsoBr],
+                      () => resI()
+                    );
+                  });
+                }
+              }
+            } catch (errAnxPoll) {
+              console.warn('[POLL-ASSINAFY-ANEXO]', errAnxPoll.message);
+            }
+          }
         }
 
         if (!jaEstavaAssinado) {
@@ -48964,12 +49013,21 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
     const ehAvaria = tipoNorm === 'AVARIA' || tipoNorm === 'AVARIAS';
     const temContrato = Boolean(p.contrato && String(p.contrato).trim());
     const ehContratoAssinafy = Boolean(modo_contrato) || (!ehAditivo && !ehVenda && !ehAvaria && temContrato);
-    const jaAssinadoNoBanco = String(p.assinafy_status || '').trim().toLowerCase() === 'assinado'
+    const jaAssinadoNoBanco = !ehContratoAssinafy && (
+      String(p.assinafy_status || '').trim().toLowerCase() === 'assinado'
       || Boolean(p.assinafy_signed_r2_key)
       || Boolean(p.assinafy_signed_at)
-      || ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(p.fase_negociacao || '').trim().toUpperCase());
+      || ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(p.fase_negociacao || '').trim().toUpperCase())
+    );
     if (jaAssinadoNoBanco) {
       return res.status(400).json({ error: 'Este documento já foi assinado via Assinafy e não pode ser reenviado.' });
+    }
+    if (ehContratoAssinafy) {
+      const osStNormAssin = String(p.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const temOsAtivaAssin = Boolean(String(p.numero_os || '').trim()) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(osStNormAssin);
+      if (temOsAtivaAssin) {
+        return res.status(400).json({ error: `Já existe a OS Nº ${p.numero_os} ativa vinculada a este contrato. Estorne a OS antes de enviar um novo contrato para assinatura.` });
+      }
     }
     if (!ehAditivo && !ehVenda && !ehAvaria && !temContrato) {
       return res.status(400).json({ error: 'O envio para assinatura via Assinafy aplica-se a propostas do tipo ADITIVO, VENDA, AVARIA ou Contratos gerados.' });
@@ -49215,6 +49273,36 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
         ? JSON.stringify(prodsAprovArr)
         : (p.produtos_aprovados || '[]');
 
+      // Se for contrato e já possuía um PDF assinado anteriormente, garantir que o anterior esteja preservado em comercial_contratos_anexos antes de iniciar o novo envio
+      if (ehContratoAssinafy && p.assinafy_signed_r2_key) {
+        const keyAnt = String(p.assinafy_signed_r2_key).trim();
+        if (keyAnt) {
+          const jaSalvoAnt = await new Promise((resAnt) => {
+            db.get('SELECT id FROM comercial_contratos_anexos WHERE proposta_id = ? AND r2_key = ? LIMIT 1', [p.id, keyAnt], (eA, rA) => resAnt(rA || null));
+          });
+          if (!jaSalvoAnt) {
+            const numCtAnt = String(p.contrato || p.codigo || p.id).padStart(2, '0');
+            const eraDifAnt = Number(p.contrato_assinafy_eh_diferenciado) === 1;
+            await new Promise((resInsAnt) => {
+              db.run(
+                `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, assinafy_doc_id, criado_por, criado_em, atualizado_em)
+                 VALUES (?, ?, ?, 'application/pdf', 0, ?, ?, 'Assinafy (Automático)', ?, ?)`,
+                [
+                  p.id,
+                  eraDifAnt ? 'Contrato Diferenciado assinado' : `Contrato Nº ${numCtAnt} — Assinado Digitalmente`,
+                  eraDifAnt ? 'Contrato_Diferenciado_Assinado.pdf' : `Contrato_${numCtAnt}_Assinado.pdf`,
+                  keyAnt,
+                  p.assinafy_id || null,
+                  p.assinafy_signed_at || agora,
+                  agora
+                ],
+                () => resInsAnt()
+              );
+            });
+          }
+        }
+      }
+
       await new Promise((resolve, reject) => {
         db.run(
           `UPDATE propostas
@@ -49226,6 +49314,8 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
                assinafy_status = 'Pendente',
                assinafy_url = ?,
                assinafy_sent_at = ?,
+               assinafy_signed_at = NULL,
+               assinafy_signed_r2_key = NULL,
                assinafy_email = ?,
                assinafy_signer_name = ?,
                assinafy_signatarios_json = ?,
@@ -49262,6 +49352,35 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
           (errUp) => errUp ? reject(errUp) : resolve()
         );
       });
+
+      // Criar SEMPRE um NOVO anexo em comercial_contratos_anexos para cada envio de contrato para assinatura (sem sobrescrever anteriores)
+      if (ehContratoAssinafy && pdfEnviadoR2Key) {
+        const numCtEnv = String(p.contrato || p.codigo || p.id).padStart(2, '0');
+        const tituloAnxEnvio = usarPdfDiferenciado
+          ? 'Contrato Diferenciado (Enviado para Assinatura)'
+          : `Contrato Nº ${numCtEnv} — Enviado para Assinatura`;
+        const nomeExibEnvio = usarPdfDiferenciado
+          ? (p.contrato_pdf_assinafy_nome || nomeArquivoPdf)
+          : nomeArquivoPdf;
+        await new Promise((resInsEnv) => {
+          db.run(
+            `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, assinafy_doc_id, criado_por, criado_em, atualizado_em)
+             VALUES (?, ?, ?, 'application/pdf', ?, ?, ?, ?, ?, ?)`,
+            [
+              p.id,
+              tituloAnxEnvio,
+              nomeExibEnvio,
+              pdfBuffer ? pdfBuffer.length : 0,
+              pdfEnviadoR2Key,
+              resultadoAssinafy.assinafyDocId || null,
+              loggedUser,
+              agora,
+              agora
+            ],
+            () => resInsEnv()
+          );
+        });
+      }
 
       if (ehContratoAssinafy) {
         sincronizarContratoDaProposta(p.id);
