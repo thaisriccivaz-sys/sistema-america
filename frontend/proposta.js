@@ -31944,8 +31944,7 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
         overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:200015;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;';
 
         const temSimilares = similares.length > 0;
-        const tipoInicial = tipoVinculoAtual || (centralizadorAtual ? 'Cliente do Grupo' : (temSimilares ? 'Cliente do Grupo' : 'Cliente Base'));
-        const centInicial = centralizadorAtual || (temSimilares && similares[0] ? (similares[0].codigo ? `${similares[0].codigo} - ${similares[0].nome_razao_social}` : similares[0].nome_razao_social) : '');
+        const centInicial = centralizadorAtual || '';
 
         overlay.innerHTML = `
             <div style="background:#fff;border-radius:12px;width:94%;max-width:620px;padding:22px 24px;box-shadow:0 24px 48px rgba(15,23,42,0.32);text-align:left;">
@@ -31967,23 +31966,26 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
 
                 <div style="margin-top:12px;">
                     <label style="display:block;font-size:0.75rem;font-weight:700;color:#334155;margin-bottom:6px;">Este cliente que está criando é:</label>
-                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+                    <div id="grid-radios-tipo-vinc-cli" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
                         <label style="display:flex;align-items:center;gap:6px;padding:8px 10px;border:1.5px solid #cbd5e1;border-radius:8px;cursor:pointer;font-size:0.8rem;font-weight:700;color:#0f172a;background:#f8fafc;">
-                            <input type="radio" name="rad-tipo-vinc-cli" value="Cliente Base" ${tipoInicial === 'Cliente Base' ? 'checked' : ''} style="accent-color:#2563eb;">
+                            <input type="radio" name="rad-tipo-vinc-cli" value="Cliente Base" style="accent-color:#2563eb;">
                             Cliente Base
                         </label>
                         <label style="display:flex;align-items:center;gap:6px;padding:8px 10px;border:1.5px solid #93c5fd;border-radius:8px;cursor:pointer;font-size:0.8rem;font-weight:700;color:#1d4ed8;background:#eff6ff;">
-                            <input type="radio" name="rad-tipo-vinc-cli" value="Cliente do Grupo" ${tipoInicial === 'Cliente do Grupo' ? 'checked' : ''} style="accent-color:#2563eb;">
+                            <input type="radio" name="rad-tipo-vinc-cli" value="Cliente do Grupo" style="accent-color:#2563eb;">
                             Cliente do Grupo
                         </label>
                         <label style="display:flex;align-items:center;gap:6px;padding:8px 10px;border:1.5px solid #c4b5fd;border-radius:8px;cursor:pointer;font-size:0.8rem;font-weight:700;color:#5b21b6;background:#f5f3ff;">
-                            <input type="radio" name="rad-tipo-vinc-cli" value="Cliente Interveniente" ${tipoInicial === 'Cliente Interveniente' ? 'checked' : ''} style="accent-color:#7048e8;">
+                            <input type="radio" name="rad-tipo-vinc-cli" value="Cliente Interveniente" style="accent-color:#7048e8;">
                             Interveniente
                         </label>
                     </div>
+                    <div id="msg-erro-tipo-vinc-cli" style="display:none;margin-top:6px;font-size:0.76rem;font-weight:600;color:#dc2626;">
+                        Selecione uma das opções acima (Cliente Base, Cliente do Grupo ou Interveniente).
+                    </div>
                 </div>
 
-                <div id="box-sel-centralizador-parecido" style="margin-top:14px;display:${tipoInicial === 'Cliente Base' ? 'none' : 'block'};">
+                <div id="box-sel-centralizador-parecido" style="margin-top:14px;display:${temSimilares ? 'block' : 'none'};">
                     ${temSimilares ? `
                     <label style="display:block;font-size:0.75rem;font-weight:700;color:#b45309;margin-bottom:5px;">Clientes com nome parecido sugeridos (clique para selecionar):</label>
                     <div style="max-height:130px;overflow-y:auto;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;margin-bottom:10px;">
@@ -31996,9 +31998,11 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
                             </div>`;
                         }).join('')}
                     </div>` : ''}
-                    <label style="display:block;font-size:0.75rem;font-weight:700;color:#334155;margin-bottom:4px;">Vincular ao Cliente Base (Centralizador):</label>
-                    <input type="text" id="inp-cent-parecido-busca" value="${_escHtmlProp(centInicial)}" placeholder="Digite código, nome ou CPF/CNPJ do cliente centralizador..." style="width:100%;height:34px;padding:0 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.82rem;box-sizing:border-box;">
-                    <div id="drop-cent-parecido-results" style="max-height:130px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:6px;margin-top:4px;display:none;background:#fff;"></div>
+                    <div id="wrap-cent-parecido-combo" style="position:relative;">
+                        <label style="display:block;font-size:0.75rem;font-weight:700;color:#334155;margin-bottom:4px;">Vincular ao Cliente Base (Centralizador):</label>
+                        <input type="text" id="inp-cent-parecido-busca" value="${_escHtmlProp(centInicial)}" placeholder="Digite código, nome ou CPF/CNPJ do cliente centralizador..." style="width:100%;height:34px;padding:0 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:0.82rem;box-sizing:border-box;">
+                        <div id="drop-cent-parecido-results" style="max-height:130px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:6px;margin-top:4px;display:none;background:#fff;"></div>
+                    </div>
                 </div>
 
                 <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;">
@@ -32010,11 +32014,27 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
         document.body.appendChild(overlay);
 
         const boxCent = document.getElementById('box-sel-centralizador-parecido');
+        const wrapComboCent = document.getElementById('wrap-cent-parecido-combo');
         const inpCent = document.getElementById('inp-cent-parecido-busca');
         const dropRes = document.getElementById('drop-cent-parecido-results');
+        const msgErroTipo = document.getElementById('msg-erro-tipo-vinc-cli');
+
+        const fecharDropFora = (ev) => {
+            if (dropRes && wrapComboCent && !wrapComboCent.contains(ev.target)) {
+                dropRes.style.display = 'none';
+            }
+        };
+        document.addEventListener('mousedown', fecharDropFora, true);
+        document.addEventListener('focusin', fecharDropFora, true);
+        const removerOverlay = () => {
+            document.removeEventListener('mousedown', fecharDropFora, true);
+            document.removeEventListener('focusin', fecharDropFora, true);
+            overlay.remove();
+        };
 
         overlay.querySelectorAll('input[name="rad-tipo-vinc-cli"]').forEach(rad => {
             rad.onchange = () => {
+                if (msgErroTipo) msgErroTipo.style.display = 'none';
                 if (boxCent) boxCent.style.display = rad.value === 'Cliente Base' ? 'none' : 'block';
             };
         });
@@ -32023,12 +32043,6 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
             el.onclick = () => {
                 const v = el.getAttribute('data-cent-val') || '';
                 if (inpCent) inpCent.value = v;
-                const radGrupo = overlay.querySelector('input[name="rad-tipo-vinc-cli"][value="Cliente do Grupo"]');
-                const radAtual = overlay.querySelector('input[name="rad-tipo-vinc-cli"]:checked');
-                if (radAtual && radAtual.value === 'Cliente Base' && radGrupo) {
-                    radGrupo.checked = true;
-                    if (boxCent) boxCent.style.display = 'block';
-                }
             };
         });
 
@@ -32041,8 +32055,10 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
                 if (!matches.length) { dropRes.style.display = 'none'; return; }
                 dropRes.innerHTML = matches.map(c => {
                     const valC = c.codigo ? `${c.codigo} - ${c.nome_razao_social}` : c.nome_razao_social;
+                    const nomeIcone = typeof window.formatarNomeClienteComIcone === 'function' ? window.formatarNomeClienteComIcone(c, c.grupo_clientes, lista) : c.nome_razao_social;
+                    const exibC = c.codigo ? `${c.codigo} - ${nomeIcone}` : nomeIcone;
                     return `<div data-val="${_escHtmlProp(valC)}" style="padding:6px 10px;cursor:pointer;border-bottom:1px solid #f1f5f9;font-size:0.79rem;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#fff'">
-                        <b>${_escHtmlProp(valC)}</b> <span style="color:#64748b;">${_escHtmlProp(c.cpf_cnpj || '')}</span>
+                        <b>${_escHtmlProp(exibC)}</b> <span style="color:#64748b;">${_escHtmlProp(c.cpf_cnpj || '')}</span>
                     </div>`;
                 }).join('');
                 dropRes.style.display = 'block';
@@ -32056,13 +32072,18 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
         }
 
         document.getElementById('btn-cancel-parecido').onclick = () => {
-            overlay.remove();
+            removerOverlay();
             resolve({ confirmado: false });
         };
         document.getElementById('btn-confirm-parecido').onclick = () => {
-            const tipoSel = overlay.querySelector('input[name="rad-tipo-vinc-cli"]:checked')?.value || 'Cliente Base';
+            const radMarcado = overlay.querySelector('input[name="rad-tipo-vinc-cli"]:checked');
+            if (!radMarcado) {
+                if (msgErroTipo) msgErroTipo.style.display = 'block';
+                return;
+            }
+            const tipoSel = radMarcado.value;
             const centVal = tipoSel === 'Cliente Base' ? '' : (inpCent?.value || '').trim();
-            overlay.remove();
+            removerOverlay();
             resolve({
                 confirmado: true,
                 tipo_vinculo_grupo: tipoSel,
