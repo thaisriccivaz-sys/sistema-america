@@ -77,18 +77,24 @@ const PROP_COND_PAG = [
     'BOLETO - DDL 30 DIAS',
     'BOLETO - DDL 45 DIAS',
     'BOLETO - DDL 60 DIAS',
-    'PIX - 7 DIAS',
-    'PIX - 10 DIAS',
-    'PIX - 15 DIAS',
-    'PIX - 21 DIAS',
-    'PIX - 28 DIAS',
-    'PIX - 30 DIAS',
-    'PIX - 45 DIAS',
-    'PIX - 60 DIAS',
+    'PIX FATURADO',
     'PIX 100% ANTECIPADO',
     'PIX 50% RESERVA + 50% ANTES DA ENTREGA',
     'REMESSA SEM COBRANÇA'
 ];
+
+window.extrairDadosCondicaoPixFaturado = function(rawVal) {
+    const s = String(rawVal || '').trim();
+    if (!s) return { ehPixFaturado: false, dias: '' };
+    const up = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    if (up === 'PIX FATURADO') return { ehPixFaturado: true, dias: '' };
+    const mFat = up.match(/^PIX\s*FATURADO\s*(?:-\s*)?(\d+)\s*DIAS?$/i);
+    if (mFat) return { ehPixFaturado: true, dias: String(parseInt(mFat[1], 10) || '') };
+    const mAntigo = up.match(/^PIX\s*-\s*(?:DDL\s*)?(\d+)\s*DIAS?$/i);
+    if (mAntigo) return { ehPixFaturado: true, dias: String(parseInt(mAntigo[1], 10) || '') };
+    return { ehPixFaturado: false, dias: '' };
+};
+
 window.normalizarValorCondicaoPagamentoLista = function(rawVal) {
     const s = String(rawVal || '').trim();
     if (!s) return '';
@@ -96,9 +102,49 @@ window.normalizarValorCondicaoPagamentoLista = function(rawVal) {
     if (up === 'BOLETO ADIANTADO' || up === 'BOLETO ANTECIPADO') return 'BOLETO ANTECIPADO';
     if (up === 'PIX 100% ADIANTADO' || up === 'PIX 100% ANTECIPADO') return 'PIX 100% ANTECIPADO';
     if (up === 'REMESSA SEM COBRANCA' || up === 'REMESSA SEM COBRANÇA') return 'REMESSA SEM COBRANÇA';
-    const mPixDdl = up.match(/^PIX\s*-\s*DDL\s+(\d+\s+DIAS)$/i);
-    if (mPixDdl) return `PIX - ${mPixDdl[1].toUpperCase()}`;
+    const infoPixFat = window.extrairDadosCondicaoPixFaturado(s);
+    if (infoPixFat.ehPixFaturado) return 'PIX FATURADO';
     return s;
+};
+
+window.obterCondicaoPagamentoCompletaForm = function(propFallback = null) {
+    const sel = document.getElementById('prop-cond-pag');
+    if (sel) {
+        const valSel = String(sel.value || '').trim();
+        if (valSel === 'PIX FATURADO') {
+            const diasRaw = String(document.getElementById('prop-pix-faturado-dias')?.value || '').replace(/\D/g, '');
+            const diasNum = parseInt(diasRaw, 10);
+            if (!isNaN(diasNum) && diasNum > 0) {
+                return `PIX FATURADO - ${diasNum} ${diasNum === 1 ? 'DIA' : 'DIAS'}`;
+            }
+            return 'PIX FATURADO';
+        }
+        return valSel;
+    }
+    const rawProp = String((propFallback && propFallback.condicao_pagamento) || '').trim();
+    const infoOld = window.extrairDadosCondicaoPixFaturado(rawProp);
+    if (infoOld.ehPixFaturado && infoOld.dias) {
+        const dn = parseInt(infoOld.dias, 10);
+        return `PIX FATURADO - ${dn} ${dn === 1 ? 'DIA' : 'DIAS'}`;
+    }
+    return rawProp;
+};
+
+window.sincronizarVisibilidadeDiasPixFaturado = function() {
+    const sel = document.getElementById('prop-cond-pag');
+    const wrap = document.getElementById('prop-pix-faturado-dias-wrap');
+    if (!wrap || !sel) return;
+    const isPixFat = String(sel.value || '').trim() === 'PIX FATURADO';
+    wrap.style.display = isPixFat ? 'inline-flex' : 'none';
+};
+
+window.onInputDiasPixFaturadoProposta = function(inpEl) {
+    if (inpEl) {
+        const limpo = String(inpEl.value || '').replace(/[^\d]/g, '');
+        if (inpEl.value !== limpo) inpEl.value = limpo;
+    }
+    if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
+    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
 };
 const PROP_LOCAIS = ['AMERICA RENTAL', 'Filial SP', 'Filial RJ', 'Filial BH', 'Filial Campinas'];
 const PROP_TRANSPORTADORAS = ['', 'América Rental', 'Terceirizado', 'Cliente Retira'];
@@ -173,10 +219,11 @@ window.renderBadgeFaseNegociacaoHtml = function(faseRaw) {
 
 const CONTRATO_SITUACOES_CONFIG = [
     { nome: 'EM ELABORAÇÃO',                          cor: 'ORANGE',  bg: '#ffedd5', text: '#c2410c', border: '#fed7aa', status: 'Aberto',  icon: 'ph-pencil' },
+    { nome: 'CONTRATO ENVIADO PARA ASSINATURA',       cor: 'TEAL',    bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', status: 'Aberto',  icon: 'ph-paper-plane-tilt', somenteAutomatico: true, apenasQuandoAtivo: true },
     { nome: 'ENVIADO PARA ASSINATURA DIGITAL',        cor: 'TEAL',    bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', status: 'Aberto',  icon: 'ph-paper-plane-tilt', somenteAutomatico: true, apenasQuandoAtivo: true },
-    { nome: 'ENVIADO PARA ASSINATURA',                cor: 'TEAL',    bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', status: 'Aberto',  icon: 'ph-paper-plane-tilt', somenteAutomatico: true, ocultoContrato: true },
     { nome: 'CONTRATO DIGITAL ASSINADO',              cor: 'GREEN',   bg: '#d1fae5', text: '#047857', border: '#6ee7b7', status: 'Ativo',   icon: 'ph-seal-check', somenteAutomatico: true, apenasQuandoAtivo: true },
     { nome: 'CONTRATO ASSINADO',                      cor: 'GREEN',   bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', status: 'Ativo',   icon: 'ph-signature' },
+    { nome: 'ADITIVO ADICIONADO',                     cor: 'AMBER',   bg: '#fef3c7', text: '#b45309', border: '#fcd34d', status: 'Ativo',   icon: 'ph-file-plus', somenteAutomatico: true, apenasQuandoAtivo: true },
     { nome: 'SOLICITAÇÃO DE RETIRADA EM ANDAMENTO',   cor: 'RED',     bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', status: 'Ativo',   icon: 'ph-truck', ocultoContrato: true, sempreOcultoContrato: true },
     { nome: 'ENTREGUE - LIBERADO PARA FATURAMENTO',   cor: 'DEFAULT', bg: '#dbeafe', text: '#1d4ed8', border: '#bfdbfe', status: 'Ativo',   icon: 'ph-receipt', ocultoContrato: true },
     { nome: 'REPROVADO | CANCELADO',                  cor: 'RED',     bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', status: 'Fechado', icon: 'ph-x-circle' },
@@ -193,6 +240,9 @@ window.obterConfigSituacaoContrato = function(sitRaw) {
     }
     if (!s || s === 'EM ELABORACAO' || s === 'AGUARDANDO ASSINATURA' || s === 'APROVADA' || s === 'APROVADO') {
         return CONTRATO_SITUACOES_CONFIG[0];
+    }
+    if (s === 'ENVIADO PARA ASSINATURA' || s === 'CONTRATO ENVIADO' || s === 'CONTRATO ENVIADO PARA ASSINATURA') {
+        return CONTRATO_SITUACOES_CONFIG.find(c => c.nome === 'CONTRATO ENVIADO PARA ASSINATURA') || CONTRATO_SITUACOES_CONFIG[1];
     }
     if (s === 'CONTRATO ASSINADO/ENTREGA LIBERADA') {
         return CONTRATO_SITUACOES_CONFIG.find(c => c.nome === 'CONTRATO ASSINADO') || CONTRATO_SITUACOES_CONFIG[4];
@@ -276,10 +326,18 @@ window.gerarHtmlBotoesAditivosTopoContrato = function(propContrato) {
     if (aditivos.length <= 2) {
         return aditivos.map(ad => {
             const cod = String(ad.codigo || ad.id || '').padStart(2, '0');
-            return `<button type="button" onclick="window.abrirPropostaDiretoId(${Number(ad.id)})" title="Abrir Proposta do Aditivo nº ${esc(cod)}" style="background:#f59e0b; color:#0f172a; border:1px solid #d97706; padding:0.45rem 0.85rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#d97706'; this.style.color='#ffffff';" onmouseout="this.style.background='#f59e0b'; this.style.color='#0f172a';" onfocus="this.blur()"><i class="ph ph-file-plus" style="font-size:1rem;"></i> <span>Aditivo nº ${esc(cod)}</span></button>`;
+            const osAdAtiva = typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(ad);
+            const numOsAd = String(ad.numero_os || '').trim();
+            const btnAd = `<button type="button" onclick="window.abrirPropostaDiretoId(${Number(ad.id)})" title="Abrir Proposta do Aditivo nº ${esc(cod)}" style="background:#f59e0b; color:#0f172a; border:1px solid #d97706; padding:0.45rem 0.85rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#d97706'; this.style.color='#ffffff';" onmouseout="this.style.background='#f59e0b'; this.style.color='#0f172a';" onfocus="this.blur()"><i class="ph ph-file-plus" style="font-size:1rem;"></i> <span>Aditivo nº ${esc(cod)}</span></button>`;
+            const btnOsAd = (osAdAtiva && numOsAd)
+                ? `<button type="button" onclick="window.abrirOsComercialDaProposta(${Number(ad.id)})" title="Abrir OS de Aditivo Nº ${esc(numOsAd)}" style="background:#16a34a; color:#ffffff; border:1px solid #15803d; padding:0.45rem 0.85rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()"><i class="ph ph-clipboard-text" style="font-size:1rem;"></i> <span>OS Nº ${esc(numOsAd)}</span></button>`
+                : '';
+            return btnAd + btnOsAd;
         }).join('');
     }
-    return `<button type="button" onclick="window.abrirPopupAditivosDoContrato(${Number(propContrato.id)})" title="Visualizar os ${aditivos.length} aditivos vinculados a este contrato" style="background:#f59e0b; color:#0f172a; border:1px solid #d97706; padding:0.45rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#d97706'; this.style.color='#ffffff';" onmouseout="this.style.background='#f59e0b'; this.style.color='#0f172a';" onfocus="this.blur()"><i class="ph ph-files" style="font-size:1rem;"></i> <span>Aditivos</span></button>`;
+    const osAdsAtivas = aditivos.filter(ad => typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(ad) && String(ad.numero_os || '').trim());
+    const badgeQtdOsAd = osAdsAtivas.length > 0 ? ` (${osAdsAtivas.length} OS)` : '';
+    return `<button type="button" onclick="window.abrirPopupAditivosDoContrato(${Number(propContrato.id)})" title="Visualizar os ${aditivos.length} aditivos vinculados a este contrato" style="background:#f59e0b; color:#0f172a; border:1px solid #d97706; padding:0.45rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#d97706'; this.style.color='#ffffff';" onmouseout="this.style.background='#f59e0b'; this.style.color='#0f172a';" onfocus="this.blur()"><i class="ph ph-files" style="font-size:1rem;"></i> <span>Aditivos${esc(badgeQtdOsAd)}</span></button>`;
 };
 
 window.renderizarBotoesAditivosTopoContrato = function(propOverride = null) {
@@ -306,6 +364,7 @@ window.abrirPopupAditivosDoContrato = function(contratoId) {
     }
     const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const numCt = String((prop && (prop.contrato || prop.codigo)) || '').padStart(2, '0');
+    const ctrTemOsBase = Boolean(prop && typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(prop));
     const rowsHtml = aditivos.map(ad => {
         const cod = String(ad.codigo || ad.id || '').padStart(2, '0');
         const fase = String(ad.fase_negociacao || 'Em Elaboração').trim();
@@ -316,26 +375,34 @@ window.abrirPopupAditivosDoContrato = function(contratoId) {
         const opRaw = String(ad.aditivo_operacao || 'adicionar').trim().toLowerCase();
         const opLbl = opRaw === 'substituir' ? 'Substituir' : (opRaw === 'adicionar_manutencao' ? 'Adicionar Manutenção' : 'Adicionar');
         const dataCad = ad.data_cadastro ? String(ad.data_cadastro).split('T')[0].split('-').reverse().join('/') : '';
+        const osAdAtiva = typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(ad);
+        const numOsAd = String(ad.numero_os || '').trim();
+        const btnOsInline = (osAdAtiva && numOsAd)
+            ? `<button type="button" onclick="event.stopPropagation(); Swal.close(); window.abrirOsComercialDaProposta(${Number(ad.id)});" style="background:#16a34a; color:#ffffff; border:1px solid #15803d; border-radius:6px; padding:4px 10px; font-size:0.74rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;"><i class="ph ph-clipboard-text"></i> OS Nº ${esc(numOsAd)}</button>`
+            : ((assinado && ctrTemOsBase)
+                ? `<button type="button" onclick="event.stopPropagation(); Swal.close(); window.gerarOsComercialDoContrato(${Number(ad.id)});" style="background:#0284c7; color:#ffffff; border:1px solid #0369a1; border-radius:6px; padding:4px 10px; font-size:0.74rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;"><i class="ph ph-plus-circle"></i> Gerar OS A</button>`
+                : '');
         return `
-            <button type="button" onclick="Swal.close(); window.abrirPropostaDiretoId(${Number(ad.id)});" style="width:100%; text-align:left; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; transition:all 0.15s;" onmouseover="this.style.borderColor='#2563eb'; this.style.background='#eff6ff';" onmouseout="this.style.borderColor='#cbd5e1'; this.style.background='#ffffff';">
+            <div onclick="Swal.close(); window.abrirPropostaDiretoId(${Number(ad.id)});" style="width:100%; text-align:left; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; transition:all 0.15s; box-sizing:border-box;" onmouseover="this.style.borderColor='#2563eb'; this.style.background='#eff6ff';" onmouseout="this.style.borderColor='#cbd5e1'; this.style.background='#ffffff';">
                 <div style="display:flex; flex-direction:column; gap:3px;">
-                    <div style="font-weight:800; font-size:0.9rem; color:#0f172a; display:flex; align-items:center; gap:6px;">
+                    <div style="font-weight:800; font-size:0.9rem; color:#0f172a; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                         <i class="ph ph-file-plus" style="color:#d97706; font-size:1.05rem;"></i>
                         <span>Aditivo nº ${esc(cod)}</span>
                         <span style="font-size:0.7rem; font-weight:700; padding:1px 7px; border-radius:999px; background:#e0f2fe; color:#0369a1;">${esc(opLbl)}</span>
                     </div>
                     ${dataCad ? `<div style="font-size:0.75rem; color:#64748b;">Cadastrado em ${esc(dataCad)}</div>` : ''}
                 </div>
-                <div style="display:flex; align-items:center; gap:8px;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+                    ${btnOsInline}
                     <span style="font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:999px; background:${corBg}; color:${corTxt};">${esc(fase)}</span>
                     <i class="ph ph-arrow-square-out" style="font-size:1.05rem; color:#2563eb;"></i>
                 </div>
-            </button>
+            </div>
         `;
     }).join('');
     Swal.fire({
         title: `Aditivos do Contrato Nº ${esc(numCt)}`,
-        width: '560px',
+        width: '620px',
         html: `<div style="display:flex; flex-direction:column; gap:8px; margin-top:6px; max-height:60vh; overflow-y:auto; padding-right:2px; font-family:'Inter',sans-serif;">${rowsHtml}</div>`,
         showConfirmButton: false,
         showCloseButton: true,
@@ -346,19 +413,50 @@ window.abrirPopupAditivosDoContrato = function(contratoId) {
 
 window.contratoSalvoPermiteGerarOs = function(prop, sitTelaOpcional) {
     if (!prop || !prop.id) return false;
-    if (window._modoTelaComercial !== 'contrato') return false;
     if (window.propostaTemOsAtiva(prop)) return false;
     const normSit = (s) => String(s || '')
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .toUpperCase().replace(/\s+/g, ' ').trim();
+    const tipoLimpo = String(prop.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+
+    if (window._modoTelaComercial !== 'contrato') {
+        const faseNorm = normSit(prop.fase_negociacao);
+        const assinafyOk = String(prop.assinafy_status || '').trim().toLowerCase() === 'assinado'
+            || Boolean(prop.assinafy_signed_r2_key)
+            || Boolean(prop.assinafy_signed_at);
+        const assinadoProp = assinafyOk || ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA'].includes(faseNorm);
+        if (!assinadoProp) return false;
+
+        if (tipoLimpo === 'ADITIVO') {
+            const vincId = Number(prop.contrato_vinculado_id || 0);
+            const vincNum = String(prop.contrato_vinculado || '').trim().replace(/^0+/, '').toUpperCase();
+            const propBase = (_propostasData || []).find(p => {
+                if (!p || Number(p.id) === Number(prop.id)) return false;
+                if (vincId > 0 && Number(p.id) === vincId) return true;
+                const cNum = String(p.contrato || '').trim().replace(/^0+/, '').toUpperCase();
+                return Boolean(vincNum && cNum && cNum === vincNum);
+            });
+            return Boolean(propBase && window.propostaTemOsAtiva(propBase));
+        }
+        if ((tipoLimpo === 'VENDA' || tipoLimpo === 'VENDAS') && !String(prop.contrato || '').trim()) {
+            return faseNorm === 'PROPOSTA ASSINADA' || assinafyOk;
+        }
+        return false;
+    }
+
+    const sitPermitidas = [
+        'CONTRATO ASSINADO',
+        'CONTRATO DIGITAL ASSINADO',
+        'ADITIVO ADICIONADO',
+        'NAO ASSINA CONTRATO - ENTREGA LIBERADA'
+    ];
     const sitSalvaNorm = normSit(prop.situacao_contrato);
-    const salvoComoAssinado = sitSalvaNorm === 'CONTRATO ASSINADO';
-    if (!salvoComoAssinado) return false;
+    if (!sitPermitidas.includes(sitSalvaNorm)) return false;
     const sitTelaRaw = sitTelaOpcional !== undefined
         ? sitTelaOpcional
         : (document.getElementById('prop-fase') ? document.getElementById('prop-fase').value : prop.situacao_contrato);
     const sitTelaNorm = normSit(sitTelaRaw);
-    return sitTelaNorm === 'CONTRATO ASSINADO';
+    return sitPermitidas.includes(sitTelaNorm);
 };
 
 window.propostaVirouContrato = function(prop) {
@@ -1420,7 +1518,7 @@ window.salvarDadosAtuaisContratoAntesUploadPdf = async function() {
         endereco_instalacao: (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda(tipo)) ? '' : obter('prop-endereco'),
         desconto_percent: obterN('prop-desc-pct'),
         desconto_reais: obterN('prop-desc-rs'),
-        condicao_pagamento: obter('prop-cond-pag') || propExistente.condicao_pagamento || '',
+        condicao_pagamento: window.obterCondicaoPagamentoCompletaForm(propExistente) || propExistente.condicao_pagamento || '',
         representante: obter('prop-representante') || propExistente.representante || '',
         transportadora: obter('prop-transportadora') || propExistente.transportadora || '',
         tipo_frete: obter('prop-tipo-frete') || propExistente.tipo_frete || '',
@@ -1499,7 +1597,7 @@ window.clicarAnexarPdfAssinaturaContrato = function(modo) {
         ? 'anexar um PDF assinado no contrato'
         : 'anexar um PDF de contrato personalizado para assinatura via Assinafy';
     if (typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function') {
-        if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, descAcao)) return;
+        if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, descAcao, modo === 'fisico_assinado')) return;
     }
     if (modo === 'assinafy_pdf' && typeof window.iniciarNovoEnvioAssinaturaContrato === 'function') {
         window.iniciarNovoEnvioAssinaturaContrato();
@@ -1527,7 +1625,7 @@ window.uploadPdfAssinaturaContrato = async function(modo, fileList, btnId = '') 
         ? 'anexar um PDF assinado no contrato'
         : 'anexar um PDF de contrato personalizado para assinatura via Assinafy';
     if (typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function') {
-        if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, descAcao)) {
+        if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, descAcao, modo === 'fisico_assinado')) {
             if (inpEl) inpEl.value = '';
             return;
         }
@@ -1544,7 +1642,6 @@ window.uploadPdfAssinaturaContrato = async function(modo, fileList, btnId = '') 
         window.ativarLoadingBotao(btnEl, 'Anexando...');
     }
     try {
-        await window.salvarDadosAtuaisContratoAntesUploadPdf();
         const fd = new FormData();
         fd.append('modo', modo);
         fd.append('arquivo', file);
@@ -1629,12 +1726,30 @@ window.atualizarVisibilidadeQuadroAssinaturaDigital = function(tipoOverride = nu
     }
 };
 
-window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null) {
+window.contratoEstaEmSituacaoEnviadoOuAssinado = function(prop) {
+    if (!prop) return false;
+    const s = String(prop.situacao_contrato || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase().replace(/\s+/g, ' ').trim();
+    return [
+        'CONTRATO ENVIADO PARA ASSINATURA',
+        'ENVIADO PARA ASSINATURA',
+        'CONTRATO ENVIADO',
+        'ENVIADO PARA ASSINATURA DIGITAL',
+        'CONTRATO ASSINADO',
+        'CONTRATO DIGITAL ASSINADO'
+    ].includes(s);
+};
+
+window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null, opcoes = {}) {
     const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || {};
     const ehModoCtr = window._modoTelaComercial === 'contrato';
+    const apenasSalvo = Boolean(opcoes && opcoes.apenasSalvo);
     const obterVal = (idDom, campoProp) => {
-        const el = document.getElementById(idDom);
-        if (el && el.value !== undefined) return String(el.value || '').trim();
+        if (!apenasSalvo) {
+            const el = document.getElementById(idDom);
+            if (el && el.value !== undefined) return String(el.value || '').trim();
+        }
         return String(prop[campoProp] || '').trim();
     };
     const pendentes = [];
@@ -1652,7 +1767,9 @@ window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null) 
         : clienteRaw.replace(/^[💎🥇🥈🥉]\s*/, '').trim();
     const contato = obterVal('prop-contato', 'contato_nome');
     const perIni = obterVal('prop-periodo-ini', 'periodo_inicio');
-    const condPag = obterVal('prop-cond-pag', 'condicao_pagamento');
+    const condPag = !apenasSalvo && typeof window.obterCondicaoPagamentoCompletaForm === 'function'
+        ? window.obterCondicaoPagamentoCompletaForm(prop)
+        : String(prop.condicao_pagamento || '').trim();
 
     if (!tipo) addPend('Tipo *', 'prop-tipo');
     if (!dataCad) addPend('Data de Cadastro *', 'prop-data-cadastro');
@@ -1693,9 +1810,13 @@ window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null) 
         const nomeEv = obterVal('prop-nome-evento', 'nome_evento');
         if (!nomeEv) addPend('Nome do Evento *', 'prop-nome-evento');
     }
-    if (!condPag) addPend('Condição de Pagamento *', 'prop-cond-pag');
+    if (!condPag) {
+        addPend('Condição de Pagamento *', 'prop-cond-pag');
+    } else if (/^PIX\s*FATURADO$/i.test(condPag.trim())) {
+        addPend('Quantidade de dias do PIX Faturado *', 'prop-pix-faturado-dias');
+    }
 
-    const prods = Array.isArray(window._propProdutosAdicionados) && window._propProdutosAdicionados.length > 0
+    const prods = (!apenasSalvo && Array.isArray(window._propProdutosAdicionados) && window._propProdutosAdicionados.length > 0)
         ? window._propProdutosAdicionados.filter(p => p && !p._substituido_por_aditivo)
         : (() => {
             try {
@@ -1703,7 +1824,7 @@ window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null) 
                 return Array.isArray(arr) ? arr.filter(p => p && !p._substituido_por_aditivo) : [];
             } catch (_) { return []; }
         })();
-    const servs = Array.isArray(window._propServicosAdicionados) && window._propServicosAdicionados.length > 0
+    const servs = (!apenasSalvo && Array.isArray(window._propServicosAdicionados) && window._propServicosAdicionados.length > 0)
         ? window._propServicosAdicionados.filter(s => s && !s._substituido_por_aditivo)
         : (() => {
             try {
@@ -1738,7 +1859,7 @@ window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null) 
     }
 
     if (ehModoCtr) {
-        let respObj = (window._propResponsaveisContrato && typeof window._propResponsaveisContrato === 'object')
+        let respObj = (!apenasSalvo && window._propResponsaveisContrato && typeof window._propResponsaveisContrato === 'object')
             ? window._propResponsaveisContrato
             : null;
         if (!respObj && prop.contatos_responsaveis_contrato_json) {
@@ -1758,16 +1879,43 @@ window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null) 
     return { ok: pendentes.length === 0, pendentes, primeiroFocusId };
 };
 
-window.validarTodosCamposObrigatoriosContratoParaAcao = function(propOverride = null, nomeAcao = 'continuar') {
+window.validarTodosCamposObrigatoriosContratoParaAcao = function(propOverride = null, nomeAcao = 'continuar', exigirEnviado = false) {
     if (window._modoTelaComercial !== 'contrato') return true;
-    const verif = window.obterCamposObrigatoriosPendentesProposta(propOverride);
-    if (!verif.ok) {
+    const propSalva = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
+    const verifTela = window.obterCamposObrigatoriosPendentesProposta(propSalva);
+    if (!verifTela.ok) {
         Swal.fire({
             icon: 'warning',
             title: 'Campos Obrigatórios Pendentes',
-            html: `Para <strong>${_escHtmlProp(nomeAcao)}</strong>, todos os campos obrigatórios do contrato devem estar preenchidos:<br><div style="margin-top:8px;text-align:left;background:#fff7ed;border:1px solid #fed7aa;padding:8px 12px;border-radius:8px;color:#9a3412;font-weight:700;font-size:0.84rem;">${verif.pendentes.map(c => `• ${_escHtmlProp(c)}`).join('<br>')}</div>`
+            html: `Para <strong>${_escHtmlProp(nomeAcao)}</strong>, todos os campos obrigatórios do contrato devem estar preenchidos e salvos:<br><div style="margin-top:8px;text-align:left;background:#fff7ed;border:1px solid #fed7aa;padding:8px 12px;border-radius:8px;color:#9a3412;font-weight:700;font-size:0.84rem;">${verifTela.pendentes.map(c => `• ${_escHtmlProp(c)}`).join('<br>')}</div>`
         });
-        if (verif.primeiroFocusId) document.getElementById(verif.primeiroFocusId)?.focus();
+        if (verifTela.primeiroFocusId) document.getElementById(verifTela.primeiroFocusId)?.focus();
+        return false;
+    }
+    if (Boolean(window._propFormEditadoNaoSalvo)) {
+        Swal.fire({
+            icon: 'warning',
+            title: 'Salve o Contrato Primeiro',
+            html: `Para <strong>${_escHtmlProp(nomeAcao)}</strong>, não basta preencher os campos na tela: clique primeiro no botão verde <strong>Salvar</strong> no topo do contrato.`
+        });
+        return false;
+    }
+    const verifSalvo = window.obterCamposObrigatoriosPendentesProposta(propSalva, { apenasSalvo: true });
+    if (!verifSalvo.ok) {
+        Swal.fire({
+            icon: 'warning',
+            title: 'Informações Obrigatórias Não Salvas',
+            html: `Para <strong>${_escHtmlProp(nomeAcao)}</strong>, preencha e clique em <strong>Salvar</strong> para gravar todos os campos obrigatórios do contrato:<br><div style="margin-top:8px;text-align:left;background:#fff7ed;border:1px solid #fed7aa;padding:8px 12px;border-radius:8px;color:#9a3412;font-weight:700;font-size:0.84rem;">${verifSalvo.pendentes.map(c => `• ${_escHtmlProp(c)}`).join('<br>')}</div>`
+        });
+        if (verifSalvo.primeiroFocusId) document.getElementById(verifSalvo.primeiroFocusId)?.focus();
+        return false;
+    }
+    if (exigirEnviado && !window.contratoEstaEmSituacaoEnviadoOuAssinado(propSalva)) {
+        Swal.fire({
+            icon: 'warning',
+            title: 'Envie o Contrato Primeiro',
+            html: `Apenas é possível anexar o contrato assinado depois que a situação do contrato estiver como <strong>CONTRATO ENVIADO PARA ASSINATURA</strong>.<br><br>Baixe o PDF ou envie o contrato por WhatsApp ou E-mail primeiro.`
+        });
         return false;
     }
     return true;
@@ -1827,11 +1975,17 @@ window.propostaOuContratoProntoParaEnviarAssinaturaQuadro = function(propOverrid
     const propRef = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
     const temRespLegal = window.listaSignatariosTemResponsavelLegal();
     if (ehModoContrato) {
-        const verifCtr = window.obterCamposObrigatoriosPendentesProposta(propRef);
+        if (Boolean(window._propFormEditadoNaoSalvo)) {
+            return {
+                ok: false,
+                motivo: 'Salve as alterações do contrato clicando no botão verde Salvar no topo antes de enviar para assinatura.'
+            };
+        }
+        const verifCtr = window.obterCamposObrigatoriosPendentesProposta(propRef, { apenasSalvo: true });
         if (!verifCtr.ok) {
             return {
                 ok: false,
-                motivo: `Preencha todos os campos obrigatórios do contrato antes de enviar para assinatura (${verifCtr.pendentes.join(', ')}).`
+                motivo: `Preencha e salve todos os campos obrigatórios do contrato antes de enviar para assinatura (${verifCtr.pendentes.join(', ')}).`
             };
         }
         const modoAssin = typeof window.obterModoAssinaturaContratoAtual === 'function'
@@ -2276,7 +2430,7 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         endereco_instalacao: (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda(tipo)) ? '' : obter('prop-endereco'),
         desconto_percent: obterN('prop-desc-pct'),
         desconto_reais: obterN('prop-desc-rs'),
-        condicao_pagamento: obter('prop-cond-pag'),
+        condicao_pagamento: window.obterCondicaoPagamentoCompletaForm(),
         representante: obter('prop-representante'),
         transportadora: obter('prop-transportadora'),
         tipo_frete: obter('prop-tipo-frete'),
@@ -6162,7 +6316,9 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
     const perIni = fmtDataBr(lerCampo('prop-periodo-ini', 'periodo_inicio', ''));
     const perFim = fmtDataBr(lerCampo('prop-periodo-fim', 'periodo_fim', ''));
     const diasCtr = parseInt(lerCampo('prop-dias', 'dias_contrato', '0'), 10) || 0;
-    const condPag = lerCampo('prop-cond-pag', 'condicao_pagamento', '');
+    const condPag = usarDom && typeof window.obterCondicaoPagamentoCompletaForm === 'function'
+        ? window.obterCondicaoPagamentoCompletaForm(prop)
+        : lerCampo('prop-cond-pag', 'condicao_pagamento', '');
     const condPagDomEl = usarDom ? document.getElementById('prop-cond-pag') : null;
     const condPagVermelho = Boolean(condPagDomEl && (condPagDomEl.classList.contains('cond-pag-score-baixo') || condPagDomEl.classList.contains('cond-pag-faturamento-bloqueado')));
     const nomeEvento = ehEvento ? lerCampo('prop-nome-evento', 'nome_evento', '') : '';
@@ -6711,7 +6867,7 @@ function _renderFormPropostaInt() {
                         <button type="button" id="btn-prop-abrir-os-comercial" onclick="window.abrirOsComercialDaProposta(${id || 'null'})" title="Abrir a OS Nº ${_escHtmlProp(v('numero_os') || '01')} na tela de OS do Comercial" style="display:${(!isNovo && typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(prop)) ? 'inline-flex' : 'none'}; background:#16a34a; color:#ffffff; border:1px solid #15803d; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
                             <i class="ph ph-clipboard-text" style="font-size:1rem;"></i> <span id="lbl-btn-prop-abrir-os-comercial">OS Nº ${_escHtmlProp(v('numero_os') || '01')}</span>
                         </button>
-                        <button type="button" id="btn-prop-estornar-os-contrato" onclick="window.estornarOsComercialDoContrato(${id || 'null'})" title="Estornar a OS vinculada para liberar alteração da situação do contrato" style="display:${(!isNovo && window._modoTelaComercial === 'contrato' && typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(prop)) ? 'inline-flex' : 'none'}; background:#64748b; color:#ffffff; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#475569'" onmouseout="this.style.background='#64748b'" onfocus="this.blur()">
+                        <button type="button" id="btn-prop-estornar-os-contrato" onclick="window.estornarOsComercialDoContrato(${id || 'null'})" title="Estornar a OS vinculada" style="display:${(!isNovo && typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(prop)) ? 'inline-flex' : 'none'}; background:#64748b; color:#ffffff; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#475569'" onmouseout="this.style.background='#64748b'" onfocus="this.blur()">
                             <i class="ph ph-arrow-counter-clockwise" style="font-size:1rem;"></i> <span>Estornar OS</span>
                         </button>
                         <button type="button" id="btn-prop-abrir-contrato" onclick="window.abrirContratoDaProposta(${id || 'null'})" style="display:${(window._modoTelaComercial !== 'contrato' && Boolean(v('contrato') && String(v('contrato')).trim()) && String(v('tipo') || '').trim().toUpperCase().replace(/^PROPOSTA\\s+/i, '') !== 'ADITIVO') ? 'inline-flex' : 'none'}; background:#eab308; color:#0f172a; border:1px solid #ca8a04; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'" onfocus="this.blur()">
@@ -7157,6 +7313,9 @@ function _renderFormPropostaInt() {
                                     if (!rawValAtual && (!prop || !prop.id) && v('tipo') && typeof window.obterCondicaoPagamentoPadraoPorTipo === 'function') {
                                         rawValAtual = String(window.obterCondicaoPagamentoPadraoPorTipo(v('tipo')) || '').trim();
                                     }
+                                    const infoPixFatInit = typeof window.extrairDadosCondicaoPixFaturado === 'function'
+                                        ? window.extrairDadosCondicaoPixFaturado(rawValAtual)
+                                        : { ehPixFaturado: false, dias: '' };
                                     const valNorm = typeof window.normalizarValorCondicaoPagamentoLista === 'function'
                                         ? window.normalizarValorCondicaoPagamentoLista(rawValAtual)
                                         : rawValAtual;
@@ -7166,10 +7325,17 @@ function _renderFormPropostaInt() {
                                     }
                                     const valAtual = lista.includes(valNorm) ? valNorm : '';
                                     const condSalvaLiberada = (prop && prop.id && valAtual) ? String(valAtual).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim() : '';
-                                    return `<select id="prop-cond-pag" data-valor-anterior="${_escHtmlProp(valAtual)}" data-senha-gestor-liberada="${_escHtmlProp(condSalvaLiberada)}" onfocus="this.setAttribute('data-valor-anterior', this.value || '');" onchange="if(typeof window.onChangeCondicaoPagamentoProposta === 'function') window.onChangeCondicaoPagamentoProposta(this);" style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;">
-                                        <option value="">-- Selecione --</option>
-                                        ${lista.map(c => `<option value="${_escHtmlProp(c)}" ${valAtual===c?'selected':''}>${_escHtmlProp(c)}</option>`).join('')}
-                                    </select>`;
+                                    const mostrarDiasPixFat = valAtual === 'PIX FATURADO';
+                                    return `<div style="display:flex; align-items:center; gap:6px; width:100%;">
+                                        <select id="prop-cond-pag" data-valor-anterior="${_escHtmlProp(valAtual)}" data-senha-gestor-liberada="${_escHtmlProp(condSalvaLiberada)}" onfocus="this.setAttribute('data-valor-anterior', this.value || '');" onchange="if(typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') window.sincronizarVisibilidadeDiasPixFaturado(); if(typeof window.onChangeCondicaoPagamentoProposta === 'function') window.onChangeCondicaoPagamentoProposta(this);" style="flex:1;min-width:0;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;">
+                                            <option value="">-- Selecione --</option>
+                                            ${lista.map(c => `<option value="${_escHtmlProp(c)}" ${valAtual===c?'selected':''}>${_escHtmlProp(c)}</option>`).join('')}
+                                        </select>
+                                        <div id="prop-pix-faturado-dias-wrap" style="display:${mostrarDiasPixFat ? 'inline-flex' : 'none'}; align-items:center; gap:4px; flex-shrink:0;" title="Informe a quantidade de dias em que o PIX será faturado">
+                                            <input type="number" id="prop-pix-faturado-dias" min="1" max="365" step="1" value="${_escHtmlProp(infoPixFatInit.dias || '')}" placeholder="Dias" oninput="window.onInputDiasPixFaturadoProposta(this)" style="width:72px; padding:0.52rem 0.4rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; font-weight:700; text-align:center; background:#fff; box-sizing:border-box; text-transform:none !important;">
+                                            <span style="font-size:0.76rem; font-weight:700; color:#475569;">dias</span>
+                                        </div>
+                                    </div>`;
                                 })()}
                             </div>
                         </div>
@@ -7622,18 +7788,20 @@ function _renderFormPropostaInt() {
                         </div>
                     </div>
 
-                    <!-- Seção: Anexos (Exclusiva na tela de Contratos — fechada por padrão com seta para baixo) -->
-                    <div id="prop-secao-anexos" style="display:${isModoContratoRender ? 'block' : 'none'}; background:#fefce8; border:1.5px solid #fde047; border-radius:9px; padding:0.65rem 0.9rem; margin-bottom:0.65rem;">
+                    <!-- Seção: Anexos (Disponível na Proposta e no Contrato — fechada por padrão com seta para baixo) -->
+                    <div id="prop-secao-anexos" style="display:block; background:#fefce8; border:1.5px solid #fde047; border-radius:9px; padding:0.65rem 0.9rem; margin-bottom:0.65rem;">
                         <div onclick="window.toggleSecaoContratoAccordion('anexos', event)" style="display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; user-select:none;">
                             <h4 style="margin:0; font-size:0.82rem; color:#854d0e; font-weight:800; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em;">
                                 <i class="ph ph-paperclip" style="font-size:1.05rem; color:#ca8a04;"></i> Anexos
                                 <span id="prop-anexos-contrato-count-badge" style="background:#fef08a; color:#854d0e; border:1px solid #facc15; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:800;">0 anexo(s)</span>
+                                <span id="prop-anexos-comprovante-header-badge"></span>
                             </h4>
                             <button type="button" onclick="window.toggleSecaoContratoAccordion('anexos', event)" title="Abrir / Fechar Anexos" style="display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:6px; border:1px solid #facc15; background:#fef08a; color:#854d0e; cursor:pointer;">
                                 <i id="prop-caret-anexos" class="ph ph-caret-down" style="font-size:0.95rem; font-weight:700; transition:transform 0.2s; transform:${(window._contratoSecoesAbertas && window._contratoSecoesAbertas.anexos) ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
                             </button>
                         </div>
                         <div id="prop-secao-anexos-body" style="display:${(window._contratoSecoesAbertas && window._contratoSecoesAbertas.anexos) ? 'block' : 'none'}; margin-top:0.6rem;">
+                            <div id="prop-anexos-comprovante-pix-box" style="margin-bottom:0.6rem;"></div>
                             <div id="prop-anexo-contrato-upload-box" style="background:#ffffff; border:1px solid #fde047; border-radius:8px; padding:0.65rem 0.85rem; margin-bottom:0.6rem;">
                                 <div style="display:grid; grid-template-columns:1fr auto; gap:0.6rem; align-items:end;">
                                     <div>
@@ -7716,10 +7884,13 @@ function _renderFormPropostaInt() {
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
         window.atualizarQuadroResumoPropostaContrato();
     }
+    if (_propostasEditandoId && typeof window.carregarAnexosContratoAtivo === 'function') {
+        window.carregarAnexosContratoAtivo(_propostasEditandoId);
+    } else if (typeof window.renderizarBlocoComprovanteNoQuadroAnexos === 'function') {
+        window._anexosContratoCache = [];
+        window.renderizarBlocoComprovanteNoQuadroAnexos([]);
+    }
     if (window._modoTelaComercial === 'contrato' && _propostasEditandoId) {
-        if (typeof window.carregarAnexosContratoAtivo === 'function') {
-            window.carregarAnexosContratoAtivo(_propostasEditandoId);
-        }
         if (typeof window.carregarOsContratoAtivo === 'function') {
             window.carregarOsContratoAtivo(_propostasEditandoId);
         }
@@ -7801,8 +7972,13 @@ function _renderFormPropostaInt() {
         const formEl = document.getElementById('form-proposta');
         if (formEl) {
             const permiteMudarParaReprovada = (foiAssinadaAssinafyRender || virouContratoRender || faseUpRender === 'APROVADA') && faseUpRender !== 'REPROVADA' && podeReprovarRender;
+            const temOsAtivaProp = Boolean(window.propostaTemOsAtiva && window.propostaTemOsAtiva(prop));
             formEl.querySelectorAll('input, select, textarea, button').forEach(el => {
-                if (el.id === 'prop-codigo' || (el.getAttribute('onclick') || '').includes('pesquisarPropostaPorCodigoInput')) return;
+                const onclickStr = String(el.getAttribute('onclick') || '');
+                const onchangeStr = String(el.getAttribute('onchange') || '');
+                if (el.id === 'prop-codigo' || onclickStr.includes('pesquisarPropostaPorCodigoInput')) return;
+                if (onclickStr.includes('toggleSecaoContratoAccordion') || onclickStr.includes('abrirArquivoAnexoContrato') || onclickStr.includes('visualizarPdfAssinaturaContrato')) return;
+                if (!temOsAtivaProp && (onclickStr.includes('clicarInputComprovantePagamento') || onchangeStr.includes('anexarComprovantePagamentoQuadroAnexos'))) return;
                 if (permiteMudarParaReprovada && (el.id === 'prop-fase' || el.id === 'prop-fase-custom-btn' || el.id === 'prop-motivo-reprovacao')) return;
                 el.disabled = true;
                 if (el.tagName === 'BUTTON') el.style.pointerEvents = 'none';
@@ -7858,7 +8034,7 @@ window.aplicarBloqueioCamposPropostaNoContrato = function() {
         garantirBannerSomenteLeitura(bodyPeriodo, 'prop-banner-lock-periodo');
         bodyPeriodo.querySelectorAll('input, select, textarea, button').forEach(el => {
             if (isCtr) {
-                if (el.id === 'prop-cond-pag') return;
+                if (el.id === 'prop-cond-pag' || el.id === 'prop-pix-faturado-dias') return;
                 if (el.closest && el.closest('#prop-wrapper-endereco-instalacao')) return;
                 el.disabled = true;
                 if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') el.readOnly = true;
@@ -8001,8 +8177,9 @@ window.aplicarBloqueioContratoComOsAtiva = function(propOpcional = null) {
 
 window.contratoTemCamposObrigatoriosEnvioPreenchidos = function(propOverride = null) {
     if (window._modoTelaComercial !== 'contrato') return true;
+    if (Boolean(window._propFormEditadoNaoSalvo)) return false;
     if (typeof window.obterCamposObrigatoriosPendentesProposta === 'function') {
-        return Boolean(window.obterCamposObrigatoriosPendentesProposta(propOverride).ok);
+        return Boolean(window.obterCamposObrigatoriosPendentesProposta(propOverride, { apenasSalvo: true }).ok);
     }
     return true;
 };
@@ -8151,7 +8328,9 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
 
     const btnEstornarOsCtr = document.getElementById('btn-prop-estornar-os-contrato');
     if (btnEstornarOsCtr) {
-        if (window._modoTelaComercial === 'contrato' && _propostasEditandoId && osAtivaAtu && numOsAtu) {
+        const tipoAtuEstOs = String((prop && prop.tipo) || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+        const permiteEstornarOsNaTela = window._modoTelaComercial === 'contrato' || tipoAtuEstOs === 'ADITIVO' || tipoAtuEstOs === 'VENDA' || tipoAtuEstOs === 'VENDAS';
+        if (permiteEstornarOsNaTela && _propostasEditandoId && osAtivaAtu && numOsAtu) {
             btnEstornarOsCtr.setAttribute('onclick', `window.estornarOsComercialDoContrato(${Number(_propostasEditandoId)})`);
             btnEstornarOsCtr.style.display = 'inline-flex';
         } else {
@@ -12387,7 +12566,9 @@ window.salvarPropostaNova = async function() {
     }
     if (!obter('prop-cliente').trim()) { alert('O campo Cliente é obrigatório para salvar a proposta.'); document.getElementById('prop-cliente')?.focus(); return; }
     if (!obter('prop-contato').trim()) { alert('O campo Contato é obrigatório para salvar a proposta.'); document.getElementById('prop-contato')?.focus(); return; }
-    if (!obter('prop-cond-pag').trim()) { alert('O campo Condição de Pagamento é obrigatório.'); document.getElementById('prop-cond-pag')?.focus(); return; }
+    const condCompletaChk = window.obterCondicaoPagamentoCompletaForm();
+    if (!condCompletaChk) { alert('O campo Condição de Pagamento é obrigatório.'); document.getElementById('prop-cond-pag')?.focus(); return; }
+    if (/^PIX\s*FATURADO$/i.test(condCompletaChk)) { alert('Informe a quantidade de dias em que o PIX Faturado será faturado.'); document.getElementById('prop-pix-faturado-dias')?.focus(); return; }
     if (typeof window.validarSenhaGestorCondicaoPagamentoProposta === 'function' && !(await window.validarSenhaGestorCondicaoPagamentoProposta())) return;
     if (window.tipoPropostaUsaContratoBase && window.tipoPropostaUsaContratoBase(tipo) && !obter('prop-contrato-aditivo').trim()) {
         const ehAvVal = String(tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '').startsWith('AVARIA');
@@ -12488,7 +12669,7 @@ window.salvarPropostaNova = async function() {
         endereco_instalacao: (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda(tipo)) ? '' : obter('prop-endereco'),
         desconto_percent: obterN('prop-desc-pct'),
         desconto_reais: obterN('prop-desc-rs'),
-        condicao_pagamento: obter('prop-cond-pag'),
+        condicao_pagamento: window.obterCondicaoPagamentoCompletaForm(),
         representante: obter('prop-representante'),
         transportadora: obter('prop-transportadora'),
         tipo_frete: obter('prop-tipo-frete'),
@@ -12929,7 +13110,9 @@ window.estornarPropostaEdicao = async function() {
     if (!dataCad) { alert('Informe a Data de Cadastro.'); return; }
     if (!obter('prop-cliente').trim()) { alert('O campo Cliente é obrigatório para salvar a proposta.'); document.getElementById('prop-cliente')?.focus(); return; }
     if (!obter('prop-contato').trim()) { alert('O campo Contato é obrigatório para salvar a proposta.'); document.getElementById('prop-contato')?.focus(); return; }
-    if (!obter('prop-cond-pag').trim()) { alert('O campo Condição de Pagamento é obrigatório.'); document.getElementById('prop-cond-pag')?.focus(); return; }
+    const condCompletaChk = window.obterCondicaoPagamentoCompletaForm();
+    if (!condCompletaChk) { alert('O campo Condição de Pagamento é obrigatório.'); document.getElementById('prop-cond-pag')?.focus(); return; }
+    if (/^PIX\s*FATURADO$/i.test(condCompletaChk)) { alert('Informe a quantidade de dias em que o PIX Faturado será faturado.'); document.getElementById('prop-pix-faturado-dias')?.focus(); return; }
     if (typeof window.validarSenhaGestorCondicaoPagamentoProposta === 'function' && !(await window.validarSenhaGestorCondicaoPagamentoProposta())) return;
 
     if (window.tipoPropostaExigeNomeEvento && window.tipoPropostaExigeNomeEvento(tipo)) {
@@ -13027,7 +13210,7 @@ window.estornarPropostaEdicao = async function() {
         endereco_instalacao: (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda(tipo)) ? '' : obter('prop-endereco'),
         desconto_percent: obterN('prop-desc-pct'),
         desconto_reais: obterN('prop-desc-rs'),
-        condicao_pagamento: obter('prop-cond-pag'),
+        condicao_pagamento: window.obterCondicaoPagamentoCompletaForm(),
         representante: obter('prop-representante'),
         transportadora: obter('prop-transportadora'),
         tipo_frete: obter('prop-tipo-frete'),
@@ -13357,7 +13540,7 @@ window.aprovarPropostaEdicao = async function() {
         endereco_instalacao: (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda(tipo)) ? '' : obter('prop-endereco'),
         desconto_percent: obterN('prop-desc-pct'),
         desconto_reais: obterN('prop-desc-rs'),
-        condicao_pagamento: obter('prop-cond-pag'),
+        condicao_pagamento: window.obterCondicaoPagamentoCompletaForm(),
         representante: obter('prop-representante'),
         transportadora: obter('prop-transportadora'),
         tipo_frete: obter('prop-tipo-frete'),
@@ -14508,16 +14691,36 @@ window._marcarPropostaComoEnviadaAuto = function(propId, sincronizarServidor = f
 window._marcarContratoComoEnviadoAssinaturaAuto = function(propId, sincronizarServidor = true, acao = '', detalhe = '') {
     if (window._modoTelaComercial !== 'contrato') return;
     const idAlvo = propId || _propostasEditandoId;
+    const normSit = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    if (idAlvo && Array.isArray(_propostasData)) {
+        const pObj = _propostasData.find(pr => Number(pr.id) === Number(idAlvo));
+        if (pObj) {
+            const sAtu = normSit(pObj.situacao_contrato);
+            if (!['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'ENVIADO PARA ASSINATURA DIGITAL', 'ADITIVO ADICIONADO'].includes(sAtu)) {
+                pObj.situacao_contrato = 'CONTRATO ENVIADO PARA ASSINATURA';
+                const selFase = document.getElementById('prop-fase');
+                if (selFase && Number(_propostasEditandoId) === Number(idAlvo)) {
+                    if (typeof window.atualizarBadgeSituacaoContratoForm === 'function') {
+                        window.atualizarBadgeSituacaoContratoForm('CONTRATO ENVIADO PARA ASSINATURA');
+                    }
+                    selFase.value = 'CONTRATO ENVIADO PARA ASSINATURA';
+                }
+                if (typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') {
+                    window.atualizarQuadroAssinaturaDigitalDom();
+                }
+            }
+        }
+    }
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
     }
-    if (sincronizarServidor && idAlvo && acao) {
+    if (sincronizarServidor && idAlvo) {
         try {
             apiPost('/propostas/' + idAlvo + '/registrar-acao', {
                 modo_contrato: true,
-                nao_mudar_situacao_contrato: true,
-                acao: acao,
-                detalhe: detalhe || acao
+                mudar_situacao_enviado: true,
+                acao: acao || 'Contrato Enviado',
+                detalhe: detalhe || acao || 'Contrato enviado para assinatura'
             });
         } catch (_) {}
     }
@@ -14530,9 +14733,8 @@ window.baixarPdfProposta = async function(id = null) {
         return;
     }
     const p = _propostasData.find(pr => pr.id === propId);
-    if (window._modoTelaComercial === 'contrato' && typeof window.contratoTemCamposObrigatoriosEnvioPreenchidos === 'function' && !window.contratoTemCamposObrigatoriosEnvioPreenchidos(p)) {
-        Swal.fire('Campos Obrigatórios', 'Preencha e salve o Título e os campos obrigatórios do quadro Informações do Contrato antes de baixar o PDF.', 'warning');
-        return;
+    if (window._modoTelaComercial === 'contrato' && typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function') {
+        if (!window.validarTodosCamposObrigatoriosContratoParaAcao(p, 'baixar o PDF do contrato')) return;
     }
     if (window._modoTelaComercial === 'contrato' && p && typeof window.imprimirContratoComModelo === 'function') {
         const numCtrPdf = p.contrato || p.codigo || propId;
@@ -14678,8 +14880,7 @@ window.enviarPropostaPorEmail = async function(id = null) {
     }
     const p = _propostasData.find(pr => Number(pr.id) === Number(propId));
     if (window._modoTelaComercial === 'contrato') {
-        if (typeof window.contratoTemCamposObrigatoriosEnvioPreenchidos === 'function' && !window.contratoTemCamposObrigatoriosEnvioPreenchidos(p)) {
-            Swal.fire('Campos Obrigatórios', 'Preencha e salve o Título e os campos obrigatórios do quadro Informações do Contrato antes de enviar por e-mail.', 'warning');
+        if (typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function' && !window.validarTodosCamposObrigatoriosContratoParaAcao(p, 'enviar o contrato por e-mail')) {
             return;
         }
         if (typeof window.validarRegrasCreditoEEnvioContrato === 'function') {
@@ -14699,8 +14900,7 @@ window.enviarPropostaPorWhatsapp = async function(id = null) {
     const propId = id || _propostasEditandoId;
     const p = propId ? _propostasData.find(pr => Number(pr.id) === Number(propId)) : null;
     if (window._modoTelaComercial === 'contrato') {
-        if (typeof window.contratoTemCamposObrigatoriosEnvioPreenchidos === 'function' && !window.contratoTemCamposObrigatoriosEnvioPreenchidos(p)) {
-            Swal.fire('Campos Obrigatórios', 'Preencha e salve o Título e os campos obrigatórios do quadro Informações do Contrato antes de enviar por WhatsApp.', 'warning');
+        if (typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function' && !window.validarTodosCamposObrigatoriosContratoParaAcao(p, 'enviar o contrato por WhatsApp')) {
             return;
         }
         if (typeof window.validarRegrasCreditoEEnvioContrato === 'function') {
@@ -14719,7 +14919,7 @@ window.enviarPropostaPorWhatsapp = async function(id = null) {
     const tipoProp = document.getElementById('prop-tipo')?.value || (p && p.tipo) || 'LOCAÇÃO';
     const clienteProp = dadosCt.clienteNome || 'CLIENTE';
     const contatoProp = dadosCt.contatoNome || 'CLIENTE';
-    const condPag = document.getElementById('prop-cond-pag')?.value || (p && p.condicao_pagamento) || '—';
+    const condPag = window.obterCondicaoPagamentoCompletaForm(p) || (p && p.condicao_pagamento) || '—';
 
     const itensAtuais = Array.isArray(window._propProdutosAdicionados) && window._propProdutosAdicionados.length > 0
         ? window._propProdutosAdicionados
@@ -28417,10 +28617,13 @@ window.selecionarContratoAditivoBusca = async function(numContrato, idContrato, 
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
         window.atualizarQuadroResumoPropostaContrato();
     }
+    if (_propostasEditandoId && typeof window.carregarAnexosContratoAtivo === 'function') {
+        window.carregarAnexosContratoAtivo(_propostasEditandoId);
+    } else if (typeof window.renderizarBlocoComprovanteNoQuadroAnexos === 'function') {
+        window._anexosContratoCache = [];
+        window.renderizarBlocoComprovanteNoQuadroAnexos([]);
+    }
     if (window._modoTelaComercial === 'contrato' && _propostasEditandoId) {
-        if (typeof window.carregarAnexosContratoAtivo === 'function') {
-            window.carregarAnexosContratoAtivo(_propostasEditandoId);
-        }
         if (typeof window.carregarOsContratoAtivo === 'function') {
             window.carregarOsContratoAtivo(_propostasEditandoId);
         }
@@ -29300,10 +29503,13 @@ window.onChangeTipoPropostaPrecos = async function(novoTipo) {
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
         window.atualizarQuadroResumoPropostaContrato();
     }
+    if (_propostasEditandoId && typeof window.carregarAnexosContratoAtivo === 'function') {
+        window.carregarAnexosContratoAtivo(_propostasEditandoId);
+    } else if (typeof window.renderizarBlocoComprovanteNoQuadroAnexos === 'function') {
+        window._anexosContratoCache = [];
+        window.renderizarBlocoComprovanteNoQuadroAnexos([]);
+    }
     if (window._modoTelaComercial === 'contrato' && _propostasEditandoId) {
-        if (typeof window.carregarAnexosContratoAtivo === 'function') {
-            window.carregarAnexosContratoAtivo(_propostasEditandoId);
-        }
         if (typeof window.carregarOsContratoAtivo === 'function') {
             window.carregarOsContratoAtivo(_propostasEditandoId);
         }
@@ -29390,10 +29596,13 @@ window.onChangeTabelaPrecosManual = async function(novaTabela) {
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
         window.atualizarQuadroResumoPropostaContrato();
     }
+    if (_propostasEditandoId && typeof window.carregarAnexosContratoAtivo === 'function') {
+        window.carregarAnexosContratoAtivo(_propostasEditandoId);
+    } else if (typeof window.renderizarBlocoComprovanteNoQuadroAnexos === 'function') {
+        window._anexosContratoCache = [];
+        window.renderizarBlocoComprovanteNoQuadroAnexos([]);
+    }
     if (window._modoTelaComercial === 'contrato' && _propostasEditandoId) {
-        if (typeof window.carregarAnexosContratoAtivo === 'function') {
-            window.carregarAnexosContratoAtivo(_propostasEditandoId);
-        }
         if (typeof window.carregarOsContratoAtivo === 'function') {
             window.carregarOsContratoAtivo(_propostasEditandoId);
         }
@@ -36044,6 +36253,217 @@ window._gerarHtmlMiniaturaAnexoContrato = function(anexo, tamanhoPx = 56) {
     `;
 };
 
+window.obterInfoExigenciaComprovantePix = function(propOverride = null, listaAnexosOpcional = null) {
+    const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || {};
+    const condRaw = (!propOverride && typeof window.obterCondicaoPagamentoCompletaForm === 'function' && document.getElementById('prop-cond-pag'))
+        ? window.obterCondicaoPagamentoCompletaForm(prop)
+        : String(prop.condicao_pagamento || '');
+    const condNorm = String(condRaw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const eh100 = condNorm === 'PIX 100% ANTECIPADO' || condNorm === 'PIX 100% ADIANTADO';
+    const eh5050 = condNorm === 'PIX 50% RESERVA + 50% ANTES DA ENTREGA';
+    const exige = eh100 || eh5050;
+    const qtdExigida = eh5050 ? 2 : (eh100 ? 1 : 0);
+
+    const lista = Array.isArray(listaAnexosOpcional) ? listaAnexosOpcional : (window._anexosContratoCache || []);
+    const comprovantes = lista.filter(a => {
+        if (!a || a.automatico) return false;
+        const cat = String(a.categoria_anexo || '').trim().toLowerCase();
+        const tit = String(a.titulo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        return cat.startsWith('comprovante_pagamento') || tit.includes('comprovante');
+    });
+    const temSlot1 = comprovantes.some(a => String(a.categoria_anexo || '').trim() === 'comprovante_pagamento_1' || /50%\s*reserva/i.test(String(a.titulo || '')));
+    const temSlot2 = comprovantes.some(a => String(a.categoria_anexo || '').trim() === 'comprovante_pagamento_2' || /antes\s+da\s+entrega/i.test(String(a.titulo || '')));
+    const qtdAnexada = comprovantes.length;
+    const ok = !exige ? true : (eh5050 ? ((temSlot1 && temSlot2) || qtdAnexada >= 2) : qtdAnexada >= 1);
+
+    let diasAteInicio = null;
+    const perIni = (!propOverride && document.getElementById('prop-periodo-ini'))
+        ? String(document.getElementById('prop-periodo-ini').value || prop.periodo_inicio || '').trim()
+        : String(prop.periodo_inicio || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(perIni)) {
+        const hojeIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const dtIni = new Date(perIni.slice(0, 10) + 'T00:00:00Z');
+        const dtHj = new Date(hojeIso + 'T00:00:00Z');
+        if (!isNaN(dtIni.getTime()) && !isNaN(dtHj.getTime())) {
+            diasAteInicio = Math.round((dtIni.getTime() - dtHj.getTime()) / 86400000);
+        }
+    }
+    const temOsAtiva = Boolean(window.propostaTemOsAtiva && window.propostaTemOsAtiva(prop));
+    const emAlerta3Dias = Boolean(exige && !ok && !temOsAtiva && diasAteInicio !== null && diasAteInicio <= 3);
+    return { exige, eh100, eh5050, qtdExigida, qtdAnexada, temSlot1, temSlot2, ok, diasAteInicio, emAlerta3Dias };
+};
+
+window.clicarInputComprovantePagamento = function(slot) {
+    const propId = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
+    if (!propId) {
+        Swal.fire('Atenção', `Salve ${window._modoTelaComercial === 'contrato' ? 'o contrato' : 'a proposta'} primeiro antes de anexar o comprovante de pagamento.`, 'warning');
+        return;
+    }
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada enquanto houver uma OS ativa.', 'warning');
+        return;
+    }
+    document.getElementById(`inp-comprovante-pag-${slot}`)?.click();
+};
+
+window.anexarComprovantePagamentoQuadroAnexos = async function(slot, fileList, btnId = '') {
+    const files = Array.from(fileList || []);
+    const inpEl = document.getElementById(`inp-comprovante-pag-${slot}`);
+    if (!files.length) return;
+    const propId = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
+    if (!propId) {
+        if (inpEl) inpEl.value = '';
+        Swal.fire('Atenção', `Salve ${window._modoTelaComercial === 'contrato' ? 'o contrato' : 'a proposta'} antes de anexar o comprovante.`, 'warning');
+        return;
+    }
+    const titPadrao = slot === 'comprovante_pagamento_1'
+        ? 'Comprovante de Pagamento - 50% Reserva'
+        : (slot === 'comprovante_pagamento_2'
+            ? 'Comprovante de Pagamento - 50% Antes da Entrega'
+            : 'Comprovante de Pagamento');
+    const btnEl = btnId ? document.getElementById(btnId) : null;
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Anexando...');
+    }
+    try {
+        const fd = new FormData();
+        files.forEach(f => fd.append('arquivos', f));
+        fd.append('titulo', titPadrao);
+        fd.append('categoria_anexo', slot);
+        fd.append('origem_tela', window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta');
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('rh_token') || localStorage.getItem('token') || sessionStorage.getItem('token') || '';
+        const resp = await fetch(`/api/propostas/${propId}/anexos-contrato`, {
+            method: 'POST',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            body: fd
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.error) {
+            throw new Error(data.error || `Falha ao anexar comprovante (HTTP ${resp.status})`);
+        }
+        if (inpEl) inpEl.value = '';
+        await window.carregarAnexosContratoAtivo(propId);
+        if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+            window.atualizarVisibilidadeBotoesPosSalvoProposta();
+        }
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso(`${titPadrao} anexado com sucesso!`);
+        }
+    } catch (e) {
+        if (inpEl) inpEl.value = '';
+        Swal.fire('Erro ao anexar comprovante', e.message || 'Não foi possível enviar o comprovante.', 'error');
+    } finally {
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
+    }
+};
+
+window.renderizarBlocoComprovanteNoQuadroAnexos = function(listaAnexosOpcional = null) {
+    const box = document.getElementById('prop-anexos-comprovante-pix-box');
+    const hdrBadge = document.getElementById('prop-anexos-comprovante-header-badge');
+    const formEl = document.getElementById('form-proposta');
+    const prop = _propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null;
+    const info = window.obterInfoExigenciaComprovantePix(null, listaAnexosOpcional);
+    const bloqOs = Boolean(window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva(prop))
+        || Boolean(prop && window.propostaTemOsAtiva && window.propostaTemOsAtiva(prop));
+
+    if (hdrBadge) {
+        if (info.exige) {
+            hdrBadge.innerHTML = info.ok
+                ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">✓ Comprovante PIX OK (${info.qtdAnexada}/${info.qtdExigida})</span>`
+                : `<span style="background:#fee2e2; color:#dc2626; border:1px solid #fca5a5; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">⚠ Comprovante PIX Pendente (${info.qtdAnexada}/${info.qtdExigida})</span>`;
+        } else if (info.qtdAnexada > 0) {
+            hdrBadge.innerHTML = `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">${info.qtdAnexada} comprovante(s)</span>`;
+        } else {
+            hdrBadge.innerHTML = '';
+        }
+    }
+
+    const prevBanner = document.getElementById('prop-banner-alerta-pix-3dias');
+    if (prevBanner) prevBanner.remove();
+    const docAssinadoOuAtivo = Boolean(
+        prop && (
+            window.contratoEstaEmSituacaoEnviadoOuAssinado(prop) ||
+            ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA'].includes(String(prop.fase_negociacao || '').trim().toUpperCase())
+        )
+    );
+    if (formEl && info.emAlerta3Dias && docAssinadoOuAtivo) {
+        const txtPrazo = info.diasAteInicio < 0
+            ? `Início previsto atrasado em ${Math.abs(info.diasAteInicio)} dia(s)`
+            : (info.diasAteInicio === 0 ? 'Início previsto é HOJE' : `Faltam ${info.diasAteInicio} dia(s) para o Período Início`);
+        const bannerAlerta = document.createElement('div');
+        bannerAlerta.id = 'prop-banner-alerta-pix-3dias';
+        bannerAlerta.style.cssText = 'background:#fef2f2; border:1.5px solid #ef4444; color:#991b1b; border-radius:8px; padding:0.55rem 0.85rem; margin-bottom:0.65rem; font-size:0.8rem; font-weight:700; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;';
+        bannerAlerta.innerHTML = `
+            <span style="display:inline-flex; align-items:center; gap:7px;">
+                <i class="ph ph-warning-octagon" style="font-size:1.15rem; color:#dc2626; flex-shrink:0;"></i>
+                <span><strong>${_escHtmlProp(txtPrazo)}:</strong> Anexe ${info.eh5050 ? 'os <strong>2 comprovantes de pagamento PIX</strong> (50% Reserva + 50% Antes da Entrega)' : 'o <strong>comprovante de pagamento PIX</strong>'} no quadro <strong>Anexos</strong> para liberar a geração da OS!</span>
+            </span>
+            <button type="button" onclick="if(!window._contratoSecoesAbertas) window._contratoSecoesAbertas={}; window._contratoSecoesAbertas.anexos=true; const b=document.getElementById('prop-secao-anexos-body'); if(b) b.style.display='block'; document.getElementById('prop-secao-anexos')?.scrollIntoView({behavior:'smooth', block:'center'});"
+                style="background:#dc2626; color:#fff; border:none; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; white-space:nowrap;">
+                Ir para Anexos
+            </button>
+        `;
+        formEl.insertBefore(bannerAlerta, formEl.firstChild);
+    }
+
+    if (!box) return;
+    if (bloqOs) {
+        box.innerHTML = '';
+        return;
+    }
+
+    if (info.eh5050) {
+        box.innerHTML = `
+            <div style="background:${info.ok ? '#f0fdf4' : '#fff1f2'}; border:1.5px solid ${info.ok ? '#86efac' : '#fda4af'}; border-radius:8px; padding:0.65rem 0.85rem; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+                <div style="flex:1 1 260px;">
+                    <div style="font-size:0.8rem; font-weight:800; color:${info.ok ? '#15803d' : '#be123c'}; display:flex; align-items:center; gap:6px;">
+                        <i class="ph ${info.ok ? 'ph-check-circle' : 'ph-receipt'}" style="font-size:1.05rem;"></i>
+                        Comprovantes Obrigatórios — PIX 50% Reserva + 50% Antes da Entrega (${Math.min(info.qtdAnexada, 2)}/2)
+                    </div>
+                    <div style="font-size:0.73rem; color:#475569; margin-top:2px;">Para liberar a geração da OS nesta condição, é obrigatório anexar os dois comprovantes de pagamento abaixo:</div>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                    <input type="file" id="inp-comprovante-pag-comprovante_pagamento_1" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.anexarComprovantePagamentoQuadroAnexos('comprovante_pagamento_1', this.files, 'btn-anexar-comp-pix-1')">
+                    <button type="button" id="btn-anexar-comp-pix-1" onclick="window.clicarInputComprovantePagamento('comprovante_pagamento_1')"
+                        style="background:${info.temSlot1 ? '#16a34a' : '#0f766e'}; color:#fff; border:none; height:34px; padding:0 12px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
+                        <i class="ph ${info.temSlot1 ? 'ph-check-circle' : 'ph-upload-simple'}" style="font-size:0.95rem;"></i> ${info.temSlot1 ? '1º Comprovante (50% Reserva) ✓' : 'Anexar 1º Comprovante (50% Reserva)'}
+                    </button>
+                    <input type="file" id="inp-comprovante-pag-comprovante_pagamento_2" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.anexarComprovantePagamentoQuadroAnexos('comprovante_pagamento_2', this.files, 'btn-anexar-comp-pix-2')">
+                    <button type="button" id="btn-anexar-comp-pix-2" onclick="window.clicarInputComprovantePagamento('comprovante_pagamento_2')"
+                        style="background:${info.temSlot2 ? '#16a34a' : '#0284c7'}; color:#fff; border:none; height:34px; padding:0 12px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
+                        <i class="ph ${info.temSlot2 ? 'ph-check-circle' : 'ph-upload-simple'}" style="font-size:0.95rem;"></i> ${info.temSlot2 ? '2º Comprovante (50% Entrega) ✓' : 'Anexar 2º Comprovante (50% Entrega)'}
+                    </button>
+                </div>
+            </div>
+        `;
+        return;
+    }
+
+    box.innerHTML = `
+        <div style="background:${info.exige && !info.ok ? '#fff1f2' : '#f0fdf4'}; border:1.5px solid ${info.exige && !info.ok ? '#fda4af' : '#86efac'}; border-radius:8px; padding:0.6rem 0.85rem; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+            <div style="flex:1 1 240px;">
+                <div style="font-size:0.8rem; font-weight:800; color:${info.exige && !info.ok ? '#be123c' : '#15803d'}; display:flex; align-items:center; gap:6px;">
+                    <i class="ph ${info.ok && info.qtdAnexada > 0 ? 'ph-check-circle' : 'ph-receipt'}" style="font-size:1.05rem;"></i>
+                    ${info.exige ? 'Comprovante de Pagamento PIX Obrigatório *' : 'Comprovante de Pagamento'}
+                    ${info.qtdAnexada > 0 ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 7px; border-radius:999px; font-size:0.68rem;">${info.qtdAnexada} anexado(s) ✓</span>` : ''}
+                </div>
+                <div style="font-size:0.72rem; color:#475569; margin-top:2px;">
+                    ${info.exige ? 'Obrigatório anexar o comprovante de pagamento PIX para liberar a geração da OS.' : 'Clique ao lado caso deseje anexar um comprovante de pagamento.'}
+                </div>
+            </div>
+            <div>
+                <input type="file" id="inp-comprovante-pag-comprovante_pagamento" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" multiple style="display:none;" onchange="window.anexarComprovantePagamentoQuadroAnexos('comprovante_pagamento', this.files, 'btn-anexar-comp-pix-unico')">
+                <button type="button" id="btn-anexar-comp-pix-unico" onclick="window.clicarInputComprovantePagamento('comprovante_pagamento')"
+                    style="background:#16a34a; color:#ffffff; border:none; height:34px; padding:0 14px; border-radius:6px; font-weight:800; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
+                    <i class="ph ph-receipt" style="font-size:0.98rem;"></i> Anexar Comprovante de Pagamento
+                </button>
+            </div>
+        </div>
+    `;
+};
+
 window.carregarAnexosContratoAtivo = async function(propIdOpcional) {
     const propId = Number(propIdOpcional || _propostasEditandoId || window._propostasEditandoId_contrato);
     if (!propId) {
@@ -36071,6 +36491,9 @@ window.renderizarListaAnexosContrato = function(lista) {
     const bloqOsAnexo = Boolean(window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva());
     const uploadBoxDom = document.getElementById('prop-anexo-contrato-upload-box');
     if (uploadBoxDom) uploadBoxDom.style.display = bloqOsAnexo ? 'none' : 'block';
+    if (typeof window.renderizarBlocoComprovanteNoQuadroAnexos === 'function') {
+        window.renderizarBlocoComprovanteNoQuadroAnexos(arr);
+    }
 
     if (!arr.length) {
         wrap.innerHTML = `
@@ -36098,11 +36521,15 @@ window.renderizarListaAnexosContrato = function(lista) {
                 const ehAuto = Boolean(a.automatico || String(a.id || '').startsWith('auto_'));
                 const idJsSafe = _escHtmlProp(String(a.id || '')).replace(/'/g, "\\'");
                 const metaParts = [a.nome_arquivo, tamStr, dtStr ? `${ehAuto ? 'Assinado em' : 'Incluído em'} ${dtStr}` : '', a.criado_por ? `por ${a.criado_por}` : ''].filter(Boolean);
+                const ehCompAnx = String(a.categoria_anexo || '').startsWith('comprovante_pagamento') || /comprovante/i.test(String(a.titulo || ''));
+                const badgeCompHtml = (!ehAuto && ehCompAnx)
+                    ? `<span style="font-size:0.68rem; font-weight:800; color:#15803d; background:#dcfce7; border:1px solid #86efac; padding:1px 7px; border-radius:999px; white-space:nowrap;">Comprovante PIX</span>`
+                    : '';
                 const badgeTipoAuto = ehAuto
                     ? (a.tipo_automatico === 'aditivo_assinado'
                         ? `<span style="font-size:0.7rem; font-weight:800; color:#854d0e; background:#fef9c3; border:1px solid #eab308; padding:2px 8px; border-radius:999px; white-space:nowrap;">Aditivo Assinado • Automático</span>`
                         : `<span style="font-size:0.7rem; font-weight:800; color:#0f766e; background:#ccfbf1; border:1px solid #5eead4; padding:2px 8px; border-radius:999px; white-space:nowrap;">Contrato Assinado • Automático</span>`)
-                    : '';
+                    : badgeCompHtml;
                 const thumbHtml = typeof window._gerarHtmlMiniaturaAnexoContrato === 'function'
                     ? window._gerarHtmlMiniaturaAnexoContrato(a, 54)
                     : `<div style="width:44px; height:44px; border-radius:8px; background:${ic.bg}; color:${ic.color}; display:flex; align-items:center; justify-content:center; flex-shrink:0; border:1px solid rgba(0,0,0,0.06);">
@@ -36454,19 +36881,62 @@ window.renderizarListaOsContrato = function(lista) {
 window.gerarOsComercialDoContrato = async function(propIdOpcional) {
     const propId = Number(propIdOpcional || _propostasEditandoId || window._propostasEditandoId_contrato);
     if (!propId) return;
+    const btnGerar = document.getElementById('btn-prop-gerar-os-contrato');
+
+    if (Number(_propostasEditandoId) === propId && typeof window.obterInfoExigenciaComprovantePix === 'function') {
+        const propMem = (_propostasData || []).find(p => Number(p.id) === propId) || null;
+        const infoPix = window.obterInfoExigenciaComprovantePix(propMem, window._anexosContratoCache || []);
+        if (infoPix && infoPix.exige && !infoPix.ok) {
+            const secAnx = document.getElementById('prop-secao-anexos');
+            if (secAnx) {
+                secAnx.style.display = 'block';
+                window._secoesContratoColapsadas['anexos'] = false;
+                const bodyAnx = document.getElementById('prop-secao-body-anexos');
+                if (bodyAnx) bodyAnx.style.display = 'block';
+                setTimeout(() => secAnx.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+            }
+            const msgPix = infoPix.eh5050
+                ? 'Anexe os 2 comprovantes de pagamento PIX (50% Reserva e 50% Antes da Entrega) no quadro Anexos antes de gerar a OS.'
+                : 'Anexe o Comprovante de Pagamento PIX no quadro Anexos antes de gerar a OS.';
+            Swal.fire('Comprovante de Pagamento Obrigatório', msgPix, 'warning');
+            return;
+        }
+    }
+
+    if (btnGerar && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnGerar, 'Gerando OS...');
+    }
     try {
         const res = await apiPost(`/propostas/${propId}/gerar-os-comercial`, {});
         if (!res || !res.success) {
-            Swal.fire('Aviso', (res && res.error) || 'Não foi possível gerar a OS deste contrato.', 'warning');
+            Swal.fire('Aviso', (res && res.error) || 'Não foi possível gerar a OS.', 'warning');
             return;
         }
         if (Array.isArray(_propostasData)) {
             const idx = _propostasData.findIndex(p => Number(p.id) === propId);
             if (idx >= 0) {
                 _propostasData[idx].numero_os = res.numero_os;
+                _propostasData[idx].numero_os_fixo = res.numero_os;
                 _propostasData[idx].status_os = res.status_os || 'EM ELABORAÇÃO';
                 _propostasData[idx].os_criada_em = res.os_criada_em;
                 _propostasData[idx].os_tipo_operacao = res.os_tipo_operacao || 'Envio';
+                if (res.proposta && res.proposta.os_comercial_dados_json) {
+                    _propostasData[idx].os_comercial_dados_json = res.proposta.os_comercial_dados_json;
+                }
+                if (res.eh_os_aditivo && res.proposta) {
+                    const vincId = Number(res.proposta.contrato_vinculado_id || 0);
+                    const vincNum = String(res.proposta.contrato_vinculado || '').trim().replace(/^0+/, '').toUpperCase();
+                    const baseIdx = _propostasData.findIndex(b => {
+                        if (!b || Number(b.id) === propId) return false;
+                        if (vincId > 0 && Number(b.id) === vincId) return true;
+                        const cNum = String(b.contrato || '').trim().replace(/^0+/, '').toUpperCase();
+                        return Boolean(vincNum && cNum && cNum === vincNum);
+                    });
+                    if (baseIdx >= 0) {
+                        _propostasData[baseIdx].situacao_contrato = 'ADITIVO ADICIONADO';
+                        _propostasData[baseIdx].status_os = 'ADITIVO ADICIONADO';
+                    }
+                }
                 if (typeof window.aplicarBloqueioContratoComOsAtiva === 'function') {
                     window.aplicarBloqueioContratoComOsAtiva(_propostasData[idx]);
                 }
@@ -36484,6 +36954,10 @@ window.gerarOsComercialDoContrato = async function(propIdOpcional) {
         window.abrirOsComercialDaProposta(propId, res.os_tipo_operacao || '');
     } catch (e) {
         Swal.fire('Aviso', e.message || 'Erro ao gerar a OS.', 'warning');
+    } finally {
+        if (btnGerar && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnGerar);
+        }
     }
 };
 
@@ -36726,15 +37200,23 @@ window._ctrToggleDrawerComentarios = function(forcarEstado) {
 window._ctrAtualizarVisibilidadeDrawerComentarios = function() {
     const w = document.getElementById('ctr-comentarios-drawer-wrapper');
     if (!w) return;
-    const viewPropostas = document.getElementById('view-comercial-propostas') || document.getElementById('prop-view-form');
     const formEl = document.getElementById('form-proposta');
     const isFormVisivel = Boolean(formEl && formEl.offsetParent !== null);
-    const ehContratoAtivo = window._modoTelaComercial === 'contrato' && isFormVisivel;
-    if (ehContratoAtivo) {
-        if (w.style.display !== 'flex') {
+    const idRegAtivo = Number(_propostasEditandoId || window._propostasEditandoId_contrato || 0);
+    const ehTelaComRegistroSalvo = isFormVisivel && (window._modoTelaComercial === 'contrato' || idRegAtivo > 0);
+    const tituloEl = document.getElementById('ctr-comentarios-drawer-titulo');
+    if (tituloEl) {
+        tituloEl.textContent = window._modoTelaComercial === 'contrato' ? 'Comentários do Contrato' : 'Comentários da Proposta';
+    }
+    const btnToggle = document.getElementById('ctr-comentarios-toggle-btn');
+    if (btnToggle) {
+        btnToggle.title = window._modoTelaComercial === 'contrato' ? 'Comentários do Contrato' : 'Comentários da Proposta';
+    }
+    if (ehTelaComRegistroSalvo) {
+        if (w.style.display !== 'flex' || Number(w.dataset.loadedPropId || 0) !== idRegAtivo) {
             w.style.display = 'flex';
-            const propId = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
-            window.carregarComentariosContratoAtivo(propId || null, false);
+            w.dataset.loadedPropId = String(idRegAtivo);
+            window.carregarComentariosContratoAtivo(idRegAtivo || null, false);
         }
     } else {
         if (w.style.display !== 'none') {
@@ -41173,6 +41655,12 @@ window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEsc
 window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
     const el = selectEl || document.getElementById('prop-cond-pag');
     if (!el) return;
+    if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
+        window.sincronizarVisibilidadeDiasPixFaturado();
+    }
+    if (typeof window.renderizarBlocoComprovanteNoQuadroAnexos === 'function') {
+        window.renderizarBlocoComprovanteNoQuadroAnexos();
+    }
     const sincronizarEstiloScore = () => {
         const notaSc = el.getAttribute('data-score-baixo-credithub');
         if (notaSc && typeof window._aplicarEstiloVermelhoCondPagScore === 'function') {
@@ -42595,6 +43083,311 @@ window.imprimirRelatorioCreditHub = function() {
     w.document.close();
     setTimeout(() => { w.focus(); w.print(); }, 350);
 };
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   BLOQUEIO DE TELA 100% ÀS 16h, 17h E 18h — OS COMERCIAL PENDENTE DE ENVIO
+   ═══════════════════════════════════════════════════════════════════════════ */
+window._bloqueioOsComercialState = {
+    verificando: false,
+    resolucaoAtivaPropostaId: null,
+    ultimaJanelaHora: null,
+    ultimaDataRef: null,
+    pendenciasAtuais: []
+};
+
+window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs = function(pendencias) {
+    const pidPermitido = Number(window._bloqueioOsComercialState.resolucaoAtivaPropostaId || 0);
+    if (!pidPermitido) return false;
+    const aindaPendente = (Array.isArray(pendencias) ? pendencias : []).some(p => Number(p.id) === pidPermitido);
+    if (!aindaPendente) {
+        window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null;
+        window._removerBarraModoResolucaoBloqueioOs();
+        return false;
+    }
+    const viewProp = document.getElementById('view-comercial-propostas');
+    const viewCtr = document.getElementById('view-comercial-contratos');
+    const viewOs = document.getElementById('view-comercial-os');
+    const propVisivel = Boolean((viewProp && viewProp.offsetParent !== null) || (viewCtr && viewCtr.offsetParent !== null));
+    const osVisivel = Boolean(viewOs && viewOs.offsetParent !== null);
+
+    if (propVisivel) {
+        const idAberto = Number(_propostasEditandoId || window._propostasEditandoId_contrato || 0);
+        if (idAberto === pidPermitido) return true;
+    }
+    if (osVisivel) {
+        const idOsAberta = Number((window._comercialOS && window._comercialOS._obterPropostaIdAtiva && window._comercialOS._obterPropostaIdAtiva()) || window._comercialOsAbrirPropostaId || 0);
+        if (!idOsAberta || idOsAberta === pidPermitido) return true;
+    }
+    return false;
+};
+
+window._mostrarBarraModoResolucaoBloqueioOs = function(item, janelaHora) {
+    let bar = document.getElementById('banner-resolucao-bloqueio-os-100');
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'banner-resolucao-bloqueio-os-100';
+        bar.style.cssText = 'position:fixed; top:0; left:0; right:0; z-index:99990; background:#991b1b; color:#ffffff; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; font-family:Inter,sans-serif; font-size:0.82rem; font-weight:700; box-shadow:0 4px 16px rgba(153,27,27,0.35);';
+        document.body.appendChild(bar);
+    }
+    const rotulo = item.categoria === 'aditivo'
+        ? `Aditivo Nº ${item.codigo_proposta} (Ctr Nº ${String(item.contrato || '').padStart(2, '0')})`
+        : (item.contrato ? `Contrato Nº ${String(item.contrato).padStart(2, '0')}` : `Proposta Nº ${item.codigo_proposta}`);
+    bar.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <i class="ph ph-warning-octagon" style="font-size:1.15rem; color:#fde047;"></i>
+            <span>Resolução Obrigatória (${janelaHora || 16}h): finalize e clique em <strong>Enviar OS para a Logística</strong> referente a <strong>${_escHtmlProp(rotulo)}</strong> para desbloquear o sistema.</span>
+        </div>
+        <button type="button" onclick="window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null; window._removerBarraModoResolucaoBloqueioOs(); window.verificarPendenciasBloqueioOsComercial(true);"
+            style="background:#ffffff; color:#991b1b; border:none; border-radius:6px; padding:4px 12px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap;">
+            Ver Lista de Pendências
+        </button>
+    `;
+};
+
+window._removerBarraModoResolucaoBloqueioOs = function() {
+    const bar = document.getElementById('banner-resolucao-bloqueio-os-100');
+    if (bar) bar.remove();
+};
+
+window.abrirItemPendenteBloqueioOs = function(propId, categoria, temOsGerada) {
+    const idNum = Number(propId);
+    if (!idNum) return;
+    const item = (window._bloqueioOsComercialState.pendenciasAtuais || []).find(p => Number(p.id) === idNum) || { id: idNum, categoria };
+    window._bloqueioOsComercialState.resolucaoAtivaPropostaId = idNum;
+    const modal = document.getElementById('modal-bloqueio-os-100pct');
+    if (modal) modal.style.display = 'none';
+    window._mostrarBarraModoResolucaoBloqueioOs(item, window._bloqueioOsComercialState.ultimaJanelaHora);
+
+    if (temOsGerada && !item.falta_comprovante_pix) {
+        window.abrirOsComercialDaProposta(idNum);
+    } else if (categoria === 'contrato') {
+        window.abrirContratoDaProposta(idNum);
+    } else {
+        window.abrirPropostaDiretoId(idNum);
+    }
+};
+
+window.fecharPopupBloqueioOsGestor = function() {
+    const dRef = window._bloqueioOsComercialState.ultimaDataRef || '';
+    const jHora = window._bloqueioOsComercialState.ultimaJanelaHora || '';
+    if (dRef && jHora) {
+        try { sessionStorage.setItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`, '1'); } catch (_) {}
+    }
+    const modal = document.getElementById('modal-bloqueio-os-100pct');
+    if (modal) modal.style.display = 'none';
+};
+
+window.salvarJustificativaBloqueioOsPix = async function(propId, btnEl) {
+    const idNum = Number(propId);
+    const txtEl = document.getElementById(`txt-justif-bloq-os-${idNum}`);
+    const justificativa = String(txtEl ? txtEl.value : '').trim();
+    if (justificativa.length < 5) {
+        Swal.fire('Justificativa obrigatória', 'Informe detalhadamente (mínimo de 5 caracteres) por que o cliente ainda não enviou o comprovante PIX.', 'warning');
+        if (txtEl) txtEl.focus();
+        return;
+    }
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Salvando...');
+    }
+    try {
+        const res = await apiPost(`/comercial/pendencias-bloqueio-os/${idNum}/justificar`, {
+            justificativa,
+            janela_hora: window._bloqueioOsComercialState.ultimaJanelaHora
+        });
+        if (!res || !res.success) {
+            Swal.fire('Aviso', (res && res.error) || 'Não foi possível salvar a justificativa.', 'warning');
+            return;
+        }
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso('Justificativa registrada nos Comentários com sucesso!');
+        }
+        await window.verificarPendenciasBloqueioOsComercial(true);
+    } catch (e) {
+        Swal.fire('Erro', e.message || 'Erro ao salvar justificativa.', 'error');
+    } finally {
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
+    }
+};
+
+window.renderizarModalBloqueioOs100Pct = function(dados) {
+    const pendencias = Array.isArray(dados?.pendencias) ? dados.pendencias : [];
+    let modal = document.getElementById('modal-bloqueio-os-100pct');
+    if (!pendencias.length || !dados?.em_horario_bloqueio) {
+        if (modal) modal.style.display = 'none';
+        window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null;
+        window._removerBarraModoResolucaoBloqueioOs();
+        return;
+    }
+
+    const dRef = String(dados.data_ref || '');
+    const jHora = Number(dados.janela_hora || 16);
+    window._bloqueioOsComercialState.ultimaDataRef = dRef;
+    window._bloqueioOsComercialState.ultimaJanelaHora = jHora;
+    window._bloqueioOsComercialState.pendenciasAtuais = pendencias;
+
+    if (dados.pode_fechar_x) {
+        try {
+            if (sessionStorage.getItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`) === '1') {
+                if (modal) modal.style.display = 'none';
+                return;
+            }
+        } catch (_) {}
+    } else if (window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs(pendencias)) {
+        if (modal) modal.style.display = 'none';
+        return;
+    } else {
+        window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null;
+        window._removerBarraModoResolucaoBloqueioOs();
+    }
+
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'modal-bloqueio-os-100pct';
+        modal.style.cssText = 'position:fixed; inset:0; width:100vw; height:100vh; z-index:99999; background:linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #450a0a 100%); color:#ffffff; display:flex; flex-direction:column; overflow:hidden; font-family:Inter,sans-serif;';
+        document.body.appendChild(modal);
+    }
+
+    const esc = _escHtmlProp;
+    const cardsHtml = pendencias.map(item => {
+        const cliExib = typeof window.formatarNomeClienteComIcone === 'function'
+            ? window.formatarNomeClienteComIcone(item.cliente_nome || '')
+            : (item.cliente_nome || '—');
+        const rotuloDoc = item.categoria === 'aditivo'
+            ? `Aditivo Nº ${item.codigo_proposta} · Contrato Base Nº ${String(item.contrato || '').padStart(2, '0')} (OS Base Nº ${String(item.os_original_numero || '').padStart(2, '0')})`
+            : (item.contrato ? `Contrato Nº ${String(item.contrato).padStart(2, '0')} (Proposta Nº ${item.codigo_proposta})` : `Proposta Assinada Nº ${item.codigo_proposta}`);
+        const dtIniFmt = item.periodo_inicio ? String(item.periodo_inicio).slice(0, 10).split('-').reverse().join('/') : '—';
+
+        let badgeMotivo = '';
+        if (item.falta_comprovante_pix) {
+            badgeMotivo = `<span style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:3px 10px; border-radius:999px; font-size:0.75rem; font-weight:800;">⚠️ Sem Comprovante PIX (${item.qtd_comprovantes_anexada}/${item.qtd_comprovantes_exigida}) · Início em ${esc(dtIniFmt)}</span>`;
+        } else if (item.os_em_elaboracao_nao_enviada) {
+            badgeMotivo = `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:3px 10px; border-radius:999px; font-size:0.75rem; font-weight:800;">⏳ OS Nº ${esc(item.numero_os)} gerada mas ainda EM ELABORAÇÃO (não enviada à Logística)</span>`;
+        } else {
+            badgeMotivo = `<span style="background:#ffedd5; color:#9a3412; border:1px solid #fdba74; padding:3px 10px; border-radius:999px; font-size:0.75rem; font-weight:800;">🚨 Assinado sem OS gerada e enviada para a Logística</span>`;
+        }
+
+        const temOsJaCriada = Boolean(item.numero_os && item.os_em_elaboracao_nao_enviada);
+        const lblBotaoAbrir = item.falta_comprovante_pix
+            ? 'Abrir Quadro Anexos para Anexar Comprovante e Gerar OS'
+            : (temOsJaCriada ? `Abrir OS Nº ${item.numero_os} e Enviar para a Logística` : 'Abrir Agora para Gerar e Enviar OS');
+
+        return `
+            <div style="background:#ffffff; color:#0f172a; border-radius:12px; padding:16px 20px; border:2px solid ${item.falta_comprovante_pix ? '#fca5a5' : '#cbd5e1'}; box-shadow:0 8px 24px rgba(0,0,0,0.22); display:flex; flex-direction:column; gap:10px;">
+                <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                    <div style="display:flex; flex-direction:column; gap:4px;">
+                        <div style="font-size:0.98rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span>${esc(rotuloDoc)}</span>
+                            ${dados.eh_gestor ? `<span style="background:#e0e7ff; color:#3730a3; padding:2px 9px; border-radius:999px; font-size:0.73rem; font-weight:800;"><i class="ph ph-user"></i> Atendente: ${esc(item.atendente)}</span>` : ''}
+                        </div>
+                        <div style="font-size:0.88rem; font-weight:700; color:#1e293b;">${esc(cliExib)}</div>
+                        <div style="font-size:0.78rem; color:#475569; display:flex; gap:14px; flex-wrap:wrap;">
+                            <span><strong>Condição de Pagamento:</strong> ${esc(item.condicao_pagamento)}</span>
+                            <span><strong>Período Início:</strong> ${esc(dtIniFmt)}</span>
+                        </div>
+                    </div>
+                    <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px;">
+                        ${badgeMotivo}
+                        <button type="button" onclick="window.abrirItemPendenteBloqueioOs(${Number(item.id)}, '${esc(item.categoria)}', ${temOsJaCriada ? 'true' : 'false'})"
+                            style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.82rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 8px rgba(22,163,74,0.35);">
+                            <i class="ph ph-arrow-square-out" style="font-size:1rem;"></i> ${esc(lblBotaoAbrir)}
+                        </button>
+                    </div>
+                </div>
+
+                ${item.falta_comprovante_pix ? (
+                    item.justificativa_janela_atual
+                        ? `<div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:8px 12px; font-size:0.79rem; color:#166534;">
+                            <strong>✓ Justificado nesta janela (${jHora}h) por ${esc(item.justificado_por || 'Atendente')}:</strong> ${esc(item.justificativa_janela_atual)}
+                           </div>`
+                        : `<div style="background:#fef2f2; border:1px dashed #f87171; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:6px;">
+                            <label style="font-size:0.77rem; font-weight:800; color:#991b1b; margin:0; text-transform:none;">
+                                <i class="ph ph-chat-centered-text"></i> Caso o cliente ainda não tenha enviado o comprovante PIX, preencha uma justificativa obrigatória (será gravada nos Comentários): <span style="color:#dc2626;">*</span>
+                            </label>
+                            <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
+                                <textarea id="txt-justif-bloq-os-${Number(item.id)}" rows="2"
+                                    placeholder="Explique por que o cliente ainda não enviou o comprovante de pagamento PIX..."
+                                    style="flex:1; min-width:240px; padding:8px 10px; border:1px solid #fca5a5; border-radius:7px; font-size:0.82rem; font-family:inherit; resize:vertical; text-transform:none; background:#ffffff; color:#0f172a;"></textarea>
+                                <button type="button" onclick="window.salvarJustificativaBloqueioOsPix(${Number(item.id)}, this)"
+                                    style="background:#dc2626; color:#ffffff; border:none; border-radius:7px; padding:0 16px; height:40px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
+                                    <i class="ph ph-FloppyDisk ph-paper-plane-right"></i> Salvar Justificativa nos Comentários
+                                </button>
+                            </div>
+                           </div>`
+                ) : ''}
+            </div>
+        `;
+    }).join('');
+
+    modal.innerHTML = `
+        <div style="padding:20px 28px; background:rgba(15,23,42,0.75); border-bottom:1px solid rgba(255,255,255,0.15); display:flex; align-items:center; justify-content:space-between; gap:16px; flex-shrink:0;">
+            <div style="display:flex; align-items:center; gap:14px;">
+                <div style="width:48px; height:48px; border-radius:12px; background:#dc2626; display:flex; align-items:center; justify-content:center; flex-shrink:0; box-shadow:0 4px 14px rgba(220,38,38,0.45);">
+                    <i class="ph ph-warning-octagon" style="font-size:1.75rem; color:#ffffff;"></i>
+                </div>
+                <div>
+                    <div style="font-size:1.2rem; font-weight:900; color:#ffffff; letter-spacing:-0.01em;">
+                        Alerta de Fechamento Operacional (${jHora}:00h) — ${pendencias.length} OS Pendente(s) de Envio à Logística
+                    </div>
+                    <div style="font-size:0.84rem; color:#cbd5e1; margin-top:2px;">
+                        ${dados.pode_fechar_x
+                            ? 'Visão Gestor Comercial: abaixo estão todos os contratos, aditivos e propostas assinadas do departamento que ainda não tiveram a OS enviada para a Logística.'
+                            : 'Atenção: não basta gerar a OS em elaboração — é obrigatório enviá-la para a Logística (ou justificar caso aguarde comprovante PIX do cliente) para liberar o uso do sistema.'}
+                    </div>
+                </div>
+            </div>
+            ${dados.pode_fechar_x ? `
+                <button type="button" onclick="window.fecharPopupBloqueioOsGestor()" title="Fechar alerta do Gestor nesta janela (${jHora}h)"
+                    style="background:rgba(255,255,255,0.14); color:#ffffff; border:1px solid rgba(255,255,255,0.3); border-radius:10px; width:42px; height:42px; font-size:1.25rem; font-weight:900; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+                    <i class="ph ph-x"></i>
+                </button>
+            ` : ''}
+        </div>
+        <div style="flex:1; overflow-y:auto; padding:22px 28px; display:flex; flex-direction:column; gap:14px; max-width:1180px; width:100%; margin:0 auto; box-sizing:border-box;">
+            ${cardsHtml}
+        </div>
+    `;
+    modal.style.display = 'flex';
+};
+
+window.verificarPendenciasBloqueioOsComercial = async function(forcar = false) {
+    if (window._bloqueioOsComercialState.verificando && !forcar) return;
+    const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+    if (!tk) return;
+    window._bloqueioOsComercialState.verificando = true;
+    try {
+        const r = await fetch('/api/comercial/pendencias-bloqueio-os', {
+            headers: { 'Authorization': 'Bearer ' + tk }
+        });
+        if (!r.ok) return;
+        const dados = await r.json();
+        if (dados && dados.success) {
+            window.renderizarModalBloqueioOs100Pct(dados);
+        }
+    } catch (_) {
+    } finally {
+        window._bloqueioOsComercialState.verificando = false;
+    }
+};
+
+window.iniciarMonitorBloqueioHorarioOsComercial = function() {
+    if (window._monitorBloqueioOsIniciado) return;
+    window._monitorBloqueioOsIniciado = true;
+    setTimeout(() => window.verificarPendenciasBloqueioOsComercial(), 1800);
+    setInterval(() => window.verificarPendenciasBloqueioOsComercial(), 25000);
+    window.addEventListener('focus', () => window.verificarPendenciasBloqueioOsComercial());
+    document.addEventListener('click', (e) => {
+        if (!window._bloqueioOsComercialState.resolucaoAtivaPropostaId) return;
+        const navHit = e.target && e.target.closest && e.target.closest('.nav-item, .app-tab, .dept-btn');
+        if (navHit) {
+            setTimeout(() => window.verificarPendenciasBloqueioOsComercial(true), 220);
+        }
+    }, true);
+};
+
+window.iniciarMonitorBloqueioHorarioOsComercial();
+
 
 
 

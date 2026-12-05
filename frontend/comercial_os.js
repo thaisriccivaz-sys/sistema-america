@@ -46,16 +46,19 @@
     'use strict';
 
     const OS_COMERCIAL_TIPOS_CONFIG = [
-        { nome: 'Envio',          icone: '🚚', label: '🚚 Envio' },
-        { nome: 'Visita técnica', icone: '🔧', label: '🔧 Visita técnica' },
-        { nome: 'Limpa fossa',    icone: '💧', label: '💧 Limpa fossa' },
-        { nome: 'Compras',        icone: '🛒', label: '🛒 Compras' },
-        { nome: 'Equipamentos',   icone: '📦', label: '📦 Equipamentos' }
+        { nome: 'Envio',                   icone: '🚚', label: '🚚 Envio' },
+        { nome: 'Substituição',            icone: '🔄', label: '🔄 Substituição', somenteAditivo: true },
+        { nome: 'Alteração de Manutenção', icone: '🧹', label: '🧹 Alteração de Manutenção', somenteAditivo: true },
+        { nome: 'Visita técnica',          icone: '🔧', label: '🔧 Visita técnica' },
+        { nome: 'Limpa fossa',             icone: '💧', label: '💧 Limpa fossa' },
+        { nome: 'Compras',                 icone: '🛒', label: '🛒 Compras' },
+        { nome: 'Equipamentos',            icone: '📦', label: '📦 Equipamentos' }
     ];
 
     const OS_COMERCIAL_STATUS_CONFIG = [
         { nome: 'EM ELABORAÇÃO',                bg: '#fef3c7', text: '#b45309', border: '#fcd34d', icon: 'ph-pencil-simple-line' },
         { nome: 'ENVIADO PARA LOGÍSTICA',       bg: '#e0e7ff', text: '#3730a3', border: '#a5b4fc', icon: 'ph-paper-plane-tilt', naoClicavelManual: true },
+        { nome: 'ADITIVO ADICIONADO',           bg: '#fef3c7', text: '#b45309', border: '#fcd34d', icon: 'ph-file-plus', naoClicavelManual: true, ocultoMenuManual: true },
         { nome: 'LIBERADO',                      bg: '#dcfce7', text: '#15803d', border: '#86efac', icon: 'ph-check-circle' },
         { nome: 'ENTREGA AGENDADA',              bg: '#dbeafe', text: '#1d4ed8', border: '#93c5fd', icon: 'ph-calendar-check' },
         { nome: 'ENTREGUE - ACOMPANHAMENTO OS',  bg: '#e0f2fe', text: '#0369a1', border: '#7dd3fc', icon: 'ph-truck' },
@@ -298,11 +301,49 @@
         </span>`;
     };
 
+    function osEhDeAditivo(prop) {
+        if (!prop) return false;
+        const t = String(prop.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+        return t === 'ADITIVO';
+    }
+
+    function obterContratoBaseDoAditivoClient(prop, dadosOsOpcional) {
+        if (!prop || !osEhDeAditivo(prop)) return null;
+        const d = dadosOsOpcional || state.dadosOs || {};
+        const lista = Array.isArray(window._propostasData) ? window._propostasData : [];
+        const vincId = Number(prop.contrato_vinculado_id || d.contrato_base_id || 0);
+        const vincNum = String(prop.contrato_vinculado || d.contrato_base_numero || '').trim().replace(/^0+/, '').toUpperCase();
+        return lista.find(p => {
+            if (!p || osEhDeAditivo(p)) return false;
+            if (vincId > 0 && Number(p.id) === vincId) return true;
+            const cNum = String(p.contrato || '').trim().replace(/^0+/, '').toUpperCase();
+            return Boolean(vincNum && cNum && cNum === vincNum);
+        }) || null;
+    }
+
+    function obterOsAditivosDoContratoClient(propContrato) {
+        if (!propContrato || !propContrato.id || osEhDeAditivo(propContrato)) return [];
+        const lista = Array.isArray(window._propostasData) ? window._propostasData : [];
+        const idCt = Number(propContrato.id);
+        const numCt = String(propContrato.contrato || '').trim().replace(/^0+/, '').toUpperCase();
+        return lista.filter(p => {
+            if (!p || !osEhDeAditivo(p)) return false;
+            const numOsAd = String(p.numero_os || '').trim();
+            if (!numOsAd) return false;
+            const stNorm = normStr(p.status_os).toUpperCase();
+            if (stNorm === 'OS ESTORNADA' || stNorm === 'ESTORNADA' || stNorm === 'CANCELADA') return false;
+            const vId = Number(p.contrato_vinculado_id || 0);
+            const vNum = String(p.contrato_vinculado || '').trim().replace(/^0+/, '').toUpperCase();
+            return (vId > 0 && vId === idCt) || (numCt && vNum && vNum === numCt);
+        }).sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+    }
+
     function osVeioDeContrato(prop) {
         if (!prop || !prop.id) return false;
         const sitUp = String(prop.situacao_contrato || '').trim().toUpperCase();
         const faseUp = String(prop.fase_negociacao || '').trim().toUpperCase();
         if (sitUp === 'OS AVULSA' || faseUp === 'OS AVULSA') return false;
+        if (osEhDeAditivo(prop)) return true;
         return Boolean(String(prop.contrato || '').trim() || String(prop.codigo || '').trim());
     }
 
@@ -620,23 +661,27 @@
         // Visibilidade dos quadros conforme Tipo de OS e Obra/Evento:
         // - Compras: não exibe Produtos nem Serviços; exibe apenas o quadro "Informações Importantes"
         // - Limpa fossa: apenas deve ser possível adicionar Serviço (oculta Produtos)
+        // - Alteração de Manutenção: exibe o quadro específico da mudança de frequência na Rota Redonda
         // - Evento (exceto Limpa fossa e Compras): não deve preencher Serviço (oculta Serviços)
         const ehCompras = (tNorm === 'compras');
         const ehLimpaFossa = (tNorm === 'limpa fossa');
         const ehEquipamentos = (tNorm === 'equipamentos');
+        const ehSubstituicao = (tNorm === 'substituicao');
+        const ehAlteracaoManutencao = (tNorm === 'alteracao de manutencao');
+        const ehAditivoOs = osEhDeAditivo(prop);
 
-        const mostrarQuadroProdutos = !ehCompras && !ehLimpaFossa;
-        const mostrarQuadroServicos = !ehCompras && (ehLimpaFossa || ehObra);
+        const mostrarQuadroProdutos = !ehCompras && !ehLimpaFossa && !ehAlteracaoManutencao;
+        const mostrarQuadroServicos = !ehCompras && !ehAlteracaoManutencao && (ehLimpaFossa || (ehObra && !ehAditivoOs) || (ehAditivoOs && servsAtivos.length > 0));
         const mostrarQuadroInfoCompras = ehCompras;
 
         // Regra de obrigatoriedade de Produtos:
-        // - Envio e Equipamentos: obrigatório ter produto
-        const produtoObrigatorio = mostrarQuadroProdutos && (tNorm === 'envio' || ehEquipamentos);
+        // - Envio, Substituição e Equipamentos: obrigatório ter produto
+        const produtoObrigatorio = mostrarQuadroProdutos && (tNorm === 'envio' || ehSubstituicao || ehEquipamentos);
 
         // Regra de obrigatoriedade de Serviços:
         // - Limpa fossa: obrigatório selecionar pelo menos 1 serviço
-        // - Quando a OS é Obra (exceto Compras): obrigatório ter pelo menos 1 serviço (ou Frete FOB); em Evento (exceto Limpa fossa), nunca exige serviço
-        const servicoObrigatorio = mostrarQuadroServicos && (ehLimpaFossa || (ehObra && !temFob));
+        // - Quando a OS é Obra (exceto Compras e OS de Aditivo): obrigatório ter pelo menos 1 serviço (ou Frete FOB)
+        const servicoObrigatorio = mostrarQuadroServicos && !ehAditivoOs && (ehLimpaFossa || (ehObra && !temFob));
 
         return {
             tipoOsVal,
@@ -646,6 +691,9 @@
             ehCompras,
             ehLimpaFossa,
             ehEquipamentos,
+            ehSubstituicao,
+            ehAlteracaoManutencao,
+            ehAditivoOs,
             temFob,
             itensAtivos,
             servsAtivos,
@@ -720,7 +768,7 @@
 
     function osPermiteRetirada(prop, dadosOsOpcional) {
         const tipoOpNorm = normStr(resolverTipoOsComercial(prop));
-        if (tipoOpNorm === 'compras' || tipoOpNorm === 'limpa fossa' || tipoOpNorm === 'visita tecnica') {
+        if (tipoOpNorm === 'compras' || tipoOpNorm === 'limpa fossa' || tipoOpNorm === 'visita tecnica' || tipoOpNorm === 'alteracao de manutencao') {
             return false;
         }
         if (tipoOpNorm === 'equipamentos') {
@@ -996,6 +1044,7 @@
             modalidade_os: modResolvida,
             modalidade_obra_evento: modResolvida,
             data_entrega: dataEntInicial,
+            data_inicio_nova_frequencia: salvo.data_inicio_nova_frequencia || dataEntInicial,
             hora_entrega: salvo.entrega_horario_comercial ? '08:00 às 18:00' : (salvo.hora_entrega !== undefined ? salvo.hora_entrega : ''),
             entrega_horario_comercial: ehEvento ? false : Boolean(salvo.entrega_horario_comercial),
 
@@ -1025,6 +1074,11 @@
                 : {},
             enderecos_instalacao_detalhes: Array.isArray(salvo.enderecos_instalacao_detalhes) ? salvo.enderecos_instalacao_detalhes : [],
             informacoes_importantes: String(salvo.informacoes_importantes || '').trim(),
+            eh_os_aditivo: Boolean(salvo.eh_os_aditivo || osEhDeAditivo(prop)),
+            contrato_base_id: salvo.contrato_base_id || prop.contrato_vinculado_id || null,
+            contrato_base_numero: salvo.contrato_base_numero || prop.contrato_vinculado || '',
+            os_original_numero: salvo.os_original_numero || '',
+            aditivo_resumo_os: salvo.aditivo_resumo_os || null,
 
             enviada_logistica: Boolean(salvo.enviada_logistica)
         };
@@ -1087,16 +1141,21 @@
                 : 'Selecionar pelo menos 1 Serviço ou marcar Frete FOB (obrigatório para OS de Obra)');
         }
 
-        const dataEntregaVal = String(document.getElementById('cos-data-entrega')?.value ?? d.data_entrega ?? '').trim();
-        if (!dataEntregaVal) pendencias.push('Data de Entrega *');
+        if (regrasPS.ehAlteracaoManutencao) {
+            const dtNovaFreq = String(document.getElementById('cos-data-inicio-frequencia')?.value ?? d.data_inicio_nova_frequencia ?? d.data_entrega ?? '').trim();
+            if (!dtNovaFreq) pendencias.push('Data de Início da Nova Frequência *');
+        } else {
+            const dataEntregaVal = String(document.getElementById('cos-data-entrega')?.value ?? d.data_entrega ?? '').trim();
+            if (!dataEntregaVal) pendencias.push('Data de Entrega *');
 
-        const chkEntCom = document.getElementById('cos-chk-entrega-comercial');
-        const entregaComercial = chkEntCom ? Boolean(chkEntCom.checked) : Boolean(d.entrega_horario_comercial);
-        const horaEntVal = String(document.getElementById('cos-hora-entrega')?.value ?? d.hora_entrega ?? '').trim();
-        if (!entregaComercial && !horarioIntervaloValidoOs(horaEntVal)) {
-            pendencias.push(ehComprasCheck
-                ? 'Horário de funcionamento * (formato HH:MM às HH:MM ou Horário comercial)'
-                : 'Horário da Entrega * (formato HH:MM às HH:MM ou Horário comercial)');
+            const chkEntCom = document.getElementById('cos-chk-entrega-comercial');
+            const entregaComercial = chkEntCom ? Boolean(chkEntCom.checked) : Boolean(d.entrega_horario_comercial);
+            const horaEntVal = String(document.getElementById('cos-hora-entrega')?.value ?? d.hora_entrega ?? '').trim();
+            if (!entregaComercial && !horarioIntervaloValidoOs(horaEntVal)) {
+                pendencias.push(ehComprasCheck
+                    ? 'Horário de funcionamento * (formato HH:MM às HH:MM ou Horário comercial)'
+                    : 'Horário da Entrega * (formato HH:MM às HH:MM ou Horário comercial)');
+            }
         }
 
         if (permiteRetiradaCheck) {
@@ -1258,6 +1317,29 @@
             servsLinhas.push('Frete FOB');
         }
 
+        const mudancasManutLinhas = [];
+        const itensRetirarSubstLinhas = [];
+        const resumoAdObj = d && d.aditivo_resumo_os ? d.aditivo_resumo_os : null;
+        if (regrasPS.ehAlteracaoManutencao && resumoAdObj && Array.isArray(resumoAdObj.mudancasManutencao)) {
+            resumoAdObj.mudancasManutencao.forEach(m => {
+                const assocM = associarProdutoComEquipamentoOsLogistica({ produto: m.produto_novo || m.equipamento }, prop || { tipo: 'OBRA MENSAL' });
+                mudancasManutLinhas.push({
+                    icone: assocM.icone || '🧹',
+                    texto: `${m.quantidade || 1} ${assocM.nome || m.equipamento} — De ${m.manut_anterior || '—'}x/sem → Para ${m.manut_nova || '—'}x/sem`
+                });
+            });
+        }
+        if (regrasPS.ehSubstituicao && resumoAdObj && Array.isArray(resumoAdObj.itensRetirar)) {
+            resumoAdObj.itensRetirar.forEach(itR => {
+                const assocR = associarProdutoComEquipamentoOsLogistica(itR, prop || { tipo: ehEv ? 'EVENTO' : 'OBRA MENSAL' });
+                const qtdR = Math.max(1, parseInt(itR.quantidade ?? itR.qtde ?? 1, 10) || 1);
+                itensRetirarSubstLinhas.push({
+                    icone: assocR.icone || '↩️',
+                    texto: `${qtdR} ${assocR.nome}`
+                });
+            });
+        }
+
         const infoComprasDom = document.getElementById('cos-info-importantes-compras');
         const infoComprasTxt = String(infoComprasDom ? infoComprasDom.value : (d.informacoes_importantes || '')).trim();
         const obsOsDom = document.getElementById('cos-obs');
@@ -1265,6 +1347,8 @@
 
         return {
             ehCompras,
+            ehAlteracaoManutencao: regrasPS.ehAlteracaoManutencao,
+            ehSubstituicao: regrasPS.ehSubstituicao,
             mostrarProdutos: regrasPS.mostrarQuadroProdutos,
             mostrarServicos: regrasPS.mostrarQuadroServicos,
             mostrarInfoCompras: regrasPS.mostrarQuadroInfoCompras,
@@ -1275,6 +1359,8 @@
             zonasEnds,
             distPorEnd,
             prodsLinhas,
+            mudancasManutLinhas,
+            itensRetirarSubstLinhas,
             servsLinhas,
             infoComprasTxt,
             observacoesTxt
@@ -1330,15 +1416,31 @@
         ` : '';
 
         const partesProdServ = [];
+        if (r.ehAlteracaoManutencao && r.mudancasManutLinhas && r.mudancasManutLinhas.length > 0) {
+            partesProdServ.push(`
+                <div style="margin-bottom:4px;">
+                    <span style="font-size:0.69rem; font-weight:700; color:#6d28d9;">Mudança de Manutenção:</span>
+                    ${r.mudancasManutLinhas.map(m => `<div style="${valorStyle}">• ${m.icone ? `${m.icone} ` : ''}${esc(m.texto)}</div>`).join('')}
+                </div>
+            `);
+        }
         if (r.mostrarProdutos) {
             partesProdServ.push(`
-                <div style="margin-bottom:${r.mostrarServicos ? '4px' : '0'};">
-                    <span style="font-size:0.69rem; font-weight:700; color:#475569;">Produtos:</span>
+                <div style="margin-bottom:${(r.mostrarServicos || (r.ehSubstituicao && r.itensRetirarSubstLinhas?.length)) ? '4px' : '0'};">
+                    <span style="font-size:0.69rem; font-weight:700; color:#475569;">${r.ehSubstituicao ? 'Entregar (Novos):' : 'Produtos:'}</span>
                     ${r.prodsLinhas.length > 0
                         ? r.prodsLinhas.map(p => `<div style="${valorStyle}">• ${p.icone ? `${p.icone} ` : ''}${esc(p.texto)}</div>`).join('')
                         : `<div>${vazioSpan('Nenhum produto adicionado')}</div>`}
                 </div>
             `);
+            if (r.ehSubstituicao && r.itensRetirarSubstLinhas && r.itensRetirarSubstLinhas.length > 0) {
+                partesProdServ.push(`
+                    <div style="margin-bottom:${r.mostrarServicos ? '4px' : '0'};">
+                        <span style="font-size:0.69rem; font-weight:700; color:#b45309;">Retirar (Substituídos):</span>
+                        ${r.itensRetirarSubstLinhas.map(p => `<div style="${valorStyle}">• ${p.icone ? `${p.icone} ` : ''}${esc(p.texto)}</div>`).join('')}
+                    </div>
+                `);
+            }
         }
         if (r.mostrarServicos) {
             partesProdServ.push(`
@@ -1397,13 +1499,19 @@
     function contratoEstaAssinado(p) {
         if (!p) return false;
         const sitUp = String(p.situacao_contrato || '').trim().toUpperCase();
+        const faseUp = String(p.fase_negociacao || '').trim().toUpperCase();
         const assSt = String(p.assinafy_status || '').trim().toLowerCase();
+        const tipoUp = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
         return Boolean(
             sitUp === 'CONTRATO ASSINADO' ||
             sitUp === 'CONTRATO DIGITAL ASSINADO' ||
+            sitUp === 'ADITIVO ADICIONADO' ||
             sitUp === 'NÃO ASSINA CONTRATO - ENTREGA LIBERADA' ||
             sitUp === 'NAO ASSINA CONTRATO - ENTREGA LIBERADA' ||
             sitUp === 'OS AVULSA' ||
+            faseUp === 'PROPOSTA ASSINADA' ||
+            faseUp === 'APROVADO - ADITIVO ASSINADO' ||
+            (tipoUp === 'ADITIVO' && faseUp === 'APROVADA') ||
             assSt === 'assinado' || assSt === 'signed' || assSt === 'certificated' ||
             p.assinafy_signed_at || p.assinafy_signed_r2_key ||
             (typeof window.propostaFoiAssinadaViaAssinafy === 'function' && window.propostaFoiAssinadaViaAssinafy(p))
@@ -1426,8 +1534,7 @@
         }
         return (Array.isArray(lista) ? lista : []).filter(p => {
             const temOs = Boolean(p.numero_os && String(p.numero_os).trim());
-            const tipoUp = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
-            return temOs && tipoUp !== 'ADITIVO' && contratoEstaAssinado(p);
+            return temOs && contratoEstaAssinado(p);
         });
     }
 
@@ -1467,11 +1574,16 @@
             itensBase = typeof prop?.itens === 'string' ? JSON.parse(prop.itens || '[]') : (Array.isArray(prop?.itens) ? prop.itens : []);
         } catch (_) { itensBase = []; }
         itensBase = Array.isArray(itensBase) ? itensBase.filter(Boolean) : [];
+        if (osEhDeAditivo(prop)) {
+            return itensBase;
+        }
         if (prop && prop.id && osVeioDeContrato(prop) && typeof window.aplicarMesclagemAditivosNoContratoAtivo === 'function') {
             try {
+                // Mescla na OS original apenas aditivos que ainda NÃO possuem OS própria (Axx)
+                const aditivosComOsPropriaIds = new Set(obterOsAditivosDoContratoClient(prop).map(a => Number(a.id)));
                 const mesclados = window.aplicarMesclagemAditivosNoContratoAtivo(prop, itensBase, []);
                 if (mesclados && Array.isArray(mesclados.produtos)) {
-                    return mesclados.produtos.filter(Boolean);
+                    return mesclados.produtos.filter(it => it && (!it._aditivo_id || !aditivosComOsPropriaIds.has(Number(it._aditivo_id))));
                 }
             } catch (_) {}
         }
@@ -2118,19 +2230,59 @@
                             </button>
                         ` : ''}
 
-                        <div style="margin-left:auto; display:inline-flex; align-items:center; gap:0.45rem;">
-                            ${!isNovo && v('contrato') ? `
-                                <button type="button" onclick="window.abrirContratoDaProposta(${Number(prop.id)})" title="Abrir o Contrato Nº ${esc(v('contrato'))} vinculado a esta OS"
-                                    style="background:#eab308; color:#0f172a; border:1px solid #ca8a04; font-weight:800;">
-                                    <i class="ph ph-file-text"></i> Contrato Nº ${esc(v('contrato'))}
-                                </button>
-                            ` : ''}
-                            ${!isNovo && v('codigo') ? `
-                                <button type="button" onclick="window.abrirPropostaDiretoId(${Number(prop.id)})" title="Abrir a Proposta Nº ${esc(v('codigo'))} vinculada a esta OS"
-                                    style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; font-weight:700;">
-                                    <i class="ph ph-file-text"></i> Proposta Nº ${esc(v('codigo'))}
-                                </button>
-                            ` : ''}
+                        <div style="margin-left:auto; display:inline-flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                            ${(() => {
+                                if (isNovo) return '';
+                                const ehAdOs = osEhDeAditivo(prop);
+                                if (ehAdOs) {
+                                    const baseCt = obterContratoBaseDoAditivoClient(prop, d);
+                                    const idCtAbrir = baseCt ? Number(baseCt.id) : Number(d.contrato_base_id || prop.contrato_vinculado_id || 0);
+                                    const numCtExib = String((baseCt && baseCt.contrato) || d.contrato_base_numero || prop.contrato_vinculado || '').trim().padStart(2, '0');
+                                    const numOsOrig = String((baseCt && baseCt.numero_os) || d.os_original_numero || '').trim().padStart(2, '0');
+                                    const codAdExib = String(v('codigo') || prop.id || '').trim().padStart(2, '0');
+                                    return `
+                                        ${(idCtAbrir && numOsOrig && numOsOrig !== '00') ? `
+                                            <button type="button" onclick="window._comercialOS.carregarOsPorPropostaId(${idCtAbrir})" title="Abrir a OS Original Nº ${esc(numOsOrig)} do Contrato Base"
+                                                style="background:#16a34a; color:#ffffff; border:1px solid #15803d; font-weight:800;">
+                                                <i class="ph ph-clipboard-text"></i> OS Original Nº ${esc(numOsOrig)}
+                                            </button>
+                                        ` : ''}
+                                        ${idCtAbrir && numCtExib && numCtExib !== '00' ? `
+                                            <button type="button" onclick="window.abrirContratoDaProposta(${idCtAbrir})" title="Abrir o Contrato Base Nº ${esc(numCtExib)}"
+                                                style="background:#eab308; color:#0f172a; border:1px solid #ca8a04; font-weight:800;">
+                                                <i class="ph ph-file-text"></i> Contrato Nº ${esc(numCtExib)}
+                                            </button>
+                                        ` : ''}
+                                        <button type="button" onclick="window.abrirPropostaDiretoId(${Number(prop.id)})" title="Abrir a Proposta do Aditivo Nº ${esc(codAdExib)}"
+                                            style="background:#f59e0b; color:#0f172a; border:1px solid #d97706; font-weight:800;">
+                                            <i class="ph ph-file-plus"></i> Aditivo Nº ${esc(codAdExib)}
+                                        </button>
+                                    `;
+                                }
+                                const osAdsVinc = obterOsAditivosDoContratoClient(prop);
+                                const btnsOsAds = osAdsVinc.map(ad => {
+                                    const nOsAd = String(ad.numero_os || '').trim();
+                                    return `<button type="button" onclick="window._comercialOS.carregarOsPorPropostaId(${Number(ad.id)})" title="Abrir OS de Aditivo Nº ${esc(nOsAd)}"
+                                        style="background:#f59e0b; color:#0f172a; border:1px solid #d97706; font-weight:800;">
+                                        <i class="ph ph-clipboard-text"></i> OS Nº ${esc(nOsAd)}
+                                    </button>`;
+                                }).join('');
+                                return `
+                                    ${btnsOsAds}
+                                    ${v('contrato') ? `
+                                        <button type="button" onclick="window.abrirContratoDaProposta(${Number(prop.id)})" title="Abrir o Contrato Nº ${esc(v('contrato'))} vinculado a esta OS"
+                                            style="background:#eab308; color:#0f172a; border:1px solid #ca8a04; font-weight:800;">
+                                            <i class="ph ph-file-text"></i> Contrato Nº ${esc(v('contrato'))}
+                                        </button>
+                                    ` : ''}
+                                    ${v('codigo') ? `
+                                        <button type="button" onclick="window.abrirPropostaDiretoId(${Number(prop.id)})" title="Abrir a Proposta Nº ${esc(v('codigo'))} vinculada a esta OS"
+                                            style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; font-weight:700;">
+                                            <i class="ph ph-file-text"></i> Proposta Nº ${esc(v('codigo'))}
+                                        </button>
+                                    ` : ''}
+                                `;
+                            })()}
                             ${!isNovo ? `
                                 <button type="button" onclick="if(typeof abrirLogsAlteracao === 'function') abrirLogsAlteracao(${Number(prop.id)}, { apenasOs: true, numeroOs: '${esc(String(v('numero_os') || ''))}' })"
                                     style="background:#7048e8; color:white; border:none;">
@@ -2179,11 +2331,15 @@
                             <div>
                                 <label class="prop-lbl">Tipo *</label>
                                 <select id="cos-tipo"
+                                    ${regrasPS.ehAditivoOs ? 'disabled' : ''}
                                     onchange="window._comercialOS.onChangeTipoOs(this.value)"
-                                    title="Selecione o Tipo de OS para habilitar o preenchimento dos demais campos"
-                                    style="width:100%; border-color:${!tipoOsPreenchido ? '#2563eb' : '#cbd5e1'} !important; background:#fff !important; font-weight:700;">
+                                    title="${regrasPS.ehAditivoOs ? 'O Tipo da OS de Aditivo é definido automaticamente conforme a operação e os pacotes do aditivo.' : 'Selecione o Tipo de OS para habilitar o preenchimento dos demais campos'}"
+                                    style="width:100%; border-color:${!tipoOsPreenchido ? '#2563eb' : '#cbd5e1'} !important; background:${regrasPS.ehAditivoOs ? '#f8fafc' : '#fff'} !important; font-weight:700;">
                                     <option value="">-- Selecione --</option>
-                                    ${OS_COMERCIAL_TIPOS_CONFIG.map(t => `<option value="${esc(t.nome)}" ${(normStr(tipoOsResolvido) === normStr(t.nome)) ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+                                    ${OS_COMERCIAL_TIPOS_CONFIG
+                                        .filter(t => !t.somenteAditivo || regrasPS.ehAditivoOs || normStr(tipoOsResolvido) === normStr(t.nome))
+                                        .map(t => `<option value="${esc(t.nome)}" ${(normStr(tipoOsResolvido) === normStr(t.nome)) ? 'selected' : ''}>${esc(t.label)}</option>`)
+                                        .join('')}
                                 </select>
                             </div>
 
@@ -2392,7 +2548,7 @@
                         <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem; ${lockPorTipoStyle}" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
                             <div onclick="window._comercialOS.toggleSecao('periodo', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;">
                                 <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important;">
-                                    <i class="ph ph-truck" style="color:#16a34a;"></i> ${ehComprasOs ? 'Informações da Entrega / Coleta' : (osPermiteRetirada(prop, d) ? 'Entrega, Manutenções e Retiradas' : 'Entrega e Manutenções')} <span style="color:#dc2626;">*</span>
+                                    <i class="ph ${regrasPS.ehAlteracaoManutencao ? 'ph-broom' : 'ph-truck'}" style="color:${regrasPS.ehAlteracaoManutencao ? '#7c3aed' : '#16a34a'};"></i> ${regrasPS.ehAlteracaoManutencao ? 'Vigência e Endereço da Alteração de Manutenção' : (ehComprasOs ? 'Informações da Entrega / Coleta' : (osPermiteRetirada(prop, d) ? 'Entrega, Manutenções e Retiradas' : 'Entrega e Manutenções'))} <span style="color:#dc2626;">*</span>
                                 </h4>
                                 <button type="button" onclick="window._comercialOS.toggleSecao('periodo', event)"
                                     style="width:24px !important; padding:0 !important; border:1px solid #86efac; background:#dcfce7; color:#166534;">
@@ -2402,6 +2558,23 @@
                             <div id="cos-secao-periodo-body" style="display:${state.secoesAbertas.periodo ? 'block' : 'none'}; margin-top:0.45rem;">
                                 <!-- Linha Entrega (e Retirada apenas nos contratos/OS do tipo Evento e Equipamentos) -->
                                 ${(() => {
+                                    if (regrasPS.ehAlteracaoManutencao) {
+                                        const dtFreqVal = d.data_inicio_nova_frequencia || d.data_entrega || '';
+                                        return `
+                                            <div style="background:rgba(255,255,255,0.85); border:1.5px solid #c4b5fd; border-radius:6px; padding:0.5rem 0.65rem; margin-bottom:0.45rem;">
+                                                <div style="display:grid; grid-template-columns:minmax(180px, 240px) 1fr; gap:0.65rem; align-items:center;">
+                                                    <div>
+                                                        <label class="prop-lbl" style="color:#5b21b6 !important;">Data de Início da Nova Frequência <span style="color:#dc2626;">*</span></label>
+                                                        <input type="date" id="cos-data-inicio-frequencia" value="${esc(dtFreqVal)}" ${!tipoOsPreenchido ? 'disabled' : ''}
+                                                            onchange="window._comercialOS.onChangeCampoDadosOs('data_inicio_nova_frequencia', this.value); window._comercialOS.onChangeCampoDadosOs('data_entrega', this.value);" style="width:100%;">
+                                                    </div>
+                                                    <div style="font-size:0.74rem; color:#4c1d95; font-weight:600; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:6px; padding:6px 10px;">
+                                                        <i class="ph ph-info" style="color:#7c3aed;"></i> Este aditivo altera apenas a <strong>quantidade semanal de manutenções</strong> do pacote já instalado no cliente (sem entrega/retirada física de cabines). Ao enviar para a Logística, a <strong>Rota Redonda</strong> será notificada automaticamente.
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        `;
+                                    }
                                     if (ehComprasOs) {
                                         return `
                                             <div style="background:rgba(255,255,255,0.75); border:1px solid #bbf7d0; border-radius:6px; padding:0.45rem 0.6rem; margin-bottom:0.45rem;">
@@ -2687,12 +2860,42 @@
                             </div>
                         ` : ''}
 
+                        <!-- Quadro exclusivo para OS de Aditivo do tipo Alteração de Manutenção -->
+                        ${regrasPS.ehAlteracaoManutencao ? `
+                            <div style="background:#f5f3ff; border:1.5px solid #c4b5fd; border-radius:9px; padding:0.65rem 0.9rem; margin-bottom:0.55rem;">
+                                <h4 style="margin:0 0 0.45rem 0 !important; color:#5b21b6 !important; border-bottom:1px solid #ddd6fe !important;">
+                                    <i class="ph ph-arrows-clockwise" style="color:#7c3aed;"></i> Mudança da Quantidade de Manutenções por Semana (Pacote Obra)
+                                </h4>
+                                ${(() => {
+                                    const muds = Array.isArray(d?.aditivo_resumo_os?.mudancasManutencao) ? d.aditivo_resumo_os.mudancasManutencao : [];
+                                    if (!muds.length) {
+                                        return `<div style="font-size:0.78rem; color:#64748b;">Consulte os itens do Aditivo vinculado para detalhes da nova frequência semanal.</div>`;
+                                    }
+                                    return `<div style="display:flex; flex-direction:column; gap:6px;">
+                                        ${muds.map(m => {
+                                            const assocM = associarProdutoComEquipamentoOsLogistica({ produto: m.produto_novo || m.equipamento }, prop || { tipo: 'OBRA MENSAL' });
+                                            return `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:#ffffff; border:1px solid #ddd6fe; border-radius:7px; padding:7px 12px;">
+                                                <div style="font-weight:800; font-size:0.8rem; color:#1e293b;">
+                                                    ${assocM.icone ? `${assocM.icone} ` : '🧹 '}${esc(String(m.quantidade || 1))} ${esc(assocM.nome || m.equipamento)}
+                                                </div>
+                                                <div style="display:inline-flex; align-items:center; gap:8px; font-size:0.78rem; font-weight:800;">
+                                                    <span style="background:#fee2e2; color:#991b1b; border:1px solid #fecaca; padding:2px 9px; border-radius:999px;">Antes: ${esc(m.manut_anterior ? `${m.manut_anterior}x/sem` : '—')}</span>
+                                                    <i class="ph ph-arrow-right" style="color:#7c3aed;"></i>
+                                                    <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 9px; border-radius:999px;">Nova frequência: ${esc(m.manut_nova ? `${m.manut_nova}x/sem` : '—')}</span>
+                                                </div>
+                                            </div>`;
+                                        }).join('')}
+                                    </div>`;
+                                })()}
+                            </div>
+                        ` : ''}
+
                         <!-- Seção: Produtos + Vínculo Fracionado por Endereço -->
                         ${regrasPS.mostrarQuadroProdutos ? `
                         <div style="background:#fefce8; border:1px solid #fde68a; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem; ${lockPorTipoStyle}" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
                             <div onclick="window._comercialOS.toggleSecao('produtos', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;">
                                 <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important;">
-                                    <i class="ph ph-package" style="color:#7048e8;"></i> Produtos <span id="cos-produtos-obrig-ast" style="color:#dc2626; display:${regrasPS.produtoObrigatorio ? 'inline' : 'none'};">*</span>
+                                    <i class="ph ph-package" style="color:#7048e8;"></i> ${regrasPS.ehSubstituicao ? 'Produtos a Entregar (Substituição)' : 'Produtos'} <span id="cos-produtos-obrig-ast" style="color:#dc2626; display:${regrasPS.produtoObrigatorio ? 'inline' : 'none'};">*</span>
                                     <span id="cos-produtos-count-badge" style="display:none; background:#fef9c3; color:#854d0e; border:1px solid #fde047; font-size:0.68rem; font-weight:800; padding:1px 8px; border-radius:999px;"></span>
                                 </h4>
                                 <button type="button" onclick="window._comercialOS.toggleSecao('produtos', event)"
@@ -2788,6 +2991,22 @@
                                 <div id="cos-distribuicao-enderecos-wrap">
                                     ${renderDistribuicaoProdutosEnderecosHtml(prop)}
                                 </div>
+                                ${regrasPS.ehSubstituicao && Array.isArray(d?.aditivo_resumo_os?.itensRetirar) && d.aditivo_resumo_os.itensRetirar.length > 0 ? `
+                                    <div style="margin-top:0.55rem; background:#fff7ed; border:1.5px solid #fdba74; border-radius:8px; padding:0.5rem 0.75rem;">
+                                        <div style="font-size:0.75rem; font-weight:800; color:#9a3412; margin-bottom:5px; display:flex; align-items:center; gap:6px;">
+                                            <i class="ph ph-arrows-left-right" style="color:#ea580c;"></i> Equipamentos Substituídos (Retirar no Local)
+                                        </div>
+                                        <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                            ${d.aditivo_resumo_os.itensRetirar.map(itR => {
+                                                const assocR = associarProdutoComEquipamentoOsLogistica(itR, prop || { tipo: ehEvento ? 'EVENTO' : 'OBRA MENSAL' });
+                                                const qR = Math.max(1, parseInt(itR.quantidade ?? itR.qtde ?? 1, 10) || 1);
+                                                return `<span style="background:#ffffff; border:1px solid #fed7aa; color:#9a3412; padding:3px 10px; border-radius:999px; font-size:0.74rem; font-weight:800;">
+                                                    ↩️ ${qR} ${assocR.icone ? `${assocR.icone} ` : ''}${esc(assocR.nome)}
+                                                </span>`;
+                                            }).join('')}
+                                        </div>
+                                    </div>
+                                ` : ''}
                             </div>
                         </div>
                         ` : ''}
@@ -3020,17 +3239,22 @@
                 return `<tr><td colspan="${totalColsModalOs}" style="text-align:center; color:#94a3b8; padding:1.5rem; font-size:0.85rem;">Nenhuma OS encontrada.</td></tr>`;
             }
             return list.map(p => {
-                const numOs = String(p.numero_os || '').trim().padStart(2, '0');
+                const rawNumOs = String(p.numero_os || '').trim();
+                const numOs = /^\d+$/.test(rawNumOs) ? rawNumOs.padStart(2, '0') : rawNumOs;
                 const codProp = String(p.codigo || '').trim().padStart(2, '0');
-                const numCtr = String(p.contrato || '').trim().padStart(2, '0');
+                const ehAdRow = osEhDeAditivo(p);
+                const baseCtRow = ehAdRow ? obterContratoBaseDoAditivoClient(p) : null;
+                const rawCtrModal = String(p.contrato || (baseCtRow && baseCtRow.contrato) || p.contrato_vinculado || '').trim();
+                const numCtr = rawCtrModal ? rawCtrModal.padStart(2, '0') : '';
+                const idCtrAbrirModal = ehAdRow ? Number((baseCtRow && baseCtRow.id) || p.contrato_vinculado_id || 0) : Number(p.id);
                 const dataFmt = fmtDataBr(p.os_criada_em);
 
-                const btnOsVerde = `<button type="button" onclick="event.stopPropagation(); Swal.close(); window._comercialOS.carregarOsPorPropostaId(${p.id});" title="Abrir OS Nº ${esc(numOs)}" style="background:#16a34a; color:#ffffff; border:1px solid #15803d; padding:3px 10px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">${esc(numOs)}</button>`;
+                const btnOsVerde = `<button type="button" onclick="event.stopPropagation(); Swal.close(); window._comercialOS.carregarOsPorPropostaId(${p.id});" title="Abrir OS Nº ${esc(numOs)}" style="background:${ehAdRow ? '#f59e0b' : '#16a34a'}; color:${ehAdRow ? '#0f172a' : '#ffffff'}; border:1px solid ${ehAdRow ? '#d97706' : '#15803d'}; padding:3px 10px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">${esc(numOs)}</button>`;
                 const btnPropAzul = String(p.codigo || '').trim()
-                    ? `<button type="button" onclick="event.stopPropagation(); Swal.close(); window.abrirPropostaDiretoId(${p.id});" title="Clique para abrir a Proposta Nº ${esc(codProp)}" style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:3px 10px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">${esc(codProp)}</button>`
+                    ? `<button type="button" onclick="event.stopPropagation(); Swal.close(); window.abrirPropostaDiretoId(${p.id});" title="Clique para abrir a ${ehAdRow ? 'Proposta de Aditivo' : 'Proposta'} Nº ${esc(codProp)}" style="background:${ehAdRow ? '#d97706' : '#2563eb'}; color:#ffffff; border:1px solid ${ehAdRow ? '#b45309' : '#1d4ed8'}; padding:3px 10px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">${esc(codProp)}</button>`
                     : '—';
-                const btnCtrAmarelo = String(p.contrato || '').trim()
-                    ? `<button type="button" onclick="event.stopPropagation(); Swal.close(); window.abrirContratoDaProposta(${p.id});" title="Clique para abrir o Contrato Nº ${esc(numCtr)}" style="background:#eab308; color:#0f172a; border:1px solid #ca8a04; padding:3px 10px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">${esc(numCtr)}</button>`
+                const btnCtrAmarelo = (numCtr && idCtrAbrirModal > 0)
+                    ? `<button type="button" onclick="event.stopPropagation(); Swal.close(); window.abrirContratoDaProposta(${idCtrAbrirModal});" title="Clique para abrir o Contrato Nº ${esc(numCtr)}" style="background:#eab308; color:#0f172a; border:1px solid #ca8a04; padding:3px 10px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">${esc(numCtr)}</button>`
                     : '—';
 
                 return `
@@ -3508,9 +3732,21 @@
             const rawNorm = normStr(raw);
             const rawDigits = raw.replace(/\D/g, '').replace(/^0+/, '');
 
+            if (/^a\d+/i.test(raw)) {
+                const matchAdExata = listaOs.find(p => normStr(p.numero_os) === rawNorm);
+                if (matchAdExata) {
+                    await this.carregarOsPorPropostaId(matchAdExata.id);
+                    if (typeof mostrarToastSucesso === 'function') {
+                        mostrarToastSucesso(`OS Nº ${matchAdExata.numero_os} carregada!`);
+                    }
+                    return;
+                }
+            }
+
             if (/^\d+$/.test(raw)) {
                 const matchOsExata = listaOs.find(p => {
                     const nOs = String(p.numero_os || '').trim();
+                    if (/^a/i.test(nOs)) return false;
                     return nOs === raw || (rawDigits && nOs.replace(/\D/g, '').replace(/^0+/, '') === rawDigits);
                 });
                 if (matchOsExata) {
@@ -5763,6 +5999,10 @@
             }
         },
 
+        _obterPropostaIdAtiva() {
+            return Number((state.osAtual && state.osAtual.id) || state.propostaIdAtiva || 0);
+        },
+
         async enviarOsParaLogistica() {
             const check = verificarCamposObrigatoriosOsPreenchidos();
             if (!check.ok) {
@@ -5786,13 +6026,26 @@
             if (state.osAtual) state.osAtual.status_os = 'ENVIADO PARA LOGÍSTICA';
             const inpSt = document.getElementById('cos-status-os');
             if (inpSt) inpSt.value = 'ENVIADO PARA LOGÍSTICA';
-            const ok = await this.salvarAlteracoesOS(true);
-            if (ok) {
-                const numExib = (state.osAtual && state.osAtual.numero_os) || '';
-                if (typeof mostrarToastSucesso === 'function') {
-                    mostrarToastSucesso(`OS Nº ${numExib} enviada para a Logística (Situação: ENVIADO PARA LOGÍSTICA)!`);
-                } else {
-                    Swal.fire('Enviada!', `OS Nº ${numExib} enviada para a Logística com situação ENVIADO PARA LOGÍSTICA.`, 'success');
+            const btnEnv = document.getElementById('btn-cos-enviar-logistica');
+            if (btnEnv && typeof window.ativarLoadingBotao === 'function') {
+                window.ativarLoadingBotao(btnEnv, 'Enviando...');
+            }
+            try {
+                const ok = await this.salvarAlteracoesOS(true);
+                if (ok) {
+                    const numExib = (state.osAtual && state.osAtual.numero_os) || '';
+                    if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
+                        window.verificarPendenciasBloqueioOsComercial(true);
+                    }
+                    if (typeof mostrarToastSucesso === 'function') {
+                        mostrarToastSucesso(`OS Nº ${numExib} enviada para a Logística (Situação: ENVIADO PARA LOGÍSTICA)!`);
+                    } else {
+                        Swal.fire('Enviada!', `OS Nº ${numExib} enviada para a Logística com situação ENVIADO PARA LOGÍSTICA.`, 'success');
+                    }
+                }
+            } finally {
+                if (btnEnv && typeof window.restaurarLoadingBotao === 'function') {
+                    window.restaurarLoadingBotao(btnEnv);
                 }
             }
         },
