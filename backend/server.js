@@ -44788,19 +44788,21 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
       });
       if (propRow && !req.body.nao_mudar_situacao_contrato) {
         const faseAtualNorm = String(propRow.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-        if (faseAtualNorm !== 'APROVADA' && faseAtualNorm !== 'PRE APROVADA' && faseAtualNorm !== 'PROPOSTA ENVIADA' && faseAtualNorm !== 'ENVIADO PARA ASSINATURA' && faseAtualNorm !== 'APROVADO - ADITIVO ASSINADO') {
-          novaFase = 'Proposta Enviada';
+        const tipoPropReg = String(propRow.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+        const faseDestinoEnvio = tipoPropReg === 'ADITIVO' ? 'PROPOSTA ENVIADA PARA ASSINATURA' : 'Proposta Enviada';
+        if (!['APROVADA', 'PRE APROVADA', 'PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAtualNorm)) {
+          novaFase = faseDestinoEnvio;
           await new Promise((resolve) => {
-            db.run("UPDATE propostas SET fase_negociacao = 'Proposta Enviada', atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [proposalId], () => resolve());
+            db.run("UPDATE propostas SET fase_negociacao = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [faseDestinoEnvio, proposalId], () => resolve());
           });
           const snapEnv = JSON.stringify(Object.assign({}, propRow, {
-            fase_negociacao: 'Proposta Enviada',
+            fase_negociacao: faseDestinoEnvio,
             assinatura_r2_key: null,
             aceite_publico_em: null
           }));
           db.run(
-            `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json) VALUES (?, 'Proposta', 'Fase de Negociação', ?, 'Proposta Enviada', ?, ?)`,
-            [autor, String(propRow.fase_negociacao || 'Em Elaboração'), proposalId, snapEnv]
+            `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json) VALUES (?, 'Proposta', 'Fase de Negociação', ?, ?, ?, ?)`,
+            [autor, String(propRow.fase_negociacao || 'Em Elaboração'), faseDestinoEnvio, proposalId, snapEnv]
           );
         }
       }
@@ -45101,6 +45103,16 @@ db.run(`CREATE TABLE IF NOT EXISTS comercial_contratos_anexos (
   db.run("ALTER TABLE comercial_contratos_anexos ADD COLUMN categoria_anexo TEXT DEFAULT ''", () => {});
   db.run("ALTER TABLE propostas ADD COLUMN situacao_contrato_antes_aditivo TEXT", () => {});
   db.run("ALTER TABLE propostas ADD COLUMN status_os_antes_aditivo TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN analise_ia_contrato_status TEXT DEFAULT ''", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN analise_ia_contrato_json TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN analise_ia_contrato_r2_key TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN analise_ia_aditivo_status TEXT DEFAULT ''", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN analise_ia_aditivo_json TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN analise_ia_aditivo_r2_key TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN aditivo_fisico_assinado_r2_key TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN aditivo_fisico_assinado_nome TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN aditivo_fisico_assinado_em TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN alerta_antifraude_contrato_json TEXT", () => {});
   db.run(`CREATE TABLE IF NOT EXISTS comercial_os_bloqueio_justificativas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     proposta_id INTEGER NOT NULL,
@@ -46059,6 +46071,1232 @@ function validarCamposObrigatoriosContratoBackend(prop) {
   return { ok: pendentes.length === 0, pendentes };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// AUDITORIA CONTRATUAL POR IA (GEMINI MULTIMODAL) — CONTRATO PERSONALIZADO,
+// ADITIVO ASSINADO (PDF / ESCANEADO) E VERIFICAÇÃO ANTI-FRAUDE PÓS-APROVAÇÃO
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function baixarBufferDoR2OuLocal(r2Key, localFallbackPath = null) {
+  if (r2Key) {
+    try {
+      const r2b = require('./utils/r2');
+      if (r2b && typeof r2b.isReady === 'function' && r2b.isReady()) {
+        const { stream } = await r2b.downloadStreamFromR2(r2Key);
+        if (stream) {
+          if (typeof stream.transformToByteArray === 'function') {
+            const arr = await stream.transformToByteArray();
+            return Buffer.from(arr);
+          }
+          const chunks = [];
+          for await (const chunk of stream) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          }
+          return Buffer.concat(chunks);
+        }
+      }
+    } catch (eR2) {
+      console.warn('[IA-CONTRATO] Aviso ao baixar buffer do R2:', eR2.message);
+    }
+  }
+  if (localFallbackPath && fs.existsSync(localFallbackPath)) {
+    return fs.readFileSync(localFallbackPath);
+  }
+  return null;
+}
+
+async function extrairTextoPdfAuxiliar(buffer) {
+  if (!buffer || !buffer.length) return '';
+  try {
+    const pdfParse = require('pdf-parse');
+    if (typeof pdfParse === 'function') {
+      const res = await pdfParse(buffer);
+      return String(res?.text || '').trim();
+    }
+    if (pdfParse && typeof pdfParse.PDFParse === 'function') {
+      const inst = new pdfParse.PDFParse({ data: buffer });
+      const res = await inst.getText();
+      return String(res?.text || '').trim();
+    }
+  } catch (_) {}
+  return '';
+}
+
+async function executarChamadaGeminiJsonComArquivos(promptTexto, arquivos = []) {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error('A chave da IA (GEMINI_API_KEY) não está configurada no servidor.');
+  }
+  const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+  let availableModels = [];
+  try {
+    const fetchFn = global.fetch || require('node-fetch');
+    const resp = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models?key=${process.env.GEMINI_API_KEY}`);
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && Array.isArray(data.models)) {
+        availableModels = data.models.map(m => m.name);
+      }
+    }
+  } catch (_) {}
+
+  const ordemPref = [
+    'models/gemini-2.5-flash',
+    'models/gemini-3.6-flash',
+    'models/gemini-3.5-flash',
+    'models/gemini-flash-latest',
+    'models/gemini-2.0-flash',
+    'models/gemini-pro-latest'
+  ];
+  let candidatos = [];
+  if (availableModels.length > 0) {
+    candidatos = ordemPref.filter(m => availableModels.includes(m)).map(m => m.replace('models/', ''));
+    if (!candidatos.length) {
+      candidatos = availableModels
+        .filter(n => n.includes('flash') && !n.includes('tts') && !n.includes('image') && !n.includes('embedding'))
+        .map(n => n.replace('models/', ''));
+    }
+  }
+  if (!candidatos.length) {
+    candidatos = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
+  }
+
+  const partes = [];
+  for (const arq of arquivos) {
+    if (arq && arq.buffer && arq.buffer.length > 0) {
+      partes.push({
+        inlineData: {
+          data: arq.buffer.toString('base64'),
+          mimeType: arq.mimeType || 'application/pdf'
+        }
+      });
+    }
+  }
+  partes.push({ text: promptTexto });
+
+  let ultimoErro = null;
+  for (const nomeModelo of candidatos) {
+    try {
+      const model = genAI.getGenerativeModel({
+        model: nomeModelo,
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json'
+        }
+      });
+      const result = await model.generateContent(partes);
+      const rawTxt = String(result?.response?.text?.() || '').trim();
+      if (!rawTxt) throw new Error('Resposta vazia da IA.');
+      const limpo = rawTxt.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      return JSON.parse(limpo);
+    } catch (eMod) {
+      ultimoErro = eMod;
+      console.warn(`[IA-CONTRATO] Tentativa com modelo ${nomeModelo} falhou:`, eMod.message);
+    }
+  }
+  throw new Error((ultimoErro && ultimoErro.message) || 'Não foi possível concluir a análise pela IA no momento.');
+}
+
+async function obterContextoProdutosEReposicaoContratoServer(propRow) {
+  let itens = [];
+  try {
+    itens = typeof propRow?.itens === 'string' ? JSON.parse(propRow.itens || '[]') : (Array.isArray(propRow?.itens) ? propRow.itens : []);
+  } catch (_) { itens = []; }
+  const itensAtivos = (Array.isArray(itens) ? itens : []).filter(it => it && !it._substituido_por_aditivo);
+
+  const rowsRep = await new Promise((resolve) => {
+    db.all('SELECT * FROM comercial_valores_reposicao ORDER BY ordem ASC, id ASC', [], (e, r) => resolve(Array.isArray(r) ? r : []));
+  });
+
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  let temChuveiroOuHidraulico = false;
+  const categoriasNoContrato = new Set();
+
+  itensAtivos.forEach(it => {
+    const nm = norm(`${it.produto || ''} ${it.descricao || ''} ${it.nome || ''}`);
+    if (nm.includes('chuveiro') || nm.includes('hidraulic')) {
+      temChuveiroOuHidraulico = true;
+      categoriasNoContrato.add('HIDRAULICO_CHUVEIRO');
+    } else if (nm.includes('pcd') || nm.includes('pne') || nm.includes('acessivel') || nm.includes('deficiente')) {
+      categoriasNoContrato.add('PCD');
+    } else if (nm.includes('guarita') && nm.includes('dupla')) {
+      categoriasNoContrato.add('GUARITA_DUPLA');
+    } else if (nm.includes('guarita')) {
+      categoriasNoContrato.add('GUARITA');
+    } else if (nm.includes('pia') || nm.includes('pbii') || nm.includes('pbiii') || nm.includes('lavatorio') || nm.includes('mictorio') || nm.includes('kros')) {
+      categoriasNoContrato.add('PIA_MICTORIO');
+    } else if (nm.includes('standard') || nm.includes('standart') || /\bstd\b/.test(nm) || nm.includes('luxo') || /\blx\b/.test(nm) || nm.includes('extra lux') || /\b(exl|elx)\b/.test(nm) || nm.includes('banheiro') || nm.includes('cabine')) {
+      categoriasNoContrato.add('CABINE_PADRAO');
+    }
+  });
+
+  const encontrarValorTabela = (filtroFn, fallbackVal) => {
+    const achado = rowsRep.find(r => filtroFn(norm(r.nome || ''), norm(r.mnemonico || '')));
+    return achado ? Number(achado.valor || fallbackVal) : fallbackVal;
+  };
+
+  const exigenciasReposicao = [];
+  if (categoriasNoContrato.has('CABINE_PADRAO')) {
+    exigenciasReposicao.push({
+      categoria: 'Cabines Modelo Standard / Luxo / Extra Luxo',
+      valor_sistema: encontrarValorTabela((n) => n.includes('standard') || n.includes('luxo'), 6700)
+    });
+  }
+  if (categoriasNoContrato.has('PCD')) {
+    exigenciasReposicao.push({
+      categoria: 'Cabine PCD',
+      valor_sistema: encontrarValorTabela((n) => n.includes('pcd'), 13400)
+    });
+  }
+  if (categoriasNoContrato.has('HIDRAULICO_CHUVEIRO')) {
+    exigenciasReposicao.push({
+      categoria: 'Cabine Chuveiro / Sanitário Hidráulico',
+      valor_sistema: encontrarValorTabela((n) => n.includes('chuveiro') || n.includes('hidraulic'), 6700)
+    });
+  }
+  if (categoriasNoContrato.has('GUARITA')) {
+    exigenciasReposicao.push({
+      categoria: 'Guarita Individual',
+      valor_sistema: encontrarValorTabela((n) => n.includes('guarita') && !n.includes('dupla'), 6700)
+    });
+  }
+  if (categoriasNoContrato.has('GUARITA_DUPLA')) {
+    exigenciasReposicao.push({
+      categoria: 'Guarita Dupla',
+      valor_sistema: encontrarValorTabela((n) => n.includes('guarita') && n.includes('dupla'), 11000)
+    });
+  }
+  if (categoriasNoContrato.has('PIA_MICTORIO')) {
+    exigenciasReposicao.push({
+      categoria: 'Pia Portátil / Mictório',
+      valor_sistema: encontrarValorTabela((n) => n.includes('pia') || n.includes('mictorio'), 7900)
+    });
+  }
+
+  return {
+    itensAtivos,
+    temChuveiroOuHidraulico,
+    exigenciasReposicao
+  };
+}
+
+async function analisarMinutaContratoPersonalizadoComIA(propRow, bufferPdf, mimeType = 'application/pdf') {
+  const ctxProd = await obterContextoProdutosEReposicaoContratoServer(propRow);
+  const textoExtraido = await extrairTextoPdfAuxiliar(bufferPdf);
+  let respObj = {};
+  try {
+    respObj = typeof propRow.contatos_responsaveis_contrato_json === 'string'
+      ? JSON.parse(propRow.contatos_responsaveis_contrato_json || '{}')
+      : (propRow.contatos_responsaveis_contrato_json || {});
+  } catch (_) {}
+  const contatoInst = String(propRow.contato_instalacao_contrato || respObj.instalacao || propRow.contato_nome || '').trim();
+  const fmtMoedaBr = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+  const dadosSistemaResumo = {
+    numero_contrato: propRow.contrato || propRow.codigo || propRow.id,
+    tipo_contrato: propRow.tipo || '',
+    cliente_razao_social: String(propRow.cliente_nome || '').replace(/^[💎🥇🥈🥉]\s*/u, '').trim(),
+    valor_total_contrato: fmtMoedaBr(propRow.valor_total),
+    condicao_pagamento: propRow.condicao_pagamento || '',
+    periodo_inicio: propRow.periodo_inicio || '',
+    periodo_fim: propRow.periodo_fim || '',
+    endereco_instalacao: propRow.endereco_instalacao || '',
+    contato_instalacao: contatoInst,
+    produtos_selecionados: ctxProd.itensAtivos.map(it => ({
+      produto: it.produto || it.descricao || it.nome || '',
+      quantidade: it.quantidade || 1,
+      manut_semana: it.manut_semana || '',
+      valor_total: it.valor_total || 0
+    })),
+    valores_reposicao_exigidos_pelos_produtos_do_contrato: ctxProd.exigenciasReposicao.map(r => ({
+      equipamento: r.categoria,
+      valor_minimo_sistema: fmtMoedaBr(r.valor_sistema),
+      valor_numerico: r.valor_sistema
+    })),
+    possui_produto_chuveiro_ou_hidraulico: ctxProd.temChuveiroOuHidraulico
+  };
+
+  const codigosVermelhosFixos = new Set([
+    'seguro_proibido',
+    'responsabilidade_sinistro',
+    'forma_pagamento_valores',
+    'endereco_contato_instalacao',
+    'multa_contratual',
+    'proibicao_remocao_sublocacao',
+    'rescisao_aviso_multa_prorata',
+    'prazo_indenizacao_bo',
+    ...(ctxProd.temChuveiroOuHidraulico ? ['instalacao_hidraulica_eletrica'] : [])
+  ]);
+
+  const codigosAmarelosFixos = new Set([
+    'valor_reposicao',
+    'tolerancia_espera',
+    'acesso_caminhao_terreo',
+    'proibicao_residuos_solidos',
+    'retencao_glosa_terceiros'
+  ]);
+
+  const instrucaoHidraulica = ctxProd.temChuveiroOuHidraulico
+    ? `6. "instalacao_hidraulica_eletrica" (OBRIGATÓRIO VERMELHO se divergente/ausente): Como este contrato possui equipamento Chuveiro ou Hidráulico selecionado, DEVE constar que a instalação hidráulica, esgoto, elétrica (220V quando chuveiro) e fornecimento de ponto de água ficam integralmente por conta do Cliente/Contratante. Se ausente ou atribuir à América Rental -> compativel: false, severidade: "vermelho".`
+    : `(NÃO avalie nem inclua cláusula de instalação hidráulica/chuveiro, pois este contrato NÃO possui produto chuveiro nem hidráulico selecionado).`;
+
+  const prompt = `Você é o Auditor Jurídico e Comercial Sênior da América Rental Equipamentos Ltda. (Locadora/Contratada).
+Analise minuciosamente o PDF de minuta de contrato personalizado anexado (lendo todas as páginas, inclusive se for imagem escaneada) e compare com os dados oficiais cadastrados no nosso sistema abaixo.
+
+DADOS DO CONTRATO NO SISTEMA AMÉRICA RENTAL:
+${JSON.stringify(dadosSistemaResumo, null, 2)}
+
+${textoExtraido ? `TEXTO EXTRAÍDO AUXILIAR DO PDF:\n"""\n${textoExtraido.slice(0, 28000)}\n"""\n` : ''}
+
+AVALIE EXATAMENTE OS ITENS ABAIXO E RETORNE UM JSON PURO:
+
+ITENS CRÍTICOS (severidade "vermelho" quando divergente/ausente, "verde" quando compatível):
+1. "seguro_proibido": A América Rental NÃO possui seguro nos equipamentos (nem contra furto, roubo, avaria, incêndio ou qualquer sinistro). Se o contrato exigir seguro dos equipamentos pela América Rental ou isentar o cliente em caso de sinistro -> compativel: false, severidade: "vermelho". Se não exigir seguro da América Rental -> compativel: true, severidade: "verde".
+2. "responsabilidade_sinistro": Precisa constar expressamente no contrato que o Cliente/Contratante é responsável pela guarda/posse e responde integralmente por sinistro, avaria, perda total, furto ou roubo dos equipamentos locados. Se ausente ou limitar/excluir essa responsabilidade -> compativel: false, severidade: "vermelho".
+3. "forma_pagamento_valores": A forma/condição de pagamento e o valor total no PDF devem ser compatíveis com os cadastrados no sistema (${dadosSistemaResumo.condicao_pagamento} | Total ${dadosSistemaResumo.valor_total_contrato}). Se divergir -> compativel: false, severidade: "vermelho".
+4. "endereco_contato_instalacao": O(s) endereço(s) de instalação (${dadosSistemaResumo.endereco_instalacao}) E o contato/responsável de instalação (${dadosSistemaResumo.contato_instalacao}) precisam constar no contrato personalizado. Se faltar o endereço de instalação ou o contato de instalação, ou divergirem -> compativel: false, severidade: "vermelho".
+5. "multa_contratual": Nosso contrato padrão prevê multa por infração contratual de 20% (e multa moratória de 2% + juros 1% a.m.). Se o contrato personalizado impuser multa contra a América Rental (Contratada/Locadora) MAIOR que 20% ou multas diárias/penalidades unilaterais superiores ao nosso padrão -> compativel: false, severidade: "vermelho".
+${instrucaoHidraulica}
+7. "proibicao_remocao_sublocacao": Deve proibir o Cliente de remover/transferir os equipamentos do local de instalação ou sublocar/emprestar sem autorização prévia formal da Contratada. Se ausente ou se permitir livre movimentação/sublocação -> compativel: false, severidade: "vermelho".
+8. "rescisao_aviso_multa_prorata": Não pode permitir rescisão imotivada imediata pelo Cliente sem aviso prévio mínimo (nosso padrão: 48h e multa de 50% do saldo em Obra / pagamento integral sem desconto em Evento) nem impor cobrança fracionada pro-rata die em pacote fechado sem penalidade. Se permitir rescisão sem aviso/multa ou pro-rata prejudicial -> compativel: false, severidade: "vermelho".
+9. "prazo_indenizacao_bo": Deve prever prazo objetivo e curto para ressarcimento de sinistro/reposição (nosso padrão: até 5 dias úteis da notificação e Boletim de Ocorrência em até 10 dias em caso de furto/roubo), sem condicionar o pagamento ao fim da obra ou decisão judicial transitada em julgado. Se ausente ou postergar/condicionar abusivamente -> compativel: false, severidade: "vermelho".
+
+REGRA ESPECIAL DO FORO DE ELEIÇÃO:
+10. "foro_eleicao": Identifique a comarca do Foro de Eleição do contrato:
+   - Se for Comarca de GUARULHOS/SP -> compativel: true, severidade: "verde", foro_identificado: "Guarulhos/SP".
+   - Se for Comarca de SÃO PAULO/SP (Capital) -> compativel: false, severidade: "amarelo", foro_identificado: "São Paulo/SP".
+   - Se for QUALQUER OUTRA comarca/cidade fora de Guarulhos e São Paulo Capital (ou não constar foro) -> compativel: false, severidade: "vermelho".
+
+ITENS DE ATENÇÃO (NUNCA ficam vermelhos; quando ausentes ou divergentes devem ter compativel: false e severidade: "amarelo"; quando atendidos -> compativel: true e severidade: "verde"):
+11. "valor_reposicao": Verifique os valores unitários de substituição/reposição APENAS para os produtos selecionados neste contrato (${JSON.stringify(dadosSistemaResumo.valores_reposicao_exigidos_pelos_produtos_do_contrato)}). Se o PDF trouxer valores iguais ou maiores para esses itens -> compativel: true, severidade: "verde". Se não constar valor de reposição no PDF ou se algum valor for menor que o cadastrado no sistema -> compativel: false, severidade: "amarelo".
+12. "tolerancia_espera": Precisa mencionar limite máximo de tolerância de espera/liberação de portaria para atendimento/manutenção/entrega (nosso padrão: 15 minutos). Se não constar ou estipular espera maior que 15 minutos -> compativel: false, severidade: "amarelo".
+13. "acesso_caminhao_terreo": Previsão de instalação em pavimento térreo, acesso livre para o caminhão de manutenção (mangueira até 15m / veículo 3,40m x 2,40m) e reembolso de estacionamento/multas por falta de local adequado. Se ausente ou divergente -> compativel: false, severidade: "amarelo".
+14. "proibicao_residuos_solidos": Proibição de descarte de lixo, entulho, EPIs ou materiais sólidos na caixa de dejetos (permitido apenas resíduos líquidos e papel higiênico). Se ausente ou obrigar a Contratada a retirar resíduos sólidos -> compativel: false, severidade: "amarelo".
+15. "retencao_glosa_terceiros": Verifique se há cláusula de retenção contratual/caução sobre notas fiscais, glosa unilateral ou condicionamento do pagamento ao recebimento de terceiros/dono da obra. Se houver -> compativel: false, severidade: "amarelo". Se não houver -> compativel: true, severidade: "verde".
+
+Formato JSON obrigatório de resposta:
+{
+  "documento_possui_assinatura_detectada": false,
+  "resumo_geral": "Resumo claro em português do contrato analisado",
+  "resumo_estruturado_minuta": {
+    "partes": "...",
+    "objeto_e_quantidades": "...",
+    "valor_total_encontrado": "...",
+    "condicao_pagamento_encontrada": "...",
+    "vigencia_encontrada": "...",
+    "endereco_e_contato_encontrados": "...",
+    "multas_encontradas": "...",
+    "foro_encontrado": "...",
+    "principais_obrigacoes": "..."
+  },
+  "itens": [
+    {
+      "codigo": "codigo_exato_da_regra",
+      "titulo": "Título claro da verificação em português",
+      "compativel": true,
+      "severidade": "verde",
+      "foro_identificado": "",
+      "trecho_encontrado": "Trecho literal resumido encontrado no PDF ou 'Não consta no PDF anexado'",
+      "motivo": "Explicação clara e objetiva em português do porquê está compatível ou divergente"
+    }
+  ]
+}`;
+
+  const iaJson = await executarChamadaGeminiJsonComArquivos(prompt, [
+    { buffer: bufferPdf, mimeType: mimeType || 'application/pdf' }
+  ]);
+
+  const itensBrutos = Array.isArray(iaJson?.itens) ? iaJson.itens : [];
+  const itensNormalizados = itensBrutos
+    .filter(it => {
+      const cod = String(it?.codigo || '').trim();
+      if (!ctxProd.temChuveiroOuHidraulico && cod === 'instalacao_hidraulica_eletrica') return false;
+      return Boolean(cod);
+    })
+    .map(it => {
+      const cod = String(it.codigo || '').trim();
+      let comp = Boolean(it.compativel);
+      let sev = String(it.severidade || '').trim().toLowerCase();
+
+      if (cod === 'foro_eleicao') {
+        const fTxt = String(`${it.foro_identificado || ''} ${it.trecho_encontrado || ''} ${it.motivo || ''}`)
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        if (fTxt.includes('guarulhos') && sev === 'verde') {
+          comp = true;
+          sev = 'verde';
+        } else if (sev === 'amarelo' || (!comp && fTxt.includes('sao paulo') && !fTxt.includes('guarulhos') && sev !== 'vermelho')) {
+          comp = false;
+          sev = 'amarelo';
+        } else if (!comp) {
+          sev = sev === 'amarelo' ? 'amarelo' : 'vermelho';
+        } else {
+          sev = 'verde';
+        }
+      } else if (codigosAmarelosFixos.has(cod)) {
+        sev = comp ? 'verde' : 'amarelo';
+      } else if (codigosVermelhosFixos.has(cod)) {
+        sev = comp ? 'verde' : 'vermelho';
+      } else {
+        sev = comp ? 'verde' : (sev === 'amarelo' ? 'amarelo' : 'vermelho');
+      }
+
+      return {
+        codigo: cod,
+        titulo: String(it.titulo || cod).trim(),
+        compativel: sev === 'verde',
+        severidade: sev,
+        trecho_encontrado: String(it.trecho_encontrado || '—').trim(),
+        motivo: String(it.motivo || '').trim()
+      };
+    });
+
+  const qtdVermelhos = itensNormalizados.filter(i => i.severidade === 'vermelho').length;
+  const qtdAmarelos = itensNormalizados.filter(i => i.severidade === 'amarelo').length;
+  const compatibilidade100 = qtdVermelhos === 0 && qtdAmarelos === 0 && itensNormalizados.length > 0;
+
+  return {
+    escopo: 'contrato',
+    documento_possui_assinatura_detectada: Boolean(iaJson?.documento_possui_assinatura_detectada),
+    resumo_geral: String(iaJson?.resumo_geral || '').trim(),
+    resumo_estruturado_minuta: iaJson?.resumo_estruturado_minuta || {},
+    possui_chuveiro_ou_hidraulico: ctxProd.temChuveiroOuHidraulico,
+    compatibilidade_100: compatibilidade100,
+    exige_senha_comercial: !compatibilidade100,
+    qtd_vermelhos: qtdVermelhos,
+    qtd_amarelos: qtdAmarelos,
+    itens: itensNormalizados
+  };
+}
+
+async function analisarAditivoAssinadoComIA(propRow, bufferArq, mimeType = 'application/pdf') {
+  const baseCt = await buscarContratoBaseDoAditivoServer(propRow);
+  const textoExtraido = String(mimeType || '').includes('pdf') ? await extrairTextoPdfAuxiliar(bufferArq) : '';
+  let itensAd = [];
+  try { itensAd = typeof propRow.itens === 'string' ? JSON.parse(propRow.itens || '[]') : (propRow.itens || []); } catch (_) {}
+  let servsAd = [];
+  try { servsAd = typeof propRow.itens_servicos === 'string' ? JSON.parse(propRow.itens_servicos || '[]') : (propRow.itens_servicos || []); } catch (_) {}
+  const fmtMoedaBr = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+  const dadosAditivoSistema = {
+    codigo_proposta_aditivo: String(propRow.codigo || propRow.id).padStart(2, '0'),
+    contrato_vinculado: propRow.contrato_vinculado || (baseCt && baseCt.contrato) || '',
+    operacao_aditivo: propRow.aditivo_operacao || 'adicionar',
+    cliente_nome: String(propRow.cliente_nome || '').replace(/^[💎🥇🥈🥉]\s*/u, '').trim(),
+    valor_total_aditivo: fmtMoedaBr(propRow.valor_total),
+    condicao_pagamento: propRow.condicao_pagamento || '',
+    periodo_inicio: propRow.periodo_inicio || '',
+    periodo_fim: propRow.periodo_fim || '',
+    endereco_instalacao: propRow.endereco_instalacao || '',
+    produtos: (Array.isArray(itensAd) ? itensAd : []).map(it => ({
+      produto: it.produto || it.descricao || it.nome || '',
+      quantidade: it.quantidade || 1,
+      manut_semana: it.manut_semana || '',
+      valor_unitario: fmtMoedaBr(it.valor_unitario),
+      valor_total: fmtMoedaBr(it.valor_total)
+    })),
+    servicos: (Array.isArray(servsAd) ? servsAd : []).map(s => ({
+      servico: s.servico || s.produto || s.descricao || '',
+      valor_total: fmtMoedaBr(s.valor_total)
+    }))
+  };
+
+  const prompt = `Você é o Auditor Comercial da América Rental Equipamentos Ltda.
+Analise o documento anexado (pode ser um PDF digital ou imagem/PDF escaneado de uma Proposta/Termo de Aditivo já assinado pelo cliente) e verifique se todas as informações e assinatura conferem com a Proposta de Aditivo cadastrada no sistema.
+
+DADOS DA PROPOSTA DE ADITIVO NO SISTEMA:
+${JSON.stringify(dadosAditivoSistema, null, 2)}
+
+${textoExtraido ? `TEXTO EXTRAÍDO AUXILIAR:\n"""\n${textoExtraido.slice(0, 20000)}\n"""\n` : ''}
+
+AVALIE OS ITENS ABAIXO E RETORNE JSON PURO:
+1. "assinatura_presente": O documento possui assinatura visível (manuscrita/rubrica/carimbo escaneado ou assinatura digital/eletrônica)? Se não estiver assinado -> compativel: false, severidade: "vermelho".
+2. "cliente_e_contrato": O nome/razão social do cliente e a referência à proposta/contrato batem com o cadastro do sistema? Se divergir -> compativel: false, severidade: "vermelho".
+3. "itens_e_quantidades": Os equipamentos/serviços, quantidades e frequência de manutenção constantes no documento batem com os itens da proposta de aditivo no sistema? Se divergir -> compativel: false, severidade: "vermelho".
+4. "valores_proposta": Os valores unitários e o Valor Total (${dadosAditivoSistema.valor_total_aditivo}) batem exatamente com o sistema? Se houver qualquer diferença de valor ou rasura -> compativel: false, severidade: "vermelho".
+5. "condicoes_e_prazos": A condição de pagamento (${dadosAditivoSistema.condicao_pagamento}), período (${dadosAditivoSistema.periodo_inicio} até ${dadosAditivoSistema.periodo_fim}) e endereço conferem e não há ressalvas manuscritas/alterações unilaterais feitas pelo cliente? Se divergir -> compativel: false, severidade: "vermelho".
+
+Formato JSON obrigatório:
+{
+  "documento_possui_assinatura_detectada": true,
+  "resumo_geral": "Resumo objetivo da conferência do Aditivo assinado",
+  "itens": [
+    {
+      "codigo": "assinatura_presente",
+      "titulo": "Assinatura do Cliente no Documento",
+      "compativel": true,
+      "severidade": "verde",
+      "trecho_encontrado": "...",
+      "motivo": "..."
+    }
+  ]
+}`;
+
+  const iaJson = await executarChamadaGeminiJsonComArquivos(prompt, [
+    { buffer: bufferArq, mimeType: mimeType || 'application/pdf' }
+  ]);
+  const itensNorm = (Array.isArray(iaJson?.itens) ? iaJson.itens : []).map(it => {
+    const comp = Boolean(it?.compativel);
+    return {
+      codigo: String(it?.codigo || '').trim(),
+      titulo: String(it?.titulo || '').trim(),
+      compativel: comp,
+      severidade: comp ? 'verde' : (String(it?.severidade || '').toLowerCase() === 'amarelo' ? 'amarelo' : 'vermelho'),
+      trecho_encontrado: String(it?.trecho_encontrado || '—').trim(),
+      motivo: String(it?.motivo || '').trim()
+    };
+  });
+  const qtdVermelhos = itensNorm.filter(i => i.severidade === 'vermelho').length;
+  const qtdAmarelos = itensNorm.filter(i => i.severidade === 'amarelo').length;
+  const compat100 = qtdVermelhos === 0 && qtdAmarelos === 0 && itensNorm.length > 0;
+
+  return {
+    escopo: 'aditivo',
+    documento_possui_assinatura_detectada: Boolean(iaJson?.documento_possui_assinatura_detectada),
+    resumo_geral: String(iaJson?.resumo_geral || '').trim(),
+    compatibilidade_100: compat100,
+    exige_senha_comercial: !compat100,
+    qtd_vermelhos: qtdVermelhos,
+    qtd_amarelos: qtdAmarelos,
+    itens: itensNorm
+  };
+}
+
+async function compararContratoAssinadoComMinutaAprovadaIA(minutaBuffer, assinadoBuffer, propRow) {
+  const hashMinuta = require('crypto').createHash('sha256').update(minutaBuffer).digest('hex');
+  const hashAssinado = require('crypto').createHash('sha256').update(assinadoBuffer).digest('hex');
+  if (hashMinuta === hashAssinado) {
+    return { identico: true, houve_alteracao_clausulas: false, resumo: 'Arquivo idêntico à minuta aprovada.', divergencias: [] };
+  }
+
+  const txtMinuta = await extrairTextoPdfAuxiliar(minutaBuffer);
+  const txtAssinado = await extrairTextoPdfAuxiliar(assinadoBuffer);
+
+  const prompt = `Você é um Perito em Auditoria Anti-Fraude Contratual da América Rental.
+Você está recebendo 2 arquivos PDF:
+- PRIMEIRO ARQUIVO: A Minuta do Contrato sem assinatura que foi previamente auditada e APROVADA no sistema.
+- SEGUNDO ARQUIVO: O Contrato Assinado final enviado/retornado após assinatura.
+
+${txtMinuta ? `TEXTO EXTRAÍDO DO ARQUIVO 1 (MINUTA APROVADA):\n"""\n${txtMinuta.slice(0, 22000)}\n"""\n` : ''}
+${txtAssinado ? `TEXTO EXTRAÍDO DO ARQUIVO 2 (CONTRATO ASSINADO):\n"""\n${txtAssinado.slice(0, 22000)}\n"""\n` : ''}
+
+Compare rigorosamente todas as cláusulas, valores, prazos, condições de pagamento, multas, responsabilidades, foro, quantidades e endereços do SEGUNDO ARQUIVO contra o PRIMEIRO ARQUIVO.
+IGNORE apenas diferenças naturais de assinatura (ex.: inclusão de rubricas, assinaturas eletrônicas/manuscritas, páginas de manifesto/certificado Assinafy/ICP-Brasil, carimbos de data/hora de assinatura).
+Qualquer inclusão, exclusão, edição ou rasura de cláusula, valor, prazo, obrigação ou condição contratual entre a minuta aprovada e o PDF assinado DEVE ser apontada como divergência!
+
+Retorne JSON puro no formato:
+{
+  "houve_alteracao_clausulas": false,
+  "resumo": "Explicação clara se o conteúdo contratual permaneceu idêntico ou se houve alteração indevida após a aprovação",
+  "divergencias": [
+    {
+      "clausula_ou_item": "Nome/Número da cláusula ou campo alterado",
+      "texto_na_minuta_aprovada": "Como estava no arquivo aprovado",
+      "texto_no_pdf_assinado": "Como apareceu no arquivo assinado",
+      "impacto": "Descrição do risco/alteração"
+    }
+  ]
+}`;
+
+  const iaComp = await executarChamadaGeminiJsonComArquivos(prompt, [
+    { buffer: minutaBuffer, mimeType: 'application/pdf' },
+    { buffer: assinadoBuffer, mimeType: 'application/pdf' }
+  ]);
+  const divs = Array.isArray(iaComp?.divergencias) ? iaComp.divergencias : [];
+  const houveAlt = Boolean(iaComp?.houve_alteracao_clausulas || divs.length > 0);
+  return {
+    identico: !houveAlt,
+    houve_alteracao_clausulas: houveAlt,
+    resumo: String(iaComp?.resumo || '').trim(),
+    divergencias: divs
+  };
+}
+
+async function dispararAlertaAntifraudeContratoAssinado(propRow, comparacao, origemEvento, r2KeyAssinado = '') {
+  try {
+    const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const agoraSql = agoraBr.toISOString().replace('T', ' ').substring(0, 19);
+    const dataHoraBr = agoraSql.split(' ')[0].split('-').reverse().join('/') + ' às ' + agoraSql.split(' ')[1];
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const matchNomeFlex = (a, b) => {
+      const sa = norm(a).replace(/[._-]+/g, ' ').trim();
+      const sb = norm(b).replace(/[._-]+/g, ' ').trim();
+      if (!sa || !sb) return false;
+      return sa === sb || sa.includes(sb) || sb.includes(sa);
+    };
+
+    const qAll = (sql, params = []) => new Promise((res) => db.all(sql, params, (e, r) => res(Array.isArray(r) ? r : [])));
+    const [usuarios, colabs, emailsCorp, departamentos] = await Promise.all([
+      qAll('SELECT id, username, nome, email, departamento FROM usuarios'),
+      qAll('SELECT id, nome_completo, email, email_corporativo, departamento FROM colaboradores'),
+      qAll("SELECT email, colaborador_id, colaborador_nome FROM emails_corporativos WHERE status = 'ativo'"),
+      qAll('SELECT id, nome, responsavel_id, responsavel_nome FROM departamentos')
+    ]);
+
+    const resolverDestinatario = (termoNome, colabIdHint) => {
+      const tNorm = norm(termoNome);
+      let colab = colabIdHint ? (colabs.find(c => Number(c.id) === Number(colabIdHint)) || null) : null;
+      if (!colab && tNorm) {
+        colab = colabs.find(c => norm(c.nome_completo) === tNorm) || colabs.find(c => matchNomeFlex(tNorm, c.nome_completo)) || null;
+      }
+      let user = tNorm
+        ? (usuarios.find(u => norm(u.username) === tNorm || norm(u.nome) === tNorm) || usuarios.find(u => matchNomeFlex(tNorm, u.nome) || matchNomeFlex(tNorm, u.username)) || null)
+        : null;
+      const ec = colab ? (emailsCorp.find(e => Number(e.colaborador_id) === Number(colab.id)) || emailsCorp.find(e => matchNomeFlex(e.colaborador_nome, colab.nome_completo))) : null;
+      if (!user && colab) {
+        user = usuarios.find(u => matchNomeFlex(colab.nome_completo, u.nome) || matchNomeFlex(colab.nome_completo, u.username)) || null;
+      }
+      let email = (ec && ec.email) || (colab && colab.email_corporativo) || (user && user.email) || (colab && colab.email) || null;
+      if (email) email = String(email).trim().toLowerCase();
+      return { usuario_id: user ? Number(user.id) : null, email };
+    };
+
+    const nomeCriador = String(propRow.atendente || propRow.criado_por || '').trim();
+    const infoCriador = resolverDestinatario(nomeCriador, null);
+    const deptoComercial = departamentos.find(d => norm(d.nome) === 'comercial') || departamentos.find(d => norm(d.nome).includes('comercial')) || null;
+    const infoGestor = deptoComercial ? resolverDestinatario(deptoComercial.responsavel_nome || '', deptoComercial.responsavel_id || null) : { usuario_id: null, email: null };
+    const infoThais = resolverDestinatario('thais.ricci', null);
+    const emailThais = infoThais.email || 'thais.ricci@americarental.com.br';
+
+    const userIdsAlerta = Array.from(new Set([infoCriador.usuario_id, infoGestor.usuario_id, infoThais.usuario_id].filter(Boolean)));
+    const emailsAlerta = Array.from(new Set([infoCriador.email, infoGestor.email, emailThais].filter(e => e && e.includes('@'))));
+
+    const numCtr = String(propRow.contrato || propRow.codigo || propRow.id).padStart(2, '0');
+    const cliLimpo = String(propRow.cliente_nome || '—').replace(/^[💎🥇🥈🥉]\s*/u, '').trim();
+    const alertaPayload = {
+      id_alerta: `af_${propRow.id}_${Date.now()}`,
+      proposta_id: Number(propRow.id),
+      contrato: numCtr,
+      cliente_nome: cliLimpo,
+      atendente: nomeCriador || '—',
+      origem: origemEvento,
+      detectado_em: agoraSql,
+      detectado_em_br: dataHoraBr,
+      resumo: comparacao.resumo || 'Foram detectadas cláusulas diferentes entre o contrato assinado e a minuta previamente aprovada.',
+      divergencias: Array.isArray(comparacao.divergencias) ? comparacao.divergencias : [],
+      r2_key_assinado: r2KeyAssinado || '',
+      visto_usuarios: []
+    };
+
+    await new Promise((resolve) => {
+      db.run(
+        'UPDATE propostas SET alerta_antifraude_contrato_json = ?, atualizado_em = ? WHERE id = ?',
+        [JSON.stringify(alertaPayload), agoraSql, propRow.id],
+        () => resolve()
+      );
+    });
+
+    const resumoDivTxt = alertaPayload.divergencias
+      .map((d, idx) => `${idx + 1}) ${d.clausula_ou_item || 'Cláusula'}: antes "${d.texto_na_minuta_aprovada || '—'}" -> no assinado "${d.texto_no_pdf_assinado || '—'}"`)
+      .join(' | ');
+
+    db.run(
+      `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
+       VALUES (?, NULL, 'Auditoria IA (Alerta Anti-Fraude)', 'ia.auditoria', ?, ?, ?)`,
+      [propRow.id, `🚨 ALERTA DE DIVERGÊNCIA NO CONTRATO ASSINADO (${origemEvento}): O PDF assinado possui diferença(s) em relação à minuta aprovada! ${alertaPayload.resumo}${resumoDivTxt ? ' — ' + resumoDivTxt : ''}`, agoraSql, agoraSql]
+    );
+    db.run(
+      `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+       VALUES ('Auditoria IA', 'Proposta', ?, 'Alerta Anti-Fraude (Contrato Assinado x Minuta Aprovada)', 'Minuta aprovada', ?, '{"_origem_log":"contrato"}')`,
+      [propRow.id, `${origemEvento}: ${alertaPayload.resumo}${resumoDivTxt ? ' | ' + resumoDivTxt : ''}`]
+    );
+
+    const msgNotif = `🚨 ALERTA ANTI-FRAUDE — Contrato Nº ${numCtr} (${cliLimpo}): o PDF assinado apresenta cláusula(s) diferente(s) da minuta aprovada!`;
+    for (const uid of userIdsAlerta) {
+      db.run(
+        `INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados, lida, criado_em)
+         VALUES (?, 'alerta_antifraude_contrato', ?, ?, 0, ?)`,
+        [uid, msgNotif, JSON.stringify(alertaPayload), agoraSql]
+      );
+    }
+
+    if (typeof sendMailHelper === 'function' && emailsAlerta.length > 0) {
+      const baseUrl = String(process.env.PUBLIC_PROPOSTA_BASE_URL || 'https://fluxoar.com.br').replace(/\/+$/, '');
+      const linkContrato = `${baseUrl}/?abrir_proposta=${encodeURIComponent(propRow.id)}`;
+      const divsHtml = alertaPayload.divergencias.map(d => `
+        <div style="background:#ffffff;border:1px solid #fecaca;border-radius:6px;padding:10px 12px;margin-top:8px;">
+          <div style="font-weight:800;color:#991b1b;font-size:13px;">• ${d.clausula_ou_item || 'Cláusula alterada'}</div>
+          <div style="font-size:12px;color:#334155;margin-top:4px;"><strong>Na minuta aprovada:</strong> ${d.texto_na_minuta_aprovada || '—'}</div>
+          <div style="font-size:12px;color:#b91c1c;margin-top:3px;"><strong>No PDF assinado:</strong> ${d.texto_no_pdf_assinado || '—'}</div>
+          ${d.impacto ? `<div style="font-size:12px;color:#475569;margin-top:3px;"><strong>Impacto:</strong> ${d.impacto}</div>` : ''}
+        </div>
+      `).join('');
+
+      const htmlEmail = `
+        <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;border:2px solid #dc2626;border-radius:10px;overflow:hidden;background:#ffffff;">
+          <div style="background:#dc2626;color:#ffffff;padding:16px 22px;font-weight:800;font-size:16px;">
+            🚨 ALERTA DE DIVERGÊNCIA CONTRATUAL — CONTRATO Nº ${numCtr}
+          </div>
+          <div style="padding:20px 22px;color:#1e293b;font-size:14px;line-height:1.55;">
+            <p style="margin-top:0;">A IA de Auditoria da América Rental identificou <strong>alteração de cláusula(s)/condições</strong> entre o <strong>arquivo aprovado na análise prévia</strong> e o <strong>PDF assinado</strong> (${origemEvento}).</p>
+            <div style="background:#fef2f2;border-left:4px solid #dc2626;padding:12px 14px;border-radius:6px;margin:14px 0;">
+              <p style="margin:3px 0;"><strong>Contrato Nº:</strong> ${numCtr}</p>
+              <p style="margin:3px 0;"><strong>Cliente:</strong> ${cliLimpo}</p>
+              <p style="margin:3px 0;"><strong>Atendente / Criador:</strong> ${nomeCriador || '—'}</p>
+              <p style="margin:3px 0;"><strong>Data/Hora da Detecção:</strong> ${dataHoraBr}</p>
+              <p style="margin:6px 0 0 0;"><strong>Resumo da IA:</strong> ${alertaPayload.resumo}</p>
+            </div>
+            ${divsHtml}
+            <div style="text-align:center;margin-top:20px;">
+              <a href="${linkContrato}" style="display:inline-block;background:#dc2626;color:#ffffff;text-decoration:none;font-weight:800;padding:11px 24px;border-radius:8px;">
+                Verificar Contrato Nº ${numCtr} no Sistema
+              </a>
+            </div>
+          </div>
+        </div>
+      `;
+      await sendMailHelper({
+        to: emailsAlerta.join(', '),
+        subject: `🚨 ALERTA DE DIVERGÊNCIA NO CONTRATO ASSINADO Nº ${numCtr} - ${cliLimpo}`,
+        html: htmlEmail
+      }).catch(eMail => console.warn('[ALERTA-ANTIFRAUDE-EMAIL] Falha no envio:', eMail.message));
+    }
+
+    return alertaPayload;
+  } catch (errAf) {
+    console.error('[ALERTA-ANTIFRAUDE] Erro ao disparar alerta:', errAf.message);
+    return null;
+  }
+}
+
+// POST /api/propostas/:id/analisar-contrato-personalizado-ia - Analisa minuta sem assinatura (salva em Anexos como "Contrato personalizado para análise")
+app.post('/api/propostas/:id/analisar-contrato-personalizado-ia', authenticateToken, uploadAnexosContratoMem.single('arquivo'), async (req, res) => {
+  try {
+    const propId = Number(req.params.id);
+    if (!propId) return res.status(400).json({ error: 'ID do contrato inválido.' });
+    const modoRaw = String(req.body?.modo || 'fisico_assinado').trim().toLowerCase();
+    if (!['fisico_assinado', 'assinafy_pdf'].includes(modoRaw)) {
+      return res.status(400).json({ error: 'Modo de assinatura inválido.' });
+    }
+    const f = req.file;
+    if (!f || !f.buffer || !f.buffer.length) {
+      return res.status(400).json({ error: 'Selecione o PDF do contrato sem assinatura para análise.' });
+    }
+    const { normalizarNomeArquivo, sanitizarNomeParaStorage } = require('./utils/filenames');
+    const nomeOriginal = normalizarNomeArquivo(f.originalname || 'Contrato_Personalizado.pdf', 'Contrato_Personalizado.pdf');
+    const extLower = path.extname(nomeOriginal || '').toLowerCase();
+    const isPdf = extLower === '.pdf' || String(f.mimetype || '').toLowerCase().includes('pdf');
+    if (!isPdf) {
+      return res.status(400).json({ error: 'Selecione um arquivo em formato PDF (.pdf).' });
+    }
+
+    const propRow = await new Promise((resolve) => {
+      db.get('SELECT * FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+    });
+    if (!propRow) return res.status(404).json({ error: 'Contrato não encontrado.' });
+    if (propostaPossuiOsAtivaServer(propRow)) {
+      return res.status(400).json({ error: `Este contrato possui a OS Nº ${propRow.numero_os} ativa e não pode ser alterado.` });
+    }
+    const verifCamposCtr = validarCamposObrigatoriosContratoBackend(propRow);
+    if (!verifCamposCtr.ok) {
+      return res.status(400).json({
+        error: `Salve todos os campos obrigatórios do contrato na tela de Contratos antes de analisar o contrato personalizado: ${verifCamposCtr.pendentes.join(', ')}.`
+      });
+    }
+
+    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+    const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
+
+    const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const yyyy = agoraBr.getUTCFullYear();
+    const mm = String(agoraBr.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(agoraBr.getUTCDate()).padStart(2, '0');
+    const agoraSql = agoraBr.toISOString().replace('T', ' ').substring(0, 19);
+
+    const safeFile = sanitizarNomeParaStorage(nomeOriginal, 'Contrato_Personalizado_Analise.pdf');
+    const hash = require('crypto').randomBytes(4).toString('hex');
+    const r2Key = `Comercial/Contratos/${propId}/MinutaAnaliseIA/${yyyy}/${mm}/${dd}_${Date.now()}_${hash}_${safeFile}`;
+    const tamanho = Number(f.size || f.buffer.length || 0);
+
+    const r2b = require('./utils/r2');
+    let savedR2Key = null;
+    let savedLocalPath = null;
+    if (r2b && typeof r2b.isReady === 'function' && r2b.isReady()) {
+      await r2b.uploadToR2(r2Key, f.buffer, 'application/pdf');
+      savedR2Key = r2Key;
+    } else {
+      const localDir = path.join(__dirname, 'uploads', 'contratos_analise_ia', String(propId));
+      if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
+      const localFile = path.join(localDir, `${Date.now()}_${hash}_${safeFile}`);
+      fs.writeFileSync(localFile, f.buffer);
+      savedLocalPath = localFile;
+    }
+
+    // Sempre salva no quadro Anexos como "Contrato personalizado para análise" (nunca apaga do R2)
+    const anexoIdAnalise = await new Promise((resolve, reject) => {
+      db.run(
+        `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, criado_por, criado_em, atualizado_em)
+         VALUES (?, 'Contrato personalizado para análise', ?, 'application/pdf', ?, ?, ?, 'contrato_personalizado_analise', ?, ?, ?)`,
+        [propId, nomeOriginal, tamanho, savedR2Key, savedLocalPath, autor, agoraSql, agoraSql],
+        function(errI) {
+          if (errI) return reject(errI);
+          resolve(this.lastID);
+        }
+      );
+    });
+
+    const analise = await analisarMinutaContratoPersonalizadoComIA(propRow, f.buffer, 'application/pdf');
+    const hashSha256 = require('crypto').createHash('sha256').update(f.buffer).digest('hex');
+    const statusAnalise = analise.compatibilidade_100 ? 'aprovado_100' : 'pendente_senha';
+    const payloadAnalise = Object.assign({}, analise, {
+      modo: modoRaw,
+      nome_arquivo: nomeOriginal,
+      r2_key: savedR2Key,
+      local_path: savedLocalPath,
+      anexo_id: anexoIdAnalise,
+      hash_sha256: hashSha256,
+      analisado_por: autor,
+      analisado_em: agoraSql,
+      status: statusAnalise
+    });
+
+    if (analise.compatibilidade_100) {
+      if (modoRaw === 'assinafy_pdf') {
+        await new Promise((resolve, reject) => {
+          db.run(
+            `UPDATE propostas
+             SET contrato_modo_assinatura = 'assinafy_pdf',
+                 contrato_pdf_assinafy_r2_key = ?,
+                 contrato_pdf_assinafy_nome = ?,
+                 contrato_assinafy_eh_diferenciado = 1,
+                 analise_ia_contrato_status = 'aprovado_100',
+                 analise_ia_contrato_r2_key = ?,
+                 analise_ia_contrato_json = ?,
+                 atualizado_em = ?
+             WHERE id = ?`,
+            [savedR2Key, nomeOriginal, savedR2Key, JSON.stringify(payloadAnalise), agoraSql, propId],
+            (eU) => eU ? reject(eU) : resolve()
+          );
+        });
+      } else {
+        const sitAtuNorm = String(propRow.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+        const novaSitLiberada = (!sitAtuNorm || sitAtuNorm === 'EM ELABORACAO' || sitAtuNorm === 'APROVADA')
+          ? 'CONTRATO ENVIADO PARA ASSINATURA'
+          : propRow.situacao_contrato;
+        await new Promise((resolve, reject) => {
+          db.run(
+            `UPDATE propostas
+             SET contrato_modo_assinatura = 'fisico_assinado',
+                 situacao_contrato = ?,
+                 analise_ia_contrato_status = 'aprovado_100',
+                 analise_ia_contrato_r2_key = ?,
+                 analise_ia_contrato_json = ?,
+                 atualizado_em = ?
+             WHERE id = ?`,
+            [novaSitLiberada, savedR2Key, JSON.stringify(payloadAnalise), agoraSql, propId],
+            (eU) => eU ? reject(eU) : resolve()
+          );
+        });
+      }
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+         VALUES (?, 'Proposta', ?, 'Análise IA de Contrato Personalizado', '—', ?, '{"_origem_log":"contrato"}')`,
+        [autor, propId, `Aprovado 100% compatível (${nomeOriginal})`]
+      );
+    } else {
+      await new Promise((resolve, reject) => {
+        db.run(
+          `UPDATE propostas
+           SET contrato_modo_assinatura = ?,
+               analise_ia_contrato_status = 'pendente_senha',
+               analise_ia_contrato_r2_key = ?,
+               analise_ia_contrato_json = ?,
+               atualizado_em = ?
+           WHERE id = ?`,
+          [modoRaw, savedR2Key, JSON.stringify(payloadAnalise), agoraSql, propId],
+          (eU) => eU ? reject(eU) : resolve()
+        );
+      });
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+         VALUES (?, 'Proposta', ?, 'Análise IA de Contrato Personalizado', '—', ?, '{"_origem_log":"contrato"}')`,
+        [autor, propId, `Pendente de Senha Comercial (${analise.qtd_vermelhos} vermelho(s), ${analise.qtd_amarelos} amarelo(s)) — Arquivo: ${nomeOriginal}`]
+      );
+    }
+
+    return res.json({
+      success: true,
+      status_analise: statusAnalise,
+      analise: payloadAnalise
+    });
+  } catch (e) {
+    console.error('[ANALISAR-CONTRATO-IA] Erro:', e);
+    res.status(500).json({ error: e.message || 'Erro ao analisar contrato personalizado com IA.' });
+  }
+});
+
+// POST /api/propostas/:id/analisar-aditivo-assinado-ia - Analisa Aditivo já assinado (PDF ou imagem escaneada) antes de efetivar salvamento
+app.post('/api/propostas/:id/analisar-aditivo-assinado-ia', authenticateToken, uploadAnexosContratoMem.single('arquivo'), async (req, res) => {
+  try {
+    const propId = Number(req.params.id);
+    if (!propId) return res.status(400).json({ error: 'ID da proposta de aditivo inválido.' });
+    const f = req.file;
+    if (!f || !f.buffer || !f.buffer.length) {
+      return res.status(400).json({ error: 'Selecione o PDF ou imagem escaneada do Aditivo assinado.' });
+    }
+    const { normalizarNomeArquivo, sanitizarNomeParaStorage } = require('./utils/filenames');
+    const nomeOriginal = normalizarNomeArquivo(f.originalname || 'Aditivo_Assinado.pdf', 'Aditivo_Assinado.pdf');
+    const extLower = path.extname(nomeOriginal || '').toLowerCase();
+    const mimeRaw = String(f.mimetype || '').toLowerCase();
+    const isPdf = extLower === '.pdf' || mimeRaw.includes('pdf');
+    const isImg = ['.jpg', '.jpeg', '.png', '.webp'].includes(extLower) || mimeRaw.startsWith('image/');
+    if (!isPdf && !isImg) {
+      return res.status(400).json({ error: 'Envie o documento assinado em PDF (.pdf) ou imagem escaneada (.jpg, .png, .webp).' });
+    }
+    const mimeFinal = isPdf ? 'application/pdf' : (mimeRaw.startsWith('image/') ? mimeRaw : 'image/jpeg');
+
+    const propRow = await new Promise((resolve) => {
+      db.get('SELECT * FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+    });
+    if (!propRow) return res.status(404).json({ error: 'Proposta de aditivo não encontrada.' });
+    const tipoLimpo = String(propRow.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    if (tipoLimpo !== 'ADITIVO') {
+      return res.status(400).json({ error: 'Esta opção é exclusiva para Propostas de Aditivo.' });
+    }
+    const faseNorm = String(propRow.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+    const fasesPermitidasAnexoAd = [
+      'PROPOSTA ENVIADA PARA ASSINATURA',
+      'PROPOSTA ENVIADA',
+      'ENVIADA',
+      'ENVIADO PARA ASSINATURA',
+      'PROPOSTA ASSINADA',
+      'APROVADO - ADITIVO ASSINADO'
+    ];
+    if (!fasesPermitidasAnexoAd.includes(faseNorm)) {
+      return res.status(400).json({
+        error: 'Apenas é possível anexar a proposta de aditivo já assinada depois que a situação estiver como PROPOSTA ENVIADA PARA ASSINATURA (baixe o PDF ou envie a proposta por WhatsApp, E-mail ou Link primeiro).'
+      });
+    }
+
+    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+    const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
+
+    const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const yyyy = agoraBr.getUTCFullYear();
+    const mm = String(agoraBr.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(agoraBr.getUTCDate()).padStart(2, '0');
+    const agoraSql = agoraBr.toISOString().replace('T', ' ').substring(0, 19);
+
+    const safeFile = sanitizarNomeParaStorage(nomeOriginal, isPdf ? 'Aditivo_Assinado.pdf' : 'Aditivo_Assinado.jpg');
+    const hash = require('crypto').randomBytes(4).toString('hex');
+    const r2Key = `Comercial/AditivosAssinadosManual/${propId}/${yyyy}/${mm}/${dd}_${Date.now()}_${hash}_${safeFile}`;
+    const tamanho = Number(f.size || f.buffer.length || 0);
+
+    const r2b = require('./utils/r2');
+    let savedR2Key = null;
+    let savedLocalPath = null;
+    if (r2b && typeof r2b.isReady === 'function' && r2b.isReady()) {
+      await r2b.uploadToR2(r2Key, f.buffer, mimeFinal);
+      savedR2Key = r2Key;
+    } else {
+      const localDir = path.join(__dirname, 'uploads', 'aditivos_assinados_ia', String(propId));
+      if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
+      const localFile = path.join(localDir, `${Date.now()}_${hash}_${safeFile}`);
+      fs.writeFileSync(localFile, f.buffer);
+      savedLocalPath = localFile;
+    }
+
+    const analise = await analisarAditivoAssinadoComIA(propRow, f.buffer, mimeFinal);
+    const statusAnalise = analise.compatibilidade_100 ? 'aprovado_100' : 'pendente_senha';
+    const payloadAnalise = Object.assign({}, analise, {
+      nome_arquivo: nomeOriginal,
+      mime_type: mimeFinal,
+      tamanho,
+      r2_key: savedR2Key,
+      local_path: savedLocalPath,
+      analisado_por: autor,
+      analisado_em: agoraSql,
+      status: statusAnalise
+    });
+
+    const efetivarAditivoAssinadoNoBanco = async (origemAprovacaoTxt) => {
+      await new Promise((resolve, reject) => {
+        db.run(
+          `UPDATE propostas
+           SET fase_negociacao = 'PROPOSTA ASSINADA',
+               aditivo_fisico_assinado_r2_key = ?,
+               aditivo_fisico_assinado_nome = ?,
+               aditivo_fisico_assinado_em = ?,
+               assinafy_signed_r2_key = COALESCE(assinafy_signed_r2_key, ?),
+               analise_ia_aditivo_status = ?,
+               analise_ia_aditivo_r2_key = ?,
+               analise_ia_aditivo_json = ?,
+               aprovado_em = COALESCE(aprovado_em, ?),
+               atualizado_em = ?
+           WHERE id = ?`,
+          [savedR2Key, nomeOriginal, agoraSql, savedR2Key, statusAnalise, savedR2Key, JSON.stringify(payloadAnalise), agoraSql, agoraSql, propId],
+          (eU) => eU ? reject(eU) : resolve()
+        );
+      });
+      await new Promise((resAnx) => {
+        db.run(
+          `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, criado_por, criado_em, atualizado_em)
+           VALUES (?, 'Proposta de Aditivo Assinada', ?, ?, ?, ?, ?, 'aditivo_assinado', ?, ?, ?)`,
+          [propId, nomeOriginal, mimeFinal, tamanho, savedR2Key, savedLocalPath, autor, agoraSql, agoraSql],
+          () => resAnx()
+        );
+      });
+      const baseCt = await buscarContratoBaseDoAditivoServer(propRow);
+      if (baseCt && baseCt.id) {
+        const codAd = String(propRow.codigo || propId).padStart(2, '0');
+        await new Promise((resAnxBase) => {
+          db.run(
+            `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, criado_por, criado_em, atualizado_em)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'aditivo_assinado', ?, ?, ?)`,
+            [baseCt.id, `Proposta de Aditivo Nº ${codAd} — Assinada`, nomeOriginal, mimeFinal, tamanho, savedR2Key, savedLocalPath, autor, agoraSql, agoraSql],
+            () => resAnxBase()
+          );
+        });
+      }
+      await aplicarStatusAditivoAdicionadoSeContratoComOs(propRow, autor);
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+         VALUES (?, 'Proposta', ?, 'Fase de Negociação', ?, ?, '{"_origem_log":"proposta"}')`,
+        [autor, propId, propRow.fase_negociacao || 'PROPOSTA ENVIADA PARA ASSINATURA', `PROPOSTA ASSINADA (${origemAprovacaoTxt}: ${nomeOriginal})`]
+      );
+    };
+
+    if (analise.compatibilidade_100) {
+      await efetivarAditivoAssinadoNoBanco('Aditivo assinado 100% validado pela IA');
+      return res.json({
+        success: true,
+        efetivado: true,
+        status_analise: 'aprovado_100',
+        fase_negociacao: 'PROPOSTA ASSINADA',
+        analise: payloadAnalise
+      });
+    }
+
+    // Com divergência: guarda a análise e o r2_key para permitir fechar o popup e liberar depois com a senha do Comercial
+    await new Promise((resolve, reject) => {
+      db.run(
+        `UPDATE propostas
+         SET analise_ia_aditivo_status = 'pendente_senha',
+             analise_ia_aditivo_r2_key = ?,
+             analise_ia_aditivo_json = ?,
+             atualizado_em = ?
+         WHERE id = ?`,
+        [savedR2Key, JSON.stringify(payloadAnalise), agoraSql, propId],
+        (eU) => eU ? reject(eU) : resolve()
+      );
+    });
+    await new Promise((resAnxP) => {
+      db.run(
+        `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, criado_por, criado_em, atualizado_em)
+         VALUES (?, 'Aditivo assinado para análise (pendente senha)', ?, ?, ?, ?, ?, 'aditivo_analise_pendente', ?, ?, ?)`,
+        [propId, nomeOriginal, mimeFinal, tamanho, savedR2Key, savedLocalPath, autor, agoraSql, agoraSql],
+        () => resAnxP()
+      );
+    });
+    db.run(
+      `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+       VALUES (?, 'Proposta', ?, 'Análise IA de Aditivo Assinado', '—', ?, '{"_origem_log":"proposta"}')`,
+      [autor, propId, `Divergência detectada — aguardando Senha do Comercial (${nomeOriginal})`]
+    );
+
+    return res.json({
+      success: true,
+      efetivado: false,
+      status_analise: 'pendente_senha',
+      analise: payloadAnalise
+    });
+  } catch (e) {
+    console.error('[ANALISAR-ADITIVO-IA] Erro:', e);
+    res.status(500).json({ error: e.message || 'Erro ao analisar o aditivo assinado com IA.' });
+  }
+});
+
+// POST /api/propostas/:id/liberar-analise-ia-senha - Libera análise com divergência (vermelha ou amarela) mediante Senha do Comercial
+app.post('/api/propostas/:id/liberar-analise-ia-senha', authenticateToken, async (req, res) => {
+  try {
+    const propId = Number(req.params.id);
+    if (!propId) return res.status(400).json({ error: 'ID inválido.' });
+    const escopo = String(req.body?.escopo || 'contrato').trim().toLowerCase();
+    const senha = String(req.body?.senha || '').trim();
+    const observacaoLiberacao = String(req.body?.motivo || '').trim();
+
+    if (!senha) {
+      return res.status(400).json({ error: 'Digite a Senha do Comercial para autorizar a liberação.' });
+    }
+    const senhaValida = await validarSenhaMenuSistema(['comercial'], senha);
+    if (!senhaValida) {
+      return res.status(403).json({ error: 'Senha do Comercial incorreta.' });
+    }
+
+    const propRow = await new Promise((resolve) => {
+      db.get('SELECT * FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+    });
+    if (!propRow) return res.status(404).json({ error: 'Registro não encontrado.' });
+
+    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+    const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
+    const autorUsername = String(req.user?.username || ctxUser?.username || '').trim();
+    const agoraSql = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+
+    if (escopo === 'aditivo') {
+      let analiseAd = {};
+      try { analiseAd = JSON.parse(propRow.analise_ia_aditivo_json || '{}') || {}; } catch (_) {}
+      const r2KeyAd = analiseAd.r2_key || propRow.analise_ia_aditivo_r2_key || null;
+      if (!r2KeyAd && !analiseAd.local_path) {
+        return res.status(400).json({ error: 'Nenhum documento de aditivo pendente de análise foi encontrado.' });
+      }
+      analiseAd.status = 'aprovado_com_senha';
+      analiseAd.liberado_por = autor;
+      analiseAd.liberado_em = agoraSql;
+      analiseAd.motivo_liberacao = observacaoLiberacao;
+
+      const divsResumo = (Array.isArray(analiseAd.itens) ? analiseAd.itens : [])
+        .filter(i => i.severidade !== 'verde')
+        .map(i => `${i.titulo} (${i.severidade.toUpperCase()}): ${i.motivo}`)
+        .join(' | ');
+
+      await new Promise((resolve, reject) => {
+        db.run(
+          `UPDATE propostas
+           SET fase_negociacao = 'PROPOSTA ASSINADA',
+               aditivo_fisico_assinado_r2_key = ?,
+               aditivo_fisico_assinado_nome = ?,
+               aditivo_fisico_assinado_em = ?,
+               assinafy_signed_r2_key = COALESCE(assinafy_signed_r2_key, ?),
+               analise_ia_aditivo_status = 'aprovado_com_senha',
+               analise_ia_aditivo_json = ?,
+               aprovado_em = COALESCE(aprovado_em, ?),
+               atualizado_em = ?
+           WHERE id = ?`,
+          [r2KeyAd, analiseAd.nome_arquivo || 'Aditivo_Assinado.pdf', agoraSql, r2KeyAd, JSON.stringify(analiseAd), agoraSql, agoraSql, propId],
+          (eU) => eU ? reject(eU) : resolve()
+        );
+      });
+
+      const baseCt = await buscarContratoBaseDoAditivoServer(propRow);
+      if (baseCt && baseCt.id) {
+        const codAd = String(propRow.codigo || propId).padStart(2, '0');
+        await new Promise((resB) => {
+          db.run(
+            `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, criado_por, criado_em, atualizado_em)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'aditivo_assinado', ?, ?, ?)`,
+            [baseCt.id, `Proposta de Aditivo Nº ${codAd} — Assinada (Liberada c/ Senha Comercial)`, analiseAd.nome_arquivo || 'Aditivo_Assinado.pdf', analiseAd.mime_type || 'application/pdf', analiseAd.tamanho || 0, r2KeyAd, analiseAd.local_path || null, autor, agoraSql, agoraSql],
+            () => resB()
+          );
+        });
+      }
+      await aplicarStatusAditivoAdicionadoSeContratoComOs(propRow, autor);
+
+      const txtComent = `🔓 [Liberação com Senha do Comercial — Aditivo Assinado]: Autorizado por ${autor}.${observacaoLiberacao ? ` Observação: ${observacaoLiberacao}.` : ''} Divergências apontadas pela IA: ${divsResumo || '—'}`;
+      db.run(
+        `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
+         VALUES (?, NULL, ?, ?, ?, ?, ?)`,
+        [propId, autor, autorUsername, txtComent, agoraSql, agoraSql]
+      );
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+         VALUES (?, 'Proposta', ?, 'Liberação de Análise IA (Senha Comercial)', 'Pendente Senha', ?, '{"_origem_log":"proposta"}')`,
+        [autor, propId, `PROPOSTA ASSINADA liberada com Senha Comercial (${divsResumo || 'divergências autorizadas'})`]
+      );
+
+      return res.json({
+        success: true,
+        escopo: 'aditivo',
+        status_analise: 'aprovado_com_senha',
+        fase_negociacao: 'PROPOSTA ASSINADA',
+        analise: analiseAd
+      });
+    }
+
+    // Escopo === 'contrato'
+    let analiseCtr = {};
+    try { analiseCtr = JSON.parse(propRow.analise_ia_contrato_json || '{}') || {}; } catch (_) {}
+    const r2KeyCtr = analiseCtr.r2_key || propRow.analise_ia_contrato_r2_key || null;
+    if (!r2KeyCtr && !analiseCtr.local_path) {
+      return res.status(400).json({ error: 'Nenhum contrato personalizado pendente de análise foi encontrado.' });
+    }
+    const modoCtr = String(analiseCtr.modo || propRow.contrato_modo_assinatura || 'fisico_assinado').trim().toLowerCase();
+    analiseCtr.status = 'aprovado_com_senha';
+    analiseCtr.liberado_por = autor;
+    analiseCtr.liberado_em = agoraSql;
+    analiseCtr.motivo_liberacao = observacaoLiberacao;
+
+    const divsResumoCtr = (Array.isArray(analiseCtr.itens) ? analiseCtr.itens : [])
+      .filter(i => i.severidade !== 'verde')
+      .map(i => `${i.titulo} (${i.severidade.toUpperCase()}): ${i.motivo}`)
+      .join(' | ');
+
+    if (modoCtr === 'assinafy_pdf') {
+      await new Promise((resolve, reject) => {
+        db.run(
+          `UPDATE propostas
+           SET contrato_modo_assinatura = 'assinafy_pdf',
+               contrato_pdf_assinafy_r2_key = ?,
+               contrato_pdf_assinafy_nome = ?,
+               contrato_assinafy_eh_diferenciado = 1,
+               analise_ia_contrato_status = 'aprovado_com_senha',
+               analise_ia_contrato_json = ?,
+               atualizado_em = ?
+           WHERE id = ?`,
+          [r2KeyCtr, analiseCtr.nome_arquivo || 'Contrato_Diferenciado.pdf', JSON.stringify(analiseCtr), agoraSql, propId],
+          (eU) => eU ? reject(eU) : resolve()
+        );
+      });
+    } else {
+      const sitAtuNorm = String(propRow.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const novaSitCtr = (!sitAtuNorm || sitAtuNorm === 'EM ELABORACAO' || sitAtuNorm === 'APROVADA')
+        ? 'CONTRATO ENVIADO PARA ASSINATURA'
+        : propRow.situacao_contrato;
+      await new Promise((resolve, reject) => {
+        db.run(
+          `UPDATE propostas
+           SET contrato_modo_assinatura = 'fisico_assinado',
+               situacao_contrato = ?,
+               analise_ia_contrato_status = 'aprovado_com_senha',
+               analise_ia_contrato_json = ?,
+               atualizado_em = ?
+           WHERE id = ?`,
+          [novaSitCtr, JSON.stringify(analiseCtr), agoraSql, propId],
+          (eU) => eU ? reject(eU) : resolve()
+        );
+      });
+    }
+
+    const txtComentCtr = `🔓 [Liberação com Senha do Comercial — Contrato Personalizado]: Autorizado por ${autor}.${observacaoLiberacao ? ` Observação: ${observacaoLiberacao}.` : ''} Cláusulas divergentes autorizadas: ${divsResumoCtr || '—'}`;
+    db.run(
+      `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
+       VALUES (?, NULL, ?, ?, ?, ?, ?)`,
+      [propId, autor, autorUsername, txtComentCtr, agoraSql, agoraSql]
+    );
+    db.run(
+      `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+       VALUES (?, 'Proposta', ?, 'Liberação de Análise IA (Senha Comercial)', 'Pendente Senha', ?, '{"_origem_log":"contrato"}')`,
+      [autor, propId, `Contrato personalizado liberado com Senha Comercial (${divsResumoCtr || 'divergências autorizadas'})`]
+    );
+
+    return res.json({
+      success: true,
+      escopo: 'contrato',
+      modo: modoCtr,
+      status_analise: 'aprovado_com_senha',
+      analise: analiseCtr
+    });
+  } catch (e) {
+    console.error('[LIBERAR-ANALISE-IA-SENHA] Erro:', e);
+    res.status(500).json({ error: e.message || 'Erro ao liberar análise com senha.' });
+  }
+});
+
+// POST /api/propostas/:id/marcar-alerta-antifraude-visto - Registra ciência do usuário no popup de alerta anti-fraude
+app.post('/api/propostas/:id/marcar-alerta-antifraude-visto', authenticateToken, (req, res) => {
+  const propId = Number(req.params.id);
+  const uname = String(req.user?.username || req.user?.nome || '').trim().toLowerCase();
+  if (!propId || !uname) return res.json({ success: true });
+  db.get('SELECT alerta_antifraude_contrato_json FROM propostas WHERE id = ?', [propId], (e, row) => {
+    if (e || !row || !row.alerta_antifraude_contrato_json) return res.json({ success: true });
+    try {
+      const obj = JSON.parse(row.alerta_antifraude_contrato_json);
+      if (!Array.isArray(obj.visto_usuarios)) obj.visto_usuarios = [];
+      if (!obj.visto_usuarios.includes(uname)) obj.visto_usuarios.push(uname);
+      db.run('UPDATE propostas SET alerta_antifraude_contrato_json = ? WHERE id = ?', [JSON.stringify(obj), propId], () => res.json({ success: true }));
+    } catch (_) {
+      res.json({ success: true });
+    }
+  });
+});
+
 // POST /api/propostas/:id/upload-pdf-assinatura-contrato - Anexar PDF para assinatura digital diferenciada (Assinafy) ou Contrato físico já assinado
 app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken, uploadAnexosContratoMem.single('arquivo'), async (req, res) => {
   try {
@@ -46095,6 +47333,17 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
         error: `Salve todos os campos obrigatórios do contrato na tela de Contratos antes de anexar o PDF: ${verifCamposCtr.pendentes.join(', ')}.`
       });
     }
+
+    const statusAnaliseIaAtu = String(propRow.analise_ia_contrato_status || '').trim().toLowerCase();
+    const analiseAprovada = statusAnaliseIaAtu === 'aprovado_100' || statusAnaliseIaAtu === 'aprovado_com_senha';
+    if (!analiseAprovada) {
+      return res.status(400).json({
+        error: statusAnaliseIaAtu === 'pendente_senha'
+          ? 'A minuta deste contrato personalizado possui divergências apontadas pela IA e aguarda liberação com a Senha do Comercial antes de prosseguir.'
+          : 'Antes de anexar o contrato assinado, é obrigatório anexar primeiro o contrato sem assinatura para análise pela IA.'
+      });
+    }
+
     if (modoRaw === 'fisico_assinado') {
       const sitCtrNormUp = String(propRow.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const sitPermitidasFisico = [
@@ -46107,7 +47356,7 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
       ];
       if (!sitPermitidasFisico.includes(sitCtrNormUp)) {
         return res.status(400).json({
-          error: 'Apenas é possível anexar um contrato assinado depois que a situação do contrato estiver como CONTRATO ENVIADO PARA ASSINATURA (baixe o PDF ou envie o contrato por WhatsApp ou E-mail primeiro).'
+          error: 'Apenas é possível anexar um contrato assinado depois que a situação do contrato estiver como CONTRATO ENVIADO PARA ASSINATURA.'
         });
       }
     }
@@ -46143,6 +47392,31 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
     }
 
     if (modoRaw === 'fisico_assinado') {
+      // Verificação Anti-Fraude: compara o PDF assinado contra a minuta sem assinatura aprovada na IA
+      let alertaAntifraudeGerado = null;
+      let analiseSalvaObj = {};
+      try { analiseSalvaObj = JSON.parse(propRow.analise_ia_contrato_json || '{}') || {}; } catch (_) {}
+      const r2KeyMinuta = propRow.analise_ia_contrato_r2_key || analiseSalvaObj.r2_key || null;
+      const localMinuta = analiseSalvaObj.local_path || null;
+      if (r2KeyMinuta || localMinuta) {
+        const bufMinuta = await baixarBufferDoR2OuLocal(r2KeyMinuta, localMinuta);
+        if (bufMinuta && bufMinuta.length > 0) {
+          try {
+            const compAf = await compararContratoAssinadoComMinutaAprovadaIA(bufMinuta, f.buffer, propRow);
+            if (compAf && compAf.houve_alteracao_clausulas) {
+              alertaAntifraudeGerado = await dispararAlertaAntifraudeContratoAssinado(
+                propRow,
+                compAf,
+                'Anexo de Contrato Físico Assinado',
+                savedR2Key
+              );
+            }
+          } catch (eComp) {
+            console.warn('[ANTIFRAUDE-FISICO] Aviso ao comparar com minuta:', eComp.message);
+          }
+        }
+      }
+
       await new Promise((resolve, reject) => {
         db.run(
           `UPDATE propostas
@@ -46193,7 +47467,8 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
         situacao_contrato: 'CONTRATO ASSINADO',
         r2_key: savedR2Key,
         nome_arquivo: nomeOriginal,
-        anexo_id: anexoIdFinal
+        anexo_id: anexoIdFinal,
+        alerta_antifraude: alertaAntifraudeGerado
       });
     }
 
@@ -46239,7 +47514,7 @@ app.get('/api/propostas/:id/pdf-assinatura-contrato', authenticateToken, async (
     const tipoQ = String(req.query.tipo || '').trim().toLowerCase();
     const dispType = req.query.download === '1' ? 'attachment' : 'inline';
     const row = await new Promise((resolve) => {
-      db.get('SELECT id, codigo, contrato, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_pdf_assinafy_r2_key, contrato_pdf_assinafy_nome, assinafy_signed_r2_key FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+      db.get('SELECT id, codigo, contrato, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_pdf_assinafy_r2_key, contrato_pdf_assinafy_nome, assinafy_signed_r2_key, analise_ia_contrato_r2_key, analise_ia_contrato_json, aditivo_fisico_assinado_r2_key, aditivo_fisico_assinado_nome FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
     });
     if (!row) return res.status(404).send('Contrato não encontrado.');
 
@@ -46251,9 +47526,18 @@ app.get('/api/propostas/:id/pdf-assinatura-contrato', authenticateToken, async (
     } else if (tipoQ === 'assinafy_pdf') {
       r2Key = row.contrato_pdf_assinafy_r2_key || null;
       nomeExib = row.contrato_pdf_assinafy_nome || 'Contrato_Diferenciado_Para_Assinatura.pdf';
+    } else if (tipoQ === 'minuta_ia') {
+      r2Key = row.analise_ia_contrato_r2_key || null;
+      try {
+        const jIa = JSON.parse(row.analise_ia_contrato_json || '{}') || {};
+        if (jIa.nome_arquivo) nomeExib = jIa.nome_arquivo;
+      } catch (_) {}
+    } else if (tipoQ === 'aditivo_assinado') {
+      r2Key = row.aditivo_fisico_assinado_r2_key || row.assinafy_signed_r2_key || null;
+      nomeExib = row.aditivo_fisico_assinado_nome || 'Aditivo_Assinado.pdf';
     } else {
-      r2Key = row.assinafy_signed_r2_key || row.contrato_fisico_assinado_r2_key || row.contrato_pdf_assinafy_r2_key || null;
-      nomeExib = row.contrato_fisico_assinado_nome || row.contrato_pdf_assinafy_nome || 'Contrato.pdf';
+      r2Key = row.assinafy_signed_r2_key || row.contrato_fisico_assinado_r2_key || row.aditivo_fisico_assinado_r2_key || row.contrato_pdf_assinafy_r2_key || null;
+      nomeExib = row.contrato_fisico_assinado_nome || row.aditivo_fisico_assinado_nome || row.contrato_pdf_assinafy_nome || 'Contrato.pdf';
     }
 
     if (!r2Key) return res.status(404).send('PDF não encontrado no armazenamento.');
@@ -49728,16 +51012,18 @@ app.post('/api/propostas/:id/enviar-email', authenticateToken, async (req, res) 
             db.run("UPDATE propostas SET situacao_contrato = 'CONTRATO ENVIADO PARA ASSINATURA', atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [p.id], () => resolve());
           });
         }
-      } else if (faseAtualNorm !== 'APROVADA' && faseAtualNorm !== 'PRE APROVADA' && faseAtualNorm !== 'PROPOSTA ENVIADA' && faseAtualNorm !== 'ENVIADO PARA ASSINATURA' && faseAtualNorm !== 'APROVADO - ADITIVO ASSINADO') {
+      } else if (!['APROVADA', 'PRE APROVADA', 'PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAtualNorm)) {
+        const tipoEmailProp = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+        const faseDestEmail = tipoEmailProp === 'ADITIVO' ? 'PROPOSTA ENVIADA PARA ASSINATURA' : 'Proposta Enviada';
         const snapEmail = JSON.stringify(Object.assign({}, p, {
-          fase_negociacao: 'Proposta Enviada',
+          fase_negociacao: faseDestEmail,
           assinatura_r2_key: null,
           aceite_publico_em: null
         }));
-        db.run("UPDATE propostas SET fase_negociacao = 'Proposta Enviada', atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [p.id]);
+        db.run("UPDATE propostas SET fase_negociacao = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [faseDestEmail, p.id]);
         db.run(
-          `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json) VALUES (?, 'Proposta', 'Fase de Negociação', ?, 'Proposta Enviada', ?, ?)`,
-          [loggedUser, String(p.fase_negociacao || 'Em Elaboração'), p.id, snapEmail]
+          `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json) VALUES (?, 'Proposta', 'Fase de Negociação', ?, ?, ?, ?)`,
+          [loggedUser, String(p.fase_negociacao || 'Em Elaboração'), faseDestEmail, p.id, snapEmail]
         );
       }
       const snapEmailContratoLog = ehContratoEmail
@@ -50248,6 +51534,7 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
         const ehAssinafyTipoPoll = ehAditivoPoll || ehVendaPoll || ehAvariaPoll;
 
         let signedR2Key = prop.assinafy_signed_r2_key || null;
+        let pdfBufferAssinafyBaixado = null;
         const signedUrl = extractSignedUrl(docData);
         if (signedUrl && !signedR2Key) {
           try {
@@ -50255,6 +51542,7 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
             const pdfResp = await fetchFn(signedUrl, { headers: { 'X-Api-Key': ASSINAFY_CONFIG.apiKey } });
             if (pdfResp.ok) {
               const pdfBuffer = Buffer.from(await pdfResp.arrayBuffer());
+              pdfBufferAssinafyBaixado = pdfBuffer;
               const r2 = require('./utils/r2');
               if (r2.isReady() && pdfBuffer.length > 0) {
                 const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000);
@@ -50270,6 +51558,32 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
             }
           } catch (ePdf) {
             console.warn(`[POLL-ADITIVO-ASSINAFY] Falha ao baixar/salvar PDF assinado da proposta ${prop.id}:`, ePdf.message);
+          }
+        }
+
+        // Verificação Anti-Fraude quando Contrato Personalizado (assinafy_pdf) retorna assinado via Assinafy
+        if (!ehAssinafyTipoPoll && !jaEstavaAssinado && Number(prop.contrato_assinafy_eh_diferenciado) === 1 && pdfBufferAssinafyBaixado && pdfBufferAssinafyBaixado.length > 0) {
+          try {
+            let analiseAntObj = {};
+            try { analiseAntObj = JSON.parse(prop.analise_ia_contrato_json || '{}') || {}; } catch (_) {}
+            const r2KeyMinuta = prop.analise_ia_contrato_r2_key || analiseAntObj.r2_key || null;
+            const localMinuta = analiseAntObj.local_path || null;
+            if (r2KeyMinuta || localMinuta) {
+              const bufMinuta = await baixarBufferDoR2OuLocal(r2KeyMinuta, localMinuta);
+              if (bufMinuta && bufMinuta.length > 0) {
+                const compAssinafy = await compararContratoAssinadoComMinutaAprovadaIA(bufMinuta, pdfBufferAssinafyBaixado, prop);
+                if (compAssinafy && compAssinafy.houve_alteracao_clausulas) {
+                  await dispararAlertaAntifraudeContratoAssinado(
+                    Object.assign({}, prop, { contrato: prop.contrato || contratoAssinadoFinal }),
+                    compAssinafy,
+                    'Retorno Assinado via Assinafy (Contrato Personalizado)',
+                    signedR2Key || ''
+                  );
+                }
+              }
+            }
+          } catch (eAfAssinafy) {
+            console.warn('[ANTIFRAUDE-ASSINAFY] Aviso ao comparar retorno Assinafy com minuta aprovada:', eAfAssinafy.message);
           }
         }
 
@@ -50502,6 +51816,17 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
         return res.status(400).json({
           error: `Preencha todos os campos obrigatórios do contrato antes de enviar para assinatura via Assinafy: ${verifCamposAssin.pendentes.join(', ')}.`
         });
+      }
+      const ehModoPdfPersonalizadoAssin = String(p.contrato_modo_assinatura || '').trim().toLowerCase() === 'assinafy_pdf' || Number(p.contrato_assinafy_eh_diferenciado) === 1;
+      if (ehModoPdfPersonalizadoAssin) {
+        const stIaAssin = String(p.analise_ia_contrato_status || '').trim().toLowerCase();
+        if (stIaAssin !== 'aprovado_100' && stIaAssin !== 'aprovado_com_senha') {
+          return res.status(400).json({
+            error: stIaAssin === 'pendente_senha'
+              ? 'O PDF de contrato personalizado possui divergências apontadas pela IA e aguarda liberação com a Senha do Comercial antes de enviar para assinatura via Assinafy.'
+              : 'Para enviar um PDF de contrato personalizado via Assinafy, é obrigatório anexar primeiro o PDF para análise da IA.'
+          });
+        }
       }
     }
     if (!ehAditivo && !ehVenda && !ehAvaria && !temContrato) {
@@ -51023,12 +52348,12 @@ app.get('/api/propostas/:id/aditivo-assinado-pdf', authenticateToken, async (req
   try {
     const propId = Number(req.params.id);
     let row = await new Promise((resolve) => {
-      db.get('SELECT id, codigo, tipo, contrato, assinafy_id, assinafy_status, assinafy_sent_at, assinafy_signed_at, assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_fisico_assinado_em, atualizado_em FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+      db.get('SELECT id, codigo, tipo, contrato, assinafy_id, assinafy_status, assinafy_sent_at, assinafy_signed_at, assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_fisico_assinado_em, aditivo_fisico_assinado_r2_key, aditivo_fisico_assinado_nome, aditivo_fisico_assinado_em, atualizado_em FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
     });
     if (row && row.assinafy_id && !row.assinafy_signed_r2_key) {
       await pollPropostasAditivoAssinafy(propId).catch(() => {});
       row = await new Promise((resolve) => {
-        db.get('SELECT id, codigo, tipo, contrato, assinafy_id, assinafy_status, assinafy_sent_at, assinafy_signed_at, assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_fisico_assinado_em, atualizado_em FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+        db.get('SELECT id, codigo, tipo, contrato, assinafy_id, assinafy_status, assinafy_sent_at, assinafy_signed_at, assinafy_signed_r2_key, pdf_enviado_assinafy_r2_key, contrato_modo_assinatura, contrato_fisico_assinado_r2_key, contrato_fisico_assinado_nome, contrato_fisico_assinado_em, aditivo_fisico_assinado_r2_key, aditivo_fisico_assinado_nome, aditivo_fisico_assinado_em, atualizado_em FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
       });
     }
     if (!row) return res.status(404).send('Registro não encontrado.');
@@ -51044,6 +52369,10 @@ app.get('/api/propostas/:id/aditivo-assinado-pdf', authenticateToken, async (req
         r2Key = docMaisAtual.r2_key;
         nomeDoc = docMaisAtual.nome_arquivo || nomeDoc;
       }
+    }
+    if (!r2Key && !ehContratoDoc && row.aditivo_fisico_assinado_r2_key) {
+      r2Key = row.aditivo_fisico_assinado_r2_key;
+      nomeDoc = row.aditivo_fisico_assinado_nome || `Aditivo_Assinado_${row.codigo || row.id}.pdf`;
     }
     if (!r2Key) {
       r2Key = row.assinafy_signed_r2_key || row.contrato_fisico_assinado_r2_key || row.pdf_enviado_assinafy_r2_key;

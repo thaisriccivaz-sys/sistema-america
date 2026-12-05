@@ -153,6 +153,7 @@ const PROP_FRETES = ['', 'CIF', 'FOB', 'Sem Frete'];
 const PROP_STATUS_CORES = {
     'Em Elaboração':        { bg: '#fef9c3', text: '#a16207', border: '#fde047', icon: 'ph-pencil' },
     'Proposta Enviada':     { bg: '#f3e8ff', text: '#7e22ce', border: '#d8b4fe', icon: 'ph-paper-plane-right' },
+    'PROPOSTA ENVIADA PARA ASSINATURA': { bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', icon: 'ph-paper-plane-tilt' },
     'Enviada':              { bg: '#f3e8ff', text: '#7e22ce', border: '#d8b4fe', icon: 'ph-paper-plane-right' },
     'Pré aprovada':         { bg: '#dbeafe', text: '#1d4ed8', border: '#bfdbfe', icon: 'ph-seal-check' },
     'Em Negociação':        { bg: '#ffedd5', text: '#c2410c', border: '#fed7aa', icon: 'ph-arrows-left-right' },
@@ -173,6 +174,9 @@ window.obterConfigFaseNegociacao = function(faseRaw) {
     const f = normStr(faseRaw);
     if (!f || f === 'EM ELABORACAO') {
         return { nome: 'Em Elaboração', ...PROP_STATUS_CORES['Em Elaboração'] };
+    }
+    if (f === 'PROPOSTA ENVIADA PARA ASSINATURA') {
+        return { nome: 'PROPOSTA ENVIADA PARA ASSINATURA', ...PROP_STATUS_CORES['PROPOSTA ENVIADA PARA ASSINATURA'] };
     }
     if (f === 'PROPOSTA ENVIADA' || f === 'ENVIADA') {
         return { nome: 'Proposta Enviada', ...PROP_STATUS_CORES['Proposta Enviada'] };
@@ -1674,12 +1678,16 @@ window.uploadPdfAssinaturaContrato = async function(modo, fileList, btnId = '') 
             const nomeLimpo = typeof window.normalizarNomeArquivoExibicao === 'function'
                 ? window.normalizarNomeArquivoExibicao(data.nome_arquivo || nomeArq)
                 : (data.nome_arquivo || nomeArq);
-            Swal.fire({
-                icon: 'success',
-                title: 'Contrato Físico Assinado Anexado!',
-                html: `O arquivo <strong>${_escHtmlProp(nomeLimpo)}</strong> foi salvo com sucesso, a situação do contrato foi atualizada para <strong>CONTRATO ASSINADO</strong> e o documento já aparece em <strong>Anexos</strong> como <strong>Contrato físico assinado</strong>.`,
-                confirmButtonColor: '#0f766e'
-            });
+            if (data.alerta_antifraude && typeof window.exibirPopupAlertaAntifraudeContrato === 'function') {
+                await window.exibirPopupAlertaAntifraudeContrato(data.alerta_antifraude);
+            } else {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Contrato Físico Assinado Anexado!',
+                    html: `O arquivo <strong>${_escHtmlProp(nomeLimpo)}</strong> foi salvo com sucesso, a situação do contrato foi atualizada para <strong>CONTRATO ASSINADO</strong> e o documento já aparece em <strong>Anexos</strong> como <strong>Contrato físico assinado</strong>.`,
+                    confirmButtonColor: '#0f766e'
+                });
+            }
         } else {
             await carregarPropostas();
             const propAtu = (_propostasData || []).find(x => Number(x.id) === Number(idContrato)) || null;
@@ -1991,11 +1999,26 @@ window.propostaOuContratoProntoParaEnviarAssinaturaQuadro = function(propOverrid
         const modoAssin = typeof window.obterModoAssinaturaContratoAtual === 'function'
             ? window.obterModoAssinaturaContratoAtual(propRef)
             : 'sistema';
-        if (modoAssin === 'assinafy_pdf' && !(propRef && propRef.contrato_pdf_assinafy_r2_key && String(propRef.contrato_pdf_assinafy_r2_key).trim())) {
-            return {
-                ok: false,
-                motivo: 'Anexe o PDF que será enviado para assinatura digital acima para habilitar o envio via Assinafy.'
-            };
+        if (modoAssin === 'assinafy_pdf') {
+            const stIa = String(propRef?.analise_ia_contrato_status || '').trim().toLowerCase();
+            if (stIa === 'pendente_senha') {
+                return {
+                    ok: false,
+                    motivo: 'O PDF personalizado possui divergências apontadas pela IA. Clique em "Ver Análise da IA / Digitar Senha do Comercial" para liberar o envio.'
+                };
+            }
+            if (stIa !== 'aprovado_100' && stIa !== 'aprovado_com_senha') {
+                return {
+                    ok: false,
+                    motivo: 'Anexe o PDF de contrato personalizado acima para análise obrigatória da IA antes de enviar via Assinafy.'
+                };
+            }
+            if (!(propRef && propRef.contrato_pdf_assinafy_r2_key && String(propRef.contrato_pdf_assinafy_r2_key).trim())) {
+                return {
+                    ok: false,
+                    motivo: 'Anexe o PDF que será enviado para assinatura digital acima para habilitar o envio via Assinafy.'
+                };
+            }
         }
         if (!temRespLegal) {
             return {
@@ -2292,6 +2315,23 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
     if (ehModoContrato && typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function') {
         if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, 'enviar o contrato para assinatura via Assinafy')) {
             return;
+        }
+    }
+    if (ehModoContrato) {
+        const propRefEnv = (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null;
+        const modoAtuEnv = typeof window.obterModoAssinaturaContratoAtual === 'function' ? window.obterModoAssinaturaContratoAtual(propRefEnv) : 'sistema';
+        if (modoAtuEnv === 'assinafy_pdf') {
+            const stIaEnv = String(propRefEnv?.analise_ia_contrato_status || '').trim().toLowerCase();
+            if (stIaEnv === 'pendente_senha') {
+                if (typeof window.abrirPopupResultadoAnaliseIaSalva === 'function') {
+                    window.abrirPopupResultadoAnaliseIaSalva('contrato', propRefEnv);
+                }
+                return;
+            }
+            if (stIaEnv !== 'aprovado_100' && stIaEnv !== 'aprovado_com_senha') {
+                Swal.fire('Análise IA Obrigatória', 'Antes de enviar um PDF de contrato personalizado via Assinafy, clique em "Anexar PDF Personalizado para Análise (IA)" acima.', 'warning');
+                return;
+            }
         }
     }
     const inpNomePendente = (document.getElementById('prop-sig-add-nome')?.value || '').trim();
@@ -2797,23 +2837,171 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
         `;
     })() : '';
 
+    const tipoQuadroLimpo = String(document.getElementById('prop-tipo')?.value || (prop && prop.tipo) || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    const ehAditivoNaPropostaQuadro = !ehModoContratoQuadro && tipoQuadroLimpo === 'ADITIVO';
+    if (ehAditivoNaPropostaQuadro && !window._modoAssinaturaAditivoDraft) {
+        const temFisicoAdSalvo = Boolean(prop && ((prop.aditivo_fisico_assinado_r2_key && String(prop.aditivo_fisico_assinado_r2_key).trim()) || String(prop.analise_ia_aditivo_status || '').trim()));
+        window._modoAssinaturaAditivoDraft = temFisicoAdSalvo ? 'fisico_assinado_aditivo' : 'assinafy_aditivo';
+    }
+    const modoAssinAditivo = ehAditivoNaPropostaQuadro ? (window._modoAssinaturaAditivoDraft || 'assinafy_aditivo') : 'assinafy_aditivo';
+
+    if (ehAditivoNaPropostaQuadro) {
+        const seletorAditivoHtml = `
+            <div style="margin-bottom:12px;">
+                <div style="font-size:0.75rem; font-weight:700; color:#0f766e; margin-bottom:7px;">Forma de Assinatura da Proposta de Aditivo:</div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:10px; align-items:stretch;">
+                    <div role="button" tabindex="0" onclick="window.selecionarModoAssinaturaAditivo('assinafy_aditivo')"
+                        style="text-align:left; background:${modoAssinAditivo === 'assinafy_aditivo' ? '#ffffff' : '#f8fafc'}; border:${modoAssinAditivo === 'assinafy_aditivo' ? '2px solid #0f766e' : '1px solid #cbd5e1'}; border-radius:8px; padding:11px 13px; cursor:pointer; display:flex; align-items:flex-start; gap:10px;">
+                        <div style="width:18px; height:18px; border-radius:999px; border:2px solid ${modoAssinAditivo === 'assinafy_aditivo' ? '#0f766e' : '#94a3b8'}; background:${modoAssinAditivo === 'assinafy_aditivo' ? '#0f766e' : '#fff'}; color:#fff; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px;">
+                            ${modoAssinAditivo === 'assinafy_aditivo' ? '<i class="ph ph-check" style="font-size:0.68rem; font-weight:800;"></i>' : ''}
+                        </div>
+                        <div>
+                            <div style="font-size:0.8rem; font-weight:800; color:${modoAssinAditivo === 'assinafy_aditivo' ? '#0f766e' : '#1e293b'}; display:flex; align-items:center; gap:6px;"><i class="ph ph-paper-plane-tilt"></i> Enviar para Assinatura Digital (Assinafy)</div>
+                            <div style="font-size:0.73rem; color:#475569; margin-top:3px;">Gera e envia a proposta de aditivo por e-mail via Assinafy.</div>
+                        </div>
+                    </div>
+                    <div role="button" tabindex="0" onclick="window.selecionarModoAssinaturaAditivo('fisico_assinado_aditivo')"
+                        style="text-align:left; background:${modoAssinAditivo === 'fisico_assinado_aditivo' ? '#ffffff' : '#f8fafc'}; border:${modoAssinAditivo === 'fisico_assinado_aditivo' ? '2px solid #0f766e' : '1px solid #cbd5e1'}; border-radius:8px; padding:11px 13px; cursor:pointer; display:flex; align-items:flex-start; gap:10px;">
+                        <div style="width:18px; height:18px; border-radius:999px; border:2px solid ${modoAssinAditivo === 'fisico_assinado_aditivo' ? '#0f766e' : '#94a3b8'}; background:${modoAssinAditivo === 'fisico_assinado_aditivo' ? '#0f766e' : '#fff'}; color:#fff; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px;">
+                            ${modoAssinAditivo === 'fisico_assinado_aditivo' ? '<i class="ph ph-check" style="font-size:0.68rem; font-weight:800;"></i>' : ''}
+                        </div>
+                        <div>
+                            <div style="font-size:0.8rem; font-weight:800; color:${modoAssinAditivo === 'fisico_assinado_aditivo' ? '#0f766e' : '#1e293b'}; display:flex; align-items:center; gap:6px;"><i class="ph ph-file-pdf"></i> Anexar Proposta de Aditivo Assinada (PDF / Escaneado)</div>
+                            <div style="font-size:0.73rem; color:#475569; margin-top:3px;">Anexa o documento já assinado (PDF ou escaneado) com auditoria automática por IA.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+        if (modoAssinAditivo === 'fisico_assinado_aditivo') {
+            const stIaAd = String(prop?.analise_ia_aditivo_status || '').trim().toLowerCase();
+            let objIaAd = {};
+            try { objIaAd = JSON.parse(prop?.analise_ia_aditivo_json || '{}') || {}; } catch (_) {}
+            const faseAdNorm = String(prop?.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+            const adEnviadoOk = ['PROPOSTA ENVIADA PARA ASSINATURA', 'PROPOSTA ENVIADA', 'ENVIADA', 'ENVIADO PARA ASSINATURA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAdNorm);
+            const jaAssinadoAd = Boolean(prop?.aditivo_fisico_assinado_r2_key) || ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAdNorm);
+            const nomeAdSalvo = prop?.aditivo_fisico_assinado_nome || objIaAd.nome_arquivo || 'Aditivo_Assinado.pdf';
+
+            return `
+                ${seletorAditivoHtml}
+                <div style="background:#ffffff; border:1.5px solid ${jaAssinadoAd ? '#86efac' : (stIaAd === 'pendente_senha' ? '#f59e0b' : '#cbd5e1')}; border-radius:8px; padding:12px 14px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                        <div style="min-width:220px; flex:1;">
+                            <div style="font-size:0.82rem; font-weight:800; color:${jaAssinadoAd ? '#15803d' : (stIaAd === 'pendente_senha' ? '#b45309' : '#0f172a')}; display:flex; align-items:center; gap:6px;">
+                                <i class="ph ${jaAssinadoAd ? 'ph-seal-check' : (stIaAd === 'pendente_senha' ? 'ph-warning' : 'ph-robot')}" style="font-size:1.1rem;"></i>
+                                ${jaAssinadoAd
+                                    ? `Proposta de Aditivo Assinada Validada (${escNomeArq(nomeAdSalvo)})`
+                                    : (stIaAd === 'pendente_senha'
+                                        ? `Divergência detectada pela IA (${escNomeArq(nomeAdSalvo)}) — Aguardando Senha do Comercial`
+                                        : 'Anexar Proposta de Aditivo já Assinada (PDF ou Imagem Escaneada)')}
+                            </div>
+                            <div style="font-size:0.75rem; color:#475569; margin-top:4px; line-height:1.38;">
+                                ${!adEnviadoOk
+                                    ? '<span style="color:#b91c1c; font-weight:700;">⚠️ Para anexar o aditivo já assinado, a proposta precisa estar como PROPOSTA ENVIADA PARA ASSINATURA (clique primeiro em Baixar PDF, Enviar WhatsApp ou Enviar E-mail no topo).</span>'
+                                    : (stIaAd === 'pendente_senha'
+                                        ? 'A IA encontrou diferença(s) entre o documento assinado e os valores/condições da proposta. Clique ao lado para ver as cláusulas e inserir a <strong>Senha do Comercial</strong> quando disponível.'
+                                        : 'A IA analisará automaticamente o PDF ou imagem escaneada para confirmar a assinatura e verificar se os valores e condições batem 100% com a proposta do sistema.')}
+                            </div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            ${(stIaAd && objIaAd && Array.isArray(objIaAd.itens)) ? `
+                                <button type="button" onclick="window.abrirPopupResultadoAnaliseIaSalva('aditivo')"
+                                    style="background:${stIaAd === 'pendente_senha' ? '#d97706' : '#ede9fe'}; color:${stIaAd === 'pendente_senha' ? '#ffffff' : '#5b21b6'}; border:1px solid ${stIaAd === 'pendente_senha' ? '#b45309' : '#c4b5fd'}; height:36px; padding:0 13px; border-radius:6px; font-weight:800; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                                    <i class="ph ${stIaAd === 'pendente_senha' ? 'ph-key' : 'ph-magnifying-glass'}"></i> ${stIaAd === 'pendente_senha' ? 'Ver Análise IA / Inserir Senha Comercial' : 'Ver Análise da IA'}
+                                </button>
+                            ` : ''}
+                            ${jaAssinadoAd ? `
+                                <button type="button" onclick="window.visualizarPdfAssinaturaContrato('aditivo_assinado', false)"
+                                    style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; height:36px; padding:0 12px; border-radius:6px; font-weight:700; font-size:0.79rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                                    <i class="ph ph-eye"></i> Visualizar Assinado
+                                </button>
+                            ` : ''}
+                            <input type="file" id="inp-arq-aditivo-assinado-ia" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" style="display:none;"
+                                onchange="window.uploadAditivoAssinadoAnaliseIa(this.files, 'btn-upload-aditivo-assinado-ia')">
+                            <button type="button" id="btn-upload-aditivo-assinado-ia" onclick="window.clicarAnexarAditivoAssinadoIa()"
+                                style="background:${adEnviadoOk ? '#0f766e' : '#94a3b8'}; color:#ffffff; border:none; height:36px; padding:0 14px; border-radius:6px; font-weight:800; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                <i class="ph ph-upload-simple"></i> ${jaAssinadoAd ? 'Anexar Novo Aditivo Assinado' : 'Anexar Aditivo Assinado (PDF / Imagem)'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        window._prefixoSeletorAditivoAssinafyHtml = seletorAditivoHtml;
+    } else {
+        window._prefixoSeletorAditivoAssinafyHtml = '';
+    }
+
     if (ehModoContratoQuadro && modoAssinContrato === 'fisico_assinado') {
         const temFisicoSalvo = Boolean(prop && prop.contrato_fisico_assinado_r2_key && String(prop.contrato_fisico_assinado_r2_key).trim());
         const nomeFisico = (prop && prop.contrato_fisico_assinado_nome) || 'Contrato_Fisico_Assinado.pdf';
         const temOsAtivaBloq = typeof window.contratoPossuiOsAtiva === 'function' && window.contratoPossuiOsAtiva(prop);
+        const stIaCtr = String(prop?.analise_ia_contrato_status || '').trim().toLowerCase();
+        let objIaCtr = {};
+        try { objIaCtr = JSON.parse(prop?.analise_ia_contrato_json || '{}') || {}; } catch (_) {}
+        const minutaAprovada = stIaCtr === 'aprovado_100' || stIaCtr === 'aprovado_com_senha';
+        const nomeMinutaIa = objIaCtr.nome_arquivo || 'Contrato_Personalizado_Analise.pdf';
+
         return `
             ${seletorModoContratoHtml}
-            <div style="background:#ffffff; border:1.5px solid ${temFisicoSalvo ? '#86efac' : '#cbd5e1'}; border-radius:8px; padding:12px 14px;">
+            <!-- 1º PASSO OBRIGATÓRIO: ANÁLISE DA MINUTA SEM ASSINATURA PELA IA -->
+            <div style="background:${minutaAprovada ? '#f0fdf4' : (stIaCtr === 'pendente_senha' ? '#fffbeb' : '#f8fafc')}; border:1.5px solid ${minutaAprovada ? '#86efac' : (stIaCtr === 'pendente_senha' ? '#f59e0b' : '#cbd5e1')}; border-radius:8px; padding:12px 14px; margin-bottom:10px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                    <div style="min-width:220px; flex:1;">
+                        <div style="font-size:0.81rem; font-weight:800; color:${minutaAprovada ? '#15803d' : (stIaCtr === 'pendente_senha' ? '#b45309' : '#0f172a')}; display:flex; align-items:center; gap:6px;">
+                            <i class="ph ${minutaAprovada ? 'ph-seal-check' : (stIaCtr === 'pendente_senha' ? 'ph-warning-octagon' : 'ph-robot')}" style="font-size:1.08rem;"></i>
+                            1º Passo Obrigatório — ${minutaAprovada
+                                ? (stIaCtr === 'aprovado_100' ? 'Contrato sem assinatura 100% Aprovado pela IA' : 'Contrato sem assinatura Liberado com Senha do Comercial')
+                                : (stIaCtr === 'pendente_senha' ? 'Divergências detectadas na Minuta — Aguardando Senha do Comercial' : 'Anexar Contrato sem Assinatura para Análise (IA)')}
+                        </div>
+                        <div style="font-size:0.74rem; color:#475569; margin-top:4px; line-height:1.38;">
+                            ${minutaAprovada
+                                ? `Minuta auditada: <strong>${escNomeArq(nomeMinutaIa)}</strong> (salva em <strong>Anexos</strong> como <strong>Contrato personalizado para análise</strong>). O anexo do contrato assinado abaixo está liberado.`
+                                : (stIaCtr === 'pendente_senha'
+                                    ? `Arquivo <strong>${escNomeArq(nomeMinutaIa)}</strong> analisado (${Number(objIaCtr.qtd_vermelhos || 0)} vermelho(s), ${Number(objIaCtr.qtd_amarelos || 0)} amarelo(s)). Você pode abrir a análise a qualquer momento para o gestor inserir a <strong>Senha do Comercial</strong>.`
+                                    : 'Antes de enviar ao cliente ou anexar o contrato assinado, anexe aqui o PDF sem assinatura para que a IA verifique todas as cláusulas obrigatórias e impeditivas.')}
+                        </div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        ${(stIaCtr && Array.isArray(objIaCtr.itens)) ? `
+                            <button type="button" onclick="window.abrirPopupResultadoAnaliseIaSalva('contrato')"
+                                style="background:${stIaCtr === 'pendente_senha' ? '#d97706' : '#ede9fe'}; color:${stIaCtr === 'pendente_senha' ? '#ffffff' : '#5b21b6'}; border:1px solid ${stIaCtr === 'pendente_senha' ? '#b45309' : '#c4b5fd'}; height:35px; padding:0 12px; border-radius:6px; font-weight:800; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                                <i class="ph ${stIaCtr === 'pendente_senha' ? 'ph-key' : 'ph-list-checks'}"></i> ${stIaCtr === 'pendente_senha' ? 'Ver Cláusulas / Inserir Senha Comercial' : 'Ver Relatório da IA'}
+                            </button>
+                            <button type="button" onclick="window.visualizarPdfAssinaturaContrato('minuta_ia', false)"
+                                style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; height:35px; padding:0 11px; border-radius:6px; font-weight:700; font-size:0.77rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                                <i class="ph ph-eye"></i> Ver Minuta
+                            </button>
+                        ` : ''}
+                        ${!temOsAtivaBloq ? `
+                            <input type="file" id="inp-pdf-minuta-analise-ia-fisico" accept="application/pdf,.pdf" style="display:none;"
+                                onchange="window.uploadMinutaAnaliseIaContrato('fisico_assinado', this.files, 'btn-upload-minuta-ia-fisico')">
+                            <button type="button" id="btn-upload-minuta-ia-fisico" onclick="window.clicarAnexarMinutaAnaliseIaContrato('fisico_assinado')"
+                                style="background:#7c3aed; color:#ffffff; border:none; height:35px; padding:0 13px; border-radius:6px; font-weight:800; font-size:0.79rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                <i class="ph ph-robot" style="font-size:1rem;"></i> ${stIaCtr ? 'Analisar Nova Minuta (PDF)' : 'Anexar Contrato s/ Assinatura (IA)'}
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2º PASSO: ANEXAR O CONTRATO JÁ ASSINADO (SOMENTE APÓS APROVAÇÃO DA MINUTA) -->
+            <div style="background:#ffffff; border:1.5px solid ${temFisicoSalvo ? '#86efac' : (minutaAprovada ? '#cbd5e1' : '#e2e8f0')}; border-radius:8px; padding:12px 14px; opacity:${(minutaAprovada || temFisicoSalvo) ? '1' : '0.72'};">
                 <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
                     <div style="min-width:220px; flex:1;">
                         <div style="font-size:0.82rem; font-weight:800; color:${temFisicoSalvo ? '#15803d' : '#0f172a'}; display:flex; align-items:center; gap:6px;">
-                            <i class="ph ${temFisicoSalvo ? 'ph-check-circle' : 'ph-file-pdf'}" style="font-size:1.1rem; color:${temFisicoSalvo ? '#16a34a' : '#0f766e'};"></i>
-                            ${temFisicoSalvo ? 'Contrato físico assinado anexado' : 'Anexar Contrato Assinado em PDF (sem envio para Assinafy)'}
+                            <i class="ph ${temFisicoSalvo ? 'ph-check-circle' : (minutaAprovada ? 'ph-file-pdf' : 'ph-lock-key')}" style="font-size:1.1rem; color:${temFisicoSalvo ? '#16a34a' : (minutaAprovada ? '#0f766e' : '#64748b')};"></i>
+                            2º Passo — ${temFisicoSalvo ? 'Contrato físico assinado anexado' : 'Anexar Contrato Assinado em PDF'}
                         </div>
                         ${temFisicoSalvo ? `
                         <div style="font-size:0.76rem; color:#475569; margin-top:4px; line-height:1.35;">
                             Arquivo salvo: <strong>${escNomeArq(nomeFisico)}</strong> — disponível automaticamente na seção <strong>Anexos</strong> como <strong>Contrato físico assinado</strong>.
-                        </div>` : ''}
+                        </div>` : `
+                        <div style="font-size:0.74rem; color:#64748b; margin-top:3px;">
+                            ${minutaAprovada
+                                ? 'Ao anexar o PDF assinado, a IA conferirá automaticamente se o documento corresponde à minuta aprovada acima.'
+                                : 'Conclua e aprove o 1º Passo acima para liberar o anexo do contrato assinado.'}
+                        </div>`}
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         ${temFisicoSalvo ? `
@@ -2825,8 +3013,8 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                         ${!temOsAtivaBloq ? `
                             <input type="file" id="inp-pdf-contrato-fisico-assinado" accept="application/pdf,.pdf" style="display:none;"
                                 onchange="window.uploadPdfAssinaturaContrato('fisico_assinado', this.files, 'btn-upload-pdf-contrato-fisico')">
-                            <button type="button" id="btn-upload-pdf-contrato-fisico" onclick="window.clicarAnexarPdfAssinaturaContrato('fisico_assinado')"
-                                style="background:#0f766e; color:#ffffff; border:none; height:36px; padding:0 14px; border-radius:6px; font-weight:800; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(15,118,110,0.2);">
+                            <button type="button" id="btn-upload-pdf-contrato-fisico" onclick="${minutaAprovada ? "window.clicarAnexarPdfAssinaturaContrato('fisico_assinado')" : (stIaCtr === 'pendente_senha' ? "window.abrirPopupResultadoAnaliseIaSalva('contrato')" : "Swal.fire('1º Passo Obrigatório', 'Anexe primeiro o contrato sem assinatura no 1º Passo acima para análise pela IA antes de anexar o contrato assinado.', 'warning')")}"
+                                style="background:${minutaAprovada ? '#0f766e' : '#94a3b8'}; color:#ffffff; border:none; height:36px; padding:0 14px; border-radius:6px; font-weight:800; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
                                 <i class="ph ph-upload-simple" style="font-size:1rem;"></i> ${temFisicoSalvo ? 'Anexar Novo Contrato Assinado (PDF)' : 'Anexar Contrato Assinado (PDF)'}
                             </button>
                         ` : ''}
@@ -2838,35 +3026,53 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
 
     const blocoPdfDiferenciadoAssinafyHtml = (ehModoContratoQuadro && (modoAssinContrato === 'assinafy_pdf' || Number(prop?.contrato_assinafy_eh_diferenciado) === 1)) ? (() => {
         const temPdfDif = Boolean(prop && prop.contrato_pdf_assinafy_r2_key && String(prop.contrato_pdf_assinafy_r2_key).trim());
-        const nomePdfDif = (prop && prop.contrato_pdf_assinafy_nome) || 'Contrato_Diferenciado.pdf';
+        const stIaDif = String(prop?.analise_ia_contrato_status || '').trim().toLowerCase();
+        let objIaDif = {};
+        try { objIaDif = JSON.parse(prop?.analise_ia_contrato_json || '{}') || {}; } catch (_) {}
+        const iaDifAprovada = stIaDif === 'aprovado_100' || stIaDif === 'aprovado_com_senha';
+        const nomePdfDif = (prop && prop.contrato_pdf_assinafy_nome) || objIaDif.nome_arquivo || 'Contrato_Diferenciado.pdf';
+
         return `
-            <div style="background:#ffffff; border:1.5px solid ${temPdfDif ? '#7dd3fc' : '#fcd34d'}; border-radius:8px; padding:10px 12px; margin-bottom:10px;">
+            <div style="background:${iaDifAprovada ? '#f0fdf4' : (stIaDif === 'pendente_senha' ? '#fffbeb' : '#ffffff')}; border:1.5px solid ${iaDifAprovada ? '#86efac' : (stIaDif === 'pendente_senha' ? '#f59e0b' : '#fcd34d')}; border-radius:8px; padding:10px 12px; margin-bottom:10px;">
                 <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
                     <div style="min-width:220px; flex:1;">
-                        <div style="font-size:0.8rem; font-weight:800; color:${temPdfDif ? '#0369a1' : '#92400e'}; display:flex; align-items:center; gap:6px;">
-                            <i class="ph ${temPdfDif ? 'ph-file-pdf' : 'ph-warning-circle'}" style="font-size:1.05rem;"></i>
+                        <div style="font-size:0.8rem; font-weight:800; color:${iaDifAprovada ? '#15803d' : (stIaDif === 'pendente_senha' ? '#b45309' : '#92400e')}; display:flex; align-items:center; gap:6px;">
+                            <i class="ph ${iaDifAprovada ? 'ph-seal-check' : (stIaDif === 'pendente_senha' ? 'ph-warning-octagon' : 'ph-robot')}" style="font-size:1.05rem;"></i>
                             ${foiAssinadoGeral
                                 ? 'Contrato Diferenciado assinado via Assinafy'
-                                : (temPdfDif ? 'PDF Diferenciado pronto para envio via Assinafy' : 'Anexe o PDF que será enviado para assinatura via Assinafy *')}
+                                : (iaDifAprovada
+                                    ? (stIaDif === 'aprovado_100' ? 'PDF Personalizado 100% Aprovado pela IA — Pronto para Assinafy' : 'PDF Personalizado Liberado com Senha do Comercial — Pronto para Assinafy')
+                                    : (stIaDif === 'pendente_senha'
+                                        ? 'Divergências detectadas pela IA — Aguardando Senha do Comercial para liberar envio Assinafy'
+                                        : 'Anexe o PDF Personalizado sem assinatura para Análise (IA) e Envio via Assinafy *'))}
                         </div>
-                        ${temPdfDif ? `
+                        ${(temPdfDif || stIaDif) ? `
                         <div style="font-size:0.75rem; color:#475569; margin-top:3px; line-height:1.35;">
-                            Documento anexado: <strong>${escNomeArq(nomePdfDif)}</strong> — ${foiAssinadoGeral ? 'disponível automaticamente em <strong>Anexos</strong> como <strong>Contrato Diferenciado assinado</strong>.' : 'este PDF será enviado ao cliente via Assinafy (no lugar do modelo do sistema) e, após assinado, aparecerá em <strong>Anexos</strong> como <strong>Contrato Diferenciado assinado</strong>.'}
-                        </div>` : ''}
+                            Documento: <strong>${escNomeArq(nomePdfDif)}</strong> — salvo em <strong>Anexos</strong> como <strong>Contrato personalizado para análise</strong>. ${stIaDif === 'pendente_senha' ? '<strong>Você pode fechar e reabrir a análise a qualquer momento para inserir a Senha do Comercial.</strong>' : ''}
+                        </div>` : `
+                        <div style="font-size:0.74rem; color:#64748b; margin-top:3px;">
+                            O envio para assinatura digital via Assinafy só será liberado após a análise da IA aprovar o PDF (ou mediante liberação com Senha do Comercial).
+                        </div>`}
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                        ${temPdfDif ? `
-                            <button type="button" onclick="window.visualizarPdfAssinaturaContrato('assinafy_pdf', false)"
+                        ${(stIaDif && Array.isArray(objIaDif.itens)) ? `
+                            <button type="button" onclick="window.abrirPopupResultadoAnaliseIaSalva('contrato')"
+                                style="background:${stIaDif === 'pendente_senha' ? '#d97706' : '#ede9fe'}; color:${stIaDif === 'pendente_senha' ? '#ffffff' : '#5b21b6'}; border:1px solid ${stIaDif === 'pendente_senha' ? '#b45309' : '#c4b5fd'}; height:34px; padding:0 12px; border-radius:6px; font-weight:800; font-size:0.77rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                                <i class="ph ${stIaDif === 'pendente_senha' ? 'ph-key' : 'ph-list-checks'}"></i> ${stIaDif === 'pendente_senha' ? 'Ver Cláusulas / Inserir Senha Comercial' : 'Ver Relatório da IA'}
+                            </button>
+                        ` : ''}
+                        ${(temPdfDif || stIaDif) ? `
+                            <button type="button" onclick="window.visualizarPdfAssinaturaContrato('${temPdfDif ? 'assinafy_pdf' : 'minuta_ia'}', false)"
                                 style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; height:34px; padding:0 11px; border-radius:6px; font-weight:700; font-size:0.77rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
-                                <i class="ph ph-eye" style="font-size:0.95rem;"></i> Visualizar PDF Anexado
+                                <i class="ph ph-eye" style="font-size:0.95rem;"></i> Visualizar PDF
                             </button>
                         ` : ''}
                         ${(!foiAssinadoGeral && !temOsAtivaQuadro) ? `
                             <input type="file" id="inp-pdf-contrato-assinafy-dif" accept="application/pdf,.pdf" style="display:none;"
-                                onchange="window.uploadPdfAssinaturaContrato('assinafy_pdf', this.files, 'btn-upload-pdf-contrato-assinafy')">
-                            <button type="button" id="btn-upload-pdf-contrato-assinafy" onclick="window.clicarAnexarPdfAssinaturaContrato('assinafy_pdf')"
+                                onchange="window.uploadMinutaAnaliseIaContrato('assinafy_pdf', this.files, 'btn-upload-pdf-contrato-assinafy')">
+                            <button type="button" id="btn-upload-pdf-contrato-assinafy" onclick="window.clicarAnexarMinutaAnaliseIaContrato('assinafy_pdf')"
                                 style="background:#0284c7; color:#ffffff; border:none; height:34px; padding:0 13px; border-radius:6px; font-weight:700; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
-                                <i class="ph ph-upload-simple" style="font-size:0.96rem;"></i> ${temPdfDif ? 'Anexar Novo PDF para Assinafy' : 'Anexar PDF para Assinafy'}
+                                <i class="ph ph-robot" style="font-size:0.96rem;"></i> ${(temPdfDif || stIaDif) ? 'Analisar Novo PDF para Assinafy' : 'Anexar PDF Personalizado p/ Análise (IA)'}
                             </button>
                         ` : ''}
                     </div>
@@ -3000,7 +3206,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
         </div>
     ` : '');
 
-    return seletorModoContratoHtml + blocoPdfDiferenciadoAssinafyHtml + builderHtml + tabelaOuVazioHtml + rodapeBotaoEnviarHtml;
+    return (window._prefixoSeletorAditivoAssinafyHtml || '') + seletorModoContratoHtml + blocoPdfDiferenciadoAssinafyHtml + builderHtml + tabelaOuVazioHtml + rodapeBotaoEnviarHtml;
 };
 
 window.solicitarSignatariosAssinafyModal = async function({ tituloModal = 'Enviar para Assinatura (Assinafy)', nomePadrao = '', emailPadrao = '', signatariosIniciais = null } = {}) {
@@ -3364,6 +3570,7 @@ window.propostaFoiAssinadaViaAssinafy = function(p) {
         String(p.assinafy_status || '').trim().toLowerCase() === 'assinado' ||
         todosSigsAssinados ||
         (p.assinafy_signed_r2_key && String(p.assinafy_signed_r2_key).trim()) ||
+        (p.aditivo_fisico_assinado_r2_key && String(p.aditivo_fisico_assinado_r2_key).trim()) ||
         (p.assinafy_signed_at && String(p.assinafy_signed_at).trim()) ||
         faseUp === 'PROPOSTA ASSINADA' ||
         faseUp === 'APROVADO - ADITIVO ASSINADO'
@@ -6915,7 +7122,7 @@ function _renderFormPropostaInt() {
                                 </button>
                             </div>
                         </div>
-                        <div onclick="if(typeof window.onClickCampoBloqueadoPorTipoProposta === 'function') window.onClickCampoBloqueadoPorTipoProposta(event);">
+                        <div id="wrap-prop-tipo-col" onclick="if(window._modoTelaComercial === 'contrato' && typeof window.onClickCampoBloqueadoPorTipoProposta === 'function') window.onClickCampoBloqueadoPorTipoProposta(event);">
                             <label class="prop-lbl">Tipo *</label>
                             <div style="display:flex; gap:0.4rem; align-items:center;">
                                 <select id="prop-tipo" ${window._modoTelaComercial === 'contrato' ? 'disabled' : ''} onchange="if(typeof window.onChangeTipoPropostaPrecos === 'function') window.onChangeTipoPropostaPrecos(this.value); if(typeof window.atualizarVisibilidadeIntervenienteContrato === 'function') window.atualizarVisibilidadeIntervenienteContrato(this.value);" style="flex:1;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;height:36px;">
@@ -8015,6 +8222,9 @@ function _renderFormPropostaInt() {
                 }
             }
         }).catch(() => {});
+    }
+    if (prop && typeof window.verificarAlertaAntifraudeContratoAoAbrir === 'function') {
+        setTimeout(() => window.verificarAlertaAntifraudeContratoAoAbrir(prop), 280);
     }
 }
 
@@ -14102,7 +14312,11 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
         const ehPropostaQueUsaAssinafy = Boolean(
             window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(pRow.tipo || d.tipo || d.modelo_tipo)
         );
+        const temAditivoFisicoAssinado = Boolean(
+            !ehModoContrato && pRow.aditivo_fisico_assinado_r2_key && String(pRow.aditivo_fisico_assinado_r2_key).trim()
+        );
         const temAssinafy = Boolean(
+            temAditivoFisicoAssinado ||
             (pRow.assinafy_id && String(pRow.assinafy_id).trim()) ||
             (pRow.assinafy_signed_r2_key && String(pRow.assinafy_signed_r2_key).trim()) ||
             (pRow.pdf_enviado_assinafy_r2_key && String(pRow.pdf_enviado_assinafy_r2_key).trim()) ||
@@ -14115,10 +14329,11 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
                 || (docCtrAtual && docCtrAtual.r2_key)
             )
         );
-        // Na tela de Contrato mostra o Contrato mais atual (Assinafy ou PDF assinado anexado — nunca aditivos); na tela de Proposta só mostra PDF Assinafy quando a própria proposta é do tipo Assinafy (Aditivo/Venda/Avaria)
-        const deveCarregarPdfAssinafy = Boolean(temContratoFisicoPdf || (temAssinafy && (ehModoContrato || ehPropostaQueUsaAssinafy)));
+        // Na tela de Contrato mostra o Contrato mais atual (Assinafy ou PDF assinado anexado — nunca aditivos); na tela de Proposta só mostra PDF Assinafy/Anexado quando a própria proposta é do tipo Assinafy (Aditivo/Venda/Avaria)
+        const deveCarregarPdfAssinafy = Boolean(temContratoFisicoPdf || temAditivoFisicoAssinado || (temAssinafy && (ehModoContrato || ehPropostaQueUsaAssinafy)));
 
         let pdfBlobUrl = '';
+        let pdfBlobMime = '';
         if (deveCarregarPdfAssinafy) {
             try {
                 const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
@@ -14130,6 +14345,7 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
                 if (rPdf.ok) {
                     const blob = await rPdf.blob();
                     if (blob && blob.size > 0) {
+                        pdfBlobMime = String(blob.type || '').toLowerCase();
                         pdfBlobUrl = URL.createObjectURL(blob);
                     }
                 }
@@ -14158,19 +14374,25 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
             const origemDocCtr = ehModoContrato && docCtrAtual && docCtrAtual.origem
                 ? String(docCtrAtual.origem)
                 : (ehModoContrato && pRow.contrato_modo_assinatura === 'fisico_assinado' && temContratoFisicoPdf ? 'fisico_assinado' : '');
-            const ehFisicoAssinadoModal = ehModoContrato && origemDocCtr === 'fisico_assinado';
+            const ehFisicoAssinadoModal = (ehModoContrato && origemDocCtr === 'fisico_assinado') || temAditivoFisicoAssinado;
             const foiAssinado = ehFisicoAssinadoModal
                 ? true
                 : (ehModoContrato && origemDocCtr === 'assinafy_enviado'
                     ? false
                     : Boolean((docCtrAtual && docCtrAtual.origem === 'assinafy_assinado') || (window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(pRow))));
-            const statusBadge = ehFisicoAssinadoModal
-                ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">CONTRATO ASSINADO (PDF ANEXADO)</span>'
-                : (foiAssinado
-                    ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">ASSINADO VIA ASSINAFY</span>'
-                    : '<span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">AGUARDANDO ASSINATURA (ASSINAFY)</span>');
-            const nomeArqExib = (docCtrAtual && docCtrAtual.nome_arquivo) || pRow.contrato_fisico_assinado_nome || 'Contrato_Assinado.pdf';
-            const dataAnexoExib = (docCtrAtual && docCtrAtual.criado_em) || pRow.contrato_fisico_assinado_em || '';
+            const statusBadge = temAditivoFisicoAssinado
+                ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">ADITIVO ASSINADO (ARQUIVO ANEXADO)</span>'
+                : (ehFisicoAssinadoModal
+                    ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">CONTRATO ASSINADO (PDF ANEXADO)</span>'
+                    : (foiAssinado
+                        ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">ASSINADO VIA ASSINAFY</span>'
+                        : '<span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 10px; border-radius:999px; font-weight:800; font-size:0.76rem;">AGUARDANDO ASSINATURA (ASSINAFY)</span>'));
+            const nomeArqExib = temAditivoFisicoAssinado
+                ? (pRow.aditivo_fisico_assinado_nome || 'Aditivo_Assinado.pdf')
+                : ((docCtrAtual && docCtrAtual.nome_arquivo) || pRow.contrato_fisico_assinado_nome || 'Contrato_Assinado.pdf');
+            const dataAnexoExib = temAditivoFisicoAssinado
+                ? (pRow.aditivo_fisico_assinado_em || pRow.assinafy_signed_at || '')
+                : ((docCtrAtual && docCtrAtual.criado_em) || pRow.contrato_fisico_assinado_em || '');
             const infoHeader = ehFisicoAssinadoModal
                 ? `
                 <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:10px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; font-size:0.8rem; color:#1e293b;">
@@ -14194,19 +14416,22 @@ window.verDocumentoAssinadoClienteProposta = async function(id, modoForcado = nu
                 `;
             const tituloDocModal = ehModoContrato
                 ? ((foiAssinado ? 'Contrato Assinado' : 'Documento Assinafy') + ' — Contrato Nº ' + _escHtmlProp(pRow.contrato || d.codigo_proposta || pRow.codigo || ''))
-                : ('Documento Assinafy — Proposta Nº ' + _escHtmlProp(d.codigo_proposta || pRow.codigo || ''));
+                : ((temAditivoFisicoAssinado ? 'Proposta de Aditivo Assinada' : 'Documento Assinafy') + ' — Proposta Nº ' + _escHtmlProp(d.codigo_proposta || pRow.codigo || ''));
+            const viewerHtml = pdfBlobMime.startsWith('image/')
+                ? `<div style="width:100%; max-height:70vh; overflow:auto; border:1px solid #cbd5e1; border-radius:8px; background:#0f172a; padding:12px; text-align:center;"><img src="${pdfBlobUrl}" alt="Documento Assinado" style="max-width:100%; height:auto; border-radius:4px; background:#fff;" /></div>`
+                : `<iframe src="${pdfBlobUrl}" style="width:100%; height:70vh; border:1px solid #cbd5e1; border-radius:8px; background:#525659;"></iframe>`;
             Swal.fire({
                 title: tituloDocModal,
                 width: '1020px',
                 html: `
                     <div style="text-align:left; font-family:'Inter',sans-serif;">
                         ${infoHeader}
-                        <iframe src="${pdfBlobUrl}" style="width:100%; height:70vh; border:1px solid #cbd5e1; border-radius:8px; background:#525659;"></iframe>
+                        ${viewerHtml}
                     </div>
                 `,
                 showCancelButton: true,
                 confirmButtonColor: '#0f172a',
-                confirmButtonText: '<i class="ph ph-arrow-square-out"></i> Abrir / Imprimir PDF em Nova Aba',
+                confirmButtonText: '<i class="ph ph-arrow-square-out"></i> Abrir / Imprimir em Nova Aba',
                 cancelButtonText: 'Fechar'
             }).then((r) => {
                 if (r.isConfirmed) {
@@ -28152,6 +28377,11 @@ window.onClickCampoBloqueadoPorTipoProposta = function(event) {
     }
     const liberado = Boolean(String(tipoEl.value || '').trim());
     if (liberado) return;
+    if (event && event.target) {
+        if (event.target === tipoEl || event.target.id === 'prop-tipo' || (event.target.closest && event.target.closest('#prop-tipo, #wrap-prop-tipo-col'))) {
+            return;
+        }
+    }
     if (event) {
         event.preventDefault();
         event.stopPropagation();
@@ -43387,6 +43617,388 @@ window.iniciarMonitorBloqueioHorarioOsComercial = function() {
 };
 
 window.iniciarMonitorBloqueioHorarioOsComercial();
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   AUDITORIA CONTRATUAL POR IA (MINUTA PERSONALIZADA, ADITIVO ASSINADO E
+   ALERTA ANTI-FRAUDE COM SENHA DO COMERCIAL E POPUP REABRÍVEL)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+window.selecionarModoAssinaturaAditivo = function(modo) {
+    window._modoAssinaturaAditivoDraft = modo === 'fisico_assinado_aditivo' ? 'fisico_assinado_aditivo' : 'assinafy_aditivo';
+    if (typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') {
+        window.atualizarQuadroAssinaturaDigitalDom();
+    }
+};
+
+window.clicarAnexarMinutaAnaliseIaContrato = function(modo) {
+    if (!_propostasEditandoId) {
+        Swal.fire('Atenção', 'Abra um contrato salvo antes de anexar o PDF para análise.', 'warning');
+        return;
+    }
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+        Swal.fire('Contrato Bloqueado', 'Nenhuma informação do contrato pode ser editada enquanto houver uma OS ativa. Estorne a OS primeiro.', 'warning');
+        return;
+    }
+    if (typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function') {
+        if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, 'analisar o contrato personalizado na IA', false)) {
+            return;
+        }
+    }
+    const inpId = modo === 'assinafy_pdf' ? 'inp-pdf-contrato-assinafy-dif' : 'inp-pdf-minuta-analise-ia-fisico';
+    document.getElementById(inpId)?.click();
+};
+
+window.uploadMinutaAnaliseIaContrato = async function(modo, fileList, btnId = '') {
+    const file = fileList && fileList[0];
+    const inpId = modo === 'assinafy_pdf' ? 'inp-pdf-contrato-assinafy-dif' : 'inp-pdf-minuta-analise-ia-fisico';
+    const inpEl = document.getElementById(inpId);
+    if (!file) return;
+    if (!_propostasEditandoId) {
+        if (inpEl) inpEl.value = '';
+        return;
+    }
+    const btnEl = btnId ? document.getElementById(btnId) : null;
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Analisando na IA...');
+    }
+    Swal.fire({
+        title: 'IA Auditando Contrato Personalizado...',
+        html: 'A IA está verificando todas as cláusulas obrigatórias, valores de reposição, multas, foro e dados cadastrados no contrato. Aguarde alguns segundos.',
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading()
+    });
+    try {
+        const fd = new FormData();
+        fd.append('modo', modo);
+        fd.append('arquivo', file);
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+        const apiUrl = window.API_URL || '/api';
+        const resp = await fetch(`${apiUrl}/propostas/${_propostasEditandoId}/analisar-contrato-personalizado-ia`, {
+            method: 'POST',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            body: fd
+        });
+        const data = await resp.json().catch(() => ({}));
+        Swal.close();
+        if (!resp.ok || !data.success) {
+            throw new Error(data.error || 'Não foi possível analisar o contrato personalizado.');
+        }
+        const idContrato = Number(_propostasEditandoId);
+        window._modoAssinaturaContratoDraft = modo;
+        await carregarPropostas();
+        await abrirFormProposta(idContrato);
+        if (typeof window.carregarAnexosContratoAtivo === 'function') {
+            await window.carregarAnexosContratoAtivo(idContrato, true);
+        }
+        window.abrirPopupAnaliseIaDocumento(data.analise, 'contrato', idContrato);
+    } catch (e) {
+        Swal.close();
+        Swal.fire('Aviso', e.message || 'Erro ao analisar contrato personalizado.', 'warning');
+    } finally {
+        if (inpEl) inpEl.value = '';
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
+    }
+};
+
+window.clicarAnexarAditivoAssinadoIa = function() {
+    if (!_propostasEditandoId) {
+        Swal.fire('Salve a Proposta Primeiro', 'Salve a proposta de aditivo antes de anexar o documento assinado.', 'warning');
+        return;
+    }
+    if (typeof window.validarCamposObrigatoriosPropostaParaAcao === 'function') {
+        if (!window.validarCamposObrigatoriosPropostaParaAcao(null, 'anexar a proposta de aditivo assinada')) {
+            return;
+        }
+    }
+    const prop = (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null;
+    const faseNorm = String(prop?.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+    const enviadasOk = ['PROPOSTA ENVIADA PARA ASSINATURA', 'PROPOSTA ENVIADA', 'ENVIADA', 'ENVIADO PARA ASSINATURA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseNorm);
+    if (!enviadasOk) {
+        Swal.fire({
+            icon: 'warning',
+            title: 'Envie a Proposta Primeiro',
+            html: 'Apenas é possível anexar a proposta de aditivo já assinada depois que a situação estiver como <strong>PROPOSTA ENVIADA PARA ASSINATURA</strong>.<br><br>Clique primeiro em <strong>Baixar PDF</strong>, <strong>Enviar WhatsApp</strong> ou <strong>Enviar E-mail</strong> no topo da proposta.'
+        });
+        return;
+    }
+    document.getElementById('inp-arq-aditivo-assinado-ia')?.click();
+};
+
+window.uploadAditivoAssinadoAnaliseIa = async function(fileList, btnId = '') {
+    const file = fileList && fileList[0];
+    const inpEl = document.getElementById('inp-arq-aditivo-assinado-ia');
+    if (!file || !_propostasEditandoId) {
+        if (inpEl) inpEl.value = '';
+        return;
+    }
+    const btnEl = btnId ? document.getElementById(btnId) : null;
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Analisando na IA...');
+    }
+    Swal.fire({
+        title: 'IA Auditando Aditivo Assinado...',
+        html: 'A IA está lendo o documento (inclusive páginas escaneadas/imagens) e conferindo assinatura, produtos, valores e condições contra a proposta de aditivo.',
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading()
+    });
+    try {
+        const fd = new FormData();
+        fd.append('arquivo', file);
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+        const apiUrl = window.API_URL || '/api';
+        const resp = await fetch(`${apiUrl}/propostas/${_propostasEditandoId}/analisar-aditivo-assinado-ia`, {
+            method: 'POST',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            body: fd
+        });
+        const data = await resp.json().catch(() => ({}));
+        Swal.close();
+        if (!resp.ok || !data.success) {
+            throw new Error(data.error || 'Não foi possível analisar o aditivo assinado.');
+        }
+        const idProp = Number(_propostasEditandoId);
+        window._modoAssinaturaAditivoDraft = 'fisico_assinado_aditivo';
+        await carregarPropostas();
+        await abrirFormProposta(idProp);
+        if (typeof window.carregarAnexosContratoAtivo === 'function') {
+            await window.carregarAnexosContratoAtivo(idProp, true);
+        }
+        window.abrirPopupAnaliseIaDocumento(data.analise, 'aditivo', idProp);
+    } catch (e) {
+        Swal.close();
+        Swal.fire('Aviso', e.message || 'Erro ao analisar o aditivo assinado.', 'warning');
+    } finally {
+        if (inpEl) inpEl.value = '';
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
+    }
+};
+
+window.abrirPopupResultadoAnaliseIaSalva = function(escopo = 'contrato', propOverride = null) {
+    const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
+    if (!prop) return;
+    const rawJson = escopo === 'aditivo' ? prop.analise_ia_aditivo_json : prop.analise_ia_contrato_json;
+    let analiseObj = null;
+    try { analiseObj = rawJson ? JSON.parse(rawJson) : null; } catch (_) { analiseObj = null; }
+    if (!analiseObj || !Array.isArray(analiseObj.itens)) {
+        Swal.fire('Aviso', 'Nenhuma análise de IA salva foi encontrada para este documento.', 'info');
+        return;
+    }
+    window.abrirPopupAnaliseIaDocumento(analiseObj, escopo, Number(prop.id));
+};
+
+window.abrirPopupAnaliseIaDocumento = function(analise, escopo = 'contrato', propId = null) {
+    if (!analise) return;
+    const idAlvo = Number(propId || _propostasEditandoId || 0);
+    const esc = _escHtmlProp;
+    const itens = Array.isArray(analise.itens) ? analise.itens : [];
+    const qtdVerdes = itens.filter(i => i.severidade === 'verde').length;
+    const qtdAmarelos = itens.filter(i => i.severidade === 'amarelo').length;
+    const qtdVermelhos = itens.filter(i => i.severidade === 'vermelho').length;
+    const st = String(analise.status || '').toLowerCase();
+    const pendenteSenha = (qtdVermelhos > 0 || qtdAmarelos > 0) && st !== 'aprovado_com_senha' && st !== 'aprovado_100';
+
+    const ordemSev = { vermelho: 0, amarelo: 1, verde: 2 };
+    const itensOrdenados = [...itens].sort((a, b) => (ordemSev[a.severidade] ?? 3) - (ordemSev[b.severidade] ?? 3));
+
+    const resumoMinuta = analise.resumo_estruturado_minuta && typeof analise.resumo_estruturado_minuta === 'object'
+        ? analise.resumo_estruturado_minuta
+        : null;
+
+    const resumoTopoHtml = resumoMinuta && Object.keys(resumoMinuta).length > 0 ? `
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin-bottom:12px; text-align:left; font-size:0.77rem; color:#1e293b; display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:6px 14px;">
+            ${resumoMinuta.valor_total_encontrado ? `<div><strong style="color:#475569;">Valor no PDF:</strong> ${esc(resumoMinuta.valor_total_encontrado)}</div>` : ''}
+            ${resumoMinuta.condicao_pagamento_encontrada ? `<div><strong style="color:#475569;">Pagamento no PDF:</strong> ${esc(resumoMinuta.condicao_pagamento_encontrada)}</div>` : ''}
+            ${resumoMinuta.vigencia_encontrada ? `<div><strong style="color:#475569;">Vigência no PDF:</strong> ${esc(resumoMinuta.vigencia_encontrada)}</div>` : ''}
+            ${resumoMinuta.foro_encontrado ? `<div><strong style="color:#475569;">Foro no PDF:</strong> ${esc(resumoMinuta.foro_encontrado)}</div>` : ''}
+            ${resumoMinuta.endereco_e_contato_encontrados ? `<div style="grid-column:1 / -1;"><strong style="color:#475569;">Endereço / Contato no PDF:</strong> ${esc(resumoMinuta.endereco_e_contato_encontrados)}</div>` : ''}
+        </div>
+    ` : '';
+
+    const cardsItensHtml = itensOrdenados.map(item => {
+        const isRed = item.severidade === 'vermelho';
+        const isYellow = item.severidade === 'amarelo';
+        const bg = isRed ? '#fef2f2' : (isYellow ? '#fefce8' : '#f0fdf4');
+        const bd = isRed ? '#fca5a5' : (isYellow ? '#fde047' : '#86efac');
+        const corTit = isRed ? '#991b1b' : (isYellow ? '#854d0e' : '#166534');
+        const badgeTxt = isRed ? '🔴 Incompatível / Obrigatório' : (isYellow ? '🟡 Atenção (Exige Senha)' : '✅ Compatível');
+        const badgeBg = isRed ? '#fee2e2' : (isYellow ? '#fef08a' : '#dcfce7');
+
+        return `
+            <div style="background:${bg}; border:1.5px solid ${bd}; border-radius:8px; padding:9px 12px; text-align:left;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:0.81rem; font-weight:800; color:${corTit};">${esc(item.titulo)}</span>
+                    <span style="background:${badgeBg}; color:${corTit}; padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800;">${badgeTxt}</span>
+                </div>
+                ${item.motivo ? `<div style="font-size:0.76rem; color:#1e293b; margin-top:4px; line-height:1.38;">${esc(item.motivo)}</div>` : ''}
+                ${item.trecho_encontrado && item.trecho_encontrado !== '—' ? `<div style="font-size:0.71rem; color:#475569; margin-top:4px; background:rgba(255,255,255,0.7); padding:4px 8px; border-radius:5px; border-left:3px solid ${bd};"><strong>No documento:</strong> ${esc(item.trecho_encontrado)}</div>` : ''}
+            </div>
+        `;
+    }).join('');
+
+    const blocoSenhaHtml = pendenteSenha ? `
+        <div style="margin-top:14px; background:#fff7ed; border:2px solid #f59e0b; border-radius:10px; padding:12px 14px; text-align:left;">
+            <div style="font-size:0.82rem; font-weight:800; color:#9a3412; margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+                <i class="ph ph-lock-key" style="font-size:1.05rem;"></i> Liberação Mediante Senha do Comercial
+            </div>
+            <div style="font-size:0.75rem; color:#7c2d12; margin-bottom:10px; line-height:1.38;">
+                Itens em <strong>vermelho</strong> ou <strong>amarelo</strong> exigem autorização com a <strong>Senha do Comercial</strong> (a liberação ficará registrada no Histórico e nos Comentários). Caso o responsável pela senha não possa digitar agora, você pode clicar em <strong>Sair e Inserir Senha Depois</strong>.
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1.4fr auto; gap:8px; align-items:end;">
+                <div>
+                    <label style="display:block; font-size:0.73rem; font-weight:700; color:#7c2d12; margin-bottom:3px;">Senha do Comercial *</label>
+                    <input type="password" id="inp-senha-comercial-ia-modal" autocomplete="new-password" placeholder="Digite a senha do Comercial..."
+                        style="width:100%; height:38px; padding:6px 10px; border:1px solid #fdba74; border-radius:6px; font-size:0.82rem; box-sizing:border-box; text-transform:none !important;">
+                </div>
+                <div>
+                    <label style="display:block; font-size:0.73rem; font-weight:700; color:#7c2d12; margin-bottom:3px;">Observação da liberação (opcional)</label>
+                    <input type="text" id="inp-motivo-comercial-ia-modal" placeholder="Ex.: Autorizado pela diretoria comercial..."
+                        style="width:100%; height:38px; padding:6px 10px; border:1px solid #fdba74; border-radius:6px; font-size:0.82rem; box-sizing:border-box; text-transform:none !important;">
+                </div>
+                <button type="button" onclick="window.confirmarLiberacaoAnaliseIaComSenha(${idAlvo}, '${esc(escopo)}', this)"
+                    style="height:38px; background:#16a34a; color:#ffffff; border:none; border-radius:7px; padding:0 16px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
+                    <i class="ph ph-check-circle"></i> Liberar com Senha
+                </button>
+            </div>
+        </div>
+    ` : (st === 'aprovado_com_senha' ? `
+        <div style="margin-top:12px; background:#f0fdf4; border:1.5px solid #86efac; border-radius:8px; padding:9px 12px; text-align:left; font-size:0.78rem; color:#166534; font-weight:700;">
+            🔓 Liberado com Senha do Comercial por <strong>${esc(analise.liberado_por || 'Gestor')}</strong>${analise.motivo_liberacao ? ` — "${esc(analise.motivo_liberacao)}"` : ''}.
+        </div>
+    ` : `
+        <div style="margin-top:12px; background:#dcfce7; border:1.5px solid #86efac; border-radius:8px; padding:10px 12px; text-align:left; font-size:0.8rem; color:#166534; font-weight:800;">
+            ✅ 100% de Compatibilidade! Todas as exigências da América Rental foram atendidas e o documento já está liberado.
+        </div>
+    `);
+
+    Swal.fire({
+        width: '860px',
+        title: escopo === 'aditivo' ? 'Resultado da Auditoria IA — Aditivo Assinado' : 'Resultado da Auditoria IA — Contrato Personalizado',
+        showCloseButton: true,
+        showConfirmButton: true,
+        confirmButtonText: pendenteSenha ? 'Sair e Inserir Senha Depois' : 'Concluir',
+        confirmButtonColor: pendenteSenha ? '#64748b' : '#0f766e',
+        html: `
+            <div style="font-family:Inter,sans-serif;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                    <div style="font-size:0.78rem; color:#334155; font-weight:700;">
+                        Arquivo: <strong>${esc(analise.nome_arquivo || 'Documento.pdf')}</strong>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <span style="background:#dcfce7; color:#166534; padding:3px 10px; border-radius:999px; font-size:0.73rem; font-weight:800;">✅ ${qtdVerdes} Compatível(is)</span>
+                        <span style="background:#fef08a; color:#854d0e; padding:3px 10px; border-radius:999px; font-size:0.73rem; font-weight:800;">🟡 ${qtdAmarelos} Atenção</span>
+                        <span style="background:#fee2e2; color:#991b1b; padding:3px 10px; border-radius:999px; font-size:0.73rem; font-weight:800;">🔴 ${qtdVermelhos} Incompatível(is)</span>
+                    </div>
+                </div>
+                ${analise.resumo_geral ? `<div style="font-size:0.79rem; color:#334155; background:#eff6ff; border:1px solid #bfdbfe; border-radius:7px; padding:8px 11px; text-align:left; margin-bottom:10px;">${esc(analise.resumo_geral)}</div>` : ''}
+                ${resumoTopoHtml}
+                <div style="max-height:42vh; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding-right:4px;">
+                    ${cardsItensHtml}
+                </div>
+                ${blocoSenhaHtml}
+            </div>
+        `
+    });
+};
+
+window.confirmarLiberacaoAnaliseIaComSenha = async function(propId, escopo, btnEl) {
+    const senha = String(document.getElementById('inp-senha-comercial-ia-modal')?.value || '').trim();
+    const motivo = String(document.getElementById('inp-motivo-comercial-ia-modal')?.value || '').trim();
+    if (!senha) {
+        Swal.showValidationMessage?.('Digite a Senha do Comercial.');
+        document.getElementById('inp-senha-comercial-ia-modal')?.focus();
+        return;
+    }
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Validando...');
+    }
+    try {
+        const res = await apiPost(`/propostas/${Number(propId)}/liberar-analise-ia-senha`, {
+            escopo,
+            senha,
+            motivo
+        });
+        if (!res || !res.success) {
+            throw new Error((res && res.error) || 'Senha incorreta.');
+        }
+        Swal.close();
+        await carregarPropostas();
+        if (Number(_propostasEditandoId) === Number(propId)) {
+            await abrirFormProposta(Number(propId));
+            if (typeof window.carregarAnexosContratoAtivo === 'function') {
+                await window.carregarAnexosContratoAtivo(Number(propId), true);
+            }
+        }
+        Swal.fire({
+            icon: 'success',
+            title: escopo === 'aditivo' ? 'Aditivo Assinado Liberado!' : 'Contrato Personalizado Liberado!',
+            text: escopo === 'aditivo'
+                ? 'A proposta de aditivo foi salva como PROPOSTA ASSINADA e a liberação foi registrada no Histórico e nos Comentários.'
+                : 'A minuta foi liberada com a Senha do Comercial (registrado no Histórico e nos Comentários) e já pode seguir para assinatura/anexo.',
+            confirmButtonColor: '#0f766e'
+        });
+    } catch (e) {
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
+        alert(e.message || 'Senha do Comercial incorreta.');
+    }
+};
+
+window.exibirPopupAlertaAntifraudeContrato = async function(alertaObj) {
+    if (!alertaObj) return;
+    const esc = _escHtmlProp;
+    const divs = Array.isArray(alertaObj.divergencias) ? alertaObj.divergencias : [];
+    const divsHtml = divs.map(d => `
+        <div style="background:#fef2f2; border:1px solid #fca5a5; border-radius:8px; padding:10px 12px; text-align:left;">
+            <div style="font-weight:800; color:#991b1b; font-size:0.82rem;">🚨 ${esc(d.clausula_ou_item || 'Cláusula alterada')}</div>
+            <div style="font-size:0.76rem; color:#334155; margin-top:4px;"><strong>No arquivo aprovado:</strong> ${esc(d.texto_na_minuta_aprovada || '—')}</div>
+            <div style="font-size:0.76rem; color:#b91c1c; margin-top:3px;"><strong>No PDF assinado:</strong> ${esc(d.texto_no_pdf_assinado || '—')}</div>
+            ${d.impacto ? `<div style="font-size:0.74rem; color:#475569; margin-top:3px;"><strong>Impacto:</strong> ${esc(d.impacto)}</div>` : ''}
+        </div>
+    `).join('');
+
+    await Swal.fire({
+        icon: 'error',
+        width: '760px',
+        title: `🚨 Alerta de Divergência no Contrato Assinado Nº ${esc(alertaObj.contrato || '')}`,
+        html: `
+            <div style="text-align:left; font-family:Inter,sans-serif; font-size:0.84rem; color:#1e293b;">
+                <p style="margin-top:0;">A IA identificou que o <strong>PDF assinado</strong> possui cláusula(s) ou condições <strong>diferentes</strong> do arquivo sem assinatura que havia sido aprovado na análise prévia!</p>
+                <p style="font-size:0.78rem; color:#991b1b; font-weight:700;">Um e-mail de alerta também foi enviado automaticamente para o responsável pelo contrato e para o Gestor do Comercial.</p>
+                <div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:7px; padding:8px 12px; margin-bottom:10px; font-size:0.79rem;">
+                    <strong>Resumo:</strong> ${esc(alertaObj.resumo || '')}
+                </div>
+                <div style="max-height:38vh; overflow-y:auto; display:flex; flex-direction:column; gap:8px;">
+                    ${divsHtml}
+                </div>
+            </div>
+        `,
+        confirmButtonColor: '#dc2626',
+        confirmButtonText: 'Estou Ciente — Verificar Contrato'
+    });
+
+    if (alertaObj.proposta_id) {
+        apiPost(`/propostas/${Number(alertaObj.proposta_id)}/marcar-alerta-antifraude-visto`, {}).catch(() => {});
+    }
+};
+
+window.verificarAlertaAntifraudeContratoAoAbrir = function(prop) {
+    if (!prop || !prop.alerta_antifraude_contrato_json) return;
+    try {
+        const alerta = typeof prop.alerta_antifraude_contrato_json === 'object'
+            ? prop.alerta_antifraude_contrato_json
+            : JSON.parse(prop.alerta_antifraude_contrato_json);
+        if (!alerta || !alerta.id_alerta) return;
+        const uname = String((window.currentUser && (window.currentUser.username || window.currentUser.nome)) || localStorage.getItem('username') || '').trim().toLowerCase();
+        const vistos = Array.isArray(alerta.visto_usuarios) ? alerta.visto_usuarios : [];
+        if (uname && vistos.includes(uname)) return;
+        window.exibirPopupAlertaAntifraudeContrato(alerta);
+    } catch (_) {}
+};
 
 
 
