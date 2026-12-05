@@ -2912,7 +2912,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                             ${(stIaAd && objIaAd && Array.isArray(objIaAd.itens)) ? `
                                 <button type="button" onclick="window.abrirPopupResultadoAnaliseIaSalva('aditivo')"
                                     style="background:${stIaAd === 'pendente_senha' ? '#d97706' : '#ede9fe'}; color:${stIaAd === 'pendente_senha' ? '#ffffff' : '#5b21b6'}; border:1px solid ${stIaAd === 'pendente_senha' ? '#b45309' : '#c4b5fd'}; height:36px; padding:0 13px; border-radius:6px; font-weight:800; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
-                                    <i class="ph ${stIaAd === 'pendente_senha' ? 'ph-key' : 'ph-magnifying-glass'}"></i> ${stIaAd === 'pendente_senha' ? 'Ver Análise IA / Inserir Senha Comercial' : 'Ver Análise da IA'}
+                                    <i class="ph ${stIaAd === 'pendente_senha' ? 'ph-key' : 'ph-list-checks'}"></i> Ver Cláusulas
                                 </button>
                             ` : ''}
                             ${jaAssinadoAd ? `
@@ -2961,9 +2961,9 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                         </div>
                         <div style="font-size:0.74rem; color:#475569; margin-top:4px; line-height:1.38;">
                             ${minutaAprovada
-                                ? `Minuta auditada: <strong>${escNomeArq(nomeMinutaIa)}</strong> (salva em <strong>Anexos</strong> como <strong>Contrato personalizado para análise</strong>). O anexo do contrato assinado abaixo está liberado.`
+                                ? `Documento: <strong>${escNomeArq(nomeMinutaIa)}</strong>`
                                 : (stIaCtr === 'pendente_senha'
-                                    ? `Arquivo <strong>${escNomeArq(nomeMinutaIa)}</strong> analisado (${Number(objIaCtr.qtd_vermelhos || 0)} vermelho(s), ${Number(objIaCtr.qtd_amarelos || 0)} amarelo(s)). Você pode abrir a análise a qualquer momento para o gestor inserir a <strong>Senha do Comercial</strong>.`
+                                    ? `Documento: <strong>${escNomeArq(nomeMinutaIa)}</strong>`
                                     : 'Antes de enviar ao cliente ou anexar o contrato assinado, anexe aqui o PDF sem assinatura para que a IA verifique todas as cláusulas obrigatórias e impeditivas.')}
                         </div>
                     </div>
@@ -2971,7 +2971,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                         ${(stIaCtr && Array.isArray(objIaCtr.itens)) ? `
                             <button type="button" onclick="window.abrirPopupResultadoAnaliseIaSalva('contrato')"
                                 style="background:${stIaCtr === 'pendente_senha' ? '#d97706' : '#ede9fe'}; color:${stIaCtr === 'pendente_senha' ? '#ffffff' : '#5b21b6'}; border:1px solid ${stIaCtr === 'pendente_senha' ? '#b45309' : '#c4b5fd'}; height:35px; padding:0 12px; border-radius:6px; font-weight:800; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
-                                <i class="ph ${stIaCtr === 'pendente_senha' ? 'ph-key' : 'ph-list-checks'}"></i> ${stIaCtr === 'pendente_senha' ? 'Ver Cláusulas / Inserir Senha Comercial' : 'Ver Relatório da IA'}
+                                <i class="ph ${stIaCtr === 'pendente_senha' ? 'ph-key' : 'ph-list-checks'}"></i> Ver Cláusulas
                             </button>
                             <button type="button" onclick="window.visualizarPdfAssinaturaContrato('minuta_ia', false)"
                                 style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; height:35px; padding:0 11px; border-radius:6px; font-weight:700; font-size:0.77rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
@@ -3053,7 +3053,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                         </div>
                         ${(temPdfDif || stIaDif) ? `
                         <div style="font-size:0.75rem; color:#475569; margin-top:3px; line-height:1.35;">
-                            Documento: <strong>${escNomeArq(nomePdfDif)}</strong> — salvo em <strong>Anexos</strong> como <strong>Contrato personalizado para análise</strong>. ${stIaDif === 'pendente_senha' ? '<strong>Você pode fechar e reabrir a análise a qualquer momento para inserir a Senha do Comercial.</strong>' : ''}
+                            Documento: <strong>${escNomeArq(nomePdfDif)}</strong>
                         </div>` : `
                         <div style="font-size:0.74rem; color:#64748b; margin-top:3px;">
                             O envio para assinatura digital via Assinafy só será liberado após a análise da IA aprovar o PDF (ou mediante liberação com Senha do Comercial).
@@ -3063,7 +3063,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                         ${(stIaDif && Array.isArray(objIaDif.itens)) ? `
                             <button type="button" onclick="window.abrirPopupResultadoAnaliseIaSalva('contrato')"
                                 style="background:${stIaDif === 'pendente_senha' ? '#d97706' : '#ede9fe'}; color:${stIaDif === 'pendente_senha' ? '#ffffff' : '#5b21b6'}; border:1px solid ${stIaDif === 'pendente_senha' ? '#b45309' : '#c4b5fd'}; height:34px; padding:0 12px; border-radius:6px; font-weight:800; font-size:0.77rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
-                                <i class="ph ${stIaDif === 'pendente_senha' ? 'ph-key' : 'ph-list-checks'}"></i> ${stIaDif === 'pendente_senha' ? 'Ver Cláusulas / Inserir Senha Comercial' : 'Ver Relatório da IA'}
+                                <i class="ph ${stIaDif === 'pendente_senha' ? 'ph-key' : 'ph-list-checks'}"></i> Ver Cláusulas
                             </button>
                         ` : ''}
                         ${(temPdfDif || stIaDif) ? `
@@ -43806,7 +43806,27 @@ window.abrirPopupAnaliseIaDocumento = function(analise, escopo = 'contrato', pro
     if (!analise) return;
     const idAlvo = Number(propId || _propostasEditandoId || 0);
     const esc = _escHtmlProp;
-    const itens = Array.isArray(analise.itens) ? analise.itens : [];
+    const codigosSempreAmarelosModal = new Set([
+        'valor_reposicao',
+        'tolerancia_espera',
+        'acesso_caminhao_terreo',
+        'proibicao_residuos_solidos',
+        'retencao_glosa_terceiros',
+        'proibicao_remocao_sublocacao',
+        'prazo_indenizacao_bo'
+    ]);
+    const itens = (Array.isArray(analise.itens) ? analise.itens : []).map(rawIt => {
+        const it = Object.assign({}, rawIt);
+        const codIt = String(it.codigo || '').trim().toLowerCase();
+        const titNorm = String(it.titulo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        const ehAmareloForcado = codigosSempreAmarelosModal.has(codIt)
+            || (titNorm.includes('prazo de indenizacao') && titNorm.includes('boletim'))
+            || (titNorm.includes('proibicao de remocao') && titNorm.includes('sublocacao'));
+        if (ehAmareloForcado && it.severidade === 'vermelho') {
+            it.severidade = 'amarelo';
+        }
+        return it;
+    });
     const qtdVerdes = itens.filter(i => i.severidade === 'verde').length;
     const qtdAmarelos = itens.filter(i => i.severidade === 'amarelo').length;
     const qtdVermelhos = itens.filter(i => i.severidade === 'vermelho').length;

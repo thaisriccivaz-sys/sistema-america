@@ -46323,9 +46323,7 @@ async function analisarMinutaContratoPersonalizadoComIA(propRow, bufferPdf, mime
     'forma_pagamento_valores',
     'endereco_contato_instalacao',
     'multa_contratual',
-    'proibicao_remocao_sublocacao',
     'rescisao_aviso_multa_prorata',
-    'prazo_indenizacao_bo',
     ...(ctxProd.temChuveiroOuHidraulico ? ['instalacao_hidraulica_eletrica'] : [])
   ]);
 
@@ -46334,7 +46332,9 @@ async function analisarMinutaContratoPersonalizadoComIA(propRow, bufferPdf, mime
     'tolerancia_espera',
     'acesso_caminhao_terreo',
     'proibicao_residuos_solidos',
-    'retencao_glosa_terceiros'
+    'retencao_glosa_terceiros',
+    'proibicao_remocao_sublocacao',
+    'prazo_indenizacao_bo'
   ]);
 
   const instrucaoHidraulica = ctxProd.temChuveiroOuHidraulico
@@ -46358,17 +46358,17 @@ ITENS CRÍTICOS (severidade "vermelho" quando divergente/ausente, "verde" quando
 4. "endereco_contato_instalacao": O(s) endereço(s) de instalação (${dadosSistemaResumo.endereco_instalacao}) E o contato/responsável de instalação (${dadosSistemaResumo.contato_instalacao}) precisam constar no contrato personalizado. Se faltar o endereço de instalação ou o contato de instalação, ou divergirem -> compativel: false, severidade: "vermelho".
 5. "multa_contratual": Nosso contrato padrão prevê multa por infração contratual de 20% (e multa moratória de 2% + juros 1% a.m.). Se o contrato personalizado impuser multa contra a América Rental (Contratada/Locadora) MAIOR que 20% ou multas diárias/penalidades unilaterais superiores ao nosso padrão -> compativel: false, severidade: "vermelho".
 ${instrucaoHidraulica}
-7. "proibicao_remocao_sublocacao": Deve proibir o Cliente de remover/transferir os equipamentos do local de instalação ou sublocar/emprestar sem autorização prévia formal da Contratada. Se ausente ou se permitir livre movimentação/sublocação -> compativel: false, severidade: "vermelho".
-8. "rescisao_aviso_multa_prorata": Não pode permitir rescisão imotivada imediata pelo Cliente sem aviso prévio mínimo (nosso padrão: 48h e multa de 50% do saldo em Obra / pagamento integral sem desconto em Evento) nem impor cobrança fracionada pro-rata die em pacote fechado sem penalidade. Se permitir rescisão sem aviso/multa ou pro-rata prejudicial -> compativel: false, severidade: "vermelho".
-9. "prazo_indenizacao_bo": Deve prever prazo objetivo e curto para ressarcimento de sinistro/reposição (nosso padrão: até 5 dias úteis da notificação e Boletim de Ocorrência em até 10 dias em caso de furto/roubo), sem condicionar o pagamento ao fim da obra ou decisão judicial transitada em julgado. Se ausente ou postergar/condicionar abusivamente -> compativel: false, severidade: "vermelho".
+7. "rescisao_aviso_multa_prorata": Não pode permitir rescisão imotivada imediata pelo Cliente sem aviso prévio mínimo (nosso padrão: 48h e multa de 50% do saldo em Obra / pagamento integral sem desconto em Evento) nem impor cobrança fracionada pro-rata die em pacote fechado sem penalidade. Se permitir rescisão sem aviso/multa ou pro-rata prejudicial -> compativel: false, severidade: "vermelho".
 
 REGRA ESPECIAL DO FORO DE ELEIÇÃO:
-10. "foro_eleicao": Identifique a comarca do Foro de Eleição do contrato:
+8. "foro_eleicao": Identifique a comarca do Foro de Eleição do contrato:
    - Se for Comarca de GUARULHOS/SP -> compativel: true, severidade: "verde", foro_identificado: "Guarulhos/SP".
    - Se for Comarca de SÃO PAULO/SP (Capital) -> compativel: false, severidade: "amarelo", foro_identificado: "São Paulo/SP".
    - Se for QUALQUER OUTRA comarca/cidade fora de Guarulhos e São Paulo Capital (ou não constar foro) -> compativel: false, severidade: "vermelho".
 
 ITENS DE ATENÇÃO (NUNCA ficam vermelhos; quando ausentes ou divergentes devem ter compativel: false e severidade: "amarelo"; quando atendidos -> compativel: true e severidade: "verde"):
+9. "proibicao_remocao_sublocacao": Deve proibir o Cliente de remover/transferir os equipamentos do local de instalação ou sublocar/emprestar sem autorização prévia formal da Contratada. Se ausente ou se permitir livre movimentação/sublocação -> compativel: false, severidade: "amarelo".
+10. "prazo_indenizacao_bo": Deve prever prazo objetivo e curto para ressarcimento de sinistro/reposição (nosso padrão: até 5 dias úteis da notificação e Boletim de Ocorrência em até 10 dias em caso de furto/roubo), sem condicionar o pagamento ao fim da obra ou decisão judicial transitada em julgado. Se ausente ou postergar/condicionar -> compativel: false, severidade: "amarelo".
 11. "valor_reposicao": Verifique os valores unitários de substituição/reposição APENAS para os produtos selecionados neste contrato (${JSON.stringify(dadosSistemaResumo.valores_reposicao_exigidos_pelos_produtos_do_contrato)}). Se o PDF trouxer valores iguais ou maiores para esses itens -> compativel: true, severidade: "verde". Se não constar valor de reposição no PDF ou se algum valor for menor que o cadastrado no sistema -> compativel: false, severidade: "amarelo".
 12. "tolerancia_espera": Precisa mencionar limite máximo de tolerância de espera/liberação de portaria para atendimento/manutenção/entrega (nosso padrão: 15 minutos). Se não constar ou estipular espera maior que 15 minutos -> compativel: false, severidade: "amarelo".
 13. "acesso_caminhao_terreo": Previsão de instalação em pavimento térreo, acesso livre para o caminhão de manutenção (mangueira até 15m / veículo 3,40m x 2,40m) e reembolso de estacionamento/multas por falta de local adequado. Se ausente ou divergente -> compativel: false, severidade: "amarelo".
