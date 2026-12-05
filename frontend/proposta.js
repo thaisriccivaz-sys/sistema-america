@@ -166,6 +166,7 @@ const PROP_STATUS_CORES = {
     'ENVIADO PARA ASSINATURA':      { bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', icon: 'ph-paper-plane-tilt' },
     'PROPOSTA ASSINADA':            { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', icon: 'ph-seal-check' },
     'Proposta Assinada':            { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', icon: 'ph-seal-check' },
+    'ADITIVO DIGITAL ASSINADO':     { bg: '#d1fae5', text: '#047857', border: '#6ee7b7', icon: 'ph-seal-check' },
     'APROVADO - ADITIVO ASSINADO':  { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', icon: 'ph-check-circle' },
 };
 
@@ -186,6 +187,9 @@ window.obterConfigFaseNegociacao = function(faseRaw) {
     }
     if (f === 'ENVIADO PARA ASSINATURA') {
         return { nome: 'ENVIADO PARA ASSINATURA', ...PROP_STATUS_CORES['ENVIADO PARA ASSINATURA'] };
+    }
+    if (f === 'ADITIVO DIGITAL ASSINADO') {
+        return { nome: 'ADITIVO DIGITAL ASSINADO', ...PROP_STATUS_CORES['ADITIVO DIGITAL ASSINADO'] };
     }
     if (f === 'PROPOSTA ASSINADA' || f === 'APROVADO - ADITIVO ASSINADO') {
         return { nome: 'PROPOSTA ASSINADA', ...PROP_STATUS_CORES['PROPOSTA ASSINADA'] };
@@ -432,6 +436,7 @@ window.contratoSalvoPermiteGerarOs = function(prop, sitTelaOpcional) {
         if (!assinadoProp) return false;
 
         if (tipoLimpo === 'ADITIVO') {
+            if (!['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA', 'APROVADO'].includes(faseNorm)) return false;
             const vincId = Number(prop.contrato_vinculado_id || 0);
             const vincNum = String(prop.contrato_vinculado || '').trim().replace(/^0+/, '').toUpperCase();
             const propBase = (_propostasData || []).find(p => {
@@ -2778,7 +2783,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
             (prop.assinafy_signed_r2_key && String(prop.assinafy_signed_r2_key).trim()) ||
             (prop.assinafy_signed_at && String(prop.assinafy_signed_at).trim()) ||
             (ehModoContratoQuadro && ['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO'].includes(String(prop.situacao_contrato || '').trim().toUpperCase())) ||
-            (!ehModoContratoQuadro && ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(prop.fase_negociacao || '').trim().toUpperCase()))
+            (!ehModoContratoQuadro && ['ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(prop.fase_negociacao || '').trim().toUpperCase()))
         )
     );
     const foiAssinadoGeral = ehModoContratoQuadro
@@ -3572,6 +3577,7 @@ window.propostaFoiAssinadaViaAssinafy = function(p) {
         (p.assinafy_signed_r2_key && String(p.assinafy_signed_r2_key).trim()) ||
         (p.aditivo_fisico_assinado_r2_key && String(p.aditivo_fisico_assinado_r2_key).trim()) ||
         (p.assinafy_signed_at && String(p.assinafy_signed_at).trim()) ||
+        faseUp === 'ADITIVO DIGITAL ASSINADO' ||
         faseUp === 'PROPOSTA ASSINADA' ||
         faseUp === 'APROVADO - ADITIVO ASSINADO'
     );
@@ -3587,6 +3593,7 @@ window.propostaEstaAssinadaOuAprovada = function(p) {
         (p.aceite_publico_em && String(p.aceite_publico_em).trim()) ||
         faseUp === 'PRÉ APROVADA' ||
         faseUp === 'APROVADA' ||
+        faseUp === 'ADITIVO DIGITAL ASSINADO' ||
         faseUp === 'PROPOSTA ASSINADA' ||
         faseUp === 'APROVADO - ADITIVO ASSINADO' ||
         faseUp === 'ENVIADO PARA ASSINATURA'
@@ -7011,8 +7018,8 @@ function _renderFormPropostaInt() {
                         const ehAditBtn = tUpBtn === 'ADITIVO';
                         const foiAssBtn = Boolean(window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(prop));
                         if (isNovo || window._modoTelaComercial === 'contrato') return 'none';
-                        if (ehAditBtn) return (foiAssBtn && !['APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(fUpBtn)) ? 'inline-flex' : 'none';
-                        return ((window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(v('tipo'))) || foiAssBtn || ['', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'APROVADA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'ENVIADO PARA ASSINATURA'].includes(fUpBtn)) ? 'none' : 'inline-flex';
+                        if (ehAditBtn) return (foiAssBtn && !['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(fUpBtn)) ? 'inline-flex' : 'none';
+                        return ((window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(v('tipo'))) || foiAssBtn || ['', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'APROVADA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'ENVIADO PARA ASSINATURA'].includes(fUpBtn)) ? 'none' : 'inline-flex';
                     })()}; background:#1b358f; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="if(!this.disabled) this.style.background='#172554'" onmouseout="if(!this.disabled) this.style.background='#1b358f'" onfocus="this.blur()"><i class="ph ph-check-circle" style="font-size:1rem;"></i> Aprovar</button>
                     <button type="button" id="btn-prop-enviar-assinafy" onclick="window.enviarContratoParaAssinaturaPeloQuadro()" title="Enviar documento para assinatura via Assinafy" style="display:none !important;"><i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> Enviar para Assinatura</button>
                     <button type="button" id="btn-prop-reenviar-assinafy" onclick="window.enviarContratoParaAssinaturaPeloQuadro()" title="Reenviar documento para assinatura via Assinafy" style="display:none !important;">
@@ -7234,7 +7241,7 @@ function _renderFormPropostaInt() {
                                                         ? 'Disponível apenas mediante assinatura do cliente pelo link da proposta'
                                                         : (isApBloq ? 'Utilize o botão Aprovar no topo para aprovar a proposta' : ''))));
                                         return `<option value="${f}" ${isSel ? 'selected' : ''} ${isDisabled ? `disabled title="${disabledTitle}"` : ''}>${f.toUpperCase()}</option>`;
-                                    }).join('') + (['ENVIADO PARA ASSINATURA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(v('fase_negociacao') || '').trim().toUpperCase())
+                                    }).join('') + (['ENVIADO PARA ASSINATURA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(v('fase_negociacao') || '').trim().toUpperCase())
                                         ? `<option value="${_escHtmlProp(String(v('fase_negociacao')).trim())}" selected disabled>${_escHtmlProp(String(v('fase_negociacao')).trim().toUpperCase())}</option>`
                                         : ''))}
                             </select>
@@ -8213,7 +8220,7 @@ function _renderFormPropostaInt() {
             const sitCtrAntes = String(prop?.situacao_contrato || '').trim().toUpperCase();
             const sitCtrDepois = String(pSync?.situacao_contrato || '').trim().toUpperCase();
             const assinadoSync = Boolean(window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(pSync));
-            if (novaFaseSync === 'PROPOSTA ASSINADA' || novaFaseSync === 'APROVADO - ADITIVO ASSINADO' || (sitCtrDepois && sitCtrDepois !== sitCtrAntes) || (assinadoSync && novaFaseSync !== faseUpRender) || (assinadoSync && !foiAssinadaAssinafyRender)) {
+            if (novaFaseSync === 'ADITIVO DIGITAL ASSINADO' || novaFaseSync === 'PROPOSTA ASSINADA' || novaFaseSync === 'APROVADO - ADITIVO ASSINADO' || (sitCtrDepois && sitCtrDepois !== sitCtrAntes) || (assinadoSync && novaFaseSync !== faseUpRender) || (assinadoSync && !foiAssinadaAssinafyRender)) {
                 window._ultimoSyncAssinafyPropId = null;
                 window._contratosAtivosDropdownCache = null;
                 await carregarPropostas();
@@ -8462,6 +8469,7 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
         const tipoNormAtu = String(document.getElementById('prop-tipo')?.value || (prop && prop.tipo) || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
         if (window._modoTelaComercial !== 'contrato' && _propostasEditandoId && tipoNormAtu === 'ADITIVO') {
             const aditivoAprovadoParaContrato = Boolean(
+                faseForm === 'PROPOSTA ASSINADA' ||
                 faseForm === 'APROVADA' ||
                 faseForm === 'APROVADO - ADITIVO ASSINADO'
             );
@@ -8557,6 +8565,7 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
     const usaAssinafyTipo = Boolean(window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(tipoFormAtu));
     const jaAssinadaReal = Boolean(
         foiAssinadaAssinafy ||
+        faseForm === 'ADITIVO DIGITAL ASSINADO' ||
         faseForm === 'PROPOSTA ASSINADA' ||
         faseForm === 'APROVADO - ADITIVO ASSINADO' ||
         faseForm === 'CONTRATO ASSINADO' ||
@@ -8644,12 +8653,12 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
             && window._modoTelaComercial !== 'contrato'
             && ehAditivoBtn
             && foiAssinadaAssinafy
-            && !['APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseForm);
+            && !['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseForm);
         const mostrarAprovarNormal = Boolean(_propostasEditandoId)
             && window._modoTelaComercial !== 'contrato'
             && !usaAssinafyTipo
             && !foiAssinadaAssinafy
-            && !['', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'APROVADA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'ENVIADO PARA ASSINATURA'].includes(faseForm);
+            && !['', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'APROVADA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'ENVIADO PARA ASSINATURA'].includes(faseForm);
         const mostrarAprovar = mostrarAprovarAditivo || mostrarAprovarNormal;
         btnAprovar.style.display = mostrarAprovar ? 'inline-flex' : 'none';
         if (mostrarAprovar) {
@@ -13709,10 +13718,11 @@ window.aprovarPropostaEdicao = async function() {
         : (tipoLimpoAprov === 'VENDA' || tipoLimpoAprov === 'VENDAS');
     const ehAvariaAprov = tipoLimpoAprov === 'AVARIA' || tipoLimpoAprov === 'AVARIAS';
     const usaFluxoAssinafy = (ehAditivoAprov && !aditivoJaAssinadoAssinafy) || ehVendaAprov || ehAvariaAprov || ehModoContratoAssinafy;
+    const faseAprovadaAlvo = (ehAditivoAprov && aditivoJaAssinadoAssinafy) ? 'PROPOSTA ASSINADA' : 'Aprovada';
     const faseSel = document.getElementById('prop-fase');
     if (!usaFluxoAssinafy) {
-        if (faseSel) faseSel.value = 'Aprovada';
-        if (typeof window.toggleMotivoReprovacao === 'function') window.toggleMotivoReprovacao('Aprovada');
+        if (faseSel) faseSel.value = faseAprovadaAlvo;
+        if (typeof window.toggleMotivoReprovacao === 'function') window.toggleMotivoReprovacao(faseAprovadaAlvo);
     }
     const payload = {
         modo_contrato: ehModoContratoAssinafy,
@@ -13724,7 +13734,7 @@ window.aprovarPropostaEdicao = async function() {
         previsao_fechamento: obter('prop-previsao'),
         fase_negociacao: ehModoContratoAssinafy
             ? (propExistente?.fase_negociacao || 'Aprovada')
-            : (usaFluxoAssinafy ? (propExistente?.fase_negociacao || 'Em Elaboração') : 'Aprovada'),
+            : (usaFluxoAssinafy ? (propExistente?.fase_negociacao || 'Em Elaboração') : faseAprovadaAlvo),
         situacao_contrato: ehModoContratoAssinafy
             ? (obter('prop-fase') || propExistente?.situacao_contrato || 'EM ELABORAÇÃO')
             : (usaFluxoAssinafy ? null : 'EM ELABORAÇÃO'),
@@ -15476,7 +15486,7 @@ window.abrirLogsAlteracao = async function(id, opcoes = {}) {
                 cNorm === 'SITUACAO DO CONTRATO'
             );
             const mostrarOlho = Boolean(log.tem_documento || ehAcaoEnvioOuPdfContrato || ehFaseTransicaoDoc || cNorm === 'CRIACAO');
-            const ehAssinado = atuNorm.startsWith('PRE APROVADA') || atuNorm.includes('ACEITE ASSINADO') || atuNorm === 'PROPOSTA ASSINADA' || atuNorm === 'CONTRATO ASSINADO' || atuNorm === 'APROVADO - ADITIVO ASSINADO' || Boolean(log.tem_assinatura);
+            const ehAssinado = atuNorm.startsWith('PRE APROVADA') || atuNorm.includes('ACEITE ASSINADO') || atuNorm === 'ADITIVO DIGITAL ASSINADO' || atuNorm === 'PROPOSTA ASSINADA' || atuNorm === 'CONTRATO ASSINADO' || atuNorm === 'APROVADO - ADITIVO ASSINADO' || Boolean(log.tem_assinatura);
             const bgLinhaHist = ehLogAditivo ? '#fef9c3' : (ehLogContrato ? '#ffffff' : '#e2e8f0');
             const labelTelaHist = ehLogAditivo
                 ? _escHtmlProp(log.label_tela || `Aditivo Nº ${log.aditivo_codigo || log.aditivo_proposta_id || ''}`)
@@ -26298,7 +26308,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
                 const codPropLimpo = String(p.codigo || '').trim();
                 const ehAditivoModalRow = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') === 'ADITIVO';
                 const aditivoEstaAssinadoModal = ehAditivoModalRow && Boolean(
-                    ['APROVADO - ADITIVO ASSINADO', 'APROVADA', 'APROVADO'].includes(String(p.fase_negociacao || '').trim().toUpperCase())
+                    ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA', 'APROVADO'].includes(String(p.fase_negociacao || '').trim().toUpperCase())
                 );
                 const numCtBaseAditivo = ehAditivoModalRow
                     ? (typeof window.extrairNumeroContratoBaseLimpo === 'function'
@@ -28949,7 +28959,8 @@ window._propostaAtualEstaAssinadaAssinafy = function() {
     const faseForm = String(document.getElementById('prop-fase')?.value || (propAtu && propAtu.fase_negociacao) || '').trim().toUpperCase();
     const assSt = String((propAtu && propAtu.assinafy_status) || '').trim().toLowerCase();
     return Boolean(
-        faseForm === 'PROPOSTA ASSINADA'
+        faseForm === 'ADITIVO DIGITAL ASSINADO'
+        || faseForm === 'PROPOSTA ASSINADA'
         || faseForm === 'APROVADO - ADITIVO ASSINADO'
         || assSt === 'certificated'
         || assSt === 'signed'
@@ -29296,8 +29307,8 @@ window.obterAditivosAssinadosDoContrato = function(propContrato) {
         if (!bateContrato) return false;
         const faseUp = String(p.fase_negociacao || '').trim().toUpperCase();
         // O aditivo apenas passa a integrar o contrato base depois de ser aprovado manualmente
-        // pelo botão Aprovar (mesmo após ter sido assinado via Assinafy).
-        return faseUp === 'APROVADA' || faseUp === 'APROVADO' || faseUp === 'APROVADO - ADITIVO ASSINADO';
+        // pelo botão Aprovar -> PROPOSTA ASSINADA (mesmo após ter sido assinado via Assinafy).
+        return faseUp === 'PROPOSTA ASSINADA' || faseUp === 'APROVADA' || faseUp === 'APROVADO' || faseUp === 'APROVADO - ADITIVO ASSINADO';
     }).sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
 };
 
@@ -29323,7 +29334,8 @@ window.sincronizarEMesclarAditivosContratoAberto = async function(contratoId) {
         let sincronizouAlgum = false;
         for (const ad of aditivosDoCt) {
             const faseUp = String(ad.fase_negociacao || '').trim().toUpperCase();
-            const jaAssinado = faseUp === 'PROPOSTA ASSINADA'
+            const jaAssinado = faseUp === 'ADITIVO DIGITAL ASSINADO'
+                || faseUp === 'PROPOSTA ASSINADA'
                 || faseUp === 'APROVADA'
                 || Boolean(ad.assinafy_signed_r2_key)
                 || Boolean(ad.assinafy_signed_at);
@@ -36615,7 +36627,7 @@ window.renderizarBlocoComprovanteNoQuadroAnexos = function(listaAnexosOpcional =
     const docAssinadoOuAtivo = Boolean(
         prop && (
             window.contratoEstaEmSituacaoEnviadoOuAssinado(prop) ||
-            ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA'].includes(String(prop.fase_negociacao || '').trim().toUpperCase())
+            ['ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA'].includes(String(prop.fase_negociacao || '').trim().toUpperCase())
         )
     );
     if (formEl && info.emAlerta3Dias && docAssinadoOuAtivo) {

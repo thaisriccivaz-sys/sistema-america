@@ -44790,7 +44790,7 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
         const faseAtualNorm = String(propRow.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
         const tipoPropReg = String(propRow.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
         const faseDestinoEnvio = tipoPropReg === 'ADITIVO' ? 'PROPOSTA ENVIADA PARA ASSINATURA' : 'Proposta Enviada';
-        if (!['APROVADA', 'PRE APROVADA', 'PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAtualNorm)) {
+        if (!['APROVADA', 'PRE APROVADA', 'PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAtualNorm)) {
           novaFase = faseDestinoEnvio;
           await new Promise((resolve) => {
             db.run("UPDATE propostas SET fase_negociacao = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [faseDestinoEnvio, proposalId], () => resolve());
@@ -44910,6 +44910,7 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
             atuNorm.startsWith('APROVADA') ||
             atuNorm.startsWith('ENVIADO PARA ASSINATURA') ||
             atuNorm.startsWith('PROPOSTA ASSINADA') ||
+            atuNorm.startsWith('ADITIVO DIGITAL ASSINADO') ||
             atuNorm.startsWith('APROVADO - ADITIVO ASSINADO') ||
             atuNorm.includes('ACEITE ASSINADO') ||
             atuNorm.includes('ACEITE CONFIRMADO')
@@ -45024,6 +45025,7 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
             atuNorm.includes('ACEITE ASSINADO') ||
             atuNorm === 'CONTRATO ASSINADO' ||
             atuNorm === 'PROPOSTA ASSINADA' ||
+            atuNorm === 'ADITIVO DIGITAL ASSINADO' ||
             atuNorm === 'APROVADO - ADITIVO ASSINADO'
           );
           item.tem_documento = ehLogAssinado || ehAcaoDocumentoContrato || (!ehEventoApenasLinkOuAcao && Boolean(item.snapshot_json || cNorm === 'CRIACAO' || ehTransicaoDoc));
@@ -45592,6 +45594,7 @@ app.get('/api/propostas/:id/anexos-contrato', authenticateToken, (req, res) => {
                   const adAssinado = Boolean(ad.assinafy_signed_r2_key && String(ad.assinafy_signed_r2_key).trim())
                     || statusAssAd === 'assinado'
                     || faseAd === 'PROPOSTA ASSINADA'
+                    || faseAd === 'ADITIVO DIGITAL ASSINADO'
                     || faseAd === 'APROVADA'
                     || faseAd === 'APROVADO'
                     || faseAd === 'APROVADO - ADITIVO ASSINADO';
@@ -46956,6 +46959,7 @@ app.post('/api/propostas/:id/analisar-aditivo-assinado-ia', authenticateToken, u
       'PROPOSTA ENVIADA',
       'ENVIADA',
       'ENVIADO PARA ASSINATURA',
+      'ADITIVO DIGITAL ASSINADO',
       'PROPOSTA ASSINADA',
       'APROVADO - ADITIVO ASSINADO'
     ];
@@ -47669,10 +47673,11 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
         'NAO ASSINA CONTRATO - ENTREGA LIBERADA'
       ].includes(sitNormGerarOs);
       const propostaAssinadaValida = assinafyAssinado || faseNormUp === 'PROPOSTA ASSINADA' || faseNormUp === 'APROVADO - ADITIVO ASSINADO' || faseNormUp === 'APROVADA';
+      const aditivoAprovadoValido = ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA', 'APROVADO'].includes(faseNormUp);
 
       if (ehAditivo) {
-        if (!propostaAssinadaValida) {
-          return res.status(400).json({ error: 'O Aditivo precisa estar assinado/aprovado antes de gerar a OS do Aditivo.' });
+        if (!aditivoAprovadoValido) {
+          return res.status(400).json({ error: 'Aprove a proposta de aditivo (clique em Aprovar para mudar para PROPOSTA ASSINADA) antes de gerar a OS do Aditivo.' });
         }
       } else if (ehVenda && !prop.contrato) {
         if (!propostaAssinadaValida) {
@@ -48448,7 +48453,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       let contratoBaseRef = null;
 
       if (tUp === 'ADITIVO') {
-        const adAssinado = assinafyOk || ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA'].includes(faseNorm);
+        const adAssinado = ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA', 'APROVADO'].includes(faseNorm);
         if (!adAssinado) continue;
         const vincId = Number(p.contrato_vinculado_id || 0);
         const vincNum = String(p.contrato_vinculado || '').trim().replace(/^0+/, '').toUpperCase();
@@ -50296,6 +50301,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     const jaAssinadoAssinafy = String(oldRow.assinafy_status || '').trim().toLowerCase() === 'assinado'
       || Boolean(oldRow.assinafy_signed_r2_key)
       || Boolean(oldRow.assinafy_signed_at)
+      || oldFaseUpper === 'ADITIVO DIGITAL ASSINADO'
       || oldFaseUpper === 'PROPOSTA ASSINADA'
       || oldFaseUpper === 'APROVADO - ADITIVO ASSINADO';
 
@@ -50335,13 +50341,13 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         Object.keys(oldRow).forEach(k => { d[k] = oldRow[k]; });
         d.fase_negociacao = 'Reprovada';
         d.motivo_reprovacao = motivoReprov;
-      } else if (ehAditivoPut && reqFaseUpper === 'APROVADA' && oldFaseUpper !== 'APROVADA') {
+      } else if (ehAditivoPut && (reqFaseUpper === 'PROPOSTA ASSINADA' || reqFaseUpper === 'APROVADA') && !['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper)) {
         Object.keys(oldRow).forEach(k => { d[k] = oldRow[k]; });
-        d.fase_negociacao = 'Aprovada';
+        d.fase_negociacao = 'PROPOSTA ASSINADA';
       } else {
         return res.status(400).json({ error: 'Proposta aprovada/assinada não pode ser editada sem estornar o contrato primeiro.' });
       }
-    } else if ((oldFaseUpper === 'APROVADA' && !ehFluxoAssinafyPut) || oldFaseUpper === 'PROPOSTA ASSINADA' || oldFaseUpper === 'APROVADO - ADITIVO ASSINADO') {
+    } else if ((oldFaseUpper === 'APROVADA' && !ehFluxoAssinafyPut) || oldFaseUpper === 'ADITIVO DIGITAL ASSINADO' || oldFaseUpper === 'PROPOSTA ASSINADA' || oldFaseUpper === 'APROVADO - ADITIVO ASSINADO') {
       if (d.modo_contrato) {
         d.situacao_contrato = reqFaseRaw || oldRow.situacao_contrato || 'EM ELABORAÇÃO';
         d.fase_negociacao = oldRow.fase_negociacao || 'Aprovada';
@@ -50353,7 +50359,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     const reqFaseAfterCheck = String(d.fase_negociacao || '').trim().toUpperCase();
     const isAgoraAprovada = reqFaseAfterCheck === 'APROVADA' || reqFaseAfterCheck === 'PROPOSTA ASSINADA' || reqFaseAfterCheck === 'APROVADO - ADITIVO ASSINADO';
     const isReaprovacaoContrato = !d.modo_contrato && !ehFluxoAssinafyPut && reqFaseAfterCheck === 'APROVADA' && oldFaseUpper !== 'APROVADA';
-    const isAprovacaoManualAditivo = Boolean(ehAditivoPut && !d.modo_contrato && reqFaseAfterCheck === 'APROVADA' && oldFaseUpper !== 'APROVADA');
+    const isAprovacaoManualAditivo = Boolean(ehAditivoPut && !d.modo_contrato && (reqFaseAfterCheck === 'PROPOSTA ASSINADA' || reqFaseAfterCheck === 'APROVADA') && !['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper));
     const tinhaAssinaturaOuPreAp = Boolean(oldRow.assinatura_r2_key || oldRow.aceite_publico_em || oldFaseUpper === 'PRÉ APROVADA');
     const invalidarAssinaturaPorEdicao = Boolean(d.acao_estornar || ((!jaAssinadoAssinafy || contratoFoiEstornadoOld) && !d.modo_contrato && !isAgoraAprovada && tinhaAssinaturaOuPreAp));
     if ((!jaAssinadoAssinafy || contratoFoiEstornadoOld) && !d.acao_estornar && !d.modo_contrato && !isAgoraAprovada && !ehFluxoAssinafyPut) {
@@ -51012,7 +51018,7 @@ app.post('/api/propostas/:id/enviar-email', authenticateToken, async (req, res) 
             db.run("UPDATE propostas SET situacao_contrato = 'CONTRATO ENVIADO PARA ASSINATURA', atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [p.id], () => resolve());
           });
         }
-      } else if (!['APROVADA', 'PRE APROVADA', 'PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAtualNorm)) {
+      } else if (!['APROVADA', 'PRE APROVADA', 'PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAtualNorm)) {
         const tipoEmailProp = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
         const faseDestEmail = tipoEmailProp === 'ADITIVO' ? 'PROPOSTA ENVIADA PARA ASSINATURA' : 'Proposta Enviada';
         const snapEmail = JSON.stringify(Object.assign({}, p, {
@@ -51590,11 +51596,15 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
         const faseAnterior = String(prop.fase_negociacao || 'ENVIADO PARA ASSINATURA');
         const faseAntUpper = faseAnterior.trim().toUpperCase();
         const estavaReprovada = faseAntUpper === 'REPROVADA' || faseAntUpper === 'REPROVADO';
+        const jaEstavaAprovadoManualAditivo = ehAditivoPoll && ['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO', 'APROVADO - ADITIVO ASSINADO'].includes(faseAntUpper);
         const faseAlvoAssinada = estavaReprovada
           ? 'Reprovada'
-          : (ehAssinafyTipoPoll ? 'PROPOSTA ASSINADA' : 'Aprovada');
+          : (ehAditivoPoll
+              ? (jaEstavaAprovadoManualAditivo ? (faseAntUpper === 'PROPOSTA ASSINADA' ? 'PROPOSTA ASSINADA' : faseAnterior) : 'ADITIVO DIGITAL ASSINADO')
+              : (ehAssinafyTipoPoll ? 'PROPOSTA ASSINADA' : 'Aprovada'));
         const sitAtualPollUpper = String(prop.situacao_contrato || '').trim().toUpperCase();
         const jaEstavaAssinado = String(prop.assinafy_status || '').trim().toLowerCase() === 'assinado'
+          || faseAntUpper === 'ADITIVO DIGITAL ASSINADO'
           || faseAntUpper === 'PROPOSTA ASSINADA'
           || faseAntUpper === 'APROVADO - ADITIVO ASSINADO'
           || sitAtualPollUpper === 'CONTRATO ASSINADO'
@@ -51728,7 +51738,7 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
           }
         }
 
-        if (ehAditivoPoll && !estavaReprovada) {
+        if (ehAditivoPoll && !estavaReprovada && jaEstavaAprovadoManualAditivo) {
           await aplicarStatusAditivoAdicionadoSeContratoComOs(prop, 'CLIENTE (Assinafy)');
         }
 
@@ -51800,7 +51810,7 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
       String(p.assinafy_status || '').trim().toLowerCase() === 'assinado'
       || Boolean(p.assinafy_signed_r2_key)
       || Boolean(p.assinafy_signed_at)
-      || ['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(p.fase_negociacao || '').trim().toUpperCase())
+      || ['ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(p.fase_negociacao || '').trim().toUpperCase())
     );
     if (jaAssinadoNoBanco) {
       return res.status(400).json({ error: 'Este documento já foi assinado via Assinafy e não pode ser reenviado.' });
@@ -52457,6 +52467,7 @@ app.get('/api/comercial/assinaturas', authenticateToken, async (req, res) => {
       const foiAssinado = statusAssinafyRaw === 'assinado'
         || Boolean(r.assinafy_signed_r2_key)
         || Boolean(r.assinafy_signed_at)
+        || faseUpper === 'ADITIVO DIGITAL ASSINADO'
         || faseUpper === 'PROPOSTA ASSINADA'
         || faseUpper === 'APROVADO - ADITIVO ASSINADO'
         || (totalSigsItem > 0 && assinadosSigsItem === totalSigsItem);

@@ -17,6 +17,7 @@
         'Proposta Enviada',
         'Pré aprovada',
         'ENVIADO PARA ASSINATURA',
+        'ADITIVO DIGITAL ASSINADO',
         'PROPOSTA ASSINADA',
         'Aprovada',
         'Reprovada',
@@ -760,6 +761,7 @@
         if (fn === 'proposta enviada' || fn === 'enviada') return { nome: 'PROPOSTA ENVIADA', bg: '#f3e8ff', text: '#7e22ce', border: '#d8b4fe', icon: 'ph-paper-plane-right' };
         if (fn === 'pre aprovada' || fn === 'pre-aprovada') return { nome: 'PRÉ APROVADA', bg: '#dbeafe', text: '#1d4ed8', border: '#bfdbfe', icon: 'ph-seal-check' };
         if (fn === 'enviado para assinatura') return { nome: 'ENVIADO PARA ASSINATURA', bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', icon: 'ph-paper-plane-tilt' };
+        if (fn === 'aditivo digital assinado') return { nome: 'ADITIVO DIGITAL ASSINADO', bg: '#d1fae5', text: '#047857', border: '#6ee7b7', icon: 'ph-seal-check' };
         if (fn === 'proposta assinada' || fn === 'aprovado - aditivo assinado') return { nome: 'PROPOSTA ASSINADA', bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', icon: 'ph-seal-check' };
         if (fn === 'aprovada' || fn === 'aprovado') return { nome: 'APROVADA', bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', icon: 'ph-check-circle' };
         if (fn === 'reprovada' || fn === 'reprovado') return { nome: 'REPROVADA', bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', icon: 'ph-x-circle' };

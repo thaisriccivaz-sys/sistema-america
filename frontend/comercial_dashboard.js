@@ -64,6 +64,7 @@
         'Proposta Enviada',
         'Pré aprovada',
         'ENVIADO PARA ASSINATURA',
+        'ADITIVO DIGITAL ASSINADO',
         'PROPOSTA ASSINADA',
         'Aprovada',
         'Reprovada',
@@ -213,6 +214,7 @@
         if (n === 'proposta enviada' || n === 'enviada') return 'Proposta Enviada';
         if (n === 'pre aprovada' || n === 'pre-aprovada') return 'Pré aprovada';
         if (n === 'enviado para assinatura') return 'ENVIADO PARA ASSINATURA';
+        if (n === 'aditivo digital assinado') return 'ADITIVO DIGITAL ASSINADO';
         if (n === 'proposta assinada') return 'PROPOSTA ASSINADA';
         if (n === 'aprovada' || n === 'aprovado' || n === 'aprovado - aditivo assinado') return 'Aprovada';
         if (n === 'reprovada' || n === 'reprovado') return 'Reprovada';
