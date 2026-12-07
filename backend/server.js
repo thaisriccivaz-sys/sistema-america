@@ -55241,11 +55241,25 @@ app.get('/api/consulta-cnpj/:cnpj', authenticateToken, async (req, res) => {
     console.error('[CNPJ] Falha ao conectar em cnpj.ws:', err.message);
   }
 
-  // 2. Fallback para BrasilAPI
+  // 2. Fallback para BrasilAPI (+ tentativa auxiliar em open.cnpja.com para recuperar Inscrição Estadual)
   try {
     const fallbackResponse = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`);
     if (fallbackResponse.ok) {
       const data = await fallbackResponse.json();
+      try {
+        const ieResp = await fetch(`https://open.cnpja.com/office/${cnpj}`);
+        if (ieResp.ok) {
+          const ieJson = await ieResp.json();
+          if (Array.isArray(ieJson && ieJson.registrations) && ieJson.registrations.length > 0) {
+            data.inscricoes_estaduais = ieJson.registrations
+              .filter(r => r && String(r.number || '').trim())
+              .map(r => ({
+                inscricao_estadual: String(r.number).trim(),
+                ativo: r.enabled !== false
+              }));
+          }
+        }
+      } catch (_) { /* prossegue com BrasilAPI */ }
       return res.json({ source: 'brasilapi', data, ..._extrairSituacaoCadastralCnpj('brasilapi', data) });
     }
     return res.status(fallbackResponse.status).json({ error: 'CNPJ não encontrado nas bases públicas de consulta.' });
@@ -55415,7 +55429,8 @@ function sincronizarJsonContatosDoCliente(clienteId, opcoesRemove, cb) {
       email_os: con.email_os === 1 ? 1 : 0,
       email_contrato: con.email_contrato === 1 ? 1 : 0,
       origem: con.origem || '',
-      inativo: con.inativo === 1 ? 'Sim' : 'Não'
+      inativo: con.inativo === 1 ? 'Sim' : 'Não',
+      contato_comercial_prospeccao: con.contato_comercial_prospeccao === 1 ? 1 : 0
     }));
 
     db.get('SELECT contatos FROM clientes WHERE id = ?', [cid], (errCli, cliRow) => {

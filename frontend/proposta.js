@@ -1117,6 +1117,10 @@ window.resolverNomeExibicaoAtendenteComercial = function(rawVal, usarLogadoSeVaz
 window.filtrarDropdownAtendenteCliente = async function(prefixo = 'cli', termo = '', abrir = true) {
     const drop = document.getElementById(`${prefixo}-atendente-dropdown`);
     if (!drop) return;
+    if (prefixo === 'cli' && typeof window._ehModoProspeccaoCliente === 'function' && window._ehModoProspeccaoCliente()) {
+        drop.style.display = 'none';
+        return;
+    }
     const lista = (typeof window.carregarAtendentesComercial === 'function')
         ? await window.carregarAtendentesComercial()
         : (window._atendentesComercialCache || []);
@@ -1147,6 +1151,10 @@ window.toggleDropdownAtendenteCliente = function(prefixo = 'cli', event) {
     const drop = document.getElementById(`${prefixo}-atendente-dropdown`);
     const inp = document.getElementById(`${prefixo}-atendente`);
     if (!drop || !inp) return;
+    if (prefixo === 'cli' && typeof window._ehModoProspeccaoCliente === 'function' && window._ehModoProspeccaoCliente()) {
+        drop.style.display = 'none';
+        return;
+    }
     if (drop.style.display === 'block') {
         drop.style.display = 'none';
     } else {
@@ -10893,18 +10901,10 @@ window.modalBuscarCNPJ = async function() {
                 document.getElementById('modal-cli-telefone').value = `(${data.estabelecimento.ddd1}) ${data.estabelecimento.telefone1}`;
             }
 
-            // Inscrição Estadual
-            let ie = 'ISENTO';
-            const ieList = data.estabelecimento?.inscricoes_estaduais;
-            if (Array.isArray(ieList) && ieList.length > 0) {
-                const activeIe = ieList.find(x => x.ativo);
-                if (activeIe) {
-                    ie = activeIe.inscricao_estadual;
-                } else {
-                    ie = ieList[0].inscricao_estadual;
-                }
-            }
-            document.getElementById('modal-cli-ie').value = ie;
+            // Inscrição Estadual (se não houver IE ativa, preenche sempre com ISENTO)
+            document.getElementById('modal-cli-ie').value = typeof window._extrairIeConsultaCnpjOuIsento === 'function'
+                ? window._extrairIeConsultaCnpjOuIsento(data)
+                : 'ISENTO';
 
             // Inscrição Municipal (se disponível na resposta ou na base interna)
             const imApi = data.estabelecimento?.inscricao_municipal || data.inscricao_municipal || '';
@@ -10917,7 +10917,7 @@ window.modalBuscarCNPJ = async function() {
             }
 
         } else {
-            // Source: brasilapi
+            // Source: brasilapi (+ fallback cnpja quando disponível)
             const razao = data.razao_social || '';
             const fantasia = (data.nome_fantasia || '').trim() || razao;
             document.getElementById('modal-cli-razao-social').value = razao;
@@ -10932,7 +10932,9 @@ window.modalBuscarCNPJ = async function() {
             if (data.ddd_telefone_1) {
                 document.getElementById('modal-cli-telefone').value = `(${data.ddd_telefone_1.substring(0,2)}) ${data.ddd_telefone_1.substring(2)}`;
             }
-            document.getElementById('modal-cli-ie').value = 'ISENTO';
+            document.getElementById('modal-cli-ie').value = typeof window._extrairIeConsultaCnpjOuIsento === 'function'
+                ? window._extrairIeConsultaCnpjOuIsento(data)
+                : 'ISENTO';
             if (data.email && document.getElementById('modal-cli-email') && !document.getElementById('modal-cli-email').value) {
                 document.getElementById('modal-cli-email').value = data.email;
             }
@@ -11105,7 +11107,7 @@ window.modalSalvarCliente = async function(clientId) {
         data_cadastro: document.getElementById('modal-cli-data-cadastro')?.value || '',
         inativo: document.getElementById('modal-cli-inativo')?.checked ? 1 : 0,
         cpf_cnpj: cpfCnpj,
-        inscricao_estadual: document.getElementById('modal-cli-ie')?.value || '',
+        inscricao_estadual: (document.getElementById('modal-cli-ie')?.value || '').trim() || 'ISENTO',
         inscricao_municipal: document.getElementById('modal-cli-im')?.value || '',
         rg: '',
         data_nascimento: '',
@@ -16194,7 +16196,7 @@ function _renderCadastroClienteInt() {
                     <!-- Grid Principal: Campos -->
                     <div style="margin-bottom:1.5rem; display:grid; gap:0.85rem;">
                         <!-- Linha 1: Código (6 dígitos), CPF/CNPJ, IE, IM, Grupo, Centralizador -->
-                        <div style="display:grid; grid-template-columns:105px 1.25fr 0.95fr 0.95fr 1.1fr 1.5fr; gap:0.6rem;">
+                        <div id="cli-grid-linha-1" style="display:grid; grid-template-columns:105px 1.25fr 0.95fr 0.95fr 1.1fr 1.5fr; gap:0.6rem;">
                             <div>
                                 <label class="prop-lbl">Código</label>
                                 <div style="display:flex; gap:3px;">
@@ -16218,7 +16220,7 @@ function _renderCadastroClienteInt() {
                                 <label class="prop-lbl">Inscrição Municipal</label>
                                 <input type="text" id="cli-im" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
                             </div>
-                            <div>
+                            <div id="cli-wrap-grupo-clientes">
                                 <label class="prop-lbl">Grupo de Clientes</label>
                                 <select id="cli-grupo" onchange="if(typeof window.aplicarVisualGrupoCliente === 'function') window.aplicarVisualGrupoCliente(this.value, 'main');" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
                                     <option value="">-- Selecione --</option>
@@ -16228,7 +16230,7 @@ function _renderCadastroClienteInt() {
                                     <option value="4 - Bronze">🥉Bronze</option>
                                 </select>
                             </div>
-                            <div>
+                            <div id="cli-wrap-centralizador">
                                 <label class="prop-lbl">Cliente Centralizador</label>
                                 <div style="display:flex; gap:3px;">
                                     <input type="text" id="cli-centralizador" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.buscarCentralizadorCNPJ('cli-centralizador', document.getElementById('btn-busca-centralizador'));}" placeholder="CPF, CNPJ ou Nome..." style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
@@ -16255,7 +16257,7 @@ function _renderCadastroClienteInt() {
                                         onfocus="window.filtrarDropdownAtendenteCliente('cli', '', true);"
                                         onclick="window.filtrarDropdownAtendenteCliente('cli', '', true);"
                                         oninput="window.filtrarDropdownAtendenteCliente('cli', this.value, true);">
-                                    <button type="button" tabindex="-1" onclick="window.toggleDropdownAtendenteCliente('cli', event)"
+                                    <button type="button" id="cli-atendente-caret-btn" tabindex="-1" onclick="window.toggleDropdownAtendenteCliente('cli', event)"
                                         style="position:absolute; right:2px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; width:24px; height:24px; padding:0; cursor:pointer; display:flex; align-items:center; justify-content:center;">
                                         <i class="ph ph-caret-down"></i>
                                     </button>
@@ -16339,7 +16341,7 @@ function _renderCadastroClienteInt() {
                     </div>
 
                     <!-- Ramo de Atividade, Observações e Informação Específica do Cliente -->
-                    <div style="display:grid; grid-template-columns:280px 1fr 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
+                    <div id="cli-grid-ramo-obs-info" style="display:grid; grid-template-columns:280px 1fr 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
                         <div>
                             <label class="prop-lbl">Ramo de Atividade</label>
                             <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap; min-height:28px;">
@@ -16356,7 +16358,7 @@ function _renderCadastroClienteInt() {
                             <label class="prop-lbl">Observações</label>
                             <textarea id="cli-observacoes" rows="2" placeholder="Digite uma observação sobre o cliente..." style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;resize:vertical;font-family:inherit;text-transform:none;"></textarea>
                         </div>
-                        <div>
+                        <div id="cli-wrap-info-especifica">
                             <label class="prop-lbl" style="color:#dc2626 !important;">Informação Específica (alerta em vermelho na Proposta/Contrato)</label>
                             <textarea id="cli-info-especifica" rows="2" placeholder="Informação importante que aparecerá em vermelho ao lado de Cliente *..." style="width:100%;padding:0.45rem;border:1px solid #fca5a5;border-radius:4px;font-size:0.85rem;box-sizing:border-box;resize:vertical;font-family:inherit;color:#b91c1c;font-weight:600;text-transform:none;"></textarea>
                         </div>
@@ -16414,7 +16416,7 @@ function _renderCadastroClienteInt() {
                     </div>
 
                     <!-- Endereços de Instalação (Expandido por padrão, abaixo de Contatos) -->
-                    <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
+                    <div id="cli-card-acc-enderecos-instalacao" style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
                         <div onclick="toggleAccordion('acc-enderecos-instalacao')" style="background:#f8fafc; padding:0.75rem 1rem; display:flex; justify-content:space-between; align-items:center; cursor:pointer; font-weight:bold; font-size:0.88rem; color:#475569;">
                             <span>▼ Endereços de Instalação <i class="ph ph-map-pin"></i></span>
                             <span id="acc-enderecos-instalacao-arrow" style="transform:rotate(90deg); transition:transform 0.2s;">▶</span>
@@ -16459,7 +16461,7 @@ function _renderCadastroClienteInt() {
                     </div>
 
                     <!-- Clientes Grupo e Intervenientes (Expandido por padrão, abaixo de Contatos) -->
-                    <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
+                    <div id="cli-card-acc-grupo-intervenientes" style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
                         <div onclick="toggleAccordion('acc-grupo-intervenientes')" style="background:#f8fafc; padding:0.75rem 1rem; display:flex; justify-content:space-between; align-items:center; cursor:pointer; font-weight:bold; font-size:0.88rem; color:#475569;">
                             <span>▼ Clientes Grupo e Intervenientes <i class="ph ph-buildings"></i></span>
                             <span id="acc-grupo-intervenientes-arrow" style="transform:rotate(90deg); transition:transform 0.2s;">▶</span>
@@ -16550,7 +16552,7 @@ function _renderCadastroClienteInt() {
                     </div>
 
                     <!-- Anexo de Arquivos -->
-                    <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
+                    <div id="cli-card-acc-anexos" style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden;">
                         <div onclick="toggleAccordion('acc-anexos')" style="background:#f8fafc; padding:0.75rem 1rem; display:flex; justify-content:space-between; align-items:center; cursor:pointer; font-weight:bold; font-size:0.88rem; color:#475569;">
                             <span>▼ Anexo de Arquivos <i class="ph ph-file-arrow-up"></i></span>
                             <span id="acc-anexos-arrow" style="transform:rotate(90deg); transition:transform 0.2s;">▶</span>
@@ -16600,6 +16602,9 @@ function _renderCadastroClienteInt() {
     `;
 
     _renderTabelaContatos();
+    if (typeof window.aplicarLayoutModoTelaCliente === 'function') {
+        window.aplicarLayoutModoTelaCliente();
+    }
 }
 
 window.formatarGrupoClienteIcone = function(grupo) {
@@ -17190,18 +17195,10 @@ window.buscarCNPJ = async function() {
                 document.getElementById('cli-telefone').value = `(${data.estabelecimento.ddd1}) ${data.estabelecimento.telefone1}`;
             }
 
-            // Inscrição Estadual
-            let ie = 'ISENTO';
-            const ieList = data.estabelecimento?.inscricoes_estaduais;
-            if (Array.isArray(ieList) && ieList.length > 0) {
-                const activeIe = ieList.find(x => x.ativo);
-                if (activeIe) {
-                    ie = activeIe.inscricao_estadual;
-                } else {
-                    ie = ieList[0].inscricao_estadual;
-                }
-            }
-            document.getElementById('cli-ie').value = ie;
+            // Inscrição Estadual (se não houver IE ativa, preenche sempre com ISENTO)
+            document.getElementById('cli-ie').value = typeof window._extrairIeConsultaCnpjOuIsento === 'function'
+                ? window._extrairIeConsultaCnpjOuIsento(data)
+                : 'ISENTO';
 
             // Inscrição Municipal (se disponível na resposta)
             const imApi = data.estabelecimento?.inscricao_municipal || data.inscricao_municipal || '';
@@ -17214,7 +17211,7 @@ window.buscarCNPJ = async function() {
             }
 
         } else {
-            // Source: brasilapi
+            // Source: brasilapi (+ fallback cnpja quando disponível)
             const razao = data.razao_social || '';
             const fantasia = (data.nome_fantasia || '').trim() || razao;
             document.getElementById('cli-razao-social').value = razao;
@@ -17229,7 +17226,9 @@ window.buscarCNPJ = async function() {
             if (data.ddd_telefone_1) {
                 document.getElementById('cli-telefone').value = `(${data.ddd_telefone_1.substring(0,2)}) ${data.ddd_telefone_1.substring(2)}`;
             }
-            document.getElementById('cli-ie').value = 'ISENTO';
+            document.getElementById('cli-ie').value = typeof window._extrairIeConsultaCnpjOuIsento === 'function'
+                ? window._extrairIeConsultaCnpjOuIsento(data)
+                : 'ISENTO';
             if (data.email && document.getElementById('cli-email') && !document.getElementById('cli-email').value) {
                 document.getElementById('cli-email').value = data.email;
             }
@@ -17243,8 +17242,7 @@ window.buscarCNPJ = async function() {
         }
 
         if (typeof mostrarToastSucesso === 'function') {
-            const extra = source === 'cnpjws' ? '' : ' (Inscrição Estadual indisponível no fallback)';
-            mostrarToastSucesso('Dados do CNPJ importados com sucesso!' + extra);
+            mostrarToastSucesso('Dados do CNPJ importados com sucesso!');
         }
     } catch(e) {
         console.error(e);
@@ -17391,7 +17389,7 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
         document.getElementById('cli-data-cadastro').value = c.data_cadastro || '';
         document.getElementById('cli-inativo').checked = c.inativo === 1;
         document.getElementById('cli-cpf-cnpj').value = c.cpf_cnpj || '';
-        document.getElementById('cli-ie').value = c.inscricao_estadual || '';
+        document.getElementById('cli-ie').value = String(c.inscricao_estadual || '').trim() || 'ISENTO';
         document.getElementById('cli-im').value = c.inscricao_municipal || '';
         document.getElementById('cli-razao-social').value = c.nome_razao_social || '';
         const rawGrupo = String(c.grupo_clientes || '').toLowerCase();
@@ -17406,9 +17404,11 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
         document.getElementById('cli-nome-fantasia').value = c.nome_fantasia || c.nome_razao_social || '';
         const elAtCli = document.getElementById('cli-atendente');
         if (elAtCli) {
-            elAtCli.value = (window.resolverNomeExibicaoAtendenteComercial && c.atendente)
-                ? window.resolverNomeExibicaoAtendenteComercial(c.atendente, false)
-                : (c.atendente || '');
+            const ehProspCarreg = typeof window._ehModoProspeccaoCliente === 'function' && window._ehModoProspeccaoCliente();
+            const rawAtendVal = c.atendente || (ehProspCarreg ? (c.criado_por && c.criado_por !== 'Administrador' ? c.criado_por : '') : '');
+            elAtCli.value = (window.resolverNomeExibicaoAtendenteComercial && (rawAtendVal || ehProspCarreg))
+                ? window.resolverNomeExibicaoAtendenteComercial(rawAtendVal, ehProspCarreg)
+                : (rawAtendVal || '');
         }
         document.getElementById('cli-cep').value = c.cep || '';
         document.getElementById('cli-endereco').value = (c.endereco || '') + (c.numero && !(c.endereco || '').includes(c.numero) ? ', ' + c.numero : '');
@@ -17545,7 +17545,12 @@ window.limparFormCliente = function() {
     
     document.getElementById('cli-codigo').value = '';
     document.getElementById('cli-inativo').checked = false;
-    if (document.getElementById('cli-atendente')) document.getElementById('cli-atendente').value = '';
+    if (document.getElementById('cli-atendente')) {
+        const ehProspNovo = typeof window._ehModoProspeccaoCliente === 'function' && window._ehModoProspeccaoCliente();
+        document.getElementById('cli-atendente').value = ehProspNovo
+            ? ((typeof window.resolverNomeExibicaoAtendenteComercial === 'function' ? window.resolverNomeExibicaoAtendenteComercial('', true) : '') || window.obterNomeUsuarioLogado() || '')
+            : '';
+    }
     if (document.getElementById('cli-website')) document.getElementById('cli-website').value = '';
     if (document.getElementById('cli-email')) document.getElementById('cli-email').value = '';
     const chkBloqFat = document.getElementById('cli-bloquear-faturamento');
@@ -19036,6 +19041,9 @@ window.removerContato = async function(idx) {
     }
     _clienteContatos.splice(idx, 1);
     _renderTabelaContatos();
+    if (typeof window.aplicarLayoutModoTelaCliente === 'function') {
+        window.aplicarLayoutModoTelaCliente();
+    }
 };
 
 window.abrirModalNovoContato = function() {
@@ -19239,10 +19247,11 @@ window.salvarCliente = async function(btnEl = null) {
         cnae: document.getElementById('cli-f-cnae')?.value || ''
     };
 
-    let centMainVal = (document.getElementById('cli-centralizador')?.value || '').trim();
-    let tipoVinculoMain = window._tipoVinculoGrupoNovoCliente || '';
+    const ehModoProspSalvar = typeof window._ehModoProspeccaoCliente === 'function' && window._ehModoProspeccaoCliente();
+    let centMainVal = ehModoProspSalvar ? '' : (document.getElementById('cli-centralizador')?.value || '').trim();
+    let tipoVinculoMain = ehModoProspSalvar ? '' : (window._tipoVinculoGrupoNovoCliente || '');
 
-    if (!_clienteEditandoId && typeof window.perguntarVinculoClienteNomeParecido === 'function') {
+    if (!_clienteEditandoId && !ehModoProspSalvar && typeof window.perguntarVinculoClienteNomeParecido === 'function') {
         const respVinc = await window.perguntarVinculoClienteNomeParecido(razaoSocial, nomeFantasia, centMainVal, tipoVinculoMain, _clienteEditandoId);
         if (!respVinc || !respVinc.confirmado) return;
         tipoVinculoMain = respVinc.tipo_vinculo_grupo || 'Cliente Base';
@@ -19252,21 +19261,24 @@ window.salvarCliente = async function(btnEl = null) {
     }
     window._tipoVinculoGrupoNovoCliente = '';
 
+    const atendenteSalvarMain = (document.getElementById('cli-atendente')?.value || '').trim()
+        || (ehModoProspSalvar ? ((typeof window.resolverNomeExibicaoAtendenteComercial === 'function' ? window.resolverNomeExibicaoAtendenteComercial('', true) : '') || window.obterNomeUsuarioLogado() || '') : '');
+
     const payload = {
         codigo: document.getElementById('cli-codigo')?.value || null,
         data_cadastro: document.getElementById('cli-data-cadastro')?.value || '',
         inativo: document.getElementById('cli-inativo')?.checked ? 1 : 0,
         cpf_cnpj: cpfCnpj,
-        inscricao_estadual: document.getElementById('cli-ie')?.value || '',
+        inscricao_estadual: (document.getElementById('cli-ie')?.value || '').trim() || 'ISENTO',
         inscricao_municipal: document.getElementById('cli-im')?.value || '',
         rg: '',
         data_nascimento: '',
-        grupo_clientes: document.getElementById('cli-grupo')?.value || '',
+        grupo_clientes: ehModoProspSalvar ? '' : (document.getElementById('cli-grupo')?.value || ''),
         cliente_centralizador: centMainVal,
         tipo_vinculo_grupo: tipoVinculoMain || undefined,
         nome_razao_social: razaoSocial,
         nome_fantasia: nomeFantasia,
-        atendente: (document.getElementById('cli-atendente')?.value || '').trim(),
+        atendente: atendenteSalvarMain,
         cep: document.getElementById('cli-cep')?.value || '',
         endereco: (() => {
             const rawEnd = (document.getElementById('cli-endereco')?.value || '').trim();
@@ -44086,11 +44098,94 @@ window.verificarAlertaAntifraudeContratoAoAbrir = function(prop) {
    NOTIFICAÇÃO POR E-MAIL + POPUP PARA O GESTOR DO DEPARTAMENTO COMERCIAL)
    ═══════════════════════════════════════════════════════════════════════════ */
 
-window.atualizarVisibilidadeBotaoEnviarComercialProspeccao = function() {
-    const btn = document.getElementById('btn-enviar-prospeccao-comercial');
-    if (!btn) return;
+window._extrairIeConsultaCnpjOuIsento = function(data) {
+    if (!data || typeof data !== 'object') return 'ISENTO';
+    const listas = [
+        data.estabelecimento && data.estabelecimento.inscricoes_estaduais,
+        data.inscricoes_estaduais,
+        Array.isArray(data.registrations)
+            ? data.registrations.map(r => ({ inscricao_estadual: r && r.number, ativo: r && r.enabled !== false }))
+            : null
+    ].filter(Array.isArray);
+
+    for (const ieList of listas) {
+        if (ieList.length === 0) continue;
+        const ativa = ieList.find(x => x && x.ativo === true && String(x.inscricao_estadual || '').trim());
+        if (ativa) return String(ativa.inscricao_estadual).trim();
+        const qualquerValida = ieList.find(x => x && x.ativo !== false && String(x.inscricao_estadual || '').trim());
+        if (qualquerValida) return String(qualquerValida.inscricao_estadual).trim();
+    }
+    const ieDireta = String((data.estabelecimento && data.estabelecimento.inscricao_estadual) || data.inscricao_estadual || '').trim();
+    return ieDireta || 'ISENTO';
+};
+
+window.aplicarLayoutModoTelaCliente = function(opts = {}) {
     const ehProsp = typeof window._ehModoProspeccaoCliente === 'function' && window._ehModoProspeccaoCliente();
-    btn.style.display = ehProsp ? 'inline-flex' : 'none';
+
+    const btnEnviarCom = document.getElementById('btn-enviar-prospeccao-comercial');
+    if (btnEnviarCom) btnEnviarCom.style.display = ehProsp ? 'inline-flex' : 'none';
+
+    const wrapGrupo = document.getElementById('cli-wrap-grupo-clientes');
+    if (wrapGrupo) wrapGrupo.style.display = ehProsp ? 'none' : '';
+
+    const wrapCent = document.getElementById('cli-wrap-centralizador');
+    if (wrapCent) wrapCent.style.display = ehProsp ? 'none' : '';
+
+    const gridL1 = document.getElementById('cli-grid-linha-1');
+    if (gridL1) {
+        gridL1.style.gridTemplateColumns = ehProsp
+            ? '110px 1.4fr 1fr 1fr'
+            : '105px 1.25fr 0.95fr 0.95fr 1.1fr 1.5fr';
+    }
+
+    const wrapInfoEsp = document.getElementById('cli-wrap-info-especifica');
+    if (wrapInfoEsp) wrapInfoEsp.style.display = ehProsp ? 'none' : '';
+
+    const gridRamoObs = document.getElementById('cli-grid-ramo-obs-info');
+    if (gridRamoObs) {
+        gridRamoObs.style.gridTemplateColumns = ehProsp ? '280px 1fr' : '280px 1fr 1fr';
+    }
+
+    const cardEnd = document.getElementById('cli-card-acc-enderecos-instalacao');
+    if (cardEnd) cardEnd.style.display = ehProsp ? 'none' : '';
+
+    const cardGrpInt = document.getElementById('cli-card-acc-grupo-intervenientes');
+    if (cardGrpInt) cardGrpInt.style.display = ehProsp ? 'none' : '';
+
+    const cardAnexos = document.getElementById('cli-card-acc-anexos');
+    if (cardAnexos) cardAnexos.style.display = ehProsp ? 'none' : '';
+
+    const inpAtend = document.getElementById('cli-atendente');
+    const caretAtend = document.getElementById('cli-atendente-caret-btn');
+    const dropAtend = document.getElementById('cli-atendente-dropdown');
+    if (dropAtend) dropAtend.style.display = 'none';
+    if (caretAtend) {
+        caretAtend.style.setProperty('display', ehProsp ? 'none' : 'flex', 'important');
+    }
+    if (inpAtend) {
+        if (ehProsp) {
+            inpAtend.setAttribute('readonly', 'readonly');
+            inpAtend.readOnly = true;
+            inpAtend.placeholder = '';
+            inpAtend.style.paddingRight = '0.45rem';
+            if (!opts.preservarAtendente || !String(inpAtend.value || '').trim()) {
+                if (!_clienteEditandoId || !String(inpAtend.value || '').trim()) {
+                    inpAtend.value = (typeof window.resolverNomeExibicaoAtendenteComercial === 'function'
+                        ? window.resolverNomeExibicaoAtendenteComercial('', true)
+                        : '') || (typeof window.obterNomeUsuarioLogado === 'function' ? window.obterNomeUsuarioLogado() : '');
+                }
+            }
+        } else {
+            inpAtend.removeAttribute('readonly');
+            inpAtend.readOnly = false;
+            inpAtend.placeholder = 'Selecionar atendente...';
+            inpAtend.style.paddingRight = '1.7rem';
+        }
+    }
+};
+
+window.atualizarVisibilidadeBotaoEnviarComercialProspeccao = function() {
+    window.aplicarLayoutModoTelaCliente({ preservarAtendente: true });
 };
 
 window._contatoEhSelecionadoComercialProspeccao = function(c, escopo = 'main') {
