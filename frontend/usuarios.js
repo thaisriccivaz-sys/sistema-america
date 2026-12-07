@@ -93,7 +93,8 @@ const TELAS_SISTEMA = [
     { modulo: 'Comercial', pagina_id: 'comercial-assinaturas', pagina_nome: 'Assinaturas', icone: 'ph-signature' },
     { modulo: 'Comercial', pagina_id: 'comercial-clientes', pagina_nome: 'Cadastro de Cliente', icone: 'ph-user-plus' },
     { modulo: 'Comercial', pagina_id: 'comercial-eventos', pagina_nome: 'Cadastro de Evento', icone: 'ph-calendar-star' },
-    { modulo: 'Comercial', pagina_id: 'comercial-padrao', pagina_nome: 'Padrão', icone: 'ph-chat-teardrop-text' },
+    { modulo: 'Comercial', pagina_id: 'comercial-padrao-edicao', pagina_nome: 'Padrão (edição)', icone: 'ph-pencil-simple' },
+    { modulo: 'Comercial', pagina_id: 'comercial-padrao-visualizacao', pagina_nome: 'Padrão (visualização)', icone: 'ph-eye' },
     { modulo: 'Comercial', pagina_id: 'comercial-comissao', pagina_nome: 'Comissão', icone: 'ph-currency-circle-dollar' },
     // Módulo Administrativo
     { modulo: 'Administrativo', pagina_id: 'licencas-america-rental', pagina_nome: 'Licenças — América Rental', icone: 'ph-building-office' },
@@ -201,6 +202,9 @@ function obterUsuariosComPermissaoNaTela(telaId) {
             liberado = true;
         }
         if (!liberado && licKeys.includes(telaId) && !gMap._temChaveNovaLic && gMap['licencas']) {
+            liberado = true;
+        }
+        if (!liberado && telaId === 'comercial-padrao-edicao' && gMap['comercial-padrao']) {
             liberado = true;
         }
         if (liberado) {
@@ -796,7 +800,7 @@ const MENU_HIERARQUIA = [
         grupos: [
             { titulo: 'Relatórios', telas: ['comercial-dashboard', 'comercial-rel-clientes', 'comercial-rel-enderecos', 'comercial-rel-propostas', 'comercial-rel-contratos', 'comercial-rel-os'] },
             { titulo: 'Administração', telas: ['comercial-modelos-propostas', 'comercial-modelos-contrato', 'comercial-tabela-precos', 'estoque-equipamentos', 'comercial-valores-avarias'] },
-            { titulo: 'Telas', telas: ['comercial-proposta', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-padrao', 'comercial-comissao', 'comercial-credenciamento'] },
+            { titulo: 'Telas', telas: ['comercial-proposta', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-padrao-edicao', 'comercial-padrao-visualizacao', 'comercial-comissao', 'comercial-credenciamento'] },
             { titulo: 'Cadastros', telas: ['comercial-prospeccao', 'comercial-clientes', 'comercial-eventos'] }
         ]
     },

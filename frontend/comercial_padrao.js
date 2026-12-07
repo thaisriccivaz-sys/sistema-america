@@ -22,8 +22,19 @@
         modalTextoAberto: false,
         modalTextoMidiasSel: new Set(),
         modalVincMidiasTextoId: null,
+        podeEditarServidor: null,
         blobUrlsCache: {}
     };
+
+    function usuarioPodeEditarPadrao() {
+        if (window.isTopAdmin) return true;
+        if (typeof state.podeEditarServidor === 'boolean') return state.podeEditarServidor;
+        if (window.comercialPadraoPerms && typeof window.comercialPadraoPerms.podeEditar === 'boolean') {
+            return window.comercialPadraoPerms.podeEditar;
+        }
+        const perms = window.activeUserPerms || {};
+        return !!(perms['comercial-padrao-edicao'] || perms['comercial-padrao']);
+    }
 
     function getApiBase() {
         return (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
@@ -235,6 +246,7 @@
 
     // ── Renderização inicial do Shell (Regra Anti-Tela em Branco) ─────────────
     function montarShellHtml() {
+        const podeEd = usuarioPodeEditarPadrao();
         return `
             <div style="font-family:'Inter',sans-serif;">
                 <!-- Cabeçalho da Tela Padrão -->
@@ -244,8 +256,13 @@
                             <i class="ph ph-chat-teardrop-text"></i>
                         </div>
                         <div>
-                            <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a;letter-spacing:-0.01em;">Padrão — Textos e Mídias</h2>
-                            <p style="margin:2px 0 0 0;font-size:0.83rem;color:#64748b;">Textos prontos para copiar e enviar ao cliente, mídias por pastas (multi-upload ou <b>Ctrl+V</b>) e vínculos entre textos e mídias.</p>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a;letter-spacing:-0.01em;">Padrão — Textos e Mídias</h2>
+                                <span id="cp-badge-modo-visualizacao" style="display:${podeEd ? 'none' : 'inline-flex'};align-items:center;gap:4px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:2px 10px;font-size:0.73rem;font-weight:700;">
+                                    <i class="ph ph-eye"></i> Somente Visualização
+                                </span>
+                            </div>
+                            <p id="cp-header-subtitle" style="margin:2px 0 0 0;font-size:0.83rem;color:#64748b;">${podeEd ? 'Textos prontos para copiar e enviar ao cliente, mídias por pastas (multi-upload ou <b>Ctrl+V</b>) e vínculos entre textos e mídias.' : 'Consulte pastas, copie textos e imagens e baixe mídias (imagens e PDFs) prontos para envio ao cliente.'}</p>
                         </div>
                     </div>
 
@@ -263,11 +280,11 @@
                             </button>
                         </div>
 
-                        <button type="button" onclick="window._cpAbrirModalTexto(null)" style="background:#7048e8;color:#fff;border:none;border-radius:9px;padding:8px 14px;font-size:0.83rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:0 2px 6px rgba(112,72,232,0.22);">
+                        <button type="button" id="cp-btn-header-novo-texto" onclick="window._cpAbrirModalTexto(null)" style="background:#7048e8;color:#fff;border:none;border-radius:9px;padding:8px 14px;font-size:0.83rem;font-weight:700;cursor:pointer;display:${podeEd ? 'inline-flex' : 'none'};align-items:center;gap:6px;box-shadow:0 2px 6px rgba(112,72,232,0.22);">
                             <i class="ph-bold ph-plus"></i> Novo Texto
                         </button>
 
-                        <label id="cp-btn-header-upload" style="background:#0f766e;color:#fff;border:none;border-radius:9px;padding:8px 14px;font-size:0.83rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin:0;box-shadow:0 2px 6px rgba(15,118,110,0.2);">
+                        <label id="cp-btn-header-upload" style="background:#0f766e;color:#fff;border:none;border-radius:9px;padding:8px 14px;font-size:0.83rem;font-weight:700;cursor:pointer;display:${podeEd ? 'inline-flex' : 'none'};align-items:center;gap:6px;margin:0;box-shadow:0 2px 6px rgba(15,118,110,0.2);">
                             <i class="ph-bold ph-upload-simple"></i> Incluir Mídias
                             <input type="file" id="cp-header-file-input" multiple accept="image/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" style="display:none;" onchange="window._cpEnviarArquivosInput(this, 'cp-btn-header-upload')">
                         </label>
@@ -278,6 +295,22 @@
                 <div id="cp-main-body"></div>
             </div>
         `;
+    }
+
+    function atualizarPermissoesHeaderDom() {
+        const podeEd = usuarioPodeEditarPadrao();
+        const btnNovoTxt = document.getElementById('cp-btn-header-novo-texto');
+        if (btnNovoTxt) btnNovoTxt.style.display = podeEd ? 'inline-flex' : 'none';
+        const btnUpload = document.getElementById('cp-btn-header-upload');
+        if (btnUpload) btnUpload.style.display = podeEd ? 'inline-flex' : 'none';
+        const badgeVis = document.getElementById('cp-badge-modo-visualizacao');
+        if (badgeVis) badgeVis.style.display = podeEd ? 'none' : 'inline-flex';
+        const subEl = document.getElementById('cp-header-subtitle');
+        if (subEl) {
+            subEl.innerHTML = podeEd
+                ? 'Textos prontos para copiar e enviar ao cliente, mídias por pastas (multi-upload ou <b>Ctrl+V</b>) e vínculos entre textos e mídias.'
+                : 'Consulte pastas, copie textos e imagens e baixe mídias (imagens e PDFs) prontos para envio ao cliente.';
+        }
     }
 
     function atualizarBotoesAbas() {
@@ -313,6 +346,9 @@
             state.pastas = Array.isArray(data.pastas) ? data.pastas : [];
             state.textos = Array.isArray(data.textos) ? data.textos : [];
             state.midias = Array.isArray(data.midias) ? data.midias : [];
+            if (data.permissoes && typeof data.permissoes.pode_editar === 'boolean') {
+                state.podeEditarServidor = data.permissoes.pode_editar;
+            }
 
             // Validar se pasta selecionada ainda existe
             if (typeof state.pastaTextoSelecionada === 'number') {
@@ -337,6 +373,7 @@
     function renderCorpoPadrao() {
         const body = document.getElementById('cp-main-body');
         if (!body) return;
+        atualizarPermissoesHeaderDom();
         atualizarBotoesAbas();
 
         if (state.abaAtiva === 'textos') {
@@ -357,6 +394,7 @@
     }
 
     function montarPainelTextosHtml() {
+        const podeEd = usuarioPodeEditarPadrao();
         return `
             <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;box-shadow:0 1px 3px rgba(15,23,42,0.03);">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
@@ -364,14 +402,14 @@
                         <i class="ph-fill ph-article" style="color:#7048e8;font-size:1.2rem;"></i>
                         <span style="font-weight:800;font-size:0.98rem;color:#0f172a;">Textos Prontos</span>
                     </div>
-                    <div style="display:flex;align-items:center;gap:6px;">
+                    ${podeEd ? `<div style="display:flex;align-items:center;gap:6px;">
                         <button type="button" onclick="window._cpAbrirModalPasta('texto', null)" style="background:#f3f0ff;color:#5f3dc4;border:1px solid #d0bfff;border-radius:8px;padding:5px 10px;font-size:0.78rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
                             <i class="ph-bold ph-folder-plus"></i> Nova Pasta
                         </button>
                         <button type="button" onclick="window._cpAbrirModalTexto(null)" style="background:#7048e8;color:#fff;border:none;border-radius:8px;padding:5px 11px;font-size:0.78rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
                             <i class="ph-bold ph-plus"></i> Adicionar Texto
                         </button>
-                    </div>
+                    </div>` : ''}
                 </div>
 
                 <div class="cp-section-layout">
@@ -405,6 +443,7 @@
     }
 
     function montarPainelMidiasHtml() {
+        const podeEd = usuarioPodeEditarPadrao();
         const pastasMidia = state.pastas.filter(p => p.tipo === 'midia');
         const pastaDestinoId = typeof state.pastaMidiaSelecionada === 'number' ? state.pastaMidiaSelecionada : '';
         const optsPastaUpload = `<option value="">Sem pasta</option>` + pastasMidia.map(p =>
@@ -418,14 +457,14 @@
                         <i class="ph-fill ph-images" style="color:#0f766e;font-size:1.2rem;"></i>
                         <span style="font-weight:800;font-size:0.98rem;color:#0f172a;">Mídias (Imagens e PDFs)</span>
                     </div>
-                    <div style="display:flex;align-items:center;gap:6px;">
+                    ${podeEd ? `<div style="display:flex;align-items:center;gap:6px;">
                         <button type="button" onclick="window._cpAbrirModalPasta('midia', null)" style="background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;border-radius:8px;padding:5px 10px;font-size:0.78rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
                             <i class="ph-bold ph-folder-plus"></i> Nova Pasta
                         </button>
-                    </div>
+                    </div>` : ''}
                 </div>
 
-                <!-- Zona de Upload Múltiplo + Drag & Drop + Ctrl+C / Ctrl+V -->
+                ${podeEd ? `<!-- Zona de Upload Múltiplo + Drag & Drop + Ctrl+C / Ctrl+V -->
                 <div id="cp-dropzone-midias" class="cp-dropzone" style="margin-bottom:12px;"
                     ondragover="event.preventDefault(); this.classList.add('drag-over');"
                     ondragleave="this.classList.remove('drag-over');"
@@ -454,7 +493,7 @@
                             </label>
                         </div>
                     </div>
-                </div>
+                </div>` : ''}
 
                 <div class="cp-section-layout">
                     <!-- Coluna de Pastas de Mídia -->
@@ -536,6 +575,7 @@
         if (pastasDoTipo.length === 0 && termo) {
             html += `<div style="padding:10px 6px;text-align:center;color:#94a3b8;font-size:0.76rem;">Nenhuma pasta encontrada</div>`;
         } else {
+            const podeEd = usuarioPodeEditarPadrao();
             pastasDoTipo.forEach(p => {
                 const isAtiva = Number(selecionada) === Number(p.id);
                 const qtd = contagemPorPasta[p.id] || 0;
@@ -547,10 +587,10 @@
                             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(p.nome)}</span>
                         </span>
                         <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
-                            <span class="cp-folder-actions" onclick="event.stopPropagation();">
+                            ${podeEd ? `<span class="cp-folder-actions" onclick="event.stopPropagation();">
                                 <button type="button" onclick="window._cpAbrirModalPasta('${tipo}', ${p.id})" title="Renomear pasta" style="border:none;background:transparent;color:#475569;cursor:pointer;padding:2px 3px;border-radius:4px;font-size:0.8rem;"><i class="ph ph-pencil-simple"></i></button>
                                 <button type="button" onclick="window._cpExcluirPasta(${p.id})" title="Excluir pasta" style="border:none;background:transparent;color:#ef4444;cursor:pointer;padding:2px 3px;border-radius:4px;font-size:0.8rem;"><i class="ph ph-trash"></i></button>
-                            </span>
+                            </span>` : ''}
                             <span style="background:#e2e8f0;color:#475569;border-radius:999px;padding:1px 7px;font-size:0.7rem;font-weight:700;">${qtd}</span>
                         </span>
                     </div>
@@ -604,12 +644,13 @@
             return alvo.includes(q);
         });
 
+        const podeEd = usuarioPodeEditarPadrao();
         if (filtrados.length === 0) {
             container.innerHTML = `
                 <div style="padding:32px 18px;text-align:center;background:#f8fafc;border:1.5px dashed #cbd5e1;border-radius:12px;color:#64748b;">
                     <i class="ph ph-chat-teardrop-text" style="font-size:2rem;color:#94a3b8;display:block;margin-bottom:6px;"></i>
                     <div style="font-weight:700;font-size:0.9rem;color:#334155;margin-bottom:4px;">Nenhum texto encontrado</div>
-                    <div style="font-size:0.8rem;">Clique em <b>Novo Texto</b> para cadastrar mensagens prontas para enviar aos clientes.</div>
+                    <div style="font-size:0.8rem;">${podeEd ? 'Clique em <b>Novo Texto</b> para cadastrar mensagens prontas para enviar aos clientes.' : 'Não há textos cadastrados nesta pasta ou filtro.'}</div>
                 </div>
             `;
             return;
@@ -648,7 +689,7 @@
                                 style="background:#16a34a;color:#fff;border:none;border-radius:7px;padding:5px 11px;font-size:0.78rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;box-shadow:0 1px 3px rgba(22,163,74,0.25);" title="Copiar texto para colar no WhatsApp / E-mail">
                                 <i class="ph-bold ph-copy"></i> Copiar Texto
                             </button>
-                            <button type="button" onclick="window._cpAbrirModalVincularMidiasAoTexto(${t.id})"
+                            ${podeEd ? `<button type="button" onclick="window._cpAbrirModalVincularMidiasAoTexto(${t.id})"
                                 style="background:#f3f0ff;color:#5f3dc4;border:1px solid #d0bfff;border-radius:7px;padding:5px 9px;font-size:0.76rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;" title="Vincular ou desvincular mídias deste texto">
                                 <i class="ph-bold ph-link"></i> Mídias (${midiasVinc.length})
                             </button>
@@ -659,7 +700,7 @@
                             <button type="button" onclick="window._cpExcluirTexto(${t.id})"
                                 style="background:#fef2f2;color:#ef4444;border:1px solid #fecaca;border-radius:7px;padding:5px 8px;font-size:0.8rem;cursor:pointer;" title="Excluir texto">
                                 <i class="ph ph-trash"></i>
-                            </button>
+                            </button>` : ''}
                         </div>
                     </div>
 
@@ -733,12 +774,13 @@
             return alvo.includes(q);
         });
 
+        const podeEd = usuarioPodeEditarPadrao();
         if (filtradas.length === 0) {
             container.innerHTML = `
                 <div style="padding:32px 18px;text-align:center;background:#f8fafc;border:1.5px dashed #cbd5e1;border-radius:12px;color:#64748b;">
                     <i class="ph ph-images" style="font-size:2rem;color:#94a3b8;display:block;margin-bottom:6px;"></i>
                     <div style="font-weight:700;font-size:0.9rem;color:#334155;margin-bottom:4px;">Nenhuma mídia encontrada</div>
-                    <div style="font-size:0.8rem;">Selecione vários arquivos de uma vez ou cole imagens com <b>Ctrl + V</b>.</div>
+                    <div style="font-size:0.8rem;">${podeEd ? 'Selecione vários arquivos de uma vez ou cole imagens com <b>Ctrl + V</b>.' : 'Não há mídias cadastradas nesta pasta ou filtro.'}</div>
                 </div>
             `;
             return;
@@ -815,7 +857,7 @@
                         <div style="display:flex;flex-direction:column;gap:6px;">
                             ${botoesMidiaHtml}
 
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;padding-top:2px;">
+                            ${podeEd ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;padding-top:2px;">
                                 <button type="button" onclick="window._cpAbrirModalVincularTextosAMidia(${m.id})"
                                     style="flex:1;background:#f3f0ff;color:#5f3dc4;border:1px solid #d0bfff;border-radius:6px;padding:4px 7px;font-size:0.72rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;" title="Vincular textos a esta mídia">
                                     <i class="ph-bold ph-link"></i> Textos (${textosVinc.length})
@@ -828,7 +870,7 @@
                                     style="background:#fef2f2;color:#ef4444;border:1px solid #fecaca;border-radius:6px;padding:4px 7px;font-size:0.76rem;cursor:pointer;" title="Excluir mídia">
                                     <i class="ph ph-trash"></i>
                                 </button>
-                            </div>
+                            </div>` : ''}
                             ${textosVincHtml}
                         </div>
                     </div>
@@ -1029,6 +1071,10 @@
 
     // ── Upload Múltiplo / Drag & Drop / Ctrl+V ────────────────────────────────
     async function enviarListaArquivosMidia(filesList, opcoes = {}) {
+        if (!usuarioPodeEditarPadrao()) {
+            mostrarToastPadrao('Seu perfil possui apenas permissão de visualização na tela Padrão.', 'error');
+            return [];
+        }
         const arquivos = Array.from(filesList || []).filter(f => f && f.size > 0);
         if (arquivos.length === 0) return [];
         if (state.enviandoMidias) {
@@ -1146,6 +1192,7 @@
         window._cpPasteListenerInstalled = true;
 
         document.addEventListener('paste', async (e) => {
+            if (!usuarioPodeEditarPadrao()) return;
             const viewEl = document.getElementById('view-comercial-padrao');
             const telaAtiva = viewEl && viewEl.classList.contains('active');
             const modalTexto = document.getElementById('cp-modal-texto');
@@ -1247,6 +1294,7 @@
 
     // ── Modal: Criar / Editar Pasta ───────────────────────────────────────────
     window._cpAbrirModalPasta = function (tipo, pastaId) {
+        if (!usuarioPodeEditarPadrao()) return;
         const old = document.getElementById('cp-modal-pasta');
         if (old) old.remove();
 
@@ -1335,6 +1383,7 @@
     };
 
     window._cpExcluirPasta = async function (pastaId) {
+        if (!usuarioPodeEditarPadrao()) return;
         const pasta = state.pastas.find(p => Number(p.id) === Number(pastaId));
         if (!pasta) return;
         const confirmar = typeof Swal !== 'undefined'
@@ -1435,6 +1484,7 @@
     };
 
     window._cpAbrirModalTexto = function (textoId) {
+        if (!usuarioPodeEditarPadrao()) return;
         const old = document.getElementById('cp-modal-texto');
         if (old) old.remove();
 
@@ -1580,6 +1630,7 @@
     };
 
     window._cpExcluirTexto = async function (textoId) {
+        if (!usuarioPodeEditarPadrao()) return;
         const texto = state.textos.find(t => Number(t.id) === Number(textoId));
         if (!texto) return;
         const confirmar = typeof Swal !== 'undefined'
@@ -1611,6 +1662,7 @@
 
     // ── Modal Rápido: Vincular Mídias a um Texto existente ────────────────────
     window._cpAbrirModalVincularMidiasAoTexto = function (textoId) {
+        if (!usuarioPodeEditarPadrao()) return;
         const texto = state.textos.find(t => Number(t.id) === Number(textoId));
         if (!texto) return;
         const old = document.getElementById('cp-modal-vinc-midias');
@@ -1765,6 +1817,7 @@
     };
 
     function abrirModalMidiaUnificado(midiaId, focoVinculos) {
+        if (!usuarioPodeEditarPadrao()) return;
         const m = state.midias.find(x => Number(x.id) === Number(midiaId));
         if (!m) return;
         const old = document.getElementById('cp-modal-midia-edit');
@@ -1886,6 +1939,7 @@
     };
 
     window._cpExcluirMidia = async function (midiaId) {
+        if (!usuarioPodeEditarPadrao()) return;
         const m = state.midias.find(x => Number(x.id) === Number(midiaId));
         if (!m) return;
         const nomeLimpo = normNomeArq(m.titulo || m.original_name, 'Mídia');

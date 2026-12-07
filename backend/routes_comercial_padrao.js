@@ -81,7 +81,102 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         db.run(`CREATE INDEX IF NOT EXISTS idx_cp_midias_pasta ON comercial_padrao_midias(pasta_id)`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_cp_vinculo_texto ON comercial_padrao_texto_midia(texto_id)`);
         db.run(`CREATE INDEX IF NOT EXISTS idx_cp_vinculo_midia ON comercial_padrao_texto_midia(midia_id)`);
+
+        // Migrar eventual chave legada 'comercial-padrao' para 'comercial-padrao-edicao'
+        db.run(
+            `UPDATE OR IGNORE permissoes_grupo
+             SET pagina_id = 'comercial-padrao-edicao', pagina_nome = 'Padrão (edição)'
+             WHERE pagina_id = 'comercial-padrao'`,
+            () => {}
+        );
     });
+
+    async function obterPermissoesPadraoUsuario(req) {
+        if (!req || !req.user) return { podeVisualizar: false, podeEditar: false };
+        const u = req.user;
+        let userRow = null;
+        if (u.id) {
+            try {
+                userRow = await dbGet(
+                    `SELECT u.id, u.username, u.role, u.departamento, u.grupo_permissao_id, g.nome as grupo_nome
+                     FROM usuarios u
+                     LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id
+                     WHERE u.id = ?`,
+                    [u.id]
+                );
+            } catch (_) {}
+        }
+
+        const role = String((userRow && userRow.role) || u.role || '').trim();
+        const dept = String((userRow && userRow.departamento) || u.departamento || '').trim();
+        const gNome = String((userRow && userRow.grupo_nome) || u.grupo_nome || '').trim().toLowerCase();
+        const uname = String((userRow && userRow.username) || u.username || '').trim().toLowerCase();
+
+        const isTopAdmin = role === 'Diretoria'
+            || role === 'Administrador'
+            || dept === 'Diretoria'
+            || gNome === 'diretoria'
+            || uname === 'admin'
+            || uname === 'thais.ricci';
+
+        if (isTopAdmin) {
+            return { podeVisualizar: true, podeEditar: true };
+        }
+
+        const gid = (userRow ? userRow.grupo_permissao_id : u.grupo_permissao_id) || null;
+        if (!gid) {
+            return { podeVisualizar: false, podeEditar: false };
+        }
+
+        let rows = [];
+        try {
+            rows = await dbAll(
+                `SELECT pagina_id, visualizar FROM permissoes_grupo
+                 WHERE grupo_id = ? AND pagina_id IN ('comercial-padrao-edicao', 'comercial-padrao-visualizacao', 'comercial-padrao')`,
+                [gid]
+            );
+        } catch (_) {}
+
+        let edicao = false;
+        let visualizacao = false;
+        rows.forEach(r => {
+            const ativo = (r.visualizar === 1 || r.visualizar === '1' || r.visualizar === true || r.visualizar === 'true');
+            if (!ativo) return;
+            if (r.pagina_id === 'comercial-padrao-edicao' || r.pagina_id === 'comercial-padrao') edicao = true;
+            if (r.pagina_id === 'comercial-padrao-visualizacao') visualizacao = true;
+        });
+
+        return {
+            podeVisualizar: edicao || visualizacao,
+            podeEditar: edicao
+        };
+    }
+
+    async function exigirPermissaoVisualizacao(req, res, next) {
+        try {
+            const perms = await obterPermissoesPadraoUsuario(req);
+            if (!perms.podeVisualizar) {
+                return res.status(403).json({ error: 'Você não possui autorização para acessar a tela Padrão.' });
+            }
+            req.padraoPerms = perms;
+            next();
+        } catch (err) {
+            res.status(500).json({ error: 'Erro ao validar permissões da tela Padrão.' });
+        }
+    }
+
+    async function exigirPermissaoEdicao(req, res, next) {
+        try {
+            const perms = await obterPermissoesPadraoUsuario(req);
+            if (!perms.podeEditar) {
+                return res.status(403).json({ error: 'Seu usuário possui apenas permissão de Padrão (visualização). Inclusão, edição e exclusão não são permitidas.' });
+            }
+            req.padraoPerms = perms;
+            next();
+        } catch (err) {
+            res.status(500).json({ error: 'Erro ao validar permissões de edição da tela Padrão.' });
+        }
+    }
 
     // Multer em memória para envio direto ao Cloudflare R2 (suporta múltiplos arquivos simultâneos e Ctrl+V)
     const uploadMidias = multer({
@@ -196,7 +291,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
     }
 
     // ── GET /api/comercial-padrao/tudo ────────────────────────────────────────
-    app.get('/api/comercial-padrao/tudo', authenticateToken, async (req, res) => {
+    app.get('/api/comercial-padrao/tudo', authenticateToken, exigirPermissaoVisualizacao, async (req, res) => {
         try {
             const [pastas, textos, midias, vinculos] = await Promise.all([
                 dbAll('SELECT * FROM comercial_padrao_pastas ORDER BY tipo ASC, ordem ASC, nome COLLATE NOCASE ASC'),
@@ -246,7 +341,11 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
                 pastas,
                 textos: textosFmt,
                 midias: midiasFmt,
-                vinculos
+                vinculos,
+                permissoes: {
+                    pode_visualizar: true,
+                    pode_editar: !!(req.padraoPerms && req.padraoPerms.podeEditar)
+                }
             });
         } catch (err) {
             console.error('[COMERCIAL-PADRAO] Erro ao listar dados:', err);
@@ -255,7 +354,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
     });
 
     // ── CRUD DE PASTAS (tipo: 'texto' | 'midia') ──────────────────────────────
-    app.post('/api/comercial-padrao/pastas', authenticateToken, async (req, res) => {
+    app.post('/api/comercial-padrao/pastas', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const nome = String((req.body && req.body.nome) || '').trim();
             const tipoRaw = String((req.body && req.body.tipo) || 'texto').trim().toLowerCase();
@@ -276,7 +375,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         }
     });
 
-    app.put('/api/comercial-padrao/pastas/:id', authenticateToken, async (req, res) => {
+    app.put('/api/comercial-padrao/pastas/:id', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de pasta inválido.' });
@@ -299,7 +398,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         }
     });
 
-    app.delete('/api/comercial-padrao/pastas/:id', authenticateToken, async (req, res) => {
+    app.delete('/api/comercial-padrao/pastas/:id', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de pasta inválido.' });
@@ -318,7 +417,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
     });
 
     // ── CRUD DE TEXTOS + VÍNCULO COM MÍDIAS ───────────────────────────────────
-    app.post('/api/comercial-padrao/textos', authenticateToken, async (req, res) => {
+    app.post('/api/comercial-padrao/textos', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const titulo = String((req.body && req.body.titulo) || '').trim();
             const conteudo = String((req.body && req.body.conteudo) || '');
@@ -343,7 +442,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         }
     });
 
-    app.put('/api/comercial-padrao/textos/:id', authenticateToken, async (req, res) => {
+    app.put('/api/comercial-padrao/textos/:id', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de texto inválido.' });
@@ -375,7 +474,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         }
     });
 
-    app.put('/api/comercial-padrao/textos/:id/vinculos', authenticateToken, async (req, res) => {
+    app.put('/api/comercial-padrao/textos/:id/vinculos', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de texto inválido.' });
@@ -392,7 +491,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         }
     });
 
-    app.delete('/api/comercial-padrao/textos/:id', authenticateToken, async (req, res) => {
+    app.delete('/api/comercial-padrao/textos/:id', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de texto inválido.' });
@@ -406,7 +505,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
     });
 
     // ── UPLOAD MÚLTIPLO DE MÍDIAS (Seleção múltipla, Drag & Drop e Ctrl+V) ────
-    app.post('/api/comercial-padrao/midias/upload', authenticateToken, uploadMidias.array('arquivos', 50), async (req, res) => {
+    app.post('/api/comercial-padrao/midias/upload', authenticateToken, exigirPermissaoEdicao, uploadMidias.array('arquivos', 50), async (req, res) => {
         try {
             const arquivos = Array.isArray(req.files) ? req.files : [];
             if (arquivos.length === 0) {
@@ -484,7 +583,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
     });
 
     // ── EDITAR MÍDIA (título, pasta e vínculos com textos) ────────────────────
-    app.put('/api/comercial-padrao/midias/:id', authenticateToken, async (req, res) => {
+    app.put('/api/comercial-padrao/midias/:id', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de mídia inválido.' });
@@ -514,7 +613,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         }
     });
 
-    app.put('/api/comercial-padrao/midias/:id/vinculos', authenticateToken, async (req, res) => {
+    app.put('/api/comercial-padrao/midias/:id/vinculos', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de mídia inválido.' });
@@ -532,7 +631,7 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
     });
 
     // ── EXCLUIR MÍDIA (REGRA OBRIGATÓRIA: NUNCA apagar arquivos do Cloudflare R2!) ──
-    app.delete('/api/comercial-padrao/midias/:id', authenticateToken, async (req, res) => {
+    app.delete('/api/comercial-padrao/midias/:id', authenticateToken, exigirPermissaoEdicao, async (req, res) => {
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de mídia inválido.' });
@@ -590,11 +689,11 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         }
     }
 
-    app.get('/api/comercial-padrao/midias/:id/arquivo', authenticateToken, (req, res) => {
+    app.get('/api/comercial-padrao/midias/:id/arquivo', authenticateToken, exigirPermissaoVisualizacao, (req, res) => {
         servirArquivoMidiaPadrao(req, res, 'inline');
     });
 
-    app.get('/api/comercial-padrao/midias/:id/download', authenticateToken, (req, res) => {
+    app.get('/api/comercial-padrao/midias/:id/download', authenticateToken, exigirPermissaoVisualizacao, (req, res) => {
         servirArquivoMidiaPadrao(req, res, 'attachment');
     });
 };

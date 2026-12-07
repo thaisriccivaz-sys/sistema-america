@@ -965,6 +965,7 @@ window.carregarPermissoesOnline = async function () {
         window.academiaLideresPerms = { isAdmin: true, isNormal: false };
         window.isUniAmericaAdmin = true;
         window.uniAmericaPerms = { isAdmin: true, isUsuario: false };
+        window.comercialPadraoPerms = { podeEditar: true, podeVisualizar: true };
         document.querySelectorAll('.nav-item').forEach(el => {
             const tgt = el.getAttribute('data-target');
             if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(tgt)) {
@@ -1065,6 +1066,14 @@ window.carregarPermissoesOnline = async function () {
             mapPerms['uniamerica-missoes'] = true;
         }
 
+        const _hasPadraoEdicao = !!(mapPerms['comercial-padrao-edicao'] || mapPerms['comercial-padrao']);
+        const _hasPadraoVisualizacao = !!mapPerms['comercial-padrao-visualizacao'];
+        window.comercialPadraoPerms = {
+            podeEditar: _hasPadraoEdicao,
+            podeVisualizar: _hasPadraoEdicao || _hasPadraoVisualizacao
+        };
+        mapPerms['comercial-padrao'] = (_hasPadraoEdicao || _hasPadraoVisualizacao);
+
         if (mapPerms['comercial-proposta'] || mapPerms['comercial-contratos']) {
             if (mapPerms['comercial-enderecos'] === undefined) mapPerms['comercial-enderecos'] = true;
             if (mapPerms['comercial-clientes'] === undefined) mapPerms['comercial-clientes'] = true;
@@ -1086,7 +1095,6 @@ window.carregarPermissoesOnline = async function () {
             if (mapPerms['comercial-rel-os'] === undefined) mapPerms['comercial-rel-os'] = true;
             if (mapPerms['comercial-os'] === undefined) mapPerms['comercial-os'] = true;
             if (mapPerms['comercial-aprovacao'] === undefined) mapPerms['comercial-aprovacao'] = true;
-            if (mapPerms['comercial-padrao'] === undefined) mapPerms['comercial-padrao'] = true;
         }
         if (mapPerms['logistica-frota'] || mapPerms['logistica-rota-redonda'] || mapPerms['logistica-dashboard'] || mapPerms['logistica-credenciamento']) {
             if (mapPerms['logistica-estoque'] === undefined) mapPerms['logistica-estoque'] = true;
