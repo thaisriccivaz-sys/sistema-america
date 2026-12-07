@@ -479,6 +479,9 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                     class="ph ph-calendar-star"></i> Cadastro Evento</a>
                         </div>
                     </div>
+                    <a href="#" class="nav-item" data-target="comercial-padrao"
+                        onclick="navigateTo('comercial-padrao'); return false;"><i
+                            class="ph ph-chat-teardrop-text"></i> Padrão</a>
                     <a href="#" class="nav-item" data-target="comercial-comissao"
                         onclick="navigateTo('comercial-comissao'); return false;"><i
                             class="ph ph-currency-circle-dollar"></i> Comissão</a>
@@ -3639,6 +3642,11 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
 
                 <!-- VIEW: COMERCIAL - APROVAÇÃO (KANBAN) -->
                 <section id="view-comercial-aprovacao" class="content-view" style="padding:0.5rem;"></section>
+
+                <!-- VIEW: COMERCIAL - PADRÃO (TEXTOS E MÍDIAS) -->
+                <section id="view-comercial-padrao" class="content-view" style="padding: 1.25rem 1.5rem;">
+                    <div id="comercial-padrao-root"></div>
+                </section>
 
                 <!-- VIEW: COMERCIAL - COMISSAO -->
                 <section id="view-comercial-comissao" class="content-view"></section>
@@ -7030,7 +7038,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="gerenciar_avaliacoes.js?v=20261203v1"></script>
     <script src="epi.js?v=20261202v1"></script>
     <script src="sinistros.js?v=20261202v1"></script>
-    <script src="usuarios.js?v=20261204v1"></script>
+    <script src="usuarios.js?v=20261207v1"></script>
     <script src="integracao.js"></script>
     <script src="dissidio.js?v=1778869020176"></script>
     <script src="ferias.js?v=1778869020176"></script>
@@ -7057,7 +7065,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="protocolos.js?v=2"></script>
     <script src="credenciamento.js?v=20261202v1"></script>
     <script src="comercial_credenciamento.js?v=20261126v2"></script>
-    <script src="proposta.js?v=20261207v2"></script>
+    <script src="proposta.js?v=20261207v3"></script>
     <script src="proposta_dias_produto.js?v=20261204v2"></script>
     <script src="proposta_zonas.js?v=20261117v2"></script>
     <script src="comercial_eventos.js?v=20261102v1"></script>
@@ -7068,6 +7076,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="comercial_relatorios.js?v=20261204v1"></script>
     <script src="comercial_os.js?v=20261204v8"></script>
     <script src="comercial_aprovacao.js?v=20261126v7"></script>
+    <script src="comercial_padrao.js?v=20261207v1"></script>
     <script src="logistica_dashboard.js?v=1778869020176"></script>
     <script src="logistica_sinistros.js?v=20261202v1"></script>
     <script src="logistica_estoque.js?v=20261126v11"></script>
@@ -7082,7 +7091,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="rota_redonda.js?v=20261119v1"></script>
     <script src="sorteio_gestao.js?v=20261201v1"></script>
     <script src="senhas_exclusao.js?v=20261202v3"></script>
-    <script src="app.js?v=20261207v1"></script>
+    <script src="app.js?v=20261207v2"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
     <script src="testes_candidatos.js?v=1787088722966"></script>
     <!-- Global Scroll-to-Top Button -->

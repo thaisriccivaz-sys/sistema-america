@@ -4671,6 +4671,13 @@ try {
     console.error('[FACULDADE-PAG] ERRO ao carregar modulo:', eFacPag.message);
 }
 
+// --- COMERCIAL > PADRAO (textos prontos por pasta, midias R2 por pasta, multi-upload / Ctrl+V e vinculo texto <-> midia) ---
+try {
+    require('./routes_comercial_padrao')(app, db, authenticateToken, r2);
+} catch (eComPadrao) {
+    console.error('[COMERCIAL-PADRAO] ERRO ao carregar modulo:', eComPadrao.message);
+}
+
 // --- INTEGRAÇÃO IA (GEMINI) ---
 app.post('/api/ai/gerar-feedback', authenticateToken, async (req, res) => {
     try {

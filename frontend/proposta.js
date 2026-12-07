@@ -10123,15 +10123,15 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                     </div>
 
                     <!-- Ramo de Atividade, Observações e Informação Específica do Cliente -->
-                    <div style="display:grid; grid-template-columns:260px 1fr 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
+                    <div style="display:grid; grid-template-columns:max-content 1fr 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
                         <div class="mcli-field">
                             <label>Ramo de Atividade</label>
-                            <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap; min-height:28px;">
+                            <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:nowrap; min-height:28px;">
                                 ${[{ val: 'Obra', label: '💙Obra' }, { val: 'Evento', label: '💜Evento' }, { val: 'Outros', label: '💧Outros' }].map(op => {
                                     const ramosAtuais = String(client?.ramo_atividade || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
                                     const checked = ramosAtuais.includes(op.val.toLowerCase());
                                     return `
-                                        <label class="ramo-pill-lbl" style="display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:0 0.6rem; height:28px; box-sizing:border-box; border:1px solid ${checked ? '#3b82f6' : '#cbd5e1'}; border-radius:4px; background:${checked ? '#eff6ff' : '#fff'}; color:${checked ? '#1d4ed8' : '#334155'}; font-size:0.76rem; font-weight:600; cursor:pointer; user-select:none; transition:all 0.15s; margin:0; line-height:1;">
+                                        <label class="ramo-pill-lbl" style="display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:0 0.6rem; height:28px; box-sizing:border-box; border:1px solid ${checked ? '#3b82f6' : '#cbd5e1'}; border-radius:4px; background:${checked ? '#eff6ff' : '#fff'}; color:${checked ? '#1d4ed8' : '#334155'}; font-size:0.76rem; font-weight:600; cursor:pointer; user-select:none; transition:all 0.15s; margin:0; line-height:1; white-space:nowrap;">
                                             <input type="checkbox" class="modal-cli-ramo-chk" value="${op.val}" ${checked ? 'checked' : ''} onchange="window.toggleRamoAtividadeGenerico('.modal-cli-ramo-chk', 'modal-cli-ramo-atividade')" style="accent-color:#2563eb; width:14px; height:14px; cursor:pointer; margin:0; vertical-align:middle;">
                                             <span>${op.label}</span>
                                         </label>
@@ -16341,12 +16341,12 @@ function _renderCadastroClienteInt() {
                     </div>
 
                     <!-- Ramo de Atividade, Observações e Informação Específica do Cliente -->
-                    <div id="cli-grid-ramo-obs-info" style="display:grid; grid-template-columns:280px 1fr 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
+                    <div id="cli-grid-ramo-obs-info" style="display:grid; grid-template-columns:max-content 1fr 1fr; gap:0.75rem; margin-top:0.85rem; align-items:start;">
                         <div>
                             <label class="prop-lbl">Ramo de Atividade</label>
-                            <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap; min-height:28px;">
+                            <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:nowrap; min-height:28px;">
                                 ${[{ val: 'Obra', label: '💙Obra' }, { val: 'Evento', label: '💜Evento' }, { val: 'Outros', label: '💧Outros' }].map(op => `
-                                    <label class="ramo-pill-lbl" style="display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:0 0.65rem; height:28px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:4px; background:#fff; color:#334155; font-size:0.78rem; font-weight:600; cursor:pointer; user-select:none; transition:all 0.15s; margin:0; line-height:1;">
+                                    <label class="ramo-pill-lbl" style="display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:0 0.65rem; height:28px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:4px; background:#fff; color:#334155; font-size:0.78rem; font-weight:600; cursor:pointer; user-select:none; transition:all 0.15s; margin:0; line-height:1; white-space:nowrap;">
                                         <input type="checkbox" class="cli-ramo-chk" value="${op.val}" onchange="window.toggleRamoAtividadeGenerico('.cli-ramo-chk', 'cli-ramo-atividade')" style="accent-color:#2563eb; width:14px; height:14px; cursor:pointer; margin:0; vertical-align:middle;">
                                         <span>${op.label}</span>
                                     </label>
@@ -44143,7 +44143,7 @@ window.aplicarLayoutModoTelaCliente = function(opts = {}) {
 
     const gridRamoObs = document.getElementById('cli-grid-ramo-obs-info');
     if (gridRamoObs) {
-        gridRamoObs.style.gridTemplateColumns = ehProsp ? '280px 1fr' : '280px 1fr 1fr';
+        gridRamoObs.style.gridTemplateColumns = ehProsp ? 'max-content 1fr' : 'max-content 1fr 1fr';
     }
 
     const cardEnd = document.getElementById('cli-card-acc-enderecos-instalacao');

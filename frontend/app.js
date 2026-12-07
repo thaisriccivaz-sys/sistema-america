@@ -846,6 +846,7 @@ const BREADCRUMB_MAP = {
     'comercial-contratos': { path: 'Comercial → Contratos', code: 'COM010' },
     'comercial-os': { path: 'Comercial → OS', code: 'COM016' },
     'comercial-assinaturas': { path: 'Comercial → Assinaturas', code: 'COM011' },
+    'comercial-padrao': { path: 'Comercial → Padrão', code: 'COM024' },
     'comercial-comissao': { path: 'Comercial → Comissão', code: 'COM003' },
     'comercial-enderecos': { path: 'Comercial → Endereços', code: 'COM004' },
     'comercial-clientes': { path: 'Comercial → Clientes', code: 'COM005' },
@@ -1085,6 +1086,7 @@ window.carregarPermissoesOnline = async function () {
             if (mapPerms['comercial-rel-os'] === undefined) mapPerms['comercial-rel-os'] = true;
             if (mapPerms['comercial-os'] === undefined) mapPerms['comercial-os'] = true;
             if (mapPerms['comercial-aprovacao'] === undefined) mapPerms['comercial-aprovacao'] = true;
+            if (mapPerms['comercial-padrao'] === undefined) mapPerms['comercial-padrao'] = true;
         }
         if (mapPerms['logistica-frota'] || mapPerms['logistica-rota-redonda'] || mapPerms['logistica-dashboard'] || mapPerms['logistica-credenciamento']) {
             if (mapPerms['logistica-estoque'] === undefined) mapPerms['logistica-estoque'] = true;
@@ -1308,7 +1310,7 @@ function updateBreadcrumb(key) {
     const starBtn = document.getElementById('btn-star-page');
     if (starBtn && entryObj) {
         starBtn.style.color = pageColor;
-        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-prospeccao' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
+        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-prospeccao' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'comercial-padrao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
         if (isSimplePage) {
             starBtn.style.display = 'flex';
         } else {
@@ -1446,6 +1448,7 @@ const TAB_META = {
     'comercial-prospeccao': { color: '#7048e8', icon: 'ph-binoculars', title: 'Prospecção' },
     'comercial-contatos': { color: '#7048e8', icon: 'ph-address-book', title: 'Contatos' },
     'comercial-eventos': { color: '#7048e8', icon: 'ph-calendar-star', title: 'Eventos' },
+    'comercial-padrao': { color: '#7048e8', icon: 'ph-chat-teardrop-text', title: 'Padrão' },
     'comercial-comissao': { color: '#7048e8', icon: 'ph-currency-circle-dollar', title: 'Comissão' },
     'comercial-servicos-precificacao': { color: '#d9480f', icon: 'ph-calculator', title: 'Precificação de Serviços' },
     'comercial-em-breve': { color: '#7048e8', icon: 'ph-handshake', title: 'Comercial' },
@@ -1727,6 +1730,9 @@ window.navigateToTab = function (tabId) {
     }
     if (tab.target === 'comercial-aprovacao' && typeof window.renderTelaAprovacaoComercial === 'function') {
         setTimeout(() => window.renderTelaAprovacaoComercial(), 50);
+    }
+    if (tab.target === 'comercial-padrao' && typeof window.renderTelaPadraoComercial === 'function') {
+        setTimeout(() => window.renderTelaPadraoComercial(), 50);
     }
     if (tab.target === 'estoque-equipamentos' && typeof window.carregarEquipamentosEstoque === 'function') {
         setTimeout(() => window.carregarEquipamentosEstoque(), 50);
@@ -2145,6 +2151,8 @@ function navigateTo(target) {
         if (typeof window.renderTelaOSComercial === 'function') setTimeout(() => window.renderTelaOSComercial(), 50);
     } else if (target === 'comercial-aprovacao') {
         if (typeof window.renderTelaAprovacaoComercial === 'function') setTimeout(() => window.renderTelaAprovacaoComercial(), 50);
+    } else if (target === 'comercial-padrao') {
+        if (typeof window.renderTelaPadraoComercial === 'function') setTimeout(() => window.renderTelaPadraoComercial(), 50);
     } else if (target === 'comercial-comissao') {
         if (typeof window._comercialComissao !== 'undefined') setTimeout(() => window._comercialComissao.init(), 80);
     } else if (target === 'administrativo-senhas') {
