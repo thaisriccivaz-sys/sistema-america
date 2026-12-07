@@ -844,6 +844,8 @@ window.salvarSnapshotEstadoTelaCliente = function(modo) {
     const abaAtiva = (viewHist && viewHist.style.display !== 'none') ? 'historico' : 'cadastro';
     window._snapshotsTelaCliente[chave] = {
         editandoId: _clienteEditandoId || null,
+        prospeccaoContatoId: window._clienteProspeccaoContatoId || null,
+        prospeccaoContatoNome: window._clienteProspeccaoContatoNome || '',
         contatos: JSON.parse(JSON.stringify(_clienteContatos || [])),
         anexosSalvos: JSON.parse(JSON.stringify(window._cliAnexosSalvos || [])),
         anexosPendentes: (window._cliAnexosPendentes || []).slice(),
@@ -859,9 +861,14 @@ window.restaurarSnapshotEstadoTelaCliente = function(modo) {
     if (!snap) {
         if (typeof window.limparFormCliente === 'function') window.limparFormCliente();
         if (typeof window.switchAbaCliente === 'function') window.switchAbaCliente('cadastro');
+        if (typeof window.atualizarVisibilidadeBotaoEnviarComercialProspeccao === 'function') {
+            window.atualizarVisibilidadeBotaoEnviarComercialProspeccao();
+        }
         return;
     }
     _clienteEditandoId = snap.editandoId || null;
+    window._clienteProspeccaoContatoId = snap.prospeccaoContatoId || null;
+    window._clienteProspeccaoContatoNome = snap.prospeccaoContatoNome || '';
     _clienteContatos = JSON.parse(JSON.stringify(snap.contatos || []));
     window._cliAnexosSalvos = JSON.parse(JSON.stringify(snap.anexosSalvos || []));
     window._cliAnexosPendentes = (snap.anexosPendentes || []).slice();
@@ -5213,6 +5220,9 @@ window.switchPropostaTab = function(tab) {
                 if (typeof window.limparFormCliente === 'function') window.limparFormCliente();
             } else if (mudouModoTelaCliente && typeof window.restaurarSnapshotEstadoTelaCliente === 'function') {
                 window.restaurarSnapshotEstadoTelaCliente(window._modoTelaCliente);
+            }
+            if (typeof window.atualizarVisibilidadeBotaoEnviarComercialProspeccao === 'function') {
+                window.atualizarVisibilidadeBotaoEnviarComercialProspeccao();
             }
         }
         if (tab === 'cadastro-contatos') {
@@ -9730,6 +9740,8 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
     }
 
     window._modalClienteContatos = [];
+    window._modalClienteProspeccaoContatoId = client ? (Number(client.prospeccao_contato_id || 0) || null) : null;
+    window._modalClienteProspeccaoContatoNome = client ? String(client.prospeccao_contato_nome || '').trim() : '';
     if (client) {
         const mappedModalCt = Array.isArray(client.contatos_tabela)
             ? client.contatos_tabela.map(con => ({
@@ -9742,7 +9754,8 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                 email: con.email || '',
                 dono: con.representante || '',
                 cargo: con.cargo || '',
-                situacao: con.inativo === 1 ? 'Inativo' : 'Ativo'
+                situacao: con.inativo === 1 ? 'Inativo' : 'Ativo',
+                contato_comercial_prospeccao: Number(con.contato_comercial_prospeccao) === 1 ? 1 : 0
             }))
             : [];
         window._modalClienteContatos = window._mesclarContatosTabelaComJson(mappedModalCt, client.contatos);
@@ -10511,15 +10524,21 @@ window.modalRenderTabelaContatos = function() {
         const refId = Number(c.id || c.identificacao || c.codigo || 0) || 0;
         const safeNome = String(c.nome || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         const badgesHtml = typeof window.obterBadgesOpcoesContato === 'function' ? window.obterBadgesOpcoesContato(c) : '';
+        const ehVerdeComercial = typeof window._contatoEhSelecionadoComercialProspeccao === 'function' && window._contatoEhSelecionadoComercialProspeccao(c, 'modal');
+        const bgBase = ehVerdeComercial ? '#dcfce7' : '';
+        const bgHover = ehVerdeComercial ? '#bbf7d0' : '#f8fafc';
+        const badgeComercialHtml = ehVerdeComercial
+            ? `<span style="display:inline-flex; align-items:center; gap:3px; background:#16a34a; color:#fff; font-size:0.68rem; font-weight:700; padding:1px 7px; border-radius:999px; margin-left:6px; vertical-align:middle;"><i class="ph ph-phone-outgoing"></i> Contato Comercial</span>`
+            : '';
         return `
-        <tr onclick="window.abrirContatoDeCliente(${refId}, '${safeNome}', ${idx}, 'modal')" style="border-bottom:1px solid #f1f5f9; transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''" title="Clique para abrir o cadastro deste contato">
+        <tr onclick="window.abrirContatoDeCliente(${refId}, '${safeNome}', ${idx}, 'modal')" style="border-bottom:1px solid ${ehVerdeComercial ? '#86efac' : '#f1f5f9'}; ${ehVerdeComercial ? 'background:#dcfce7; border-left:4px solid #16a34a;' : ''} transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='${bgHover}'" onmouseout="this.style.background='${bgBase}'" title="Clique para abrir o cadastro deste contato">
             <td style="padding:0.75rem 1rem; word-break:break-word;">
-                <span style="color:#2563eb; font-weight:600; cursor:pointer; text-decoration:underline;">${c.nome}</span>
+                <span style="color:${ehVerdeComercial ? '#14532d' : '#2563eb'}; font-weight:700; cursor:pointer; text-decoration:underline;">${c.nome}</span>${badgeComercialHtml}
                 ${badgesHtml ? `<div style="margin-top:4px;">${badgesHtml}</div>` : ''}
             </td>
-            <td style="padding:0.75rem 1rem; color:#475569; white-space:nowrap;">${c.cargo || '—'}</td>
-            <td style="padding:0.75rem 1rem; color:#475569; white-space:nowrap;">${c.celular || c.telefone || c.telefone_ramal || '—'}</td>
-            <td style="padding:0.75rem 1rem; color:#475569; word-break:break-all;">${c.email || '—'}</td>
+            <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; white-space:nowrap;">${c.cargo || '—'}</td>
+            <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; white-space:nowrap;">${c.celular || c.telefone || c.telefone_ramal || '—'}</td>
+            <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; word-break:break-all;">${c.email || '—'}</td>
             <td style="padding:0.75rem 1rem; text-align:center; white-space:nowrap;">
                 <button type="button" onclick="event.stopPropagation(); window.modalRemoverContato(${idx})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#fa5252'; this.style.color='#fff';" onmouseout="this.style.background='#ffe3e3'; this.style.color='#e03131';" title="Remover Contato">
                     <i class="ph ph-trash" style="font-size:0.95rem;"></i>
@@ -10815,6 +10834,8 @@ window.modalBuscarCNPJ = async function() {
                         window._modalCliEnderecosSalvos = fullCli.enderecos_tabela;
                         if (typeof window.renderEnderecosInstalacaoCliente === 'function') window.renderEnderecosInstalacaoCliente('modal');
                     }
+                    window._modalClienteProspeccaoContatoId = Number(fullCli.prospeccao_contato_id || 0) || null;
+                    window._modalClienteProspeccaoContatoNome = String(fullCli.prospeccao_contato_nome || '').trim();
                     const mappedModalCt = Array.isArray(fullCli.contatos_tabela)
                         ? fullCli.contatos_tabela.map(con => ({
                             id: con.id,
@@ -10826,7 +10847,8 @@ window.modalBuscarCNPJ = async function() {
                             email: con.email || '',
                             dono: con.representante || '',
                             cargo: con.cargo || '',
-                            situacao: con.inativo === 1 ? 'Inativo' : 'Ativo'
+                            situacao: con.inativo === 1 ? 'Inativo' : 'Ativo',
+                            contato_comercial_prospeccao: Number(con.contato_comercial_prospeccao) === 1 ? 1 : 0
                         }))
                         : [];
                     window._modalClienteContatos = window._mesclarContatosTabelaComJson(mappedModalCt, fullCli.contatos);
@@ -16115,6 +16137,9 @@ function _renderCadastroClienteInt() {
                     <button type="button" onclick="recarregarCliente()" title="Atualizar" style="background:#e2e8f0; color:#475569; border:none; width:34px; height:34px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s; outline:none;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#e2e8f0'">
                         <i class="ph ph-arrows-clockwise" style="font-size:1.15rem;"></i>
                     </button>
+                    <button type="button" id="btn-enviar-prospeccao-comercial" onclick="window.abrirModalEnviarProspeccaoParaComercial(this)" style="display:${window._ehModoProspeccaoCliente() ? 'inline-flex' : 'none'}; background:#0891b2; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#0e7490'" onmouseout="this.style.background='#0891b2'" onfocus="this.blur()">
+                        <i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> Enviar para Comercial
+                    </button>
                     <button type="button" id="btn-salvar-cliente-main" onclick="salvarCliente(this)" style="background:#16a34a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
                         <i class="ph ph-check" style="font-size:1rem;"></i> Salvar
                     </button>
@@ -16628,6 +16653,9 @@ window.switchAbaCliente = function(aba) {
         if (actionsGroup) actionsGroup.style.display = 'flex';
         if (btnCad) { btnCad.style.background = '#7048e8'; btnCad.style.color = '#fff'; }
         if (btnHist) { btnHist.style.background = '#e2e8f0'; btnHist.style.color = '#475569'; }
+        if (typeof window.atualizarVisibilidadeBotaoEnviarComercialProspeccao === 'function') {
+            window.atualizarVisibilidadeBotaoEnviarComercialProspeccao();
+        }
     }
 };
 
@@ -16651,6 +16679,9 @@ window.modalSwitchAbaCliente = function(aba) {
         if (actionsGroup) actionsGroup.style.display = 'inline-flex';
         if (btnCad) { btnCad.style.background = '#7048e8'; btnCad.style.color = '#fff'; }
         if (btnHist) { btnHist.style.background = '#e2e8f0'; btnHist.style.color = '#475569'; }
+        if (typeof window.atualizarVisibilidadeBotaoEnviarComercialProspeccao === 'function') {
+            window.atualizarVisibilidadeBotaoEnviarComercialProspeccao();
+        }
     }
 };
 
@@ -17408,6 +17439,8 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
         setElVal('cli-cad-data', dataCadFmt);
 
         // Carregar contatos e acordeões com mesclagem da tabela contatos + JSON
+        window._clienteProspeccaoContatoId = Number(c.prospeccao_contato_id || 0) || null;
+        window._clienteProspeccaoContatoNome = String(c.prospeccao_contato_nome || '').trim();
         try {
             const clientContatos = Array.isArray(c.contatos_tabela) && c.contatos_tabela.length > 0
                 ? c.contatos_tabela
@@ -17428,7 +17461,8 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
                 os: con.email_os === 1 ? 'Sim' : 'Não',
                 contrato: con.email_contrato === 1 ? 'Sim' : 'Não',
                 origem: con.origem || '',
-                inativo: con.inativo === 1 ? 'Sim' : 'Não'
+                inativo: con.inativo === 1 ? 'Sim' : 'Não',
+                contato_comercial_prospeccao: Number(con.contato_comercial_prospeccao) === 1 ? 1 : 0
             }));
 
             _clienteContatos = window._mesclarContatosTabelaComJson(mappedContatos, c.contatos);
@@ -17481,6 +17515,9 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
             window.renderAnexosCliente('main', c.id);
         }
 
+        if (typeof window.atualizarVisibilidadeBotaoEnviarComercialProspeccao === 'function') {
+            window.atualizarVisibilidadeBotaoEnviarComercialProspeccao();
+        }
         if (!silentToast && typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso(`Cliente ${c.codigo} carregado com sucesso!`);
         }
@@ -17493,6 +17530,11 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
 window.limparFormCliente = function() {
     _clienteEditandoId = null;
     _clienteContatos = [];
+    window._clienteProspeccaoContatoId = null;
+    window._clienteProspeccaoContatoNome = '';
+    if (typeof window.atualizarVisibilidadeBotaoEnviarComercialProspeccao === 'function') {
+        window.atualizarVisibilidadeBotaoEnviarComercialProspeccao();
+    }
     window._cliAnexosSalvos = [];
     window._cliAnexosPendentes = [];
     window._cliEnderecosSalvos = [];
@@ -18134,15 +18176,21 @@ window._renderTabelaContatos = function() {
         const refId = Number(c.id || c.identificacao || c.codigo || 0) || 0;
         const safeNome = String(c.nome || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         const badgesHtml = typeof window.obterBadgesOpcoesContato === 'function' ? window.obterBadgesOpcoesContato(c) : '';
+        const ehVerdeComercial = typeof window._contatoEhSelecionadoComercialProspeccao === 'function' && window._contatoEhSelecionadoComercialProspeccao(c, 'main');
+        const bgBase = ehVerdeComercial ? '#dcfce7' : '';
+        const bgHover = ehVerdeComercial ? '#bbf7d0' : '#f8fafc';
+        const badgeComercialHtml = ehVerdeComercial
+            ? `<span style="display:inline-flex; align-items:center; gap:3px; background:#16a34a; color:#fff; font-size:0.68rem; font-weight:700; padding:1px 7px; border-radius:999px; margin-left:6px; vertical-align:middle;"><i class="ph ph-phone-outgoing"></i> Contato Comercial</span>`
+            : '';
         return `
-        <tr onclick="window.abrirContatoDeCliente(${refId}, '${safeNome}', ${idx}, 'main', this)" style="border-bottom:1px solid #f1f5f9; transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''" title="Clique para abrir o cadastro do contato">
+        <tr onclick="window.abrirContatoDeCliente(${refId}, '${safeNome}', ${idx}, 'main', this)" style="border-bottom:1px solid ${ehVerdeComercial ? '#86efac' : '#f1f5f9'}; ${ehVerdeComercial ? 'background:#dcfce7; border-left:4px solid #16a34a;' : ''} transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='${bgHover}'" onmouseout="this.style.background='${bgBase}'" title="Clique para abrir o cadastro do contato">
             <td style="padding:0.75rem 1rem; word-break:break-word;">
-                <span style="color:#2563eb; font-weight:600; cursor:pointer; text-decoration:underline;">${c.nome}</span>
+                <span style="color:${ehVerdeComercial ? '#14532d' : '#2563eb'}; font-weight:700; cursor:pointer; text-decoration:underline;">${c.nome}</span>${badgeComercialHtml}
                 ${badgesHtml ? `<div style="margin-top:4px;">${badgesHtml}</div>` : ''}
             </td>
-            <td style="padding:0.75rem 1rem; color:#475569; white-space:nowrap;">${c.cargo || c.departamento || '—'}</td>
-            <td style="padding:0.75rem 1rem; color:#475569; white-space:nowrap;">${c.celular || c.telefone || c.telefone_ramal || '—'}</td>
-            <td style="padding:0.75rem 1rem; color:#475569; word-break:break-all;">${c.email || '—'}</td>
+            <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; white-space:nowrap;">${c.cargo || c.departamento || '—'}</td>
+            <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; white-space:nowrap;">${c.celular || c.telefone || c.telefone_ramal || '—'}</td>
+            <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; word-break:break-all;">${c.email || '—'}</td>
             <td style="padding:0.75rem 1rem; text-align:center; white-space:nowrap;">
                 <button onclick="event.stopPropagation(); removerContato(${idx})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#fa5252'; this.style.color='#fff';" onmouseout="this.style.background='#ffe3e3'; this.style.color='#e03131';" title="Remover Contato">
                     <i class="ph ph-trash" style="font-size:0.95rem;"></i>
@@ -18402,7 +18450,8 @@ window.modalSalvarNovoContato = async function() {
                             os: con.email_os === 1 ? 'Sim' : 'Não',
                             contrato: con.email_contrato === 1 ? 'Sim' : 'Não',
                             origem: con.origem || 'Cadastro de Contatos',
-                            inativo: con.inativo === 1 ? 'Sim' : 'Não'
+                            inativo: con.inativo === 1 ? 'Sim' : 'Não',
+                            contato_comercial_prospeccao: Number(con.contato_comercial_prospeccao) === 1 ? 1 : 0
                         }))
                         : [];
                     _clienteContatos = window._mesclarContatosTabelaComJson(contatosDaTabela, c.contatos);
@@ -44031,6 +44080,262 @@ window.verificarAlertaAntifraudeContratoAoAbrir = function(prop) {
         window.exibirPopupAlertaAntifraudeContrato(alerta);
     } catch (_) {}
 };
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PROSPECÇÃO -> ENVIAR PARA COMERCIAL (SELEÇÃO DE CONTATO COM LINHA VERDE E
+   NOTIFICAÇÃO POR E-MAIL + POPUP PARA O GESTOR DO DEPARTAMENTO COMERCIAL)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+window.atualizarVisibilidadeBotaoEnviarComercialProspeccao = function() {
+    const btn = document.getElementById('btn-enviar-prospeccao-comercial');
+    if (!btn) return;
+    const ehProsp = typeof window._ehModoProspeccaoCliente === 'function' && window._ehModoProspeccaoCliente();
+    btn.style.display = ehProsp ? 'inline-flex' : 'none';
+};
+
+window._contatoEhSelecionadoComercialProspeccao = function(c, escopo = 'main') {
+    if (!c) return false;
+    if (Number(c.contato_comercial_prospeccao) === 1) return true;
+    const refId = Number(c.id || c.identificacao || c.codigo || 0) || 0;
+    const alvoId = escopo === 'modal'
+        ? (Number(window._modalClienteProspeccaoContatoId || 0) || 0)
+        : (Number(window._clienteProspeccaoContatoId || 0) || 0);
+    if (alvoId > 0 && refId > 0 && alvoId === refId) return true;
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const alvoNome = norm(escopo === 'modal' ? window._modalClienteProspeccaoContatoNome : window._clienteProspeccaoContatoNome);
+    if (alvoNome && norm(c.nome) === alvoNome) return true;
+    return false;
+};
+
+window.abrirModalEnviarProspeccaoParaComercial = async function(btnTriggerEl = null) {
+    if (!_clienteEditandoId) {
+        Swal.fire({
+            icon: 'warning',
+            title: 'Salve o Cliente Primeiro',
+            text: 'Salve o cadastro do cliente e adicione o contato na seção Contatos antes de clicar em Enviar para Comercial.',
+            confirmButtonColor: '#0891b2'
+        });
+        return;
+    }
+
+    if (btnTriggerEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnTriggerEl, 'Carregando...');
+    }
+    try {
+        // Atualizar lista de contatos do cliente a partir do servidor para garantir que recém-criados estejam presentes
+        try {
+            const cFresh = await apiGet(`/clientes/${_clienteEditandoId}`);
+            if (cFresh) {
+                window._clienteProspeccaoContatoId = Number(cFresh.prospeccao_contato_id || 0) || null;
+                window._clienteProspeccaoContatoNome = String(cFresh.prospeccao_contato_nome || '').trim();
+                const mappedFresh = Array.isArray(cFresh.contatos_tabela)
+                    ? cFresh.contatos_tabela.map(con => ({
+                        id: con.id,
+                        identificacao: con.codigo || '',
+                        nome: con.nome || '',
+                        departamento: con.departamento || '',
+                        celular: con.celular || con.telefone || '',
+                        telefone_ramal: con.telefone ? (con.ramal ? `${con.telefone} Ramal ${con.ramal}` : con.telefone) : '',
+                        email: con.email || '',
+                        dono: con.representante || '',
+                        cargo: con.cargo || '',
+                        situacao: con.inativo === 1 ? 'Inativo' : 'Ativo',
+                        nfe: con.email_nfe === 1 ? 'Sim' : 'Não',
+                        cobranca: con.email_cobranca === 1 ? 'Sim' : 'Não',
+                        os: con.email_os === 1 ? 'Sim' : 'Não',
+                        contrato: con.email_contrato === 1 ? 'Sim' : 'Não',
+                        origem: con.origem || '',
+                        inativo: con.inativo === 1 ? 'Sim' : 'Não',
+                        contato_comercial_prospeccao: Number(con.contato_comercial_prospeccao) === 1 ? 1 : 0
+                    }))
+                    : [];
+                _clienteContatos = window._mesclarContatosTabelaComJson(mappedFresh, cFresh.contatos);
+                if (typeof window._renderTabelaContatos === 'function') window._renderTabelaContatos();
+            }
+        } catch (_) {}
+    } finally {
+        if (btnTriggerEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnTriggerEl);
+        }
+    }
+
+    const contatosLista = Array.isArray(_clienteContatos) ? _clienteContatos.filter(c => c && String(c.nome || '').trim()) : [];
+    if (contatosLista.length === 0) {
+        const resSemCt = await Swal.fire({
+            icon: 'info',
+            title: 'Nenhum Contato Cadastrado',
+            html: 'Para enviar esta prospecção ao Comercial, cadastre primeiro pelo menos um <strong>Contato</strong> vinculado a este cliente.',
+            showCancelButton: true,
+            confirmButtonColor: '#2563eb',
+            confirmButtonText: '+ Novo Contato',
+            cancelButtonText: 'Fechar'
+        });
+        if (resSemCt.isConfirmed && typeof window.encaminharNovoContato === 'function') {
+            window.encaminharNovoContato();
+        }
+        return;
+    }
+
+    let idxPreSel = contatosLista.findIndex(c => window._contatoEhSelecionadoComercialProspeccao(c, 'main'));
+    if (idxPreSel < 0 && contatosLista.length === 1) idxPreSel = 0;
+
+    window._prospEnvioContatosModalList = contatosLista;
+    window._prospEnvioContatoIdxSel = idxPreSel;
+
+    const razaoTela = (document.getElementById('cli-razao-social')?.value || document.getElementById('cli-nome-fantasia')?.value || 'Cliente').trim();
+    const grupoTela = (document.getElementById('cli-grupo')?.value || '').trim();
+    const nomeClienteExib = typeof window.formatarNomeClienteComIcone === 'function'
+        ? window.formatarNomeClienteComIcone(razaoTela, grupoTela)
+        : razaoTela;
+    const esc = _escHtmlProp;
+
+    Swal.fire({
+        width: '660px',
+        title: 'Enviar para Comercial',
+        showConfirmButton: false,
+        showCloseButton: true,
+        html: `
+            <div style="text-align:left; font-family:'Inter',sans-serif;">
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:0.84rem; color:#1e293b;">
+                    <div><strong style="color:#475569;">Cliente:</strong> <strong>${esc(nomeClienteExib)}</strong></div>
+                    <div style="font-size:0.77rem; color:#64748b; margin-top:3px;">Selecione abaixo o contato com quem o Comercial deve entrar em contato (ele ficará destacado em verde no cadastro do cliente):</div>
+                </div>
+                <div style="margin-bottom:10px; position:relative;">
+                    <i class="ph ph-magnifying-glass" style="position:absolute; left:11px; top:50%; transform:translateY(-50%); color:#64748b; font-size:0.95rem;"></i>
+                    <input type="text" id="inp-busca-contato-enviar-comercial" autocomplete="off"
+                        oninput="window._renderOpcoesContatosPopupEnviarComercial(this.value)"
+                        placeholder="Pesquisar contato por nome, cargo, telefone ou e-mail..."
+                        style="width:100%; height:38px; padding:6px 12px 6px 34px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; box-sizing:border-box; outline:none; text-transform:none !important;">
+                </div>
+                <div id="lista-contatos-enviar-comercial-box" style="max-height:300px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding-right:2px;"></div>
+                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px; padding-top:12px; border-top:1px solid #e2e8f0;">
+                    <button type="button" onclick="Swal.close()" style="background:#e2e8f0; color:#334155; border:none; height:38px; padding:0 16px; border-radius:7px; font-weight:700; font-size:0.83rem; cursor:pointer;">
+                        Cancelar
+                    </button>
+                    <button type="button" id="btn-confirmar-envio-prospeccao-comercial" onclick="window._confirmarEnvioProspeccaoComercial(this)"
+                        style="background:#0891b2; color:#ffffff; border:none; height:38px; padding:0 18px; border-radius:7px; font-weight:800; font-size:0.84rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                        <i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> Enviar para Comercial
+                    </button>
+                </div>
+            </div>
+        `,
+        didOpen: () => {
+            window._renderOpcoesContatosPopupEnviarComercial('');
+            setTimeout(() => document.getElementById('inp-busca-contato-enviar-comercial')?.focus(), 60);
+        }
+    });
+};
+
+window._renderOpcoesContatosPopupEnviarComercial = function(termo = '') {
+    const box = document.getElementById('lista-contatos-enviar-comercial-box');
+    if (!box) return;
+    const lista = Array.isArray(window._prospEnvioContatosModalList) ? window._prospEnvioContatosModalList : [];
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const q = norm(termo);
+    const esc = _escHtmlProp;
+
+    const filtrados = lista
+        .map((c, idx) => ({ c, idx }))
+        .filter(({ c }) => {
+            if (!q) return true;
+            const alvo = norm(`${c.nome || ''} ${c.cargo || ''} ${c.departamento || ''} ${c.celular || ''} ${c.telefone || ''} ${c.telefone_ramal || ''} ${c.email || ''}`);
+            return alvo.includes(q);
+        });
+
+    if (filtrados.length === 0) {
+        box.innerHTML = `<div style="padding:18px; text-align:center; color:#94a3b8; font-size:0.84rem; border:1px dashed #cbd5e1; border-radius:8px;">Nenhum contato encontrado para "${esc(termo)}".</div>`;
+        return;
+    }
+
+    box.innerHTML = filtrados.map(({ c, idx }) => {
+        const ativo = Number(window._prospEnvioContatoIdxSel) === idx;
+        const cargoTxt = c.cargo || c.departamento || '';
+        const foneTxt = c.celular || c.telefone || c.telefone_ramal || 'Sem telefone';
+        const emailTxt = c.email || '';
+        return `
+            <div role="button" tabindex="0"
+                onclick="window._selecionarContatoPopupEnviarComercial(${idx})"
+                onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window._selecionarContatoPopupEnviarComercial(${idx});}"
+                style="display:flex; align-items:center; gap:11px; padding:11px 13px; border-radius:8px; cursor:pointer; border:${ativo ? '2px solid #16a34a' : '1px solid #cbd5e1'}; background:${ativo ? '#dcfce7' : '#ffffff'}; transition:all 0.15s; user-select:none;">
+                <div style="width:20px; height:20px; border-radius:999px; border:2px solid ${ativo ? '#16a34a' : '#94a3b8'}; background:${ativo ? '#16a34a' : '#fff'}; color:#fff; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+                    ${ativo ? '<i class="ph ph-check" style="font-size:0.75rem; font-weight:800;"></i>' : ''}
+                </div>
+                <div style="min-width:0; flex:1;">
+                    <div style="font-size:0.87rem; font-weight:800; color:${ativo ? '#14532d' : '#0f172a'}; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span>${esc(c.nome || '—')}</span>
+                        ${cargoTxt ? `<span style="font-size:0.73rem; font-weight:600; color:${ativo ? '#166534' : '#64748b'}; background:${ativo ? '#bbf7d0' : '#f1f5f9'}; padding:1px 8px; border-radius:999px;">${esc(cargoTxt)}</span>` : ''}
+                    </div>
+                    <div style="font-size:0.78rem; color:${ativo ? '#166534' : '#475569'}; margin-top:3px; display:flex; gap:12px; flex-wrap:wrap;">
+                        <span><i class="ph ph-phone"></i> ${esc(foneTxt)}</span>
+                        ${emailTxt ? `<span><i class="ph ph-envelope-simple"></i> ${esc(emailTxt)}</span>` : ''}
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+};
+
+window._selecionarContatoPopupEnviarComercial = function(idx) {
+    window._prospEnvioContatoIdxSel = Number(idx);
+    const qAtual = document.getElementById('inp-busca-contato-enviar-comercial')?.value || '';
+    window._renderOpcoesContatosPopupEnviarComercial(qAtual);
+};
+
+window._confirmarEnvioProspeccaoComercial = async function(btnEl) {
+    const lista = Array.isArray(window._prospEnvioContatosModalList) ? window._prospEnvioContatosModalList : [];
+    const idx = Number(window._prospEnvioContatoIdxSel);
+    if (isNaN(idx) || idx < 0 || !lista[idx]) {
+        alert('Selecione o contato com quem o Comercial deve entrar em contato.');
+        return;
+    }
+    const ct = lista[idx];
+    const refId = Number(ct.id || ct.identificacao || ct.codigo || 0) || null;
+
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Enviando...');
+    }
+    try {
+        const res = await apiPost(`/clientes/${_clienteEditandoId}/enviar-prospeccao-comercial`, {
+            contato_id: refId,
+            contato_nome: ct.nome || '',
+            contato_cargo: ct.cargo || ct.departamento || '',
+            contato_celular: ct.celular || '',
+            contato_telefone: ct.telefone || ct.telefone_ramal || '',
+            contato_email: ct.email || ''
+        });
+        if (!res || !res.success) {
+            throw new Error((res && res.error) || 'Falha ao enviar para o Comercial.');
+        }
+
+        window._clienteProspeccaoContatoId = res.contato_id || refId || null;
+        window._clienteProspeccaoContatoNome = String(res.contato_nome || ct.nome || '').trim();
+        if (Array.isArray(_clienteContatos)) {
+            const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            _clienteContatos = _clienteContatos.map(item => {
+                const itId = Number(item.id || item.identificacao || item.codigo || 0) || 0;
+                const bate = (window._clienteProspeccaoContatoId && itId === Number(window._clienteProspeccaoContatoId))
+                    || (norm(item.nome) === norm(window._clienteProspeccaoContatoNome));
+                return Object.assign({}, item, { contato_comercial_prospeccao: bate ? 1 : 0 });
+            });
+        }
+        if (typeof window._renderTabelaContatos === 'function') {
+            window._renderTabelaContatos();
+        }
+        Swal.close();
+        Swal.fire({
+            icon: 'success',
+            title: 'Enviado para o Comercial!',
+            html: `O contato <strong>${_escHtmlProp(ct.nome || '')}</strong> foi destacado em verde no cliente e o Gestor do Departamento Comercial recebeu o aviso por <strong>e-mail</strong> e <strong>popup</strong>.`,
+            confirmButtonColor: '#16a34a'
+        });
+    } catch (err) {
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
+        alert(err.message || 'Erro ao enviar para o Comercial.');
+    }
+};
+
 
 
 

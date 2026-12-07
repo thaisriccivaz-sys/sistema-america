@@ -17107,9 +17107,9 @@ async function checkUserNotificacoes() {
                 } else if (notif.tipo === 'nova_prospeccao') {
                     bg = '#ecfeff';
                     color = '#0891b2';
-                    icon = 'ph-binoculars';
-                    titulo = 'NOVA PROSPECÇÃO';
-                    navTarget = 'comercial-prospeccao';
+                    icon = 'ph-phone-outgoing';
+                    titulo = 'ENTRAR EM CONTATO — PROSPECÇÃO';
+                    navTarget = 'comercial-clientes';
                 } else {
                     bg = '#f1f5f9'; color = '#475569'; icon = 'ph-bell-ringing'; titulo = 'Notificação'; navTarget = 'dashboard';
                 }
@@ -17459,15 +17459,26 @@ async function checkUserNotificacoes() {
                     const _cliNomeComIcone = (typeof window.formatarNomeClienteComIcone === 'function')
                         ? window.formatarNomeClienteComIcone(_cliNomeCru, dados.grupo_clientes)
                         : _cliNomeCru;
+                    const _ctNome = dados.contato_nome || '';
+                    const _ctFone = dados.contato_telefone || dados.celular || dados.telefone || '';
+                    const _ctEmail = dados.contato_email || '';
+                    const _ctCargo = dados.contato_cargo || '';
                     contentHTML = `
-                        <div style="font-weight:800;font-size:1.05rem;color:${color};margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">
-                            <i class="ph ${icon}"></i> NOVA PROSPECÇÃO${dados.codigo ? ' — CÓD. ' + _escPop(dados.codigo) : ''}
+                        <div style="font-weight:800;font-size:1.02rem;color:${color};margin-bottom:6px;text-transform:uppercase;letter-spacing:0.35px;">
+                            <i class="ph ${icon}"></i> ENTRAR EM CONTATO${dados.codigo ? ' — CLIENTE CÓD. ' + _escPop(dados.codigo) : ''}
                         </div>
-                        <div style="color:#0f172a;font-size:0.9rem;margin-bottom:4px;"><b>Cliente:</b> ${_escPop(_cliNomeComIcone)}</div>
-                        ${dados.cpf_cnpj ? `<div style="color:#0f172a;font-size:0.86rem;margin-bottom:4px;"><b>CPF / CNPJ:</b> ${_escPop(dados.cpf_cnpj)}</div>` : ''}
-                        ${(dados.celular || dados.telefone) ? `<div style="color:#0f172a;font-size:0.86rem;margin-bottom:4px;"><b>Contato:</b> ${_escPop(dados.celular || dados.telefone)}</div>` : ''}
-                        ${dados.cidade_uf ? `<div style="color:#0f172a;font-size:0.86rem;margin-bottom:4px;"><b>Cidade / UF:</b> ${_escPop(dados.cidade_uf)}</div>` : ''}
-                        <div style="color:#64748b;font-size:0.82rem;margin-top:4px;"><b>Cadastrado por:</b> ${_escPop(dados.criado_por || '—')}${dados.data_hora ? ' · ' + _escPop(dados.data_hora) : ''}</div>
+                        <div style="color:#334155;font-size:0.82rem;font-weight:600;margin-bottom:6px;">Prospecção encaminhada ao Comercial para entrar em contato:</div>
+                        <div style="color:#0f172a;font-size:0.9rem;margin-bottom:3px;"><b>Cliente:</b> ${_escPop(_cliNomeComIcone)}</div>
+                        ${dados.cpf_cnpj ? `<div style="color:#0f172a;font-size:0.84rem;margin-bottom:3px;"><b>CPF / CNPJ:</b> ${_escPop(dados.cpf_cnpj)}</div>` : ''}
+                        ${dados.cidade_uf ? `<div style="color:#0f172a;font-size:0.84rem;margin-bottom:6px;"><b>Cidade / UF:</b> ${_escPop(dados.cidade_uf)}</div>` : ''}
+                        ${_ctNome ? `
+                            <div style="background:#dcfce7;border:1px solid #86efac;border-left:4px solid #16a34a;border-radius:6px;padding:7px 10px;margin:6px 0;font-size:0.84rem;color:#14532d;line-height:1.45;">
+                                <div><b>Falar com:</b> ${_escPop(_ctNome)}${_ctCargo ? ' <span style="color:#166534;">(' + _escPop(_ctCargo) + ')</span>' : ''}</div>
+                                ${_ctFone ? `<div><b>Telefone / Celular:</b> ${_escPop(_ctFone)}</div>` : ''}
+                                ${_ctEmail ? `<div><b>E-mail:</b> ${_escPop(_ctEmail)}</div>` : ''}
+                            </div>
+                        ` : (_ctFone ? `<div style="color:#0f172a;font-size:0.86rem;margin-bottom:4px;"><b>Contato:</b> ${_escPop(_ctFone)}</div>` : '')}
+                        <div style="color:#64748b;font-size:0.8rem;margin-top:4px;"><b>Enviado por:</b> ${_escPop(dados.enviado_por || dados.criado_por || '—')}${dados.data_hora ? ' · ' + _escPop(dados.data_hora) : ''}</div>
                     `;
                 } else {
                     contentHTML = `
@@ -17493,7 +17504,7 @@ async function checkUserNotificacoes() {
                 } else if (notif.tipo === 'nova_prospeccao') {
                     const _cliProspId = Number(dados.cliente_id) || 0;
                     btnOnClick = _cliProspId
-                        ? `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); navigateTo('comercial-prospeccao'); setTimeout(function(){ if(typeof window.switchAbaCliente === 'function') window.switchAbaCliente('cadastro'); if(typeof window.carregarClienteParaEdicao === 'function') window.carregarClienteParaEdicao(${_cliProspId}); }, 450);`
+                        ? `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); navigateTo('comercial-clientes'); setTimeout(function(){ if(typeof window.switchAbaCliente === 'function') window.switchAbaCliente('cadastro'); if(typeof window.carregarClienteParaEdicao === 'function') window.carregarClienteParaEdicao(${_cliProspId}); }, 450);`
                         : `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); navigateTo('comercial-prospeccao');`;
                 } else if (notif.tipo === 'novo_sinistro' && dados.colaborador_id) {
                     btnOnClick = `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); window.verProntuarioColaborador('${dados.colaborador_id}', 'Sinistros');`;

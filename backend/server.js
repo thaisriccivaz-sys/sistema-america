@@ -52938,6 +52938,20 @@ db.run("ALTER TABLE clientes ADD COLUMN info_especifica_comercial TEXT DEFAULT '
     console.error('[Migration] clientes.info_especifica_comercial:', err.message);
   }
 });
+// Migrations idempotentes: envio da Prospecção para o Comercial e contato destacado em verde
+[
+  "ALTER TABLE clientes ADD COLUMN prospeccao_contato_id INTEGER DEFAULT NULL",
+  "ALTER TABLE clientes ADD COLUMN prospeccao_contato_nome TEXT DEFAULT ''",
+  "ALTER TABLE clientes ADD COLUMN prospeccao_enviado_comercial_em TEXT DEFAULT NULL",
+  "ALTER TABLE clientes ADD COLUMN prospeccao_enviado_comercial_por TEXT DEFAULT ''",
+  "ALTER TABLE contatos ADD COLUMN contato_comercial_prospeccao INTEGER DEFAULT 0"
+].forEach((sqlMig) => {
+  db.run(sqlMig, (err) => {
+    if (err && !String(err.message || '').includes('duplicate column')) {
+      console.error('[Migration] prospeccao_comercial:', err.message);
+    }
+  });
+});
 
 // GET /api/clientes - Listar todos os clientes (otimizado com LEFT JOIN indexado)
 app.get('/api/clientes', authenticateToken, (req, res) => {
@@ -54657,106 +54671,7 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
         }
         const newClientId = this.lastID;
         syncEnderecoFaturamentoCliente(newClientId, () => {
-          if (Number(d.origem_prospeccao) === 1 || d.origem_prospeccao === true) {
-            try {
-              const limparEmojiGrupoCli = (txt) => String(txt == null ? '' : txt).replace(/^[💎🥇🥈🥉]\s*/u, '').trim();
-              const obterIconeGrupoCli = (grp) => {
-                const g = String(grp || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-                if (g === 'diamante') return '💎 ';
-                if (g === 'ouro') return '🥇 ';
-                if (g === 'prata') return '🥈 ';
-                if (g === 'bronze') return '🥉 ';
-                return '';
-              };
-              const razaoLimpa = limparEmojiGrupoCli(d.nome_razao_social || d.nome_fantasia || 'Novo Cliente');
-              const fantasiaLimpa = limparEmojiGrupoCli(d.nome_fantasia || '');
-              const iconeGrupo = obterIconeGrupoCli(d.grupo_clientes);
-              const razaoComIconeInterno = iconeGrupo + razaoLimpa;
-              const usuarioCadastrou = String(d.criado_por || (req.user && (req.user.nome || req.user.username)) || 'Sistema').trim();
-              const dataHoraFmt = agora
-                ? `${agora.substring(8, 10)}/${agora.substring(5, 7)}/${agora.substring(0, 4)} às ${agora.substring(11, 16)}`
-                : '';
-              const cidadeUfStr = [String(d.municipio || '').trim(), String(d.uf || '').trim()].filter(Boolean).join(' / ');
-              const msgNotif = `Novo cliente cadastrado em Prospecção: ${razaoComIconeInterno}${d.cpf_cnpj ? ' (' + d.cpf_cnpj + ')' : ''}.`;
-              const dadosJson = JSON.stringify({
-                cliente_id: newClientId,
-                codigo: codigo || '',
-                grupo_clientes: String(d.grupo_clientes || '').trim(),
-                nome_razao_social: razaoLimpa,
-                nome_fantasia: fantasiaLimpa,
-                cpf_cnpj: String(d.cpf_cnpj || '').trim(),
-                telefone: String(d.telefone || '').trim(),
-                celular: String(d.celular || '').trim(),
-                email: String(d.email || '').trim(),
-                cidade_uf: cidadeUfStr,
-                ramo_atividade: String(d.ramo_atividade || '').trim(),
-                atendente: String(d.atendente || '').trim(),
-                criado_por: usuarioCadastrou,
-                data_hora: dataHoraFmt
-              });
-
-              db.all("SELECT DISTINCT usuario_id FROM config_notificacoes WHERE tipo = ?", ['nova_prospeccao'], (errCN, rowsCN) => {
-                if (!errCN && Array.isArray(rowsCN) && rowsCN.length > 0) {
-                  rowsCN.forEach((r) => {
-                    db.run(
-                      "INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados) VALUES (?, ?, ?, ?)",
-                      [r.usuario_id, 'nova_prospeccao', msgNotif, dadosJson],
-                      () => {}
-                    );
-                  });
-                }
-              });
-
-              const escHtmlMail = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-              const logoPath = require('path').join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
-              const systemUrl = (typeof obterUrlPublicaSistema === 'function') ? obterUrlPublicaSistema(process.env.BASE_URL) : 'https://fluxoar.com.br';
-              const subject = `🔭 Nova Prospecção Cadastrada - ${razaoLimpa}`;
-              const enderecoCompleto = [
-                [String(d.endereco || '').trim(), String(d.numero || '').trim()].filter(Boolean).join(', '),
-                String(d.complemento || '').trim(),
-                String(d.bairro || '').trim(),
-                cidadeUfStr,
-                String(d.cep || '').trim() ? `CEP ${String(d.cep).trim()}` : ''
-              ].filter(Boolean).join(' — ');
-              const obsLimpa = String(d.observacoes || '').trim();
-              const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
-                <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
-                  <img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:600px;height:auto;display:block;">
-                </div>
-                <div style="padding:24px;">
-                  <div style="background:#0891b2;border-radius:10px;padding:14px 20px;margin-bottom:20px;text-align:center;">
-                    <span style="color:#fff;font-size:1.15rem;font-weight:800;">🔭 Nova Prospecção Cadastrada</span>
-                  </div>
-                  <p style="color:#334155;font-size:0.95rem;">Um novo cliente foi adicionado na tela de <strong>Prospecção</strong> do Comercial:</p>
-                  <div style="background:#ecfeff;border-left:4px solid #0891b2;padding:14px 16px;border-radius:6px;margin:16px 0;font-size:0.9rem;color:#1e293b;line-height:1.6;">
-                    <div><strong>Código:</strong> ${escHtmlMail(codigo || '—')}</div>
-                    <div><strong>Nome / Razão Social:</strong> ${escHtmlMail(razaoLimpa)}</div>
-                    ${fantasiaLimpa ? `<div><strong>Nome Fantasia:</strong> ${escHtmlMail(fantasiaLimpa)}</div>` : ''}
-                    <div><strong>CPF / CNPJ:</strong> ${escHtmlMail(d.cpf_cnpj || '—')}</div>
-                    <div><strong>Telefone:</strong> ${escHtmlMail(d.telefone || '—')}</div>
-                    <div><strong>Celular / WhatsApp:</strong> ${escHtmlMail(d.celular || '—')}</div>
-                    ${d.email ? `<div><strong>E-mail:</strong> ${escHtmlMail(d.email)}</div>` : ''}
-                    ${enderecoCompleto ? `<div><strong>Endereço:</strong> ${escHtmlMail(enderecoCompleto)}</div>` : ''}
-                    ${d.ramo_atividade ? `<div><strong>Ramo de Atividade:</strong> ${escHtmlMail(d.ramo_atividade)}</div>` : ''}
-                    ${d.atendente ? `<div><strong>Atendente:</strong> ${escHtmlMail(d.atendente)}</div>` : ''}
-                    <div><strong>Cadastrado por:</strong> ${escHtmlMail(usuarioCadastrou)}</div>
-                    ${dataHoraFmt ? `<div><strong>Data e Hora:</strong> ${escHtmlMail(dataHoraFmt)}</div>` : ''}
-                    ${obsLimpa ? `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #67e8f9;white-space:pre-wrap;"><strong>Observações:</strong><br>${escHtmlMail(obsLimpa)}</div>` : ''}
-                  </div>
-                  <div style="text-align:center;margin-top:22px;">
-                    <a href="${systemUrl}" style="background:#0891b2;color:#fff;text-decoration:none;padding:10px 22px;border-radius:6px;font-weight:700;font-size:0.9rem;display:inline-block;">Acessar Sistema</a>
-                  </div>
-                </div>
-              </div>`;
-              sendEmailParaNotificados('nova_prospeccao', {
-                subject,
-                html,
-                attachments: [{ filename: 'logo-header.png', path: logoPath, cid: 'empresa-logo' }]
-              });
-            } catch (notifErr) {
-              console.error('[NOVA PROSPECCAO NOTIF] Erro ao disparar notificação:', notifErr);
-            }
-          }
+          // Regra: não enviar e-mail nem popup ao adicionar um novo cliente; o envio ocorre exclusivamente pelo botão "Enviar para Comercial" na Prospecção.
           res.json({ success: true, id: newClientId, codigo });
         });
       });
@@ -54799,6 +54714,292 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
     );
   } else {
     proceedCreate();
+  }
+});
+
+// POST /api/clientes/:id/enviar-prospeccao-comercial - Seleciona contato (linha verde) e avisa Gestor do Comercial por e-mail e popup
+app.post('/api/clientes/:id/enviar-prospeccao-comercial', authenticateToken, async (req, res) => {
+  try {
+    const paramId = req.params.id;
+    const body = req.body || {};
+    const reqContatoId = Number(body.contato_id || 0) || null;
+    const reqContatoNome = String(body.contato_nome || '').trim();
+
+    const qGet = (sql, params = []) => new Promise((resolve, reject) => {
+      db.get(sql, params, (e, r) => (e ? reject(e) : resolve(r || null)));
+    });
+    const qAll = (sql, params = []) => new Promise((resolve, reject) => {
+      db.all(sql, params, (e, r) => (e ? reject(e) : resolve(Array.isArray(r) ? r : [])));
+    });
+    const qRun = (sql, params = []) => new Promise((resolve, reject) => {
+      db.run(sql, params, function (e) { e ? reject(e) : resolve(this); });
+    });
+
+    const cliRow = await qGet(
+      'SELECT * FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
+      [paramId, paramId, paramId]
+    );
+    if (!cliRow || !cliRow.id) {
+      return res.status(404).json({ error: 'Cliente não encontrado. Salve o cliente antes de enviar para o Comercial.' });
+    }
+
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const contatosDb = await qAll('SELECT * FROM contatos WHERE cliente_id = ? ORDER BY id ASC', [cliRow.id]);
+
+    let ctSelecionadoDb = null;
+    if (reqContatoId) {
+      ctSelecionadoDb = contatosDb.find(c => Number(c.id) === reqContatoId || Number(c.codigo) === reqContatoId) || null;
+    }
+    if (!ctSelecionadoDb && reqContatoNome) {
+      ctSelecionadoDb = contatosDb.find(c => norm(c.nome) === norm(reqContatoNome)) || null;
+    }
+
+    const nomeCtFinal = String((ctSelecionadoDb && ctSelecionadoDb.nome) || reqContatoNome || '').trim();
+    if (!nomeCtFinal) {
+      return res.status(400).json({ error: 'Selecione o contato com quem o Comercial deve entrar em contato.' });
+    }
+    const idCtFinal = ctSelecionadoDb ? Number(ctSelecionadoDb.id) : (reqContatoId || null);
+    const cargoCtFinal = String((ctSelecionadoDb && (ctSelecionadoDb.cargo || ctSelecionadoDb.departamento)) || body.contato_cargo || '').trim();
+    const celularCtFinal = String((ctSelecionadoDb && ctSelecionadoDb.celular) || body.contato_celular || '').trim();
+    const telefoneCtFinal = String((ctSelecionadoDb && ctSelecionadoDb.telefone) || body.contato_telefone || '').trim();
+    const emailCtFinal = String((ctSelecionadoDb && ctSelecionadoDb.email) || body.contato_email || '').trim();
+    const foneExibCt = celularCtFinal || telefoneCtFinal || '';
+
+    const agora = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+    const usuarioEnviou = String((ctxUser && ctxUser.nome_colaborador) || (req.user && (req.user.nome || req.user.username)) || 'Sistema').trim();
+
+    await qRun('UPDATE contatos SET contato_comercial_prospeccao = 0 WHERE cliente_id = ?', [cliRow.id]);
+    if (ctSelecionadoDb && ctSelecionadoDb.id) {
+      await qRun('UPDATE contatos SET contato_comercial_prospeccao = 1, atualizado_em = ? WHERE id = ?', [agora, ctSelecionadoDb.id]);
+    }
+
+    let contatosJsonArr = [];
+    try {
+      const parsed = JSON.parse(cliRow.contatos || '[]');
+      if (Array.isArray(parsed)) contatosJsonArr = parsed;
+    } catch (_) {
+      contatosJsonArr = [];
+    }
+    if (contatosJsonArr.length > 0) {
+      contatosJsonArr = contatosJsonArr.map(item => {
+        if (!item || typeof item !== 'object') return item;
+        const itemId = Number(item.id || item.identificacao || item.codigo || 0) || 0;
+        const bate = (idCtFinal && itemId === Number(idCtFinal)) || (norm(item.nome) && norm(item.nome) === norm(nomeCtFinal));
+        return Object.assign({}, item, { contato_comercial_prospeccao: bate ? 1 : 0 });
+      });
+    }
+
+    await qRun(
+      `UPDATE clientes
+       SET prospeccao_contato_id = ?,
+           prospeccao_contato_nome = ?,
+           prospeccao_enviado_comercial_em = ?,
+           prospeccao_enviado_comercial_por = ?,
+           contatos = ?,
+           atualizado_em = ?
+       WHERE id = ?`,
+      [idCtFinal, nomeCtFinal, agora, usuarioEnviou, JSON.stringify(contatosJsonArr), agora, cliRow.id]
+    );
+
+    // Resolver Gestor do Departamento do Comercial (e-mail + usuario_id para popup)
+    const matchNomeFlex = (a, b) => {
+      const sa = norm(a).replace(/[._-]+/g, ' ').trim();
+      const sb = norm(b).replace(/[._-]+/g, ' ').trim();
+      if (!sa || !sb) return false;
+      if (sa === sb || sa.includes(sb) || sb.includes(sa)) return true;
+      const pa = sa.split(/\s+/).filter(x => x.length >= 2);
+      const pb = sb.split(/\s+/).filter(x => x.length >= 2);
+      return (pa.length >= 2 && pb.length >= 2 && pa[0] === pb[0] && pa[pa.length - 1] === pb[pb.length - 1]);
+    };
+
+    const [usuarios, colabs, emailsCorp, departamentos] = await Promise.all([
+      qAll('SELECT id, username, nome, email, ativo FROM usuarios WHERE COALESCE(ativo, 1) = 1'),
+      qAll('SELECT id, nome_completo, email, email_corporativo, departamento FROM colaboradores'),
+      qAll("SELECT email, colaborador_id, colaborador_nome FROM emails_corporativos WHERE status = 'ativo'"),
+      qAll('SELECT id, nome, responsavel_id, responsavel_nome FROM departamentos')
+    ]);
+
+    const resolverDestinatarioGestor = (termoNome, colabIdHint) => {
+      const tNorm = norm(termoNome);
+      let colab = colabIdHint ? (colabs.find(c => Number(c.id) === Number(colabIdHint)) || null) : null;
+      if (!colab && tNorm) {
+        colab = colabs.find(c => norm(c.nome_completo) === tNorm) || colabs.find(c => matchNomeFlex(tNorm, c.nome_completo)) || null;
+      }
+      let user = tNorm
+        ? (usuarios.find(u => norm(u.username) === tNorm || norm(u.nome) === tNorm) || usuarios.find(u => matchNomeFlex(tNorm, u.nome) || matchNomeFlex(tNorm, u.username)) || null)
+        : null;
+      const ec = colab ? (emailsCorp.find(e => Number(e.colaborador_id) === Number(colab.id)) || emailsCorp.find(e => matchNomeFlex(e.colaborador_nome, colab.nome_completo))) : null;
+      if (!user && colab) {
+        const emCand = norm((ec && ec.email) || colab.email_corporativo || colab.email || '');
+        if (emCand) {
+          user = usuarios.find(u => norm(u.email) === emCand || norm(u.username) === emCand) || null;
+        }
+        if (!user) {
+          user = usuarios.find(u => matchNomeFlex(colab.nome_completo, u.nome) || matchNomeFlex(colab.nome_completo, u.username)) || null;
+        }
+      }
+      let email = (ec && ec.email) || (colab && colab.email_corporativo) || (user && user.email) || (colab && colab.email) || null;
+      if (email) email = String(email).trim().toLowerCase();
+      const nomeExib = (colab && colab.nome_completo) || (user && user.nome) || termoNome || 'Gestor Comercial';
+      return { usuario_id: user ? Number(user.id) : null, email, nome: nomeExib };
+    };
+
+    const deptosComercial = departamentos.filter(d => norm(d.nome) === 'comercial')
+      .concat(departamentos.filter(d => norm(d.nome) !== 'comercial' && norm(d.nome).includes('comercial')));
+
+    const userIdsNotificar = new Set();
+    const emailsNotificar = new Set();
+    const nomesGestores = [];
+
+    for (const dep of deptosComercial) {
+      if (!dep.responsavel_id && !String(dep.responsavel_nome || '').trim()) continue;
+      const infoG = resolverDestinatarioGestor(dep.responsavel_nome || '', dep.responsavel_id || null);
+      if (infoG.usuario_id) userIdsNotificar.add(infoG.usuario_id);
+      if (infoG.email && infoG.email.includes('@')) emailsNotificar.add(infoG.email);
+      if (infoG.nome && !nomesGestores.includes(infoG.nome)) nomesGestores.push(infoG.nome);
+    }
+
+    // Fallback seguro caso o departamento Comercial não tenha responsável vinculado
+    if (userIdsNotificar.size === 0 && emailsNotificar.size === 0) {
+      const cfgRows = await qAll("SELECT DISTINCT usuario_id FROM config_notificacoes WHERE tipo = 'nova_prospeccao'");
+      cfgRows.forEach(r => { if (r.usuario_id) userIdsNotificar.add(Number(r.usuario_id)); });
+      const infoFallback = resolverDestinatarioGestor('thais.ricci', null);
+      if (infoFallback.usuario_id) userIdsNotificar.add(infoFallback.usuario_id);
+      if (infoFallback.email && infoFallback.email.includes('@')) emailsNotificar.add(infoFallback.email);
+    }
+
+    const limparEmojiGrupoCli = (txt) => String(txt == null ? '' : txt).replace(/^[💎🥇🥈🥉]\s*/u, '').trim();
+    const obterIconeGrupoCli = (grp) => {
+      const g = norm(grp);
+      if (g === 'diamante') return '💎 ';
+      if (g === 'ouro') return '🥇 ';
+      if (g === 'prata') return '🥈 ';
+      if (g === 'bronze') return '🥉 ';
+      return '';
+    };
+
+    const razaoLimpa = limparEmojiGrupoCli(cliRow.nome_razao_social || cliRow.nome_fantasia || 'Cliente');
+    const fantasiaLimpa = limparEmojiGrupoCli(cliRow.nome_fantasia || '');
+    const iconeGrupo = obterIconeGrupoCli(cliRow.grupo_clientes);
+    const razaoComIconeInterno = iconeGrupo + razaoLimpa;
+    const dataHoraFmt = `${agora.substring(8, 10)}/${agora.substring(5, 7)}/${agora.substring(0, 4)} às ${agora.substring(11, 16)}`;
+    const cidadeUfStr = [String(cliRow.municipio || '').trim(), String(cliRow.uf || '').trim()].filter(Boolean).join(' / ');
+
+    const msgNotif = `Entrar em contato com o cliente ${razaoComIconeInterno} — Falar com: ${nomeCtFinal}${foneExibCt ? ' (' + foneExibCt + ')' : ''}.`;
+    const dadosJson = JSON.stringify({
+      cliente_id: cliRow.id,
+      codigo: cliRow.codigo || '',
+      grupo_clientes: String(cliRow.grupo_clientes || '').trim(),
+      nome_razao_social: razaoLimpa,
+      nome_fantasia: fantasiaLimpa,
+      cpf_cnpj: String(cliRow.cpf_cnpj || '').trim(),
+      telefone: String(cliRow.telefone || '').trim(),
+      celular: String(cliRow.celular || '').trim(),
+      email: String(cliRow.email || '').trim(),
+      cidade_uf: cidadeUfStr,
+      ramo_atividade: String(cliRow.ramo_atividade || '').trim(),
+      atendente: String(cliRow.atendente || '').trim(),
+      contato_id: idCtFinal,
+      contato_nome: nomeCtFinal,
+      contato_cargo: cargoCtFinal,
+      contato_telefone: foneExibCt,
+      contato_email: emailCtFinal,
+      enviado_por: usuarioEnviou,
+      criado_por: usuarioEnviou,
+      data_hora: dataHoraFmt,
+      eh_envio_comercial: true
+    });
+
+    for (const uid of userIdsNotificar) {
+      await qRun(
+        'INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados) VALUES (?, ?, ?, ?)',
+        [uid, 'nova_prospeccao', msgNotif, dadosJson]
+      ).catch(() => {});
+    }
+
+    if (emailsNotificar.size > 0) {
+      const escHtmlMail = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const logoPath = require('path').join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
+      const systemUrl = (typeof obterUrlPublicaSistema === 'function') ? obterUrlPublicaSistema(process.env.BASE_URL) : 'https://fluxoar.com.br';
+      const subject = `📞 Prospecção Enviada para Comercial — Entrar em Contato: ${razaoLimpa}`;
+      const enderecoCompleto = [
+        [String(cliRow.endereco || '').trim(), String(cliRow.numero || '').trim()].filter(Boolean).join(', '),
+        String(cliRow.complemento || '').trim(),
+        String(cliRow.bairro || '').trim(),
+        cidadeUfStr,
+        String(cliRow.cep || '').trim() ? `CEP ${String(cliRow.cep).trim()}` : ''
+      ].filter(Boolean).join(' — ');
+      const obsLimpa = String(cliRow.observacoes || '').trim();
+      const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
+        <div style="text-align:center;background:#fff;border-bottom:1px solid #eee;">
+          <img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:600px;height:auto;display:block;">
+        </div>
+        <div style="padding:24px;">
+          <div style="background:#0891b2;border-radius:10px;padding:14px 20px;margin-bottom:18px;text-align:center;">
+            <span style="color:#fff;font-size:1.12rem;font-weight:800;">📞 Prospecção Enviada para o Comercial</span>
+          </div>
+          <p style="color:#0f172a;font-size:0.95rem;margin-top:0;">Atenção, Gestor Comercial: <strong>é necessário entrar em contato com o cliente abaixo</strong> encaminhado pela tela de Prospecção:</p>
+          <div style="background:#dcfce7;border:1.5px solid #86efac;border-left:5px solid #16a34a;padding:13px 16px;border-radius:6px;margin:14px 0;font-size:0.92rem;color:#14532d;line-height:1.55;">
+            <div style="font-weight:800;font-size:0.82rem;text-transform:uppercase;color:#15803d;margin-bottom:4px;">Contato Selecionado para Atendimento Comercial</div>
+            <div><strong>Nome do Contato:</strong> ${escHtmlMail(nomeCtFinal)}</div>
+            ${cargoCtFinal ? `<div><strong>Cargo / Departamento:</strong> ${escHtmlMail(cargoCtFinal)}</div>` : ''}
+            ${celularCtFinal ? `<div><strong>Celular / WhatsApp:</strong> ${escHtmlMail(celularCtFinal)}</div>` : ''}
+            ${telefoneCtFinal ? `<div><strong>Telefone:</strong> ${escHtmlMail(telefoneCtFinal)}</div>` : ''}
+            ${emailCtFinal ? `<div><strong>E-mail:</strong> ${escHtmlMail(emailCtFinal)}</div>` : ''}
+          </div>
+          <div style="background:#f8fafc;border-left:4px solid #0891b2;padding:14px 16px;border-radius:6px;margin:14px 0;font-size:0.9rem;color:#1e293b;line-height:1.6;">
+            <div><strong>Código do Cliente:</strong> ${escHtmlMail(cliRow.codigo || '—')}</div>
+            <div><strong>Nome / Razão Social:</strong> ${escHtmlMail(razaoLimpa)}</div>
+            ${fantasiaLimpa ? `<div><strong>Nome Fantasia:</strong> ${escHtmlMail(fantasiaLimpa)}</div>` : ''}
+            <div><strong>CPF / CNPJ:</strong> ${escHtmlMail(cliRow.cpf_cnpj || '—')}</div>
+            <div><strong>Telefone Empresa:</strong> ${escHtmlMail(cliRow.telefone || '—')}</div>
+            ${cliRow.celular ? `<div><strong>Celular Empresa:</strong> ${escHtmlMail(cliRow.celular)}</div>` : ''}
+            ${enderecoCompleto ? `<div><strong>Endereço:</strong> ${escHtmlMail(enderecoCompleto)}</div>` : ''}
+            ${cliRow.ramo_atividade ? `<div><strong>Ramo de Atividade:</strong> ${escHtmlMail(cliRow.ramo_atividade)}</div>` : ''}
+            <div><strong>Enviado por:</strong> ${escHtmlMail(usuarioEnviou)} em ${escHtmlMail(dataHoraFmt)}</div>
+            ${obsLimpa ? `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;white-space:pre-wrap;"><strong>Observações:</strong><br>${escHtmlMail(obsLimpa)}</div>` : ''}
+          </div>
+          <div style="text-align:center;margin-top:22px;">
+            <a href="${systemUrl}" style="background:#16a34a;color:#fff;text-decoration:none;padding:10px 22px;border-radius:6px;font-weight:700;font-size:0.9rem;display:inline-block;">Acessar Cliente no Sistema</a>
+          </div>
+        </div>
+      </div>`;
+
+      sendMailHelper({
+        to: Array.from(emailsNotificar).join(', '),
+        subject,
+        html,
+        attachments: [{ filename: 'logo-header.png', path: logoPath, cid: 'empresa-logo' }]
+      }).catch(mailErr => {
+        console.error('[PROSPECCAO ENVIAR COMERCIAL] Erro ao enviar e-mail:', mailErr.message);
+      });
+    }
+
+    await qRun(
+      `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual)
+       VALUES (?, 'Clientes', ?, 'Enviar Prospecção para Comercial', ?, ?)`,
+      [
+        usuarioEnviou,
+        cliRow.id,
+        cliRow.prospeccao_contato_nome || '—',
+        `Contato selecionado: ${nomeCtFinal}${foneExibCt ? ' (' + foneExibCt + ')' : ''}`
+      ]
+    ).catch(() => {});
+
+    res.json({
+      success: true,
+      cliente_id: cliRow.id,
+      contato_id: idCtFinal,
+      contato_nome: nomeCtFinal,
+      enviado_em: agora,
+      gestores_notificados: nomesGestores,
+      qtd_popups: userIdsNotificar.size,
+      qtd_emails: emailsNotificar.size
+    });
+  } catch (err) {
+    console.error('[ENVIAR PROSPECCAO COMERCIAL] Erro:', err);
+    res.status(500).json({ error: err.message || 'Erro ao enviar prospecção para o Comercial.' });
   }
 });
 
