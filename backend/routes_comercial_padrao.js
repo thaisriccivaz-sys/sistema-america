@@ -64,10 +64,30 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
             tamanho_bytes INTEGER DEFAULT 0,
             r2_key TEXT,
             file_path TEXT,
+            escopo TEXT DEFAULT 'biblioteca',
+            exclusivo_texto_id INTEGER DEFAULT NULL,
             criado_por TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )`);
+
+        db.run(`ALTER TABLE comercial_padrao_midias ADD COLUMN escopo TEXT DEFAULT 'biblioteca'`, () => {});
+        db.run(`ALTER TABLE comercial_padrao_midias ADD COLUMN exclusivo_texto_id INTEGER DEFAULT NULL`, (errAlter) => {
+            if (!errAlter) {
+                // Migração única retroativa: mídias sem pasta que foram anexadas diretamente a um único texto ficam exclusivas daquele texto
+                db.run(
+                    `UPDATE comercial_padrao_midias
+                     SET escopo = 'texto',
+                         exclusivo_texto_id = (
+                             SELECT tm.texto_id FROM comercial_padrao_texto_midia tm
+                             WHERE tm.midia_id = comercial_padrao_midias.id LIMIT 1
+                         )
+                     WHERE pasta_id IS NULL
+                       AND (SELECT COUNT(*) FROM comercial_padrao_texto_midia tm WHERE tm.midia_id = comercial_padrao_midias.id) = 1`,
+                    () => {}
+                );
+            }
+        });
 
         db.run(`CREATE TABLE IF NOT EXISTS comercial_padrao_texto_midia (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -267,13 +287,34 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
     async function sincronizarMidiasDoTexto(textoId, midiaIds) {
         const tId = parseInt(textoId, 10);
         if (!tId) return;
+
+        // Mídias exclusivas que pertenciam anteriormente a este texto
+        const exclusivasAntigas = await dbAll(
+            `SELECT id FROM comercial_padrao_midias WHERE escopo = 'texto' AND exclusivo_texto_id = ?`,
+            [tId]
+        );
+
         await dbRun('DELETE FROM comercial_padrao_texto_midia WHERE texto_id = ?', [tId]);
         const ids = parseIdsArray(midiaIds);
+        const setNovos = new Set(ids);
+
         for (const mId of ids) {
             await dbRun(
                 'INSERT OR IGNORE INTO comercial_padrao_texto_midia (texto_id, midia_id) VALUES (?, ?)',
                 [tId, mId]
             );
+            // Caso a mídia tenha sido anexada exclusivamente dentro deste modal de texto, amarra ao textoId
+            await dbRun(
+                `UPDATE comercial_padrao_midias SET exclusivo_texto_id = ? WHERE id = ? AND escopo = 'texto'`,
+                [tId, mId]
+            );
+        }
+
+        // Remove do banco SQLite (mantendo R2 intacto!) anexos exclusivos que o usuário desanexou deste texto
+        for (const oldRow of exclusivasAntigas) {
+            if (!setNovos.has(Number(oldRow.id))) {
+                await dbRun(`DELETE FROM comercial_padrao_midias WHERE id = ? AND escopo = 'texto'`, [oldRow.id]);
+            }
         }
     }
 
@@ -330,6 +371,8 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
                     download_url: `/api/comercial-padrao/midias/${m.id}/download`,
                     eh_imagem: ehMidiaImagem(m.mime_type, nomeOriginal),
                     eh_pdf: ehMidiaPdf(m.mime_type, nomeOriginal),
+                    escopo: m.escopo || 'biblioteca',
+                    exclusivo_texto_id: m.exclusivo_texto_id || null,
                     criado_por: m.criado_por || '',
                     created_at: m.created_at,
                     updated_at: m.updated_at,
@@ -495,7 +538,9 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         try {
             const id = parseInt(req.params.id, 10);
             if (!id) return res.status(400).json({ error: 'ID de texto inválido.' });
+            // Remove vínculos e eventuais anexos exclusivos deste texto do banco SQLite (arquivos no Cloudflare R2 permanecem intactos!)
             await dbRun('DELETE FROM comercial_padrao_texto_midia WHERE texto_id = ?', [id]);
+            await dbRun(`DELETE FROM comercial_padrao_midias WHERE escopo = 'texto' AND exclusivo_texto_id = ?`, [id]);
             await dbRun('DELETE FROM comercial_padrao_textos WHERE id = ?', [id]);
             res.json({ ok: true });
         } catch (err) {
@@ -504,17 +549,35 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
         }
     });
 
+    function middlewareUploadMidias(req, res, next) {
+        uploadMidias.array('arquivos', 50)(req, res, (err) => {
+            if (err) {
+                const msg = err.code === 'LIMIT_FILE_SIZE'
+                    ? 'O arquivo excede o tamanho máximo permitido (60 MB).'
+                    : ('Erro ao receber arquivos enviados: ' + (err.message || 'falha no upload'));
+                return res.status(400).json({ error: msg });
+            }
+            next();
+        });
+    }
+
     // ── UPLOAD MÚLTIPLO DE MÍDIAS (Seleção múltipla, Drag & Drop e Ctrl+V) ────
-    app.post('/api/comercial-padrao/midias/upload', authenticateToken, exigirPermissaoEdicao, uploadMidias.array('arquivos', 50), async (req, res) => {
+    app.post('/api/comercial-padrao/midias/upload', authenticateToken, exigirPermissaoEdicao, middlewareUploadMidias, async (req, res) => {
         try {
             const arquivos = Array.isArray(req.files) ? req.files : [];
             if (arquivos.length === 0) {
                 return res.status(400).json({ error: 'Nenhuma mídia recebida para envio.' });
             }
 
+            const escopoRaw = String((req.body && req.body.escopo) || 'biblioteca').trim().toLowerCase();
+            const escopo = escopoRaw === 'texto' ? 'texto' : 'biblioteca';
             const pastaIdRaw = req.body ? req.body.pasta_id : null;
-            const pastaId = pastaIdRaw ? (parseInt(pastaIdRaw, 10) || null) : null;
+            const pastaId = escopo === 'texto' ? null : (pastaIdRaw ? (parseInt(pastaIdRaw, 10) || null) : null);
             const textoIds = parseIdsArray(req.body ? req.body.texto_ids : null);
+            const exclusivoRaw = req.body ? req.body.exclusivo_texto_id : null;
+            const exclusivoTextoId = escopo === 'texto'
+                ? ((exclusivoRaw ? (parseInt(exclusivoRaw, 10) || null) : null) || (textoIds.length === 1 ? textoIds[0] : null))
+                : null;
             const tituloUnico = req.body && req.body.titulo ? String(req.body.titulo).trim() : '';
             const usuario = obterNomeUsuarioReq(req);
             const r2Pronto = Boolean(r2 && typeof r2.isReady === 'function' && r2.isReady());
@@ -551,9 +614,9 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
 
                 const ins = await dbRun(
                     `INSERT INTO comercial_padrao_midias
-                        (pasta_id, titulo, original_name, mime_type, tamanho_bytes, r2_key, file_path, criado_por)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [pastaId, tituloMidia, originalName, contentType, file.size || file.buffer.length || 0, r2Key, localPath, usuario]
+                        (pasta_id, titulo, original_name, mime_type, tamanho_bytes, r2_key, file_path, escopo, exclusivo_texto_id, criado_por)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [pastaId, tituloMidia, originalName, contentType, file.size || file.buffer.length || 0, r2Key, localPath, escopo, exclusivoTextoId, usuario]
                 );
 
                 const midiaId = ins.lastID;
@@ -567,6 +630,8 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
                 const row = await dbGet('SELECT * FROM comercial_padrao_midias WHERE id = ?', [midiaId]);
                 criadas.push({
                     ...row,
+                    escopo,
+                    exclusivo_texto_id: exclusivoTextoId,
                     arquivo_url: `/api/comercial-padrao/midias/${midiaId}/arquivo`,
                     download_url: `/api/comercial-padrao/midias/${midiaId}/download`,
                     eh_imagem: ehMidiaImagem(contentType, originalName),

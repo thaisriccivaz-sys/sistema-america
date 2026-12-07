@@ -20,11 +20,18 @@
         carregando: false,
         enviandoMidias: false,
         modalTextoAberto: false,
+        modalTextoIdAtual: null,
         modalTextoMidiasSel: new Set(),
+        modalTextoRascunhoUploadIds: new Set(),
+        mostrarVincBibliotecaNoTexto: false,
         modalVincMidiasTextoId: null,
         podeEditarServidor: null,
         blobUrlsCache: {}
     };
+
+    function ehMidiaBiblioteca(m) {
+        return Boolean(m && m.escopo !== 'texto' && !m.exclusivo_texto_id);
+    }
 
     function usuarioPodeEditarPadrao() {
         if (window.isTopAdmin) return true;
@@ -250,41 +257,25 @@
         return `
             <div style="font-family:'Inter',sans-serif;">
                 <!-- Cabeçalho da Tela Padrão -->
-                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:1rem;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 18px;box-shadow:0 1px 3px rgba(15,23,42,0.03);">
-                    <div style="display:flex;align-items:center;gap:12px;">
-                        <div style="width:44px;height:44px;border-radius:12px;background:#f3f0ff;color:#7048e8;display:flex;align-items:center;justify-content:center;font-size:1.45rem;flex-shrink:0;border:1px solid #e5dbff;">
+                <div style="display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-bottom:1rem;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 18px;box-shadow:0 1px 3px rgba(15,23,42,0.03);">
+                    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                        <div style="width:40px;height:40px;border-radius:11px;background:#f3f0ff;color:#7048e8;display:flex;align-items:center;justify-content:center;font-size:1.35rem;flex-shrink:0;border:1px solid #e5dbff;">
                             <i class="ph ph-chat-teardrop-text"></i>
                         </div>
-                        <div>
-                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                                <h2 style="margin:0;font-size:1.25rem;font-weight:800;color:#0f172a;letter-spacing:-0.01em;">Padrão — Textos e Mídias</h2>
-                                <span id="cp-badge-modo-visualizacao" style="display:${podeEd ? 'none' : 'inline-flex'};align-items:center;gap:4px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:2px 10px;font-size:0.73rem;font-weight:700;">
-                                    <i class="ph ph-eye"></i> Somente Visualização
-                                </span>
-                            </div>
-                            <p id="cp-header-subtitle" style="margin:2px 0 0 0;font-size:0.83rem;color:#64748b;">${podeEd ? 'Textos prontos para copiar e enviar ao cliente, mídias por pastas (multi-upload ou <b>Ctrl+V</b>) e vínculos entre textos e mídias.' : 'Consulte pastas, copie textos e imagens e baixe mídias (imagens e PDFs) prontos para envio ao cliente.'}</p>
-                        </div>
+                        <h2 style="margin:0;font-size:1.22rem;font-weight:800;color:#0f172a;letter-spacing:-0.01em;">Padrão — Textos e Mídias</h2>
+                        <span id="cp-badge-modo-visualizacao" style="display:${podeEd ? 'none' : 'inline-flex'};align-items:center;gap:4px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:2px 10px;font-size:0.73rem;font-weight:700;">
+                            <i class="ph ph-eye"></i> Somente Visualização
+                        </span>
                     </div>
 
-                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                        <!-- Alternador de visualização -->
-                        <div style="display:inline-flex;background:#f1f5f9;padding:3px;border-radius:10px;border:1px solid #e2e8f0;">
-                            <button type="button" id="cp-tab-btn-textos" onclick="window._cpMudarAba('textos')" style="border:none;padding:6px 12px;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
-                                <i class="ph ph-article"></i> Textos <span id="cp-badge-count-textos" style="background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:0.72rem;">0</span>
-                            </button>
-                            <button type="button" id="cp-tab-btn-midias" onclick="window._cpMudarAba('midias')" style="border:none;padding:6px 12px;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
-                                <i class="ph ph-images"></i> Mídias <span id="cp-badge-count-midias" style="background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:0.72rem;">0</span>
-                            </button>
-                        </div>
-
-                        <button type="button" id="cp-btn-header-novo-texto" onclick="window._cpAbrirModalTexto(null)" style="background:#7048e8;color:#fff;border:none;border-radius:9px;padding:8px 14px;font-size:0.83rem;font-weight:700;cursor:pointer;display:${podeEd ? 'inline-flex' : 'none'};align-items:center;gap:6px;box-shadow:0 2px 6px rgba(112,72,232,0.22);">
-                            <i class="ph-bold ph-plus"></i> Novo Texto
+                    <!-- Abas Textos e Mídias alinhadas à esquerda embaixo do título -->
+                    <div style="display:inline-flex;background:#f1f5f9;padding:3px;border-radius:10px;border:1px solid #e2e8f0;">
+                        <button type="button" id="cp-tab-btn-textos" onclick="window._cpMudarAba('textos')" style="border:none;padding:6px 14px;border-radius:8px;font-size:0.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
+                            <i class="ph ph-article"></i> Textos <span id="cp-badge-count-textos" style="background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:0.72rem;">0</span>
                         </button>
-
-                        <label id="cp-btn-header-upload" style="background:#0f766e;color:#fff;border:none;border-radius:9px;padding:8px 14px;font-size:0.83rem;font-weight:700;cursor:pointer;display:${podeEd ? 'inline-flex' : 'none'};align-items:center;gap:6px;margin:0;box-shadow:0 2px 6px rgba(15,118,110,0.2);">
-                            <i class="ph-bold ph-upload-simple"></i> Incluir Mídias
-                            <input type="file" id="cp-header-file-input" multiple accept="image/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" style="display:none;" onchange="window._cpEnviarArquivosInput(this, 'cp-btn-header-upload')">
-                        </label>
+                        <button type="button" id="cp-tab-btn-midias" onclick="window._cpMudarAba('midias')" style="border:none;padding:6px 14px;border-radius:8px;font-size:0.82rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
+                            <i class="ph ph-images"></i> Mídias <span id="cp-badge-count-midias" style="background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:0.72rem;">0</span>
+                        </button>
                     </div>
                 </div>
 
@@ -296,18 +287,8 @@
 
     function atualizarPermissoesHeaderDom() {
         const podeEd = usuarioPodeEditarPadrao();
-        const btnNovoTxt = document.getElementById('cp-btn-header-novo-texto');
-        if (btnNovoTxt) btnNovoTxt.style.display = podeEd ? 'inline-flex' : 'none';
-        const btnUpload = document.getElementById('cp-btn-header-upload');
-        if (btnUpload) btnUpload.style.display = podeEd ? 'inline-flex' : 'none';
         const badgeVis = document.getElementById('cp-badge-modo-visualizacao');
         if (badgeVis) badgeVis.style.display = podeEd ? 'none' : 'inline-flex';
-        const subEl = document.getElementById('cp-header-subtitle');
-        if (subEl) {
-            subEl.innerHTML = podeEd
-                ? 'Textos prontos para copiar e enviar ao cliente, mídias por pastas (multi-upload ou <b>Ctrl+V</b>) e vínculos entre textos e mídias.'
-                : 'Consulte pastas, copie textos e imagens e baixe mídias (imagens e PDFs) prontos para envio ao cliente.';
-        }
     }
 
     function atualizarBotoesAbas() {
@@ -322,7 +303,7 @@
         const bTxt = document.getElementById('cp-badge-count-textos');
         if (bTxt) bTxt.textContent = String(state.textos.length);
         const bMid = document.getElementById('cp-badge-count-midias');
-        if (bMid) bMid.textContent = String(state.midias.length);
+        if (bMid) bMid.textContent = String(state.midias.filter(ehMidiaBiblioteca).length);
     }
 
     // ── Carregar dados do Backend ─────────────────────────────────────────────
@@ -449,10 +430,14 @@
                         <i class="ph-fill ph-images" style="color:#0f766e;font-size:1.2rem;"></i>
                         <span style="font-weight:800;font-size:0.98rem;color:#0f172a;">Mídias (Imagens e PDFs)</span>
                     </div>
-                    ${podeEd ? `<div style="display:flex;align-items:center;gap:6px;">
+                    ${podeEd ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         <button type="button" onclick="window._cpAbrirModalPasta('midia', null)" style="background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;border-radius:8px;padding:5px 10px;font-size:0.78rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
                             <i class="ph-bold ph-folder-plus"></i> Nova Pasta
                         </button>
+                        <label id="cp-btn-painel-upload" style="background:#0f766e;color:#fff;border:none;border-radius:8px;padding:5px 11px;font-size:0.78rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin:0;">
+                            <i class="ph-bold ph-plus"></i> Adicionar Mídias
+                            <input type="file" multiple accept="image/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" style="display:none;" onchange="window._cpEnviarArquivosInput(this, 'cp-btn-painel-upload')">
+                        </label>
                     </div>` : ''}
                 </div>
 
@@ -529,7 +514,7 @@
         const container = document.getElementById(tipo === 'texto' ? 'cp-lista-pastas-texto' : 'cp-lista-pastas-midia');
         if (!container) return;
 
-        const itensFonte = tipo === 'texto' ? state.textos : state.midias;
+        const itensFonte = tipo === 'texto' ? state.textos : state.midias.filter(ehMidiaBiblioteca);
         const selecionada = tipo === 'texto' ? state.pastaTextoSelecionada : state.pastaMidiaSelecionada;
         const termo = normBusca(tipo === 'texto' ? state.buscaPastaTexto : state.buscaPastaMidia);
 
@@ -702,50 +687,95 @@
                 </div>
             `;
         }).join('');
+
+        if (typeof window.hidratarMiniaturasDocumentos === 'function') {
+            window.hidratarMiniaturasDocumentos(container);
+        }
+    }
+
+    function montarImgMiniaturaMidiaHtml(m, opts = {}) {
+        const nomeLimpo = normNomeArq(m.titulo || m.original_name, 'Mídia');
+        const urlArq = montarUrlMidia(m, 'inline');
+        const cacheKey = 'cp-midia-' + m.id;
+        const largura = opts.largura || '48px';
+        const altura = opts.altura || '52px';
+        const borderRadius = opts.borderRadius || '7px';
+        const onClickJs = opts.onClickJs !== undefined ? opts.onClickJs : `window._cpVisualizarMidia(${m.id})`;
+
+        if (typeof window.montarHtmlMiniaturaDocumento === 'function') {
+            return window.montarHtmlMiniaturaDocumento({
+                url: urlArq,
+                nome: nomeLimpo,
+                mimeType: m.mime_type,
+                ehImagem: m.eh_imagem,
+                ehPdf: m.eh_pdf,
+                cacheKey,
+                largura,
+                altura,
+                borderRadius,
+                objectFit: 'cover',
+                onClickJs
+            });
+        }
+
+        const nomeHtml = escHtml(nomeLimpo);
+        const clickAttr = onClickJs ? ` onclick="${onClickJs}"` : '';
+        if (m.eh_imagem) {
+            return `<img src="${escHtml(urlArq)}" alt="${nomeHtml}" loading="lazy"${clickAttr} style="width:${largura};height:${altura};object-fit:cover;border-radius:${borderRadius};border:1px solid #cbd5e1;flex-shrink:0;cursor:pointer;">`;
+        }
+        return `<img src="" data-pdf-thumb-url="${escHtml(urlArq)}" data-pdf-thumb-key="${escHtml(cacheKey)}" alt="${nomeHtml}"${clickAttr} style="width:${largura};height:${altura};object-fit:cover;object-position:top center;border-radius:${borderRadius};border:1px solid #fca5a5;background:#fff;flex-shrink:0;cursor:pointer;">`;
     }
 
     function renderMiniaturaMidiaVinculadaHtml(m) {
         const nomeLimpo = normNomeArq(m.titulo || m.original_name, 'Mídia');
         const nomeHtml = escHtml(nomeLimpo);
-        const urlArq = montarUrlMidia(m, 'inline');
+        const thumbHtml = montarImgMiniaturaMidiaHtml(m, { largura: '48px', altura: '52px', borderRadius: '7px' });
 
         if (m.eh_imagem) {
             return `
-                <div style="display:inline-flex;align-items:center;gap:7px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:9px;padding:4px 8px 4px 4px;max-width:100%;">
-                    <img src="${escHtml(urlArq)}" alt="${nomeHtml}" onclick="window._cpAmpliarImagem(${m.id})"
-                        style="width:32px;height:32px;object-fit:cover;border-radius:6px;cursor:zoom-in;border:1px solid #e2e8f0;flex-shrink:0;" title="Clique para ampliar">
-                    <span style="font-size:0.75rem;font-weight:600;color:#334155;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${nomeHtml}">${nomeHtml}</span>
-                    <button type="button" onclick="window._cpCopiarImagem(${m.id}, this)" title="Copiar imagem para colar (Ctrl+V)"
-                        style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:6px;padding:3px 7px;font-size:0.72rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">
-                        <i class="ph-bold ph-copy"></i> Copiar
-                    </button>
-                    <button type="button" onclick="window._cpBaixarMidia(${m.id})" title="Baixar imagem"
-                        style="background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:6px;padding:3px 6px;font-size:0.74rem;cursor:pointer;display:inline-flex;align-items:center;">
-                        <i class="ph-bold ph-download-simple"></i>
-                    </button>
+                <div style="display:inline-flex;align-items:center;gap:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:5px 9px 5px 5px;max-width:100%;">
+                    ${thumbHtml}
+                    <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
+                        <span onclick="window._cpVisualizarMidia(${m.id})" style="font-size:0.76rem;font-weight:700;color:#1e293b;max-width:165px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" title="${nomeHtml}">${nomeHtml}</span>
+                        <div style="display:flex;align-items:center;gap:5px;">
+                            <button type="button" onclick="window._cpCopiarImagem(${m.id}, this)" title="Copiar imagem para colar (Ctrl+V)"
+                                style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:6px;padding:2px 7px;font-size:0.71rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">
+                                <i class="ph-bold ph-copy"></i> Copiar
+                            </button>
+                            <button type="button" onclick="window._cpBaixarMidia(${m.id})" title="Baixar imagem"
+                                style="background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:6px;padding:2px 7px;font-size:0.71rem;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">
+                                <i class="ph-bold ph-download-simple"></i> Baixar
+                            </button>
+                        </div>
+                    </div>
                 </div>
             `;
         }
 
-        // PDF (ou outro documento): apenas baixando (sem botão Copiar imagem!)
+        // PDF (ou outro documento): miniatura real da 1ª página + visualização ao clicar + apenas baixando (sem botão Copiar imagem!)
         return `
-            <div style="display:inline-flex;align-items:center;gap:7px;background:#fff5f5;border:1px solid #fecaca;border-radius:9px;padding:5px 8px;max-width:100%;">
-                <i class="ph-fill ph-file-pdf" style="color:#dc2626;font-size:1.2rem;flex-shrink:0;"></i>
-                <span style="font-size:0.75rem;font-weight:600;color:#7f1d1d;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${nomeHtml}">${nomeHtml}</span>
-                <button type="button" onclick="window._cpBaixarMidia(${m.id})" title="Baixar PDF"
-                    style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:3px 8px;font-size:0.72rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">
-                    <i class="ph-bold ph-download-simple"></i> Baixar PDF
-                </button>
+            <div style="display:inline-flex;align-items:center;gap:8px;background:#fff5f5;border:1px solid #fecaca;border-radius:10px;padding:5px 9px 5px 5px;max-width:100%;">
+                ${thumbHtml}
+                <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
+                    <span onclick="window._cpVisualizarMidia(${m.id})" style="font-size:0.76rem;font-weight:700;color:#7f1d1d;max-width:175px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" title="Clique para visualizar: ${nomeHtml}">${nomeHtml}</span>
+                    <div style="display:flex;align-items:center;gap:5px;">
+                        <button type="button" onclick="window._cpBaixarMidia(${m.id})" title="Baixar PDF"
+                            style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:3px 8px;font-size:0.71rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">
+                            <i class="ph-bold ph-download-simple"></i> Baixar PDF
+                        </button>
+                    </div>
+                </div>
             </div>
         `;
     }
 
-    // ── Renderização da Grade de Mídias ───────────────────────────────────────
+    // ── Renderização da Grade de Mídias (apenas biblioteca da aba Mídias) ─────
     function atualizarListaMidiasDom() {
         const container = document.getElementById('cp-lista-midias-cards');
         if (!container) return;
 
-        if (state.carregando && state.midias.length === 0) {
+        const midiasBib = state.midias.filter(ehMidiaBiblioteca);
+        if (state.carregando && midiasBib.length === 0) {
             container.innerHTML = `<div style="padding:28px;text-align:center;color:#64748b;font-size:0.88rem;"><i class="ph-bold ph-circle-notch ph-spin"></i> Carregando mídias...</div>`;
             return;
         }
@@ -754,7 +784,7 @@
         state.textos.forEach(t => { textosPorId[t.id] = t; });
 
         const q = normBusca(state.buscaMidia);
-        const filtradas = state.midias.filter(m => {
+        const filtradas = midiasBib.filter(m => {
             if (state.pastaMidiaSelecionada === 'sem_pasta' && m.pasta_id) return false;
             if (typeof state.pastaMidiaSelecionada === 'number' && Number(m.pasta_id) !== state.pastaMidiaSelecionada) return false;
             if (state.filtroTipoMidia === 'imagem' && !m.eh_imagem) return false;
@@ -786,18 +816,23 @@
                 ? `<span style="display:inline-flex;align-items:center;gap:3px;background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;border-radius:999px;padding:1px 8px;font-size:0.68rem;font-weight:700;"><i class="ph-fill ph-folder" style="color:${escHtml(pasta.cor || '#0f766e')};"></i> ${escHtml(pasta.nome)}</span>`
                 : `<span style="display:inline-flex;align-items:center;background:#f1f5f9;color:#64748b;border-radius:999px;padding:1px 7px;font-size:0.68rem;font-weight:600;">Sem pasta</span>`;
 
-            const urlArq = montarUrlMidia(m, 'inline');
             const tamStr = formatarBytes(m.tamanho_bytes);
             const textosVinc = (m.texto_ids || []).map(id => textosPorId[id]).filter(Boolean);
+            const thumbCardHtml = montarImgMiniaturaMidiaHtml(m, {
+                largura: '100%',
+                altura: '100%',
+                borderRadius: '0px',
+                onClickJs: ''
+            });
 
             const previewHtml = m.eh_imagem
-                ? `<div onclick="window._cpAmpliarImagem(${m.id})" style="height:145px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in;position:relative;border-bottom:1px solid #e2e8f0;" title="Clique para ampliar imagem">
-                        <img src="${escHtml(urlArq)}" alt="${nomeHtml}" loading="lazy" style="width:100%;height:100%;object-fit:cover;">
-                        <span style="position:absolute;top:7px;left:7px;background:rgba(15,23,42,0.68);color:#fff;border-radius:6px;padding:2px 7px;font-size:0.67rem;font-weight:700;">IMAGEM</span>
+                ? `<div onclick="window._cpVisualizarMidia(${m.id})" style="height:155px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in;position:relative;border-bottom:1px solid #e2e8f0;" title="Clique para ampliar imagem">
+                        ${thumbCardHtml}
+                        <span style="position:absolute;top:7px;left:7px;background:rgba(15,23,42,0.72);color:#fff;border-radius:6px;padding:2px 7px;font-size:0.67rem;font-weight:700;">IMAGEM</span>
                    </div>`
-                : `<div style="height:145px;background:linear-gradient(135deg,#fff5f5,#fee2e2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border-bottom:1px solid #fecaca;position:relative;padding:10px;text-align:center;">
-                        <i class="ph-fill ${m.eh_pdf ? 'ph-file-pdf' : 'ph-file'}" style="font-size:2.9rem;color:#dc2626;"></i>
-                        <span style="font-size:0.72rem;font-weight:800;color:#991b1b;background:#fff;border:1px solid #fca5a5;border-radius:999px;padding:1px 9px;">${m.eh_pdf ? 'PDF' : 'ARQUIVO'}</span>
+                : `<div onclick="window._cpVisualizarMidia(${m.id})" style="height:155px;background:#fef2f2;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer;position:relative;border-bottom:1px solid #fecaca;" title="Clique para visualizar o documento">
+                        ${thumbCardHtml}
+                        <span style="position:absolute;top:7px;left:7px;background:#dc2626;color:#fff;border-radius:6px;padding:2px 8px;font-size:0.67rem;font-weight:800;box-shadow:0 1px 4px rgba(0,0,0,0.2);">${m.eh_pdf ? 'PDF' : 'ARQUIVO'}</span>
                    </div>`;
 
             // Ações principais: Imagem -> Copiar Imagem + Baixar | PDF -> Apenas Baixar (sem botão Copiar!)
@@ -869,6 +904,10 @@
                 </div>
             `;
         }).join('')}</div>`;
+
+        if (typeof window.hidratarMiniaturasDocumentos === 'function') {
+            window.hidratarMiniaturasDocumentos(container);
+        }
     }
 
     // ── Ações de Cópia (Texto e Imagem) e Download ────────────────────────────
@@ -998,6 +1037,45 @@
         a.remove();
     };
 
+    window._cpVisualizarMidia = function (midiaId) {
+        const m = state.midias.find(x => Number(x.id) === Number(midiaId));
+        if (!m) return;
+        if (m.eh_imagem) {
+            window._cpAmpliarImagem(midiaId);
+            return;
+        }
+        const old = document.getElementById('cp-pdf-preview-modal');
+        if (old) old.remove();
+
+        const nomeHtml = escHtml(normNomeArq(m.titulo || m.original_name, 'Documento'));
+        const url = montarUrlMidia(m, 'inline');
+
+        const ov = document.createElement('div');
+        ov.id = 'cp-pdf-preview-modal';
+        ov.className = 'cp-modal-overlay';
+        ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+        ov.innerHTML = `
+            <div style="background:#fff;border-radius:16px;width:92vw;max-width:980px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 25px 60px rgba(0,0,0,0.45);">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
+                    <div style="font-weight:700;font-size:0.95rem;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📄 ${nomeHtml}</div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                        <a href="${escHtml(url)}" target="_blank" rel="noopener" style="background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:8px;padding:6px 11px;font-size:0.79rem;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:5px;">
+                            <i class="ph-bold ph-arrow-square-out"></i> Abrir em nova guia
+                        </a>
+                        <button type="button" onclick="window._cpBaixarMidia(${m.id})" style="background:#dc2626;color:#fff;border:none;border-radius:8px;padding:6px 12px;font-size:0.8rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+                            <i class="ph-bold ph-download-simple"></i> Baixar PDF
+                        </button>
+                        <button type="button" onclick="document.getElementById('cp-pdf-preview-modal')?.remove()" style="background:#e2e8f0;color:#334155;border:none;border-radius:8px;width:32px;height:32px;cursor:pointer;font-size:1.1rem;font-weight:700;">&times;</button>
+                    </div>
+                </div>
+                <div style="background:#334155;height:78vh;display:flex;">
+                    <iframe src="${escHtml(url)}#toolbar=1&navpanes=0" title="${nomeHtml}" style="width:100%;height:100%;border:none;background:#fff;"></iframe>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(ov);
+    };
+
     window._cpAmpliarImagem = function (midiaId) {
         const m = state.midias.find(x => Number(x.id) === Number(midiaId));
         if (!m || !m.eh_imagem) return;
@@ -1075,25 +1153,36 @@
         }
 
         state.enviandoMidias = true;
-        const btnRef = opcoes.btnRef || document.getElementById('cp-lbl-upload-zone') || document.getElementById('cp-btn-header-upload');
+        const escopo = opcoes.escopo === 'texto' ? 'texto' : 'biblioteca';
+        const btnRef = opcoes.btnRef || document.getElementById('cp-lbl-upload-zone') || document.getElementById('cp-btn-painel-upload');
         if (btnRef && typeof window.ativarLoadingBotao === 'function') {
-            window.ativarLoadingBotao(btnRef, `Enviando (${arquivos.length})...`);
+            window.ativarLoadingBotao(btnRef, `Anexando (${arquivos.length})...`);
         }
-        const toastLoad = mostrarToastPadrao(`Enviando ${arquivos.length} mídia(s)...`, 'info');
+        const toastLoad = mostrarToastPadrao(`Enviando ${arquivos.length} arquivo(s)...`, 'info');
 
         try {
-            let pastaDestino = opcoes.pastaId !== undefined ? opcoes.pastaId : null;
-            if (pastaDestino === null) {
-                const selEl = document.getElementById('cp-upload-pasta-destino');
-                if (selEl && selEl.value) {
-                    pastaDestino = parseInt(selEl.value, 10) || null;
-                } else if (typeof state.pastaMidiaSelecionada === 'number') {
-                    pastaDestino = state.pastaMidiaSelecionada;
+            // Pré-gerar miniaturas locais em paralelo para exibição instantânea sem piscar
+            const thumbsLocaisProm = (typeof window.gerarMiniaturaArquivoLocal === 'function')
+                ? Promise.all(arquivos.map(f => window.gerarMiniaturaArquivoLocal(f).catch(() => null)))
+                : Promise.resolve([]);
+
+            let pastaDestino = null;
+            if (escopo === 'biblioteca') {
+                pastaDestino = opcoes.pastaId !== undefined ? opcoes.pastaId : null;
+                if (pastaDestino === null) {
+                    const selEl = document.getElementById('cp-upload-pasta-destino');
+                    if (selEl && selEl.value) {
+                        pastaDestino = parseInt(selEl.value, 10) || null;
+                    } else if (typeof state.pastaMidiaSelecionada === 'number') {
+                        pastaDestino = state.pastaMidiaSelecionada;
+                    }
                 }
             }
 
             const formData = new FormData();
+            formData.append('escopo', escopo);
             if (pastaDestino) formData.append('pasta_id', String(pastaDestino));
+            if (opcoes.exclusivoTextoId) formData.append('exclusivo_texto_id', String(opcoes.exclusivoTextoId));
             if (Array.isArray(opcoes.textoIds) && opcoes.textoIds.length > 0) {
                 formData.append('texto_ids', JSON.stringify(opcoes.textoIds));
             }
@@ -1120,9 +1209,18 @@
             if (!res.ok) throw new Error(data.error || 'Erro ao enviar mídias.');
 
             const criadas = Array.isArray(data.midias) ? data.midias : [];
+            const thumbsLocais = await thumbsLocaisProm;
+            if (typeof window.registrarCacheMiniaturaDocumento === 'function') {
+                criadas.forEach((m, idx) => {
+                    if (m && m.id && thumbsLocais[idx]) {
+                        window.registrarCacheMiniaturaDocumento('cp-midia-' + m.id, thumbsLocais[idx]);
+                    }
+                });
+            }
+
             await carregarDadosPadrao(true);
             if (toastLoad) toastLoad.remove();
-            mostrarToastPadrao(`${criadas.length || arquivos.length} mídia(s) adicionada(s) com sucesso!`);
+            mostrarToastPadrao(`${criadas.length || arquivos.length} arquivo(s) anexado(s) com sucesso!`);
             return criadas;
         } catch (err) {
             if (toastLoad) toastLoad.remove();
@@ -1140,11 +1238,10 @@
         if (!inputEl || !inputEl.files || inputEl.files.length === 0) return;
         const files = Array.from(inputEl.files);
         const btn = btnId ? document.getElementById(btnId) : inputEl.closest('label');
-        inputEl.value = '';
-        const criadas = await enviarListaArquivosMidia(files, { btnRef: btn });
-        if (criadas.length > 0 && btnId === 'cp-btn-header-upload' && state.abaAtiva !== 'midias') {
-            state.abaAtiva = 'midias';
-            renderCorpoPadrao();
+        try {
+            await enviarListaArquivosMidia(files, { btnRef: btn, escopo: 'biblioteca' });
+        } finally {
+            try { inputEl.value = ''; } catch (_) {}
         }
     };
 
@@ -1153,7 +1250,7 @@
         if (zoneEl) zoneEl.classList.remove('drag-over');
         const dt = event.dataTransfer;
         if (!dt || !dt.files || dt.files.length === 0) return;
-        await enviarListaArquivosMidia(dt.files);
+        await enviarListaArquivosMidia(dt.files, { escopo: 'biblioteca' });
     };
 
     window._cpColarDaAreaTransferencia = async function (btnEl) {
@@ -1176,13 +1273,13 @@
                 mostrarToastPadrao('Nenhuma imagem encontrada na área de transferência. Copie uma imagem e pressione Ctrl+V.', 'error');
                 return;
             }
-            await enviarListaArquivosMidia(files, { btnRef: btnEl });
+            await enviarListaArquivosMidia(files, { btnRef: btnEl, escopo: 'biblioteca' });
         } catch (_) {
             mostrarToastPadrao('Pressione Ctrl + V diretamente na tela para colar sua imagem ou arquivo.', 'info');
         }
     };
 
-    // Listener global de Ctrl+V (ativo quando a tela Padrão estiver aberta ou modal da tela Padrão estiver aberto)
+    // Listener global de Ctrl+V (ativo dentro de Mídias ou dentro de um modal de Texto)
     function instalarListenerPasteGlobal() {
         if (window._cpPasteListenerInstalled) return;
         window._cpPasteListenerInstalled = true;
@@ -1193,24 +1290,38 @@
             const telaAtiva = viewEl && viewEl.classList.contains('active');
             const modalTexto = document.getElementById('cp-modal-texto');
             const modalVincMid = document.getElementById('cp-modal-vinc-midias');
-            if (!telaAtiva && !modalTexto && !modalVincMid) return;
+            if (!modalTexto && !modalVincMid && !(telaAtiva && state.abaAtiva === 'midias')) return;
 
             const cd = e.clipboardData;
             if (!cd) return;
 
             const arquivosColados = [];
+            const seenKeys = new Set();
             if (cd.items && cd.items.length > 0) {
                 for (let i = 0; i < cd.items.length; i++) {
                     const it = cd.items[i];
                     if (it.kind === 'file') {
                         const f = it.getAsFile();
-                        if (f) arquivosColados.push(f);
+                        if (f && f.size > 0) {
+                            const k = `${f.name}|${f.size}|${f.type}`;
+                            if (!seenKeys.has(k)) {
+                                seenKeys.add(k);
+                                arquivosColados.push(f);
+                            }
+                        }
                     }
                 }
             }
-            if (arquivosColados.length === 0 && cd.files && cd.files.length > 0) {
+            if (cd.files && cd.files.length > 0) {
                 for (let i = 0; i < cd.files.length; i++) {
-                    arquivosColados.push(cd.files[i]);
+                    const f = cd.files[i];
+                    if (f && f.size > 0) {
+                        const k = `${f.name}|${f.size}|${f.type}`;
+                        if (!seenKeys.has(k)) {
+                            seenKeys.add(k);
+                            arquivosColados.push(f);
+                        }
+                    }
                 }
             }
 
@@ -1219,33 +1330,36 @@
 
             e.preventDefault();
 
-            // Se estiver com o modal de Novo/Editar Texto aberto, faz upload e já seleciona no vínculo desse texto!
+            // Se estiver dentro do modal de Novo/Editar Texto, anexa exclusivamente a este texto!
             if (modalTexto) {
                 const criadas = await enviarListaArquivosMidia(arquivosColados, {
+                    escopo: 'texto',
+                    exclusivoTextoId: state.modalTextoIdAtual || null,
                     btnRef: document.getElementById('cp-modal-txt-upload-lbl')
                 });
-                criadas.forEach(m => state.modalTextoMidiasSel.add(Number(m.id)));
+                criadas.forEach(m => {
+                    state.modalTextoMidiasSel.add(Number(m.id));
+                    state.modalTextoRascunhoUploadIds.add(Number(m.id));
+                });
                 renderSeletorMidiasDentroModalTexto();
                 return;
             }
 
-            // Se estiver com o modal de Vincular Mídias a um Texto aberto, faz upload e já vincula ao texto!
+            // Se estiver dentro do modal rápido de Mídias de um Texto existente, anexa exclusivamente a este texto!
             if (modalVincMid && state.modalVincMidiasTextoId) {
                 const criadas = await enviarListaArquivosMidia(arquivosColados, {
+                    escopo: 'texto',
+                    exclusivoTextoId: state.modalVincMidiasTextoId,
                     textoIds: [state.modalVincMidiasTextoId],
                     btnRef: document.getElementById('cp-vinc-mid-upload-lbl')
                 });
                 criadas.forEach(m => state.modalTextoMidiasSel.add(Number(m.id)));
-                renderListaCheckboxMidiasModal('cp-vinc-midias-lista', 'cp-vinc-midias-busca', 'cp-vinc-midias-pasta');
+                renderListaCheckboxMidiasModal('cp-vinc-midias-lista', 'cp-vinc-midias-busca', 'cp-vinc-midias-pasta', state.modalVincMidiasTextoId);
                 return;
             }
 
-            // Caso padrão na tela: envia direto para a pasta de mídia selecionada e exibe na aba Mídias
-            const criadas = await enviarListaArquivosMidia(arquivosColados);
-            if (criadas.length > 0 && state.abaAtiva !== 'midias') {
-                state.abaAtiva = 'midias';
-                renderCorpoPadrao();
-            }
+            // Aba Mídias aberta: envia direto para a pasta de mídia selecionada na biblioteca
+            await enviarListaArquivosMidia(arquivosColados, { escopo: 'biblioteca' });
         });
     }
 
@@ -1413,8 +1527,8 @@
         }
     };
 
-    // ── Modal: Novo / Editar Texto (+ Vínculo com Mídias e Upload/Ctrl+V direto) ──
-    function renderListaCheckboxMidiasModal(listId, searchInputId, folderSelectId) {
+    // ── Modal: Novo / Editar Texto (+ Anexo exclusivo deste texto com miniatura real e vínculo opcional com Mídias) ──
+    function renderListaCheckboxMidiasModal(listId, searchInputId, folderSelectId, textoIdPermitido = null) {
         const listEl = document.getElementById(listId);
         if (!listEl) return;
 
@@ -1422,6 +1536,9 @@
         const pastaFiltro = document.getElementById(folderSelectId)?.value || 'todas';
 
         const filtradas = state.midias.filter(m => {
+            const pertenceAEsteTexto = textoIdPermitido && Number(m.exclusivo_texto_id) === Number(textoIdPermitido);
+            // Nunca listar mídias que foram anexadas exclusivamente dentro de OUTRO texto
+            if (!ehMidiaBiblioteca(m) && !pertenceAEsteTexto) return false;
             if (pastaFiltro === 'sem_pasta' && m.pasta_id) return false;
             if (pastaFiltro !== 'todas' && pastaFiltro !== 'sem_pasta' && String(m.pasta_id) !== String(pastaFiltro)) return false;
             if (!termo) return true;
@@ -1433,7 +1550,7 @@
         if (countEl) countEl.textContent = `${state.modalTextoMidiasSel.size} selecionada(s)`;
 
         if (filtradas.length === 0) {
-            listEl.innerHTML = `<div style="padding:16px;text-align:center;color:#94a3b8;font-size:0.8rem;">Nenhuma mídia encontrada para este filtro. Você também pode enviar ou colar com <b>Ctrl+V</b> aqui!</div>`;
+            listEl.innerHTML = `<div style="grid-column:1/-1;padding:14px;text-align:center;color:#94a3b8;font-size:0.79rem;">Nenhuma mídia da aba Mídias encontrada para este filtro.</div>`;
             return;
         }
 
@@ -1441,46 +1558,168 @@
             const checked = state.modalTextoMidiasSel.has(Number(m.id));
             const nomeLimpo = normNomeArq(m.titulo || m.original_name, 'Mídia');
             const pastaNome = obterNomePasta(m.pasta_id);
-            const urlArq = montarUrlMidia(m, 'inline');
-
-            const thumb = m.eh_imagem
-                ? `<img src="${escHtml(urlArq)}" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;flex-shrink:0;">`
-                : `<div style="width:36px;height:36px;border-radius:6px;background:#fee2e2;color:#dc2626;display:flex;align-items:center;justify-content:center;font-size:1.25rem;flex-shrink:0;"><i class="ph-fill ph-file-pdf"></i></div>`;
+            const ehExclusiva = !ehMidiaBiblioteca(m);
+            const thumb = montarImgMiniaturaMidiaHtml(m, {
+                largura: '44px',
+                altura: '48px',
+                borderRadius: '6px',
+                onClickJs: ''
+            });
 
             return `
                 <label style="display:flex;align-items:center;gap:9px;padding:7px 9px;border:1.5px solid ${checked ? '#7048e8' : '#e2e8f0'};background:${checked ? '#f3f0ff' : '#fff'};border-radius:9px;cursor:pointer;transition:all 0.12s;">
-                    <input type="checkbox" ${checked ? 'checked' : ''} onchange="window._cpToggleSelMidiaModal(${m.id}, this.checked, '${listId}', '${searchInputId}', '${folderSelectId}')"
+                    <input type="checkbox" ${checked ? 'checked' : ''} onchange="window._cpToggleSelMidiaModal(${m.id}, this.checked, '${listId}', '${searchInputId}', '${folderSelectId}', ${textoIdPermitido ? Number(textoIdPermitido) : 'null'})"
                         style="width:16px;height:16px;accent-color:#7048e8;cursor:pointer;margin:0;flex-shrink:0;">
                     ${thumb}
                     <div style="min-width:0;flex:1;">
-                        <div style="font-size:0.8rem;font-weight:700;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(nomeLimpo)}</div>
-                        <div style="font-size:0.7rem;color:#64748b;">${m.eh_imagem ? '🖼️ Imagem' : '📄 PDF'}${pastaNome ? ' • 📁 ' + escHtml(pastaNome) : ''}</div>
+                        <div style="font-size:0.8rem;font-weight:700;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(nomeLimpo)}">${escHtml(nomeLimpo)}</div>
+                        <div style="font-size:0.7rem;color:#64748b;">${m.eh_imagem ? '🖼️ Imagem' : '📄 PDF'}${ehExclusiva ? ' • 📎 Anexo deste texto' : (pastaNome ? ' • 📁 ' + escHtml(pastaNome) : ' • Biblioteca')}</div>
                     </div>
                 </label>
             `;
         }).join('');
+
+        if (typeof window.hidratarMiniaturasDocumentos === 'function') {
+            window.hidratarMiniaturasDocumentos(listEl);
+        }
     }
 
     function renderSeletorMidiasDentroModalTexto() {
-        renderListaCheckboxMidiasModal('cp-modal-txt-midias-list', 'cp-modal-txt-midias-busca', 'cp-modal-txt-midias-pasta');
+        const anexadasGrid = document.getElementById('cp-modal-txt-anexadas-grid');
+        const countEl = document.getElementById('cp-modal-txt-midias-list-count');
+        const btnToggleBib = document.getElementById('cp-btn-toggle-bib-texto');
+        const boxBib = document.getElementById('cp-box-vinc-biblioteca-texto');
+
+        const midiasPorId = {};
+        state.midias.forEach(m => { midiasPorId[Number(m.id)] = m; });
+        const selecionadas = Array.from(state.modalTextoMidiasSel)
+            .map(id => midiasPorId[Number(id)])
+            .filter(Boolean);
+
+        if (countEl) countEl.textContent = `${selecionadas.length} anexada(s)`;
+
+        if (anexadasGrid) {
+            if (selecionadas.length === 0) {
+                anexadasGrid.innerHTML = `
+                    <div style="grid-column:1/-1;padding:14px 12px;text-align:center;background:#fff;border:1.5px dashed #cbd5e1;border-radius:10px;color:#64748b;font-size:0.8rem;">
+                        Nenhum arquivo anexado a este texto. Clique em <b>+ Anexar Mídia</b> ou pressione <b>Ctrl + V</b> para anexar documentos/imagens exclusivos deste texto.
+                    </div>
+                `;
+            } else {
+                anexadasGrid.innerHTML = selecionadas.map(m => {
+                    const nomeLimpo = normNomeArq(m.titulo || m.original_name, 'Arquivo');
+                    const nomeHtml = escHtml(nomeLimpo);
+                    const ehExclusiva = !ehMidiaBiblioteca(m);
+                    const thumbHtml = montarImgMiniaturaMidiaHtml(m, {
+                        largura: '48px',
+                        altura: '52px',
+                        borderRadius: '7px',
+                        onClickJs: `window._cpVisualizarMidia(${m.id})`
+                    });
+                    return `
+                        <div style="display:flex;align-items:center;gap:9px;padding:7px 9px;background:#fff;border:1.5px solid #d0bfff;border-radius:10px;">
+                            ${thumbHtml}
+                            <div style="min-width:0;flex:1;">
+                                <div onclick="window._cpVisualizarMidia(${m.id})" style="font-size:0.8rem;font-weight:700;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" title="Clique para visualizar: ${nomeHtml}">${nomeHtml}</div>
+                                <div style="font-size:0.7rem;color:#64748b;">${m.eh_imagem ? '🖼️ Imagem' : '📄 PDF'} • ${ehExclusiva ? 'Anexo deste texto' : 'Vinculada de Mídias'}</div>
+                            </div>
+                            <button type="button" onclick="window._cpRemoverMidiaDoModalTexto(${m.id})" title="Remover deste texto"
+                                style="border:none;background:#fef2f2;color:#dc2626;width:26px;height:26px;border-radius:7px;cursor:pointer;font-weight:800;font-size:0.9rem;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;">&times;</button>
+                        </div>
+                    `;
+                }).join('');
+
+                if (typeof window.hidratarMiniaturasDocumentos === 'function') {
+                    window.hidratarMiniaturasDocumentos(anexadasGrid);
+                }
+            }
+        }
+
+        const qtdBib = state.midias.filter(ehMidiaBiblioteca).length;
+        if (btnToggleBib) {
+            btnToggleBib.style.display = qtdBib > 0 ? 'inline-flex' : 'none';
+            btnToggleBib.innerHTML = state.mostrarVincBibliotecaNoTexto
+                ? `<i class="ph-bold ph-caret-up"></i> Ocultar Mídias da Biblioteca`
+                : `<i class="ph-bold ph-link"></i> Vincular da aba Mídias (${qtdBib})`;
+        }
+        if (boxBib) {
+            boxBib.style.display = (state.mostrarVincBibliotecaNoTexto && qtdBib > 0) ? 'block' : 'none';
+            if (state.mostrarVincBibliotecaNoTexto && qtdBib > 0) {
+                renderListaCheckboxMidiasModal('cp-modal-txt-midias-list', 'cp-modal-txt-midias-busca', 'cp-modal-txt-midias-pasta', null);
+            }
+        }
     }
 
-    window._cpToggleSelMidiaModal = function (midiaId, isChecked, listId, searchInputId, folderSelectId) {
+    window._cpToggleVincBibliotecaNoTexto = function () {
+        state.mostrarVincBibliotecaNoTexto = !state.mostrarVincBibliotecaNoTexto;
+        renderSeletorMidiasDentroModalTexto();
+    };
+
+    window._cpRemoverMidiaDoModalTexto = async function (midiaId) {
+        const idNum = Number(midiaId);
+        state.modalTextoMidiasSel.delete(idNum);
+        // Se foi enviada como rascunho ainda não salvo nesta abertura do modal, remove do banco (R2 preservado!)
+        if (state.modalTextoRascunhoUploadIds.has(idNum)) {
+            state.modalTextoRascunhoUploadIds.delete(idNum);
+            try {
+                await fetch(`${getApiBase()}/comercial-padrao/midias/${idNum}`, {
+                    method: 'DELETE',
+                    headers: { 'Authorization': `Bearer ${getToken()}` }
+                });
+                state.midias = state.midias.filter(m => Number(m.id) !== idNum);
+            } catch (_) {}
+        }
+        renderSeletorMidiasDentroModalTexto();
+    };
+
+    window._cpFecharModalTexto = async function (foiSalvo = false) {
+        document.getElementById('cp-modal-texto')?.remove();
+        const rascunhos = Array.from(state.modalTextoRascunhoUploadIds || []);
+        state.modalTextoRascunhoUploadIds = new Set();
+        state.modalTextoIdAtual = null;
+        state.mostrarVincBibliotecaNoTexto = false;
+
+        if (!foiSalvo && rascunhos.length > 0) {
+            for (const mId of rascunhos) {
+                try {
+                    await fetch(`${getApiBase()}/comercial-padrao/midias/${mId}`, {
+                        method: 'DELETE',
+                        headers: { 'Authorization': `Bearer ${getToken()}` }
+                    });
+                } catch (_) {}
+            }
+            await carregarDadosPadrao(true);
+        }
+    };
+
+    window._cpToggleSelMidiaModal = function (midiaId, isChecked, listId, searchInputId, folderSelectId, textoIdPermitido = null) {
         const idNum = Number(midiaId);
         if (isChecked) state.modalTextoMidiasSel.add(idNum);
         else state.modalTextoMidiasSel.delete(idNum);
-        renderListaCheckboxMidiasModal(listId, searchInputId, folderSelectId);
+        if (document.getElementById('cp-modal-texto')) {
+            renderSeletorMidiasDentroModalTexto();
+        } else {
+            renderListaCheckboxMidiasModal(listId, searchInputId, folderSelectId, textoIdPermitido);
+        }
     };
 
     window._cpUploadDentroModalTexto = async function (inputEl) {
         if (!inputEl || !inputEl.files || inputEl.files.length === 0) return;
         const files = Array.from(inputEl.files);
-        inputEl.value = '';
-        const criadas = await enviarListaArquivosMidia(files, {
-            btnRef: document.getElementById('cp-modal-txt-upload-lbl')
-        });
-        criadas.forEach(m => state.modalTextoMidiasSel.add(Number(m.id)));
-        renderSeletorMidiasDentroModalTexto();
+        try {
+            const criadas = await enviarListaArquivosMidia(files, {
+                escopo: 'texto',
+                exclusivoTextoId: state.modalTextoIdAtual || null,
+                btnRef: document.getElementById('cp-modal-txt-upload-lbl')
+            });
+            criadas.forEach(m => {
+                state.modalTextoMidiasSel.add(Number(m.id));
+                state.modalTextoRascunhoUploadIds.add(Number(m.id));
+            });
+            renderSeletorMidiasDentroModalTexto();
+        } finally {
+            try { inputEl.value = ''; } catch (_) {}
+        }
     };
 
     window._cpAbrirModalTexto = function (textoId) {
@@ -1489,6 +1728,9 @@
         if (old) old.remove();
 
         const texto = textoId ? state.textos.find(t => Number(t.id) === Number(textoId)) : null;
+        state.modalTextoIdAtual = texto ? Number(texto.id) : null;
+        state.modalTextoRascunhoUploadIds = new Set();
+        state.mostrarVincBibliotecaNoTexto = false;
         state.modalTextoMidiasSel = new Set((texto && Array.isArray(texto.midia_ids)) ? texto.midia_ids.map(Number) : []);
 
         const pastaInicial = texto
@@ -1508,7 +1750,7 @@
         const ov = document.createElement('div');
         ov.id = 'cp-modal-texto';
         ov.className = 'cp-modal-overlay';
-        ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+        ov.onclick = (e) => { if (e.target === ov) window._cpFecharModalTexto(false); };
         ov.innerHTML = `
             <div style="background:#fff;border-radius:16px;width:100%;max-width:780px;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 25px 60px rgba(15,23,42,0.36);overflow:hidden;">
                 <div style="padding:14px 20px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;background:#f8fafc;flex-shrink:0;">
@@ -1516,7 +1758,7 @@
                         <i class="ph-fill ph-article" style="color:#7048e8;font-size:1.2rem;"></i>
                         ${texto ? 'Editar Texto Padrão' : 'Novo Texto Padrão'}
                     </div>
-                    <button type="button" onclick="document.getElementById('cp-modal-texto')?.remove()" style="border:none;background:#e2e8f0;color:#334155;width:30px;height:30px;border-radius:8px;cursor:pointer;font-weight:700;">&times;</button>
+                    <button type="button" onclick="window._cpFecharModalTexto(false)" style="border:none;background:#e2e8f0;color:#334155;width:30px;height:30px;border-radius:8px;cursor:pointer;font-weight:700;">&times;</button>
                 </div>
 
                 <div style="padding:16px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
@@ -1540,36 +1782,46 @@
                             style="width:100%;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:0.87rem;box-sizing:border-box;resize:vertical;line-height:1.48;outline:none;">${escHtml(texto ? texto.conteudo : '')}</textarea>
                     </div>
 
-                    <!-- Vínculo de Mídias -->
+                    <!-- Mídias anexadas exclusivamente a este texto (+ vínculo opcional com biblioteca de Mídias) -->
                     <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
                             <div style="display:flex;align-items:center;gap:6px;">
-                                <i class="ph-bold ph-link" style="color:#7048e8;"></i>
-                                <span style="font-size:0.82rem;font-weight:800;color:#0f172a;">Vincular Mídias a este Texto</span>
-                                <span id="cp-modal-txt-midias-list-count" style="background:#ede9fe;color:#5f3dc4;border-radius:999px;padding:1px 8px;font-size:0.72rem;font-weight:700;">0 selecionada(s)</span>
+                                <i class="ph-bold ph-paperclip" style="color:#7048e8;"></i>
+                                <span style="font-size:0.82rem;font-weight:800;color:#0f172a;">Mídias deste Texto</span>
+                                <span id="cp-modal-txt-midias-list-count" style="background:#ede9fe;color:#5f3dc4;border-radius:999px;padding:1px 8px;font-size:0.72rem;font-weight:700;">0 anexada(s)</span>
                             </div>
-                            <label id="cp-modal-txt-upload-lbl" style="background:#0f766e;color:#fff;border-radius:7px;padding:5px 10px;font-size:0.75rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin:0;" title="Você também pode colar imagens com Ctrl+V">
-                                <i class="ph-bold ph-upload-simple"></i> + Enviar Nova Mídia (ou Ctrl+V)
-                                <input type="file" multiple accept="image/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" style="display:none;" onchange="window._cpUploadDentroModalTexto(this)">
-                            </label>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <button type="button" id="cp-btn-toggle-bib-texto" onclick="window._cpToggleVincBibliotecaNoTexto()"
+                                    style="background:#fff;color:#5f3dc4;border:1px solid #c4b5fd;border-radius:7px;padding:5px 10px;font-size:0.74rem;font-weight:700;cursor:pointer;display:none;align-items:center;gap:4px;">
+                                    <i class="ph-bold ph-link"></i> Vincular da aba Mídias
+                                </button>
+                                <label id="cp-modal-txt-upload-lbl" style="background:#0f766e;color:#fff;border-radius:7px;padding:5px 10px;font-size:0.75rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin:0;" title="Anexar arquivo exclusivo deste texto (ou colar com Ctrl+V)">
+                                    <i class="ph-bold ph-upload-simple"></i> + Anexar Mídia (ou Ctrl+V)
+                                    <input type="file" multiple accept="image/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" style="display:none;" onchange="window._cpUploadDentroModalTexto(this)">
+                                </label>
+                            </div>
                         </div>
 
-                        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-                            <input type="text" id="cp-modal-txt-midias-busca" placeholder="Pesquisar mídia para vincular..." autocomplete="off"
-                                oninput="window._cpFiltrarMidiasModalTexto()"
-                                style="flex:1;min-width:180px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.8rem;background:#fff;outline:none;">
-                            <select id="cp-modal-txt-midias-pasta" onchange="window._cpFiltrarMidiasModalTexto()"
-                                style="padding:6px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.78rem;background:#fff;">
-                                ${optsFiltroPastaMidia}
-                            </select>
-                        </div>
+                        <div id="cp-modal-txt-anexadas-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;"></div>
 
-                        <div id="cp-modal-txt-midias-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;max-height:190px;overflow-y:auto;"></div>
+                        <div id="cp-box-vinc-biblioteca-texto" style="display:none;margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;">
+                            <div style="font-size:0.75rem;font-weight:700;color:#475569;margin-bottom:6px;">Selecionar mídia compartilhada da aba Mídias:</div>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                                <input type="text" id="cp-modal-txt-midias-busca" placeholder="Pesquisar mídia da aba Mídias..." autocomplete="off"
+                                    oninput="window._cpFiltrarMidiasModalTexto()"
+                                    style="flex:1;min-width:180px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.8rem;background:#fff;outline:none;">
+                                <select id="cp-modal-txt-midias-pasta" onchange="window._cpFiltrarMidiasModalTexto()"
+                                    style="padding:6px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.78rem;background:#fff;">
+                                    ${optsFiltroPastaMidia}
+                                </select>
+                            </div>
+                            <div id="cp-modal-txt-midias-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;max-height:180px;overflow-y:auto;"></div>
+                        </div>
                     </div>
                 </div>
 
                 <div style="padding:12px 20px;border-top:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:flex-end;gap:8px;flex-shrink:0;">
-                    <button type="button" onclick="document.getElementById('cp-modal-texto')?.remove()" style="background:#fff;color:#475569;border:1px solid #cbd5e1;border-radius:9px;padding:8px 15px;font-size:0.84rem;font-weight:600;cursor:pointer;">Cancelar</button>
+                    <button type="button" onclick="window._cpFecharModalTexto(false)" style="background:#fff;color:#475569;border:1px solid #cbd5e1;border-radius:9px;padding:8px 15px;font-size:0.84rem;font-weight:600;cursor:pointer;">Cancelar</button>
                     <button type="button" id="cp-btn-salvar-texto" onclick="window._cpSalvarTexto(${texto ? texto.id : 'null'}, this)"
                         style="background:#7048e8;color:#fff;border:none;border-radius:9px;padding:8px 18px;font-size:0.84rem;font-weight:700;cursor:pointer;">
                         Salvar Texto
@@ -1583,7 +1835,7 @@
     };
 
     window._cpFiltrarMidiasModalTexto = function () {
-        renderSeletorMidiasDentroModalTexto();
+        renderListaCheckboxMidiasModal('cp-modal-txt-midias-list', 'cp-modal-txt-midias-busca', 'cp-modal-txt-midias-pasta', null);
     };
 
     window._cpSalvarTexto = async function (textoId, btnEl) {
@@ -1614,8 +1866,9 @@
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Erro ao salvar texto.');
             if (!textoId) state.abaAtiva = 'textos';
+            state.modalTextoRascunhoUploadIds = new Set();
             await carregarDadosPadrao(true);
-            document.getElementById('cp-modal-texto')?.remove();
+            await window._cpFecharModalTexto(true);
             mostrarToastPadrao(textoId ? 'Texto atualizado!' : 'Texto cadastrado!');
         };
 
@@ -1637,7 +1890,7 @@
         const confirmar = typeof Swal !== 'undefined'
             ? (await Swal.fire({
                 title: 'Excluir texto?',
-                text: `Deseja excluir o texto "${texto.titulo}"? As mídias vinculadas continuarão salvas.`,
+                text: `Deseja excluir o texto "${texto.titulo}"?`,
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonColor: '#ef4444',
@@ -1661,7 +1914,7 @@
         }
     };
 
-    // ── Modal Rápido: Vincular Mídias a um Texto existente ────────────────────
+    // ── Modal Rápido: Mídias de um Texto existente ────────────────────────────
     window._cpAbrirModalVincularMidiasAoTexto = function (textoId) {
         if (!usuarioPodeEditarPadrao()) return;
         const texto = state.textos.find(t => Number(t.id) === Number(textoId));
@@ -1684,7 +1937,7 @@
             <div style="background:#fff;border-radius:15px;width:100%;max-width:680px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 24px 55px rgba(15,23,42,0.35);overflow:hidden;">
                 <div style="padding:14px 18px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;background:#f8fafc;">
                     <div style="font-weight:800;font-size:0.95rem;color:#0f172a;">
-                        🔗 Vincular Mídias ao Texto: <span style="color:#7048e8;">${escHtml(texto.titulo)}</span>
+                        📎 Mídias do Texto: <span style="color:#7048e8;">${escHtml(texto.titulo)}</span>
                     </div>
                     <button type="button" onclick="window._cpFecharModalVincMidias()" style="border:none;background:#e2e8f0;color:#334155;width:28px;height:28px;border-radius:7px;cursor:pointer;font-weight:700;">&times;</button>
                 </div>
@@ -1692,7 +1945,7 @@
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                         <span id="cp-vinc-midias-lista-count" style="background:#ede9fe;color:#5f3dc4;border-radius:999px;padding:2px 10px;font-size:0.76rem;font-weight:700;">0 selecionada(s)</span>
                         <label id="cp-vinc-mid-upload-lbl" style="background:#0f766e;color:#fff;border-radius:7px;padding:5px 10px;font-size:0.75rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin:0;">
-                            <i class="ph-bold ph-upload-simple"></i> + Enviar Nova Mídia (ou Ctrl+V)
+                            <i class="ph-bold ph-upload-simple"></i> + Anexar Nova Mídia (ou Ctrl+V)
                             <input type="file" multiple accept="image/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" style="display:none;" onchange="window._cpUploadDentroModalVincMidia(this)">
                         </label>
                     </div>
@@ -1717,7 +1970,7 @@
             </div>
         `;
         document.body.appendChild(ov);
-        renderListaCheckboxMidiasModal('cp-vinc-midias-lista', 'cp-vinc-midias-busca', 'cp-vinc-midias-pasta');
+        renderListaCheckboxMidiasModal('cp-vinc-midias-lista', 'cp-vinc-midias-busca', 'cp-vinc-midias-pasta', texto.id);
     };
 
     window._cpFecharModalVincMidias = function () {
@@ -1726,18 +1979,24 @@
     };
 
     window._cpRefiltrarModalVincMidias = function () {
-        renderListaCheckboxMidiasModal('cp-vinc-midias-lista', 'cp-vinc-midias-busca', 'cp-vinc-midias-pasta');
+        renderListaCheckboxMidiasModal('cp-vinc-midias-lista', 'cp-vinc-midias-busca', 'cp-vinc-midias-pasta', state.modalVincMidiasTextoId);
     };
 
     window._cpUploadDentroModalVincMidia = async function (inputEl) {
         if (!inputEl || !inputEl.files || inputEl.files.length === 0) return;
         const files = Array.from(inputEl.files);
-        inputEl.value = '';
-        const criadas = await enviarListaArquivosMidia(files, {
-            btnRef: document.getElementById('cp-vinc-mid-upload-lbl')
-        });
-        criadas.forEach(m => state.modalTextoMidiasSel.add(Number(m.id)));
-        renderListaCheckboxMidiasModal('cp-vinc-midias-lista', 'cp-vinc-midias-busca', 'cp-vinc-midias-pasta');
+        try {
+            const criadas = await enviarListaArquivosMidia(files, {
+                escopo: 'texto',
+                exclusivoTextoId: state.modalVincMidiasTextoId || null,
+                textoIds: state.modalVincMidiasTextoId ? [state.modalVincMidiasTextoId] : [],
+                btnRef: document.getElementById('cp-vinc-mid-upload-lbl')
+            });
+            criadas.forEach(m => state.modalTextoMidiasSel.add(Number(m.id)));
+            renderListaCheckboxMidiasModal('cp-vinc-midias-lista', 'cp-vinc-midias-busca', 'cp-vinc-midias-pasta', state.modalVincMidiasTextoId);
+        } finally {
+            try { inputEl.value = ''; } catch (_) {}
+        }
     };
 
     window._cpSalvarVinculosMidiasDoTexto = async function (textoId, btnEl) {
