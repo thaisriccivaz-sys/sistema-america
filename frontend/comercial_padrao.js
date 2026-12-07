@@ -9,7 +9,7 @@
         pastas: [],
         textos: [],
         midias: [],
-        abaAtiva: 'lado_a_lado', // 'textos' | 'midias' | 'lado_a_lado'
+        abaAtiva: 'textos', // 'textos' | 'midias'
         pastaTextoSelecionada: 'todas', // 'todas' | 'sem_pasta' | number
         pastaMidiaSelecionada: 'todas', // 'todas' | 'sem_pasta' | number
         buscaPastaTexto: '',
@@ -269,14 +269,11 @@
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <!-- Alternador de visualização -->
                         <div style="display:inline-flex;background:#f1f5f9;padding:3px;border-radius:10px;border:1px solid #e2e8f0;">
-                            <button type="button" id="cp-tab-btn-lado_a_lado" onclick="window._cpMudarAba('lado_a_lado')" style="border:none;padding:6px 12px;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
-                                <i class="ph ph-columns"></i> Textos + Mídias
-                            </button>
                             <button type="button" id="cp-tab-btn-textos" onclick="window._cpMudarAba('textos')" style="border:none;padding:6px 12px;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
-                                <i class="ph ph-article"></i> Só Textos <span id="cp-badge-count-textos" style="background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:0.72rem;">0</span>
+                                <i class="ph ph-article"></i> Textos <span id="cp-badge-count-textos" style="background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:0.72rem;">0</span>
                             </button>
                             <button type="button" id="cp-tab-btn-midias" onclick="window._cpMudarAba('midias')" style="border:none;padding:6px 12px;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
-                                <i class="ph ph-images"></i> Só Mídias <span id="cp-badge-count-midias" style="background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:0.72rem;">0</span>
+                                <i class="ph ph-images"></i> Mídias <span id="cp-badge-count-midias" style="background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:0.72rem;">0</span>
                             </button>
                         </div>
 
@@ -291,7 +288,7 @@
                     </div>
                 </div>
 
-                <!-- Corpo principal (Textos | Mídias | Lado a Lado) -->
+                <!-- Corpo principal (Textos | Mídias) -->
                 <div id="cp-main-body"></div>
             </div>
         `;
@@ -314,7 +311,7 @@
     }
 
     function atualizarBotoesAbas() {
-        ['lado_a_lado', 'textos', 'midias'].forEach(modo => {
+        ['textos', 'midias'].forEach(modo => {
             const btn = document.getElementById('cp-tab-btn-' + modo);
             if (!btn) return;
             const ativo = state.abaAtiva === modo;
@@ -373,24 +370,19 @@
     function renderCorpoPadrao() {
         const body = document.getElementById('cp-main-body');
         if (!body) return;
+        if (state.abaAtiva !== 'midias') state.abaAtiva = 'textos';
         atualizarPermissoesHeaderDom();
         atualizarBotoesAbas();
 
-        if (state.abaAtiva === 'textos') {
-            body.innerHTML = montarPainelTextosHtml();
-        } else if (state.abaAtiva === 'midias') {
+        if (state.abaAtiva === 'midias') {
             body.innerHTML = montarPainelMidiasHtml();
+            atualizarListaMidiasDom();
+            atualizarSidebarPastasDom('midia');
         } else {
-            body.innerHTML = `<div class="cp-shell-grid-dual">
-                <div>${montarPainelTextosHtml()}</div>
-                <div>${montarPainelMidiasHtml()}</div>
-            </div>`;
+            body.innerHTML = montarPainelTextosHtml();
+            atualizarListaTextosDom();
+            atualizarSidebarPastasDom('texto');
         }
-
-        atualizarListaTextosDom();
-        atualizarListaMidiasDom();
-        atualizarSidebarPastasDom('texto');
-        atualizarSidebarPastasDom('midia');
     }
 
     function montarPainelTextosHtml() {
@@ -1149,7 +1141,11 @@
         const files = Array.from(inputEl.files);
         const btn = btnId ? document.getElementById(btnId) : inputEl.closest('label');
         inputEl.value = '';
-        await enviarListaArquivosMidia(files, { btnRef: btn });
+        const criadas = await enviarListaArquivosMidia(files, { btnRef: btn });
+        if (criadas.length > 0 && btnId === 'cp-btn-header-upload' && state.abaAtiva !== 'midias') {
+            state.abaAtiva = 'midias';
+            renderCorpoPadrao();
+        }
     };
 
     window._cpOnDropMidias = async function (event, zoneEl) {
@@ -1244,8 +1240,12 @@
                 return;
             }
 
-            // Caso padrão na tela: envia direto para a pasta de mídia selecionada
-            await enviarListaArquivosMidia(arquivosColados);
+            // Caso padrão na tela: envia direto para a pasta de mídia selecionada e exibe na aba Mídias
+            const criadas = await enviarListaArquivosMidia(arquivosColados);
+            if (criadas.length > 0 && state.abaAtiva !== 'midias') {
+                state.abaAtiva = 'midias';
+                renderCorpoPadrao();
+            }
         });
     }
 
@@ -1613,6 +1613,7 @@
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Erro ao salvar texto.');
+            if (!textoId) state.abaAtiva = 'textos';
             await carregarDadosPadrao(true);
             document.getElementById('cp-modal-texto')?.remove();
             mostrarToastPadrao(textoId ? 'Texto atualizado!' : 'Texto cadastrado!');
