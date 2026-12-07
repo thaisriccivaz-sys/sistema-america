@@ -471,48 +471,95 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
                 });
             });
         }
-        if (selectedEnderecos.length > 0) {
-            data = data.filter(i => {
-                const saldos = saldosMap[i.id] || [];
-                return saldos.some(s => selectedEnderecos.includes(String(s.endereco_id)));
+        const tipoEl = document.getElementById("filtro-estoque-tipo");
+        const tipoFilter = tipoEl ? tipoEl.value : "";
+        const hasAnyEndPerm = (typeof window.isTopAdmin !== 'undefined' && !window.isTopAdmin && window.activeUserPerms)
+            ? Object.keys(window.activeUserPerms).some(k => k.startsWith('estoque-endereco:') && window.activeUserPerms[k])
+            : false;
+
+        function _obterSaldosPermitidosItem(it) {
+            let lista = (saldosMap[it.id] || []).slice().sort(function(a, b) {
+                const ta = (a && a.tipo_estoque === 'reposicao') ? 1 : 0;
+                const tb = (b && b.tipo_estoque === 'reposicao') ? 1 : 0;
+                if (ta !== tb) return ta - tb;
+                return String((a && a.nome) || '').localeCompare(String((b && b.nome) || ''), 'pt-BR', { sensitivity: 'base' });
             });
+            if (hasAnyEndPerm) {
+                lista = lista.filter(s => s && window.activeUserPerms['estoque-endereco:' + s.endereco_id]);
+            }
+            return lista;
+        }
+
+        function _obterSaldosEscopoItem(it) {
+            let lista = _obterSaldosPermitidosItem(it);
+            if (selectedEnderecos && selectedEnderecos.length > 0) {
+                lista = lista.filter(s => s && selectedEnderecos.includes(String(s.endereco_id)));
+            }
+            if (tipoFilter && tipoFilter !== 'sem_tipo') {
+                const tipoEsperado = tipoFilter === 'reposicao' ? 'reposicao' : 'matriz';
+                lista = lista.filter(s => s && (s.tipo_estoque || 'matriz') === tipoEsperado);
+            }
+            return lista;
+        }
+
+        function _itemTemTamanho(it) {
+            const todos = saldosMap[it.id] || [];
+            return !!(it.tem_tamanho || todos.some(s => s && s.tamanho && String(s.tamanho).trim() !== ''));
+        }
+
+        function _saldoEstaNoMinimo(s, it, hasSizes) {
+            if (!s) return false;
+            const minSaldo = parseInt(s.quantidade_minima, 10) || 0;
+            const minRef = hasSizes
+                ? (minSaldo > 0 ? minSaldo : 0)
+                : (minSaldo > 0 ? minSaldo : (parseInt(it.quantidade_minima, 10) || 0));
+            return minRef > 0 && (parseInt(s.quantidade, 10) || 0) < minRef;
+        }
+
+        function _itemEstaNoMinimoNoEscopo(it) {
+            const hasSizes = _itemTemTamanho(it);
+            const saldosEscopo = _obterSaldosEscopoItem(it);
+            if (saldosEscopo.length > 0) {
+                return saldosEscopo.some(s => _saldoEstaNoMinimo(s, it, hasSizes));
+            }
+            const todosSaldos = saldosMap[it.id] || [];
+            if (todosSaldos.length > 0) return false;
+            const minProd = parseInt(it.quantidade_minima, 10) || 0;
+            return minProd > 0 && (parseInt(it.quantidade_atual, 10) || 0) < minProd;
         }
 
         // Filtra por permissões de endereço
-        if (typeof window.isTopAdmin !== 'undefined' && !window.isTopAdmin && window.activeUserPerms) {
-            const hasAnyEndPerm = Object.keys(window.activeUserPerms).some(k => k.startsWith('estoque-endereco:') && window.activeUserPerms[k]);
-            if (hasAnyEndPerm) {
-                data = data.filter(item => {
-                    const saldos = saldosMap[item.id] || [];
-                    if (saldos.length > 0) {
-                        const saldosPermitidos = saldos.filter(s => window.activeUserPerms['estoque-endereco:' + s.endereco_id]);
-                        if (saldosPermitidos.length === 0) return false; // Hide completely Se não tiver nenhum endereço permitido
-                    }
-                    return true;
-                });
-            }
+        if (hasAnyEndPerm) {
+            data = data.filter(item => {
+                const saldosOrig = saldosMap[item.id] || [];
+                if (saldosOrig.length > 0 && _obterSaldosPermitidosItem(item).length === 0) return false; // Hide completely Se não tiver nenhum endereço permitido
+                return true;
+            });
         }
 
-        if (status === "minimo") data = data.filter(i => {
-            const saldos = saldosMap[i.id] || [];
-            if (saldos.length > 0) return saldos.some(s => (parseInt(s.quantidade)||0) < (parseInt(s.quantidade_minima)||0) || (parseInt(s.quantidade)||0) < (parseInt(i.quantidade_minima)||0));
-            return (parseInt(i.quantidade_atual)||0) < (parseInt(i.quantidade_minima)||0);
-        });
-        
-        const tipoEl = document.getElementById("filtro-estoque-tipo");
-        const tipoFilter = tipoEl ? tipoEl.value : "";
+        if (selectedEnderecos.length > 0) {
+            data = data.filter(i => _obterSaldosPermitidosItem(i).some(s => selectedEnderecos.includes(String(s.endereco_id))));
+        }
+
         if (tipoFilter) {
             data = data.filter(i => {
-                const saldos = saldosMap[i.id] || [];
+                let saldosBase = _obterSaldosPermitidosItem(i);
+                if (selectedEnderecos.length > 0) {
+                    saldosBase = saldosBase.filter(s => selectedEnderecos.includes(String(s.endereco_id)));
+                }
                 if (tipoFilter === "sem_tipo") {
-                    if (saldos.length === 0) return true;
-                    return saldos.every(s => !s.tipo_estoque || s.tipo_estoque === 'matriz');
+                    if (saldosBase.length === 0) return selectedEnderecos.length === 0;
+                    return saldosBase.every(s => !s.tipo_estoque || s.tipo_estoque === 'matriz');
                 } else {
                     // tipoFilter: 'reposicao' ou 'compra'
                     const tipoEsperado = tipoFilter === 'reposicao' ? 'reposicao' : 'matriz';
-                    return saldos.some(s => (s.tipo_estoque || 'matriz') === tipoEsperado);
+                    return saldosBase.some(s => (s.tipo_estoque || 'matriz') === tipoEsperado);
                 }
             });
+        }
+
+        if (status === "minimo") {
+            data = data.filter(i => _itemEstaNoMinimoNoEscopo(i));
         }
 
         if (data.length === 0) {
@@ -602,26 +649,28 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
         const dir = sortState.asc ? 1 : -1;
 
         function _getQtdTotalItem(it) {
-            const sList = saldosMap[it.id] || [];
+            const sList = _obterSaldosEscopoItem(it);
             if (sList.length > 0) return sList.reduce((acc, s) => acc + (parseInt(s.quantidade) || 0), 0);
+            const todos = saldosMap[it.id] || [];
+            if (todos.length > 0) return 0;
             return parseInt(it.quantidade_atual) || 0;
         }
         function _getMinItem(it) {
-            const sList = saldosMap[it.id] || [];
+            const sList = _obterSaldosEscopoItem(it);
             if (sList.length > 0) return Math.min.apply(null, sList.map(s => parseInt(s.quantidade_minima) || 0));
             return parseInt(it.quantidade_minima) || 0;
         }
         function _getEndNomeItem(it) {
-            const sList = saldosMap[it.id] || [];
+            const sList = _obterSaldosEscopoItem(it);
             return sList.length > 0 ? String(sList[0].nome || '') : '';
         }
         function _getTipoItem(it) {
-            const sList = saldosMap[it.id] || [];
+            const sList = _obterSaldosEscopoItem(it);
             if (sList.some(s => (s.tipo_estoque || 'matriz') !== 'reposicao')) return 'matriz';
             return sList.length > 0 ? String(sList[0].tipo_estoque || 'matriz') : 'matriz';
         }
         function _getOrdemMatrizItem(it) {
-            const sList = saldosMap[it.id] || [];
+            const sList = _obterSaldosEscopoItem(it);
             if (sList.length === 0) return 0;
             return sList.some(s => (s.tipo_estoque || 'matriz') !== 'reposicao') ? 0 : 1;
         }
@@ -680,31 +729,11 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
                 '</tr>';
             }
 
-            let saldos = (saldosMap[item.id] || []).slice().sort(function(a, b) {
-                const ta = (a && a.tipo_estoque === 'reposicao') ? 1 : 0;
-                const tb = (b && b.tipo_estoque === 'reposicao') ? 1 : 0;
-                if (ta !== tb) return ta - tb;
-                return String((a && a.nome) || '').localeCompare(String((b && b.nome) || ''), 'pt-BR', { sensitivity: 'base' });
-            });
-            if (typeof window.isTopAdmin !== 'undefined' && !window.isTopAdmin && window.activeUserPerms) {
-                const hasAnyEndPerm = Object.keys(window.activeUserPerms).some(k => k.startsWith('estoque-endereco:') && window.activeUserPerms[k]);
-                if (hasAnyEndPerm) {
-                    saldos = saldos.filter(s => window.activeUserPerms['estoque-endereco:' + s.endereco_id]);
-                }
-            }
+            const saldosFiltrados = _obterSaldosEscopoItem(item);
+            const hasSizes = _itemTemTamanho(item);
 
-            const hasSizes = !!(item.tem_tamanho || saldos.some(s => s.tamanho && String(s.tamanho).trim() !== ''));
-
-            // ── Verificar se está no mínimo (usa min/max por endereço/tamanho) ──
-            let isLow = false;
-            if (saldos.length > 0) {
-                isLow = saldos.some(s => {
-                    const minRef = (parseInt(s.quantidade_minima) > 0) ? parseInt(s.quantidade_minima) : parseInt(item.quantidade_minima) || 0;
-                    return minRef > 0 && (parseInt(s.quantidade)||0) < minRef;
-                });
-            } else {
-                isLow = (parseInt(item.quantidade_minima) > 0) && (parseInt(item.quantidade_atual)||0) < parseInt(item.quantidade_minima);
-            }
+            // ── Verificar se está no mínimo apenas dentro do escopo filtrado (Tipo / Endereço / Permissões) ──
+            const isLow = _itemEstaNoMinimoNoEscopo(item);
 
             const rowBorderLeft = isLow ? '3px solid #ef4444' : '3px solid transparent';
 
@@ -730,24 +759,17 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
             if (hasSizes) {
                 const isOpen = !!window._estoqueProdutosExpandidos[item.id];
                 const mapTamEnderecos = {};
-                try {
-                    const savedTams = JSON.parse(item.tamanhos_lista || '[]');
-                    if (Array.isArray(savedTams)) {
-                        savedTams.forEach(t => {
-                            const tk = String(t || '').trim().toUpperCase();
-                            if (tk && !mapTamEnderecos[tk]) mapTamEnderecos[tk] = [];
-                        });
-                    }
-                } catch(e) {}
-
-                let saldosFiltrados = saldos.slice();
-                if (selectedEnderecos && selectedEnderecos.length > 0) {
-                    saldosFiltrados = saldosFiltrados.filter(s => s && selectedEnderecos.includes(String(s.endereco_id)));
-                }
-                if (tipoFilter && tipoFilter !== 'sem_tipo') {
-                    const tipoEsperado = tipoFilter === 'reposicao' ? 'reposicao' : 'matriz';
-                    const filtroAtivo = saldosFiltrados.filter(s => s && (s.tipo_estoque || 'matriz') === tipoEsperado);
-                    if (filtroAtivo.length > 0) saldosFiltrados = filtroAtivo;
+                const temFiltroEscopoAtivo = !!(tipoFilter && tipoFilter !== 'sem_tipo') || !!(selectedEnderecos && selectedEnderecos.length > 0);
+                if (!temFiltroEscopoAtivo || saldosFiltrados.length === 0) {
+                    try {
+                        const savedTams = JSON.parse(item.tamanhos_lista || '[]');
+                        if (Array.isArray(savedTams)) {
+                            savedTams.forEach(t => {
+                                const tk = String(t || '').trim().toUpperCase();
+                                if (tk && !mapTamEnderecos[tk]) mapTamEnderecos[tk] = [];
+                            });
+                        }
+                    } catch(e) {}
                 }
 
                 saldosFiltrados.forEach(s => {
@@ -764,8 +786,7 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
                 const tiposUnicosSet = new Set();
                 saldosFiltrados.forEach(s => {
                     if (s && s.nome) {
-                        const minRef = (parseInt(s.quantidade_minima) > 0) ? parseInt(s.quantidade_minima) : 0;
-                        const lowThis = minRef > 0 && (parseInt(s.quantidade) || 0) < minRef;
+                        const lowThis = _saldoEstaNoMinimo(s, item, true);
                         if (!enderecosUnicosMap[s.nome]) enderecosUnicosMap[s.nome] = { nome: s.nome, low: false };
                         if (lowThis) enderecosUnicosMap[s.nome].low = true;
                     }
@@ -885,33 +906,13 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
             }
 
             // ── CASO 2: PRODUTO SEM TAMANHO (Renderização padrão) ──
-            let linhasEndereco = saldos.length > 0 ? saldos : [null];
-
-            if (selectedEnderecos && selectedEnderecos.length > 0) {
-                linhasEndereco = linhasEndereco.filter(s => s && selectedEnderecos.includes(String(s.endereco_id)));
-            }
-
-            let linhasParaRenderizar = linhasEndereco;
-            if (tipoFilter && tipoFilter !== 'sem_tipo') {
-                const tipoEsperado = tipoFilter === 'reposicao' ? 'reposicao' : 'matriz';
-                const filtroAtivo = linhasEndereco.filter(s => {
-                    if (!s) return false;
-                    if ((s.tipo_estoque || 'matriz') !== tipoEsperado) return false;
-                    const minRef = (parseInt(s.quantidade_minima) > 0) ? parseInt(s.quantidade_minima) : parseInt(item.quantidade_minima) || 0;
-                    return minRef > 0 && (parseInt(s.quantidade) || 0) < minRef;
-                });
-                if (filtroAtivo.length > 0) linhasParaRenderizar = filtroAtivo;
-            }
+            const linhasParaRenderizar = saldosFiltrados.length > 0 ? saldosFiltrados : [null];
 
             linhasParaRenderizar.forEach(function(s, idx) {
                 const primeiraLinha = idx === 0;
 
                 // Cor/estado deste endereço
-                let lowEnd = false;
-                if (s) {
-                    const minRef = (parseInt(s.quantidade_minima) > 0) ? parseInt(s.quantidade_minima) : parseInt(item.quantidade_minima) || 0;
-                    lowEnd = minRef > 0 && (parseInt(s.quantidade)||0) < minRef;
-                }
+                const lowEnd = _saldoEstaNoMinimo(s, item, false);
 
                 // Qtd. Atual deste endereço
                 let qtdCell;
