@@ -4484,8 +4484,14 @@ function renderRotaRedonda() {
                     <input type="hidden" id="rr-chk-agenda-clicado" value="0">
                 </div>
                 
-                <!-- PAUSA DE / ATÉ + BLOQUEAR MANUTENÇÃO + MANUTENÇÃO QUINZENAL -->
+                <!-- BLOQUEAR MANUTENÇÃO + PAUSA DE / ATÉ + MANUTENÇÃO QUINZENAL -->
                 <div style="display: flex; gap: 0.5rem; align-items: stretch; margin-bottom: 0.5rem; flex-wrap: wrap;">
+                    <div style="display: flex; align-items: center; background: #fef2f2; border: 1px solid #fecaca; padding: 6px 12px; border-radius: 4px; flex-shrink: 0;">
+                        <label style="display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 700; color: #dc2626; cursor: pointer; margin: 0;">
+                            <input type="checkbox" id="rr-chk-bloquear-manutencao" style="accent-color: #dc2626; cursor: pointer;" onchange="if (typeof window.rrOnToggleBloquearManutencao === 'function') window.rrOnToggleBloquearManutencao(this);">
+                            Bloquear Manutenção
+                        </label>
+                    </div>
                     <div id="rr-box-pausa-manutencao" style="display: flex; align-items: center; gap: 6px; background: #eff6ff; border: 1px solid #bfdbfe; padding: 5px 10px; border-radius: 4px; flex-shrink: 0; flex-wrap: wrap;">
                         <span style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; font-weight: 700; color: #1d4ed8; white-space: nowrap;">
                             <i class="ph-bold ph-pause-circle"></i> Pausa de
@@ -4502,12 +4508,6 @@ function renderRotaRedonda() {
                             style="display: none; align-items: center; justify-content: center; border: none; background: #dbeafe; color: #1d4ed8; width: 20px; height: 20px; border-radius: 4px; cursor: pointer; font-size: 0.75rem; font-weight: 700; padding: 0;">
                             <i class="ph-bold ph-x"></i>
                         </button>
-                    </div>
-                    <div style="display: flex; align-items: center; background: #fef2f2; border: 1px solid #fecaca; padding: 6px 12px; border-radius: 4px; flex-shrink: 0;">
-                        <label style="display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 700; color: #dc2626; cursor: pointer; margin: 0;">
-                            <input type="checkbox" id="rr-chk-bloquear-manutencao" style="accent-color: #dc2626; cursor: pointer;" onchange="if (typeof window.rrOnToggleBloquearManutencao === 'function') window.rrOnToggleBloquearManutencao(this);">
-                            Bloquear Manutenção
-                        </label>
                     </div>
                     <div style="display: flex; flex: 1; min-width: 210px; gap: 1rem; align-items: center; background: #fffbeb; border: 1px solid #fde68a; padding: 6px 12px; border-radius: 4px;">
                         <label style="display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 600; color: #b45309; cursor: pointer; margin: 0;">
