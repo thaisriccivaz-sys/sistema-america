@@ -49236,7 +49236,7 @@ app.post('/api/propostas/:id/comentarios-os-comercial', authenticateToken, (req,
               comentario: textoParaNotif
             });
 
-            db.all("SELECT DISTINCT usuario_id FROM config_notificacoes WHERE tipo IN ('informacoes_adicionais_os', 'informacoes_adicionais_contrato')", [], (errCN, rowsCN) => {
+            db.all("SELECT DISTINCT usuario_id FROM config_notificacoes WHERE tipo = 'informacoes_adicionais_os'", [], (errCN, rowsCN) => {
               if (!errCN && Array.isArray(rowsCN) && rowsCN.length > 0) {
                 rowsCN.forEach(r => {
                   db.run(

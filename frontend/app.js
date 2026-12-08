@@ -17451,21 +17451,28 @@ async function checkUserNotificacoes() {
                     `);
                 } else if (notif.tipo === 'informacoes_adicionais_contrato') {
                     const _escPop = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    const _cliCtrFmt = (typeof window.formatarNomeClienteComIcone === 'function' && dados.cliente_nome)
+                        ? window.formatarNomeClienteComIcone(dados.cliente_nome)
+                        : (dados.cliente_nome || '—');
                     contentHTML = `
                         <div style="font-weight:800;font-size:1.05rem;color:${color};margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">
                             <i class="ph ${icon}"></i> NOVO COMENTÁRIO — CONTRATO Nº ${_escPop(dados.numero_contrato || dados.codigo_proposta || '—')}
                         </div>
-                        <div style="color:#0f172a;font-size:0.88rem;margin-bottom:4px;"><b>Cliente:</b> ${_escPop(dados.cliente_nome || '—')}</div>
+                        <div style="color:#0f172a;font-size:0.88rem;margin-bottom:4px;"><b>Cliente:</b> ${_escPop(_cliCtrFmt)}</div>
                         <div style="color:#0f172a;font-size:0.88rem;margin-bottom:4px;"><b>Comentado por:</b> ${_escPop(dados.autor_nome || '—')} <span style="color:#64748b;font-size:0.78rem;">(${_escPop(dados.data_hora || '')})</span></div>
                         <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:8px 10px;margin-top:6px;font-size:0.83rem;color:#1e293b;max-height:90px;overflow-y:auto;white-space:pre-wrap;">${_escPop(dados.comentario || notif.mensagem || '')}</div>
                     `;
                 } else if (notif.tipo === 'informacoes_adicionais_os') {
                     const _escPop = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    const _cliOsFmt = (typeof window.formatarNomeClienteComIcone === 'function' && dados.cliente_nome)
+                        ? window.formatarNomeClienteComIcone(dados.cliente_nome)
+                        : (dados.cliente_nome || '—');
                     contentHTML = `
                         <div style="font-weight:800;font-size:1.05rem;color:${color};margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">
-                            <i class="ph ${icon}"></i> NOVO COMENTÁRIO — OS Nº ${_escPop(dados.numero_os || '—')}
+                            <i class="ph ${icon}"></i> NOVO COMENTÁRIO — OS COMERCIAL Nº ${_escPop(dados.numero_os || '—')}
                         </div>
-                        <div style="color:#0f172a;font-size:0.88rem;margin-bottom:4px;"><b>Cliente:</b> ${_escPop(dados.cliente_nome || '—')}</div>
+                        ${dados.numero_contrato ? `<div style="color:#0f172a;font-size:0.84rem;margin-bottom:3px;"><b>Contrato Nº:</b> ${_escPop(dados.numero_contrato)}</div>` : ''}
+                        <div style="color:#0f172a;font-size:0.88rem;margin-bottom:4px;"><b>Cliente:</b> ${_escPop(_cliOsFmt)}</div>
                         <div style="color:#0f172a;font-size:0.88rem;margin-bottom:4px;"><b>Comentado por:</b> ${_escPop(dados.autor_nome || '—')} <span style="color:#64748b;font-size:0.78rem;">(${_escPop(dados.data_hora || '')})</span></div>
                         <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:8px 10px;margin-top:6px;font-size:0.83rem;color:#1e293b;max-height:90px;overflow-y:auto;white-space:pre-wrap;">${_escPop(dados.comentario || notif.mensagem || '')}</div>
                     `;

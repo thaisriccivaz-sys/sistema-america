@@ -1832,6 +1832,7 @@ window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null, 
         const perFim = obterVal('prop-periodo-fim', 'periodo_fim');
         const endInst = obterVal('prop-endereco', 'endereco_instalacao');
         if (!perFim) addPend('Período Fim (Até) *', 'prop-periodo-fim');
+        else if (perIni && /^\d{4}-\d{2}-\d{2}$/.test(perIni) && /^\d{4}-\d{2}-\d{2}$/.test(perFim) && perFim < perIni) addPend('Período Fim (Até) não pode ser anterior ao Período Início *', 'prop-periodo-fim');
         if (!endInst) addPend('Endereço de Instalação *', 'prop-endereco');
     }
     if (typeof window.tipoPropostaExigeNomeEvento === 'function' && window.tipoPropostaExigeNomeEvento(tipo)) {
@@ -4571,9 +4572,9 @@ function renderTelaPropostas() {
                                 <option value="">Todas as Fases</option>
                                 ${PROP_FASES.map(f => `<option value="${f}">${f.toUpperCase()}</option>`).join('')}
                             </select>
-                            <input id="prop-filtro-de" type="date" title="Período de" onchange="filtrarPropostas()"
+                            <input id="prop-filtro-de" type="date" title="Período de" oninput="if(typeof window.sincronizarMinFiltroPeriodoPropostas === 'function') window.sincronizarMinFiltroPeriodoPropostas(false);" onchange="if(typeof window.sincronizarMinFiltroPeriodoPropostas === 'function') window.sincronizarMinFiltroPeriodoPropostas(true); filtrarPropostas()"
                                 style="flex:0 0 auto; padding:0.45rem 0.75rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem;">
-                            <input id="prop-filtro-ate" type="date" title="Período até" onchange="filtrarPropostas()"
+                            <input id="prop-filtro-ate" type="date" title="Período até" onfocus="if(typeof window.sincronizarMinFiltroPeriodoPropostas === 'function') window.sincronizarMinFiltroPeriodoPropostas(false);" onclick="if(typeof window.sincronizarMinFiltroPeriodoPropostas === 'function') window.sincronizarMinFiltroPeriodoPropostas(false);" onchange="if(typeof window.sincronizarMinFiltroPeriodoPropostas === 'function') window.sincronizarMinFiltroPeriodoPropostas(true); filtrarPropostas()"
                                 style="flex:0 0 auto; padding:0.45rem 0.75rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem;">
                             <button onclick="limparFiltrosPropostas()" style="padding:0.45rem 0.85rem; background:#cbd5e1; border:none; border-radius:6px; cursor:pointer; font-size:0.83rem; color:#1e293b; font-weight:600;">
                                 ✕ Limpar
@@ -5922,6 +5923,7 @@ function limparFiltrosPropostas() {
         const el = document.getElementById(id);
         if (el) el.value = '';
     });
+    if (typeof window.sincronizarMinFiltroPeriodoPropostas === 'function') window.sincronizarMinFiltroPeriodoPropostas(false);
     filtrarPropostas();
 }
 
@@ -7511,13 +7513,17 @@ function _renderFormPropostaInt() {
                             <div id="prop-wrapper-periodo-ini">
                                 <label class="prop-lbl" id="prop-lbl-periodo-ini">${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? 'Previsão de Entrega *' : 'Período Início *'}</label>
                                 <input type="date" id="prop-periodo-ini" value="${v('periodo_inicio')}"
-                                    onchange="if(typeof window.onChangePeriodoInicioProposta === 'function'){ window.onChangePeriodoInicioProposta(); } else { calcularDiasContrato(); calcularFimContrato(); }"
+                                    oninput="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);"
+                                    onchange="if(typeof window.onChangePeriodoInicioProposta === 'function'){ window.onChangePeriodoInicioProposta(); } else { if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(true); calcularDiasContrato(); calcularFimContrato(); }"
                                     style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;">
                             </div>
                             <div id="prop-wrapper-periodo-fim" style="display:${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? 'none' : 'block'};">
                                 <label class="prop-lbl">Até *</label>
                                 <input type="date" id="prop-periodo-fim" value="${v('periodo_fim')}"
-                                    onchange="calcularDiasContrato()"
+                                    ${/^\d{4}-\d{2}-\d{2}$/.test(String(v('periodo_inicio') || '').trim().slice(0, 10)) ? `min="${String(v('periodo_inicio')).trim().slice(0, 10)}"` : ''}
+                                    onfocus="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);"
+                                    onclick="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);"
+                                    onchange="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(true); calcularDiasContrato()"
                                     style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;">
                             </div>
                             <div id="prop-wrapper-dias-contrato" style="order:${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? '-1' : '0'};">
@@ -12430,7 +12436,48 @@ window.calcularPrevisaoFechamento = function() {
     }
 };
 
+window.sincronizarMinPeriodoFimProposta = function(corrigirValorInvalido = true) {
+    const iniEl = document.getElementById('prop-periodo-ini');
+    const fimEl = document.getElementById('prop-periodo-fim');
+    if (!fimEl) return;
+    const iniVal = String(iniEl?.value || '').trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iniVal)) {
+        fimEl.min = iniVal;
+        fimEl.setAttribute('min', iniVal);
+        if (corrigirValorInvalido && fimEl.value) {
+            const fimVal = String(fimEl.value || '').trim().slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(fimVal) && fimVal < iniVal) {
+                fimEl.value = iniVal;
+            }
+        }
+    } else {
+        fimEl.min = '';
+        fimEl.removeAttribute('min');
+    }
+};
+
+window.sincronizarMinFiltroPeriodoPropostas = function(corrigirValorInvalido = true) {
+    const deEl = document.getElementById('prop-filtro-de');
+    const ateEl = document.getElementById('prop-filtro-ate');
+    if (!ateEl) return;
+    const deVal = String(deEl?.value || '').trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(deVal)) {
+        ateEl.min = deVal;
+        ateEl.setAttribute('min', deVal);
+        if (corrigirValorInvalido && ateEl.value) {
+            const ateVal = String(ateEl.value || '').trim().slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(ateVal) && ateVal < deVal) {
+                ateEl.value = deVal;
+            }
+        }
+    } else {
+        ateEl.min = '';
+        ateEl.removeAttribute('min');
+    }
+};
+
 window.onChangePeriodoInicioProposta = function() {
+    window.sincronizarMinPeriodoFimProposta(true);
     if (typeof window.calcularValidadePropostaPorTipo === 'function') window.calcularValidadePropostaPorTipo();
     if (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) {
         window.calcularDiasContrato();
@@ -12461,6 +12508,7 @@ window.onChangePeriodoInicioProposta = function() {
 };
 
 window.calcularDiasContrato = function() {
+    if (typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(true);
     const diasEl = document.getElementById('prop-dias');
     if (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) {
         const dataCad = document.getElementById('prop-data-cadastro')?.value;
@@ -12492,6 +12540,7 @@ window.calcularDiasContrato = function() {
 };
 
 window.calcularFimContrato = function() {
+    if (typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);
     if (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) {
         const dataCad = document.getElementById('prop-data-cadastro')?.value;
         const diasVenda = parseInt(document.getElementById('prop-dias')?.value || 0, 10);
@@ -37986,6 +38035,9 @@ window.enviarComentarioContrato = async function(parentIdOpcional) {
         if (anexosInseridos.length > 0 && typeof window.carregarAnexosContratoAtivo === 'function') {
             await window.carregarAnexosContratoAtivo(propId);
         }
+        setTimeout(() => {
+            if (typeof window.checkUserNotificacoes === 'function') window.checkUserNotificacoes();
+        }, 400);
         if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso(
                 anexosInseridos.length > 0

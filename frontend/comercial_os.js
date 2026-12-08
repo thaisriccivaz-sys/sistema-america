@@ -6882,6 +6882,9 @@
             if (anexosInseridos.length > 0) {
                 await carregarAnexosOs(propId);
             }
+            setTimeout(() => {
+                if (typeof window.checkUserNotificacoes === 'function') window.checkUserNotificacoes();
+            }, 400);
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso(
                     anexosInseridos.length > 0
