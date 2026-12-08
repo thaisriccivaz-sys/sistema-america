@@ -46164,7 +46164,8 @@ function validarCamposObrigatoriosContratoBackend(prop) {
   const tipoNorm = tipo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
   const ehVenda = tipoNorm === 'VENDA' || tipoNorm === 'VENDAS';
   const ehEvento = !ehVenda && (tipoNorm === 'EVENTO' || tipoNorm.includes('EVENTO'));
-  const exigeServicoObraOuLf = !ehVenda && (tipoNorm.includes('OBRA') || tipoNorm.includes('LIMPA FOSSA'));
+  const ehLimpaFossa = tipoNorm.includes('LIMPA FOSSA') || tipoNorm.includes('FOSSA');
+  const exigeServicoObra = !ehVenda && !ehLimpaFossa && tipoNorm.includes('OBRA');
 
   if (!tipo) pendentes.push('Tipo *');
   if (!String(prop.data_cadastro || '').trim()) pendentes.push('Data de Cadastro *');
@@ -46199,7 +46200,7 @@ function validarCamposObrigatoriosContratoBackend(prop) {
     pendentes.push('Produtos *');
   }
 
-  if (exigeServicoObraOuLf) {
+  if (exigeServicoObra) {
     let servsArr = [];
     try {
       servsArr = typeof prop.itens_servicos === 'string' ? JSON.parse(prop.itens_servicos || '[]') : (Array.isArray(prop.itens_servicos) ? prop.itens_servicos : []);

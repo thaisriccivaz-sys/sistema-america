@@ -34,6 +34,9 @@
             return false;
         }
         const tEfetivo = String(tipoLimpo(tipo) || '').trim().toUpperCase();
+        if (proprio.startsWith('LIMPA FOSSA') || atualDom.startsWith('LIMPA FOSSA') || tEfetivo.startsWith('LIMPA FOSSA')) {
+            return false;
+        }
         if (tEfetivo === 'EVENTO' || tEfetivo === 'EQUIPAMENTOS' || tEfetivo === 'EQUIPAMENTO') {
             return false;
         }
