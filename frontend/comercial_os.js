@@ -2417,11 +2417,11 @@
                         <div style="display:grid; grid-template-columns:1.8fr 1.5fr; gap:1rem; margin-bottom:1rem;" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
                             <div>
                                 <label class="prop-lbl">Título *</label>
-                                <input type="text" id="cos-titulo-contrato" value="${esc(isNovo ? (d.titulo_contrato_draft || '') : v('titulo_contrato'))}"
+                                <input type="text" id="cos-titulo-contrato" value="${esc(String(isNovo ? (d.titulo_contrato_draft || '') : v('titulo_contrato')).toUpperCase())}"
                                     ${(veioDeContrato || !tipoOsPreenchido) ? 'readonly disabled' : ''}
-                                    oninput="window._comercialOS.onChangeCampoOsAvulsa('titulo_contrato', this.value)"
+                                    oninput="if(typeof window.forcarCaixaAltaInputPreservandoCursor === 'function') window.forcarCaixaAltaInputPreservandoCursor(this); window._comercialOS.onChangeCampoOsAvulsa('titulo_contrato', this.value)"
                                     title="${!tipoOsPreenchido ? lockPorTipoTitle : ''}"
-                                    placeholder="Título da OS / Contrato..." style="width:100%; ${lockPorTipoStyle}">
+                                    placeholder="Título da OS / Contrato..." style="width:100%; text-transform:uppercase; ${lockPorTipoStyle}">
                             </div>
 
                             <div>
@@ -3265,7 +3265,7 @@
                         <td style="padding:10px 12px; text-align:center; white-space:nowrap;">${btnOsVerde}</td>
                         <td style="padding:10px 12px; text-align:center; white-space:nowrap;" onclick="event.stopPropagation();">${btnPropAzul}</td>
                         <td style="padding:10px 12px; text-align:center; white-space:nowrap;" onclick="event.stopPropagation();">${btnCtrAmarelo}</td>
-                        <td style="padding:10px 12px; font-weight:600; color:#334155;">${esc(p.titulo_contrato || '—')}</td>
+                        <td style="padding:10px 12px; font-weight:600; color:#334155;">${esc(p.titulo_contrato ? String(p.titulo_contrato).toUpperCase() : '—')}</td>
                         <td style="padding:10px 12px; font-weight:600; color:#1e293b;">${p.cliente_icone ? p.cliente_icone + ' ' : ''}${esc(p.cliente_nome_limpo || '—')}</td>
                         <td style="padding:10px 12px; color:#475569; white-space:nowrap;">${esc(p.cliente_cnpj || '—')}</td>
                         <td style="padding:10px 12px; font-weight:700; color:#15803d; text-align:center; white-space:nowrap;">${esc(p.tipo_os_label)}</td>
@@ -5521,10 +5521,11 @@
 
         onChangeCampoOsAvulsa(campo, valor) {
             if (!state.dadosOs) state.dadosOs = {};
+            const valFinal = campo === 'titulo_contrato' ? String(valor || '').toUpperCase() : valor;
             if (state.osAtual && state.osAtual.id) {
-                state.osAtual[campo] = valor;
+                state.osAtual[campo] = valFinal;
             } else {
-                state.dadosOs[`${campo}_draft`] = valor;
+                state.dadosOs[`${campo}_draft`] = valFinal;
             }
             this.marcarEditado();
             this.salvarSnapshotAba();
@@ -5938,7 +5939,7 @@
                 ...(!veioDeContrato ? {
                     modalidade_obra_evento: modAtual,
                     tipo: ehComprasSalvar ? 'Compras' : (ehLimpaFossaSalvar ? 'Limpa fossa' : (modAtual === 'Evento' ? 'Proposta Evento' : 'Proposta Obra')),
-                    titulo_contrato: String(document.getElementById('cos-titulo-contrato')?.value || '').trim(),
+                    titulo_contrato: String(document.getElementById('cos-titulo-contrato')?.value || '').trim().toUpperCase(),
                     cliente_nome: clienteLimpo,
                     nome_evento: String(document.getElementById('cos-nome-evento')?.value || '').trim(),
                     itens: JSON.stringify(listaProdsAvulsa),

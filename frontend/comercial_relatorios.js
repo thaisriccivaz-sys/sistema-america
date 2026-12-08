@@ -638,7 +638,7 @@
                 codigo: p.codigo || '',
                 data_emissao: fmtDataBr(String(p.aprovado_em || '').substring(0, 10) || p.data_cadastro),
                 tipo: p.tipo || '',
-                titulo: p.titulo_contrato || '',
+                titulo: p.titulo_contrato ? String(p.titulo_contrato).toUpperCase() : '',
                 cliente: limparNomeClienteParaExcel(p.cliente_nome || ''),
                 contato: p.contato_nome || '',
                 atendente: p._atendExib || resolverAtendenteNome(p.atendente),
@@ -874,7 +874,7 @@
                     </td>
                     <td style="padding:8px 10px; white-space:nowrap; color:#475569;">${esc(dtEm)}</td>
                     <td style="padding:8px 10px; font-weight:700; color:#334155; white-space:nowrap;">${esc(p.tipo || '—')}</td>
-                    <td style="padding:8px 10px; color:#334155; overflow-wrap:break-word;">${esc(p.titulo_contrato || '—')}</td>
+                    <td style="padding:8px 10px; color:#334155; overflow-wrap:break-word;">${esc(p.titulo_contrato ? String(p.titulo_contrato).toUpperCase() : '—')}</td>
                     <td style="padding:8px 10px; font-weight:700; color:#0f172a; overflow-wrap:break-word;">${esc(cliExib)}</td>
                     <td style="padding:8px 10px; white-space:nowrap;">${sitHtml}</td>
                     <td style="padding:8px 10px; white-space:nowrap; color:#475569;">${esc(perStr)}</td>
@@ -2099,7 +2099,7 @@
                     btnStyle: 'background:#2563eb; color:#fff; border:none;',
                     onClickCode: `Swal.close(); if(window.abrirPropostaDiretoId) window.abrirPropostaDiretoId(${Number(p.id)});`,
                     dataIso: dtIso,
-                    detalhe: [p.tipo, p.titulo_contrato || p.nome_evento, p.fase_negociacao, resolverAtendenteNome(p.atendente)].filter(Boolean).join(' · '),
+                    detalhe: [p.tipo, (p.titulo_contrato ? String(p.titulo_contrato).toUpperCase() : '') || p.nome_evento, p.fase_negociacao, resolverAtendenteNome(p.atendente)].filter(Boolean).join(' · '),
                     valor: Number(p.valor_total) || 0,
                     search: normStr(`proposta ${p.codigo} ${p.tipo} ${p.titulo_contrato} ${p.nome_evento} ${p.fase_negociacao} ${p.atendente}`)
                 });
@@ -2114,7 +2114,7 @@
                     btnStyle: 'background:#eab308; color:#0f172a; border:1px solid #ca8a04;',
                     onClickCode: `Swal.close(); if(window.abrirContratoDaProposta) window.abrirContratoDaProposta(${Number(c.id)});`,
                     dataIso: dtIso,
-                    detalhe: [c.titulo_contrato || c.tipo, c.situacao_contrato, c.periodo_inicio ? `${fmtDataBr(c.periodo_inicio)} a ${fmtDataBr(c.periodo_fim || c.periodo_inicio)}` : ''].filter(Boolean).join(' · '),
+                    detalhe: [(c.titulo_contrato ? String(c.titulo_contrato).toUpperCase() : '') || c.tipo, c.situacao_contrato, c.periodo_inicio ? `${fmtDataBr(c.periodo_inicio)} a ${fmtDataBr(c.periodo_fim || c.periodo_inicio)}` : ''].filter(Boolean).join(' · '),
                     valor: Number(c.valor_total) || 0,
                     search: normStr(`contrato ${c.contrato} ${c.codigo} ${c.titulo_contrato} ${c.tipo} ${c.situacao_contrato}`)
                 });
@@ -2271,7 +2271,7 @@
                                     <td style="padding:8px 10px; white-space:nowrap;"><button type="button" onclick="Swal.close(); if(window.abrirContratoDaProposta) window.abrirContratoDaProposta(${Number(c.id)});" style="background:#eab308; color:#0f172a; border:1px solid #ca8a04; padding:2px 9px; border-radius:6px; font-weight:800; font-size:0.74rem; cursor:pointer;">${esc(c.contrato || '—')}</button></td>
                                     <td style="padding:8px 10px; white-space:nowrap;">${c.codigo ? `<button type="button" onclick="Swal.close(); if(window.abrirPropostaDiretoId) window.abrirPropostaDiretoId(${Number(c.id)});" style="background:#2563eb; color:#fff; border:none; padding:2px 9px; border-radius:6px; font-weight:800; font-size:0.74rem; cursor:pointer;">${esc(c.codigo)}</button>` : '—'}</td>
                                     <td style="padding:8px 10px; white-space:nowrap; color:#475569;">${esc(dtEm)}</td>
-                                    <td style="padding:8px 10px; color:#334155;"><b>${esc(c.titulo_contrato || '—')}</b> <span style="color:#64748b;">(${esc(c.tipo || '—')})</span></td>
+                                    <td style="padding:8px 10px; color:#334155;"><b>${esc(c.titulo_contrato ? String(c.titulo_contrato).toUpperCase() : '—')}</b> <span style="color:#64748b;">(${esc(c.tipo || '—')})</span></td>
                                     <td style="padding:8px 10px; white-space:nowrap; color:#475569;">${esc(perStr)}</td>
                                     <td style="padding:8px 10px; white-space:nowrap;">${sitHtml}</td>
                                     <td style="padding:8px 10px; white-space:nowrap;">${c.numero_os ? `<button type="button" onclick="Swal.close(); if(window.abrirOsComercialDaProposta) window.abrirOsComercialDaProposta(${Number(c.id)});" style="background:#16a34a; color:#fff; border:none; padding:2px 9px; border-radius:6px; font-weight:800; font-size:0.74rem; cursor:pointer;">${esc(c.numero_os)}</button>` : '—'}</td>

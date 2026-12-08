@@ -17,9 +17,26 @@
         st.textContent = `
             tr.prop-zona-destaque { background:#dbeafe !important; }
             tr.prop-zona-destaque:hover { background:#bfdbfe !important; }
+            #prop-titulo-contrato, #cos-titulo-contrato { text-transform: uppercase !important; }
+            #prop-titulo-contrato::placeholder, #cos-titulo-contrato::placeholder { text-transform: none !important; }
         `;
         document.head.appendChild(st);
     }
+
+    /* Converte apenas o campo específico em caixa alta preservando a posição do cursor */
+    window.forcarCaixaAltaInputPreservandoCursor = function (el) {
+        if (!el || typeof el.value !== 'string') return;
+        const upper = el.value.toUpperCase();
+        if (el.value === upper) return;
+        const start = el.selectionStart;
+        const end = el.selectionEnd;
+        el.value = upper;
+        try {
+            if (typeof start === 'number' && typeof end === 'number') {
+                el.setSelectionRange(start, end);
+            }
+        } catch (e) {}
+    };
 
     /* Letra da zona da proposta (V / A / C) a partir da região identificada pelo endereço */
     window.obterZonaPropostaLetra = function () {
@@ -28,6 +45,10 @@
         if (!r) {
             const badge = document.getElementById('prop-regiao-ia-badge');
             if (badge && badge.style.display !== 'none') r = badge.innerText || badge.textContent || '';
+        }
+        if (!r) {
+            const chips = document.getElementById('prop-enderecos-instalacao-chips');
+            if (chips && chips.style.display !== 'none') r = chips.innerText || chips.textContent || '';
         }
         const n = norm(r);
         if (!n) return '';
@@ -46,10 +67,10 @@
         }
     };
 
-    /* Extrai { zona, manut } do nome do produto ou serviço (ex: O01XZV, 002XZC, O01ZC, ZV, ZA, ZC). */
+    /* Extrai { zona, manut } do nome do produto ou serviço (ex: O01XZV, 002XZC, O01ZC, 1ZC, 1ZV, 10ZV, ZV, ZA, ZC). */
     window.extrairCodigoZonaProduto = function (nome) {
         const s = String(nome || '').trim();
-        const re = /(?:^|[^A-Za-z0-9])(?:[Oo0](\d{1,2})\s*[Xx]?)?Z([VvAaCc])(?=$|[^A-Za-z0-9])/g;
+        const re = /(?:^|[^A-Za-z0-9])(?:[Oo0](\d{1,2})\s*[Xx]?|(?:\d+(?:[.,]\d+)?\s*(?:[Mm]3|[Mm]³|[Ll])?\s*))?Z([VvAaCc])(?=$|[^A-Za-z0-9])/g;
         let m, last = null;
         while ((m = re.exec(s)) !== null) {
             last = { zona: m[2].toUpperCase(), manut: m[1] !== undefined ? parseInt(m[1], 10) : null };

@@ -1515,7 +1515,7 @@ window.salvarDadosAtuaisContratoAntesUploadPdf = async function() {
     const produtosAprovadosSel = Array.isArray(window._propProdutosAprovadosAtual) ? window._propProdutosAprovadosAtual.filter(Boolean) : [];
     const payload = {
         modo_contrato: true,
-        titulo_contrato: obter('prop-titulo-contrato').trim() || propExistente.titulo_contrato || '',
+        titulo_contrato: String(obter('prop-titulo-contrato').trim() || propExistente.titulo_contrato || '').toUpperCase(),
         local: obter('prop-local') || propExistente.local || 'AMERICA RENTAL',
         tipo,
         atendente: obter('prop-atendente') || propExistente.atendente || '',
@@ -2375,7 +2375,7 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         ? window.parseMoedaProposta(document.getElementById(id)?.value)
         : (parseFloat(document.getElementById(id)?.value || 0) || 0);
 
-    const tituloContrato = obter('prop-titulo-contrato').trim();
+    const tituloContrato = obter('prop-titulo-contrato').trim().toUpperCase();
     if (ehModoContrato && !tituloContrato) {
         Swal.fire('Aviso', 'Preencha o campo Título * do contrato antes de enviar para assinatura.', 'warning');
         document.getElementById('prop-titulo-contrato')?.focus();
@@ -2457,7 +2457,7 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
 
     const payload = {
         modo_contrato: ehModoContrato,
-        titulo_contrato: tituloContrato || (propExistente && propExistente.titulo_contrato) || '',
+        titulo_contrato: String(tituloContrato || (propExistente && propExistente.titulo_contrato) || '').toUpperCase(),
         local: obter('prop-local') || 'AMERICA RENTAL',
         tipo,
         atendente: obter('prop-atendente'),
@@ -6523,7 +6523,7 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
 
     const contatoNomeRaw = lerCampo('prop-contato', 'contato_nome', '');
     const contatoNome = window.formatarContatoComTelefoneParaResumo(contatoNomeRaw, cliLimpo, prop);
-    const tituloContrato = ehContrato ? lerCampo('prop-titulo-contrato', 'titulo_contrato', '') : '';
+    const tituloContrato = ehContrato ? String(lerCampo('prop-titulo-contrato', 'titulo_contrato', '') || '').toUpperCase() : '';
     const contratoBaseTxt = usaContratoBase
         ? (usarDom
             ? lerCampo('prop-contrato-aditivo', 'contrato_vinculado', '')
@@ -7200,9 +7200,9 @@ function _renderFormPropostaInt() {
                         <div id="prop-col-titulo-contrato" style="display:${window._modoTelaComercial === 'contrato' ? 'block' : 'none'};">
                             <label class="prop-lbl">Título *</label>
                             <div style="display:flex; gap:0.55rem; align-items:center;">
-                                <input type="text" id="prop-titulo-contrato" value="${_escHtmlProp(v('titulo_contrato'))}" placeholder="Digite o título do contrato..."
-                                    oninput="if(typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();"
-                                    style="flex:1;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;height:36px;text-transform:none !important;">
+                                <input type="text" id="prop-titulo-contrato" value="${_escHtmlProp(String(v('titulo_contrato') || '').toUpperCase())}" placeholder="Digite o título do contrato..."
+                                    oninput="if(typeof window.forcarCaixaAltaInputPreservandoCursor === 'function') window.forcarCaixaAltaInputPreservandoCursor(this); if(typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada(); if(typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();"
+                                    style="flex:1;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;height:36px;text-transform:uppercase !important;">
                                 <label class="prop-chk-inline-lbl" title="Marque para incluir o quadro Dados do Interveniente e o texto legal de interveniente no contrato">
                                     <input type="checkbox" id="prop-chk-interveniente" ${(Number(prop?.contrato_interveniente) === 1 || prop?.contrato_interveniente === true || Boolean(v('interveniente_nome')) || String(v('tipo') || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') === 'INTERVENIENTE') ? 'checked' : ''}
                                         onchange="if(typeof window.onToggleContratoInterveniente === 'function') window.onToggleContratoInterveniente(this.checked); if(typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();"
@@ -13021,7 +13021,7 @@ window.salvarPropostaNova = async function() {
         valor_distancia_calculado: parseFloat(obter('prop-valor-distancia-calculado').replace('R$ ', '').replace(',', '.')) || 0,
         modo_contrato: window._modoTelaComercial === 'contrato',
         situacao_alterada_manual: window._modoTelaComercial === 'contrato' ? Boolean(window._propSituacaoContratoAlteradaManualmente) : undefined,
-        titulo_contrato: obter('prop-titulo-contrato').trim(),
+        titulo_contrato: obter('prop-titulo-contrato').trim().toUpperCase(),
         situacao_contrato: window._modoTelaComercial === 'contrato' ? fase : undefined,
         periodo_cobranca_inicio: obter('prop-cobranca-ini') || '',
         periodo_cobranca_fim: obter('prop-cobranca-fim') || '',
@@ -13480,7 +13480,7 @@ window.estornarPropostaEdicao = async function() {
         fase_negociacao: 'Em Elaboração',
         acao_estornar: true,
         situacao_contrato: 'CONTRATO ESTORNADO',
-        titulo_contrato: obter('prop-titulo-contrato').trim() || (propAtual && propAtual.titulo_contrato) || '',
+        titulo_contrato: String(obter('prop-titulo-contrato').trim() || (propAtual && propAtual.titulo_contrato) || '').toUpperCase(),
         modelo_impressao: obter('prop-modelo'),
         cliente_nome: obter('prop-cliente'),
         contato_nome: obter('prop-contato'),
@@ -13811,7 +13811,7 @@ window.aprovarPropostaEdicao = async function() {
         situacao_contrato: ehModoContratoAssinafy
             ? (obter('prop-fase') || propExistente?.situacao_contrato || 'EM ELABORAÇÃO')
             : (usaFluxoAssinafy ? null : 'EM ELABORAÇÃO'),
-        titulo_contrato: obter('prop-titulo-contrato').trim() || (propExistente && propExistente.titulo_contrato) || '',
+        titulo_contrato: String(obter('prop-titulo-contrato').trim() || (propExistente && propExistente.titulo_contrato) || '').toUpperCase(),
         modelo_impressao: obter('prop-modelo'),
         cliente_nome: obter('prop-cliente'),
         contato_nome: obter('prop-contato'),
@@ -26428,7 +26428,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
                 const numContratoProp = ehAditivoModalRow
                     ? String(numCtBaseAditivo || '').trim()
                     : String(p.contrato || '').trim();
-                const tituloContratoExib = String(p.titulo_contrato || '').trim() || '—';
+                const tituloContratoExib = String(p.titulo_contrato || '').trim().toUpperCase() || '—';
 
                 const aprvVincRow = listaAprovacoesCache.find(a =>
                     (p.aprovacao_id && Number(a.id) === Number(p.aprovacao_id)) ||

@@ -48343,7 +48343,7 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
       const novoStatusOs = b.status_os !== undefined ? String(b.status_os || 'EM ELABORAÇÃO').trim() : (prop.status_os || 'EM ELABORAÇÃO');
       const novoTipoOpOs = b.os_tipo_operacao !== undefined ? String(b.os_tipo_operacao || prop.os_tipo_operacao || 'Envio').trim() : (prop.os_tipo_operacao || 'Envio');
       const novaDataOs = b.os_criada_em !== undefined ? String(b.os_criada_em || '').trim() : (prop.os_criada_em || agora.substring(0, 10));
-      const novoTitulo = b.titulo_contrato !== undefined ? String(b.titulo_contrato || '').trim() : (prop.titulo_contrato || '');
+      const novoTitulo = b.titulo_contrato !== undefined ? String(b.titulo_contrato || '').trim().toUpperCase() : String(prop.titulo_contrato || '').toUpperCase();
       const novasObs = b.observacoes !== undefined ? String(b.observacoes || '') : (prop.observacoes || '');
       const novoEnd = b.endereco_instalacao !== undefined ? String(b.endereco_instalacao || '') : (prop.endereco_instalacao || '');
       const novosContatosJson = b.contatos_responsaveis_contrato_json !== undefined
@@ -48815,7 +48815,7 @@ app.post('/api/comercial/os-avulsa', authenticateToken, async (req, res) => {
       const tipoOpOs = String(b.os_tipo_operacao || 'Envio').trim();
       const dataCriada = String(b.os_criada_em || dataHojeIso).trim();
       const tipoModalidade = String(b.tipo || 'PACOTE OBRA').trim();
-      const titulo = String(b.titulo_contrato || '').trim();
+      const titulo = String(b.titulo_contrato || '').trim().toUpperCase();
       const clienteNome = String(b.cliente_nome || '').trim();
       const contatoNome = String(b.contato_nome || '').trim();
       const enderecoInst = String(b.endereco_instalacao || '').trim();
@@ -50285,10 +50285,10 @@ function sincronizarContratoDaProposta(propostaId) {
       if (errC) return;
       if (rowC && rowC.id) {
         db.run(`UPDATE contratos SET numero_contrato=?, titulo_contrato=?, cliente_nome=?, contato_nome=?, tipo=?, periodo_inicio=?, periodo_fim=?, endereco_instalacao=?, valor_total=?, situacao=?, status=?, atualizado_em=? WHERE id=?`,
-          [numContrato, p.titulo_contrato || null, p.cliente_nome, p.contato_nome, p.tipo, p.periodo_inicio, p.periodo_fim, p.endereco_instalacao, p.valor_total || 0, sitContrato, statusContrato, agora, rowC.id]);
+          [numContrato, p.titulo_contrato ? String(p.titulo_contrato).trim().toUpperCase() : null, p.cliente_nome, p.contato_nome, p.tipo, p.periodo_inicio, p.periodo_fim, p.endereco_instalacao, p.valor_total || 0, sitContrato, statusContrato, agora, rowC.id]);
       } else {
         db.run(`INSERT INTO contratos (numero_contrato, titulo_contrato, proposta_id, cliente_nome, contato_nome, tipo, periodo_inicio, periodo_fim, endereco_instalacao, valor_total, situacao, status, criado_em, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          [numContrato, p.titulo_contrato || null, p.id, p.cliente_nome, p.contato_nome, p.tipo, p.periodo_inicio, p.periodo_fim, p.endereco_instalacao, p.valor_total || 0, sitContrato, statusContrato, agora, agora]);
+          [numContrato, p.titulo_contrato ? String(p.titulo_contrato).trim().toUpperCase() : null, p.id, p.cliente_nome, p.contato_nome, p.tipo, p.periodo_inicio, p.periodo_fim, p.endereco_instalacao, p.valor_total || 0, sitContrato, statusContrato, agora, agora]);
       }
     });
   });
@@ -50615,8 +50615,8 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
                     : (oldRow.situacao_contrato || null))));
 
       const tituloContratoFinal = d.titulo_contrato !== undefined
-        ? (String(d.titulo_contrato || '').trim() || null)
-        : (oldRow.titulo_contrato || null);
+        ? (String(d.titulo_contrato || '').trim().toUpperCase() || null)
+        : (oldRow.titulo_contrato ? String(oldRow.titulo_contrato).trim().toUpperCase() : null);
       const limparAssinafyPorEstorno = Boolean(d.acao_estornar);
       const limparAssinafyContratoEditado = Boolean(contratoEditadoVoltaElab);
 
