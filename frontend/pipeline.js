@@ -213,6 +213,7 @@ function pipelineRenderCard(os) {
         </div>` : ''}
         <!-- Data -->
         ${(()=>{ let d = os.data_os||""; if(d && d.includes("-")){ const p = d.split("-"); if(p.length===3 && p[0].length===4) d = `${p[2]}/${p[1]}/${p[0]}`; } return d ? `<div style="font-size:0.68rem;color:#94a3b8;">Data: ${d}</div>` : ""; })()}
+        ${(()=>{ const fmt=(s)=>{ if(!s) return ''; const p=String(s).substring(0,10).split('-'); return p.length===3?`${p[2]}/${p[1]}/${p[0]}`:s; }; const pi=fmt(os.pausa_inicio), pf=fmt(os.pausa_fim); return (pi||pf) ? `<div style="margin-top:3px;font-size:0.67rem;font-weight:700;color:#b45309;background:#fff7ed;border:1px solid #fed7aa;border-radius:5px;padding:2px 6px;display:inline-block;">⏸️ Pausa: ${pi||'início'} até ${pf||'retorno'}</div>` : ''; })()}
         ${diasHtml}${prodsHtml}${obsHtml}
     </div>`;
 }
@@ -282,6 +283,7 @@ async function buscarPipeline() {
 
     const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
     const params = new URLSearchParams();
+    params.set('origem', 'pipeline');
     if (dataDe)   params.set('data_de',  dataDe);
     if (dataAte)  params.set('data_ate', dataAte);
     if (os)       params.set('os',       os);
@@ -1757,9 +1759,21 @@ function _agendaNormData(s) {
     return null;
 }
 
+function _pipelineOsEmPausaNaData(os, dataStr) {
+    if (!os || !dataStr) return false;
+    let pIni = _agendaNormData(os.pausa_inicio);
+    let pFim = _agendaNormData(os.pausa_fim);
+    if (!pIni && !pFim) return false;
+    if (pIni && pFim && pFim < pIni) { const tmp = pIni; pIni = pFim; pFim = tmp; }
+    if (pIni && pFim) return dataStr >= pIni && dataStr <= pFim;
+    if (pIni && !pFim) return dataStr >= pIni;
+    return dataStr <= pFim;
+}
+
 // ─── Filtra OS por data ─────────────────────────────────────────────
 function _agendaOsNaData(todos, dataStr) {
     return todos.filter(os => {
+        if (_pipelineOsEmPausaNaData(os, dataStr)) return false;
         const d = _agendaNormData(os.data_os);
         return d === dataStr;
     });

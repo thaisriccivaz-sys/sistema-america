@@ -5,6 +5,8 @@
 let osState = {
     loadedId: null,
     manutencaoBloqueada: false,
+    pausaInicio: '',
+    pausaFim: '',
     produtos: [],
     tiposServico: new Set(),
     acoes: new Set(),
@@ -1110,6 +1112,8 @@ function duplicarOsNaTela(payload) {
     osState.enderecoSelecionado = payload.endereco || '';
     osState.modoDuplicado = true;
     osState.manutencaoBloqueada = !!payload.manutencao_bloqueada;
+    osState.pausaInicio = payload.pausa_inicio || '';
+    osState.pausaFim = payload.pausa_fim || '';
     osState.agendaVerificada = false; // reativa a trava da agenda
 
     // Re-renderiza a tela
@@ -1166,6 +1170,9 @@ function duplicarOsNaTela(payload) {
           if (tipoServSearch) tipoServSearch.value = '';
         const chkBloqDup = document.getElementById('rr-chk-bloquear-manutencao');
         if (chkBloqDup) chkBloqDup.checked = !!osState.manutencaoBloqueada;
+        set('rr-input-pausa-inicio', osState.pausaInicio || '');
+        set('rr-input-pausa-fim', osState.pausaFim || '');
+        if (typeof window.rrAtualizarVisualBoxPausa === 'function') window.rrAtualizarVisualBoxPausa();
         // Atualiza UI (produtos, tipo OS, ícones)
         atualizarDropdownProdutos();
         atualizarIconesCliente();
@@ -1536,6 +1543,15 @@ function carregarRegistroNaTela(os) {
     const tsSearch = document.getElementById('rr-tipo-servico-search');
     if (tsSearch && os.tipo_servico) tsSearch.value = os.tipo_servico;
 
+    // Pausa de / até (período de pausa para exibição no Pipeline)
+    osState.pausaInicio = os.pausa_inicio || '';
+    osState.pausaFim = os.pausa_fim || '';
+    const inpPausaIni = document.getElementById('rr-input-pausa-inicio');
+    const inpPausaFim = document.getElementById('rr-input-pausa-fim');
+    if (inpPausaIni) inpPausaIni.value = osState.pausaInicio;
+    if (inpPausaFim) inpPausaFim.value = osState.pausaFim;
+    if (typeof window.rrAtualizarVisualBoxPausa === 'function') window.rrAtualizarVisualBoxPausa();
+
     // Bloquear Manutenção (sincronizado com Observações da OS)
     osState.manutencaoBloqueada = !!os.manutencao_bloqueada;
     const chkBloquearManut = document.getElementById('rr-chk-bloquear-manutencao');
@@ -1662,6 +1678,102 @@ window.rrSincronizarBloqueioDaTelaObservacoes = function(ids, numerosOs, bloquea
         osState.manutencaoBloqueada = !!bloqueado;
         const chk = document.getElementById('rr-chk-bloquear-manutencao');
         if (chk) chk.checked = !!bloqueado;
+    }
+};
+
+function rrFormatarDataPausaBr(isoStr) {
+    if (!isoStr || !/^\d{4}-\d{2}-\d{2}/.test(isoStr)) return isoStr || '';
+    const [y, m, d] = isoStr.substring(0, 10).split('-');
+    return `${d}/${m}/${y}`;
+}
+
+window.rrAtualizarVisualBoxPausa = function() {
+    const inpIni = document.getElementById('rr-input-pausa-inicio');
+    const inpFim = document.getElementById('rr-input-pausa-fim');
+    const btnLimpar = document.getElementById('rr-btn-limpar-pausa');
+    const box = document.getElementById('rr-box-pausa-manutencao');
+    const ini = inpIni?.value || '';
+    const fim = inpFim?.value || '';
+    if (inpFim) inpFim.min = ini || '';
+    const temPausa = Boolean(ini || fim);
+    if (btnLimpar) btnLimpar.style.display = temPausa ? 'inline-flex' : 'none';
+    if (box) {
+        box.style.background = temPausa ? '#fff7ed' : '#eff6ff';
+        box.style.borderColor = temPausa ? '#fdba74' : '#bfdbfe';
+    }
+};
+
+window.rrSalvarPausaNoServidor = async function(ini, fim, exibirToast) {
+    const loadedId = osState.loadedId ? Number(osState.loadedId) : null;
+    const numOsAtual = (document.getElementById('rr-input-os')?.value || '').trim();
+    if (!loadedId) return;
+
+    const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+    try {
+        const resp = await fetch('/api/logistica/os/pausa', {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + token
+            },
+            body: JSON.stringify({
+                id: loadedId,
+                numero_os: numOsAtual || undefined,
+                pausa_inicio: ini || null,
+                pausa_fim: fim || null
+            })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || 'Erro ao salvar período de pausa.');
+        if (exibirToast) {
+            if (ini && fim) {
+                mostrarToastAviso(`⏸️ Pausa registrada: ${rrFormatarDataPausaBr(ini)} até ${rrFormatarDataPausaBr(fim)}.`);
+            } else if (!ini && !fim) {
+                mostrarToastAviso('▶️ Pausa removida desta OS.');
+            }
+        }
+        if (typeof window._rrRecarregarHistorico === 'function') window._rrRecarregarHistorico();
+        if (typeof buscarPipeline === 'function' && document.getElementById('pipeline-kanban')) {
+            buscarPipeline();
+        }
+    } catch (err) {
+        console.error('[rrSalvarPausaNoServidor]', err);
+        mostrarToastAviso('Erro ao salvar pausa: ' + err.message);
+    }
+};
+
+window.rrOnChangePausaManutencao = async function() {
+    const inpIni = document.getElementById('rr-input-pausa-inicio');
+    const inpFim = document.getElementById('rr-input-pausa-fim');
+    const ini = inpIni?.value || '';
+    let fim = inpFim?.value || '';
+
+    if (ini && fim && fim < ini) {
+        mostrarToastAviso('⚠️ A data final da pausa ("até") não pode ser menor que a data inicial ("de").');
+        if (inpFim) inpFim.value = '';
+        fim = '';
+    }
+
+    osState.pausaInicio = ini;
+    osState.pausaFim = fim;
+    window.rrAtualizarVisualBoxPausa();
+
+    if (osState.loadedId) {
+        const ambosOuNenhum = (!!ini && !!fim) || (!ini && !fim);
+        await window.rrSalvarPausaNoServidor(ini, fim, ambosOuNenhum);
+    }
+};
+
+window.rrLimparPausaManutencao = async function() {
+    const inpIni = document.getElementById('rr-input-pausa-inicio');
+    const inpFim = document.getElementById('rr-input-pausa-fim');
+    if (inpIni) inpIni.value = '';
+    if (inpFim) inpFim.value = '';
+    osState.pausaInicio = '';
+    osState.pausaFim = '';
+    window.rrAtualizarVisualBoxPausa();
+    if (osState.loadedId) {
+        await window.rrSalvarPausaNoServidor('', '', true);
     }
 };
 
@@ -2816,7 +2928,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     habilidades: [],
                     variaveis: [...osState.acoes],
                     habilidade_equipe: [...osState.habEquipe],
-                    manutencao_bloqueada: document.getElementById('rr-chk-bloquear-manutencao')?.checked ? 1 : (osState.manutencaoBloqueada ? 1 : 0)
+                    manutencao_bloqueada: document.getElementById('rr-chk-bloquear-manutencao')?.checked ? 1 : (osState.manutencaoBloqueada ? 1 : 0),
+                    pausa_inicio: document.getElementById('rr-input-pausa-inicio')?.value || osState.pausaInicio || '',
+                    pausa_fim: document.getElementById('rr-input-pausa-fim')?.value || osState.pausaFim || ''
                 };
 
                 // Usa a mesma função de duplicar
@@ -2945,8 +3059,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 link_video: document.getElementById('rr-input-video')?.value?.trim() || '',
                 manutencao_quinzenal: document.getElementById('rr-chk-quinzenal')?.checked ? 1 : 0,
                 primeira_manutencao: document.getElementById('rr-input-primeira-manutencao')?.value || '',
-                manutencao_bloqueada: document.getElementById('rr-chk-bloquear-manutencao')?.checked ? 1 : 0
+                manutencao_bloqueada: document.getElementById('rr-chk-bloquear-manutencao')?.checked ? 1 : 0,
+                pausa_inicio: document.getElementById('rr-input-pausa-inicio')?.value || '',
+                pausa_fim: document.getElementById('rr-input-pausa-fim')?.value || ''
             };
+
+            if (payload.pausa_inicio && payload.pausa_fim && payload.pausa_fim < payload.pausa_inicio) {
+                mostrarToastAviso('⚠️ A data final da pausa ("até") não pode ser menor que a data inicial ("de").');
+                return;
+            }
 
             // Validação de Manutenção Quinzenal
             if (payload.manutencao_quinzenal && !payload.primeira_manutencao) {
@@ -3229,6 +3350,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (btnLimpar) {
             osState.loadedId = null;
             osState.manutencaoBloqueada = false;
+            osState.pausaInicio = '';
+            osState.pausaFim = '';
             osState.modoDuplicado = false;
             osState.produtos = []; osState.tiposServico = new Set(); osState.habEquipe = new Set();
       osState.acoes = new Set(); osState.clienteConfirmado = true;
@@ -4361,15 +4484,32 @@ function renderRotaRedonda() {
                     <input type="hidden" id="rr-chk-agenda-clicado" value="0">
                 </div>
                 
-                <!-- BLOQUEAR MANUTENÇÃO + MANUTENÇÃO QUINZENAL -->
-                <div style="display: flex; gap: 0.5rem; align-items: stretch; margin-bottom: 0.5rem;">
+                <!-- PAUSA DE / ATÉ + BLOQUEAR MANUTENÇÃO + MANUTENÇÃO QUINZENAL -->
+                <div style="display: flex; gap: 0.5rem; align-items: stretch; margin-bottom: 0.5rem; flex-wrap: wrap;">
+                    <div id="rr-box-pausa-manutencao" style="display: flex; align-items: center; gap: 6px; background: #eff6ff; border: 1px solid #bfdbfe; padding: 5px 10px; border-radius: 4px; flex-shrink: 0; flex-wrap: wrap;">
+                        <span style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; font-weight: 700; color: #1d4ed8; white-space: nowrap;">
+                            <i class="ph-bold ph-pause-circle"></i> Pausa de
+                        </span>
+                        <input type="date" id="rr-input-pausa-inicio" title="Data de início da pausa no Pipeline"
+                            style="font-size: 0.75rem; padding: 2px 5px; border: 1px solid #93c5fd; border-radius: 4px; outline: none; color: #1e3a8a; background: #fff;"
+                            onchange="if (typeof window.rrOnChangePausaManutencao === 'function') window.rrOnChangePausaManutencao();">
+                        <span style="font-size: 0.75rem; font-weight: 700; color: #1d4ed8;">até</span>
+                        <input type="date" id="rr-input-pausa-fim" title="Data de término da pausa no Pipeline"
+                            style="font-size: 0.75rem; padding: 2px 5px; border: 1px solid #93c5fd; border-radius: 4px; outline: none; color: #1e3a8a; background: #fff;"
+                            onchange="if (typeof window.rrOnChangePausaManutencao === 'function') window.rrOnChangePausaManutencao();">
+                        <button type="button" id="rr-btn-limpar-pausa" onclick="if (typeof window.rrLimparPausaManutencao === 'function') window.rrLimparPausaManutencao();"
+                            title="Limpar período de pausa"
+                            style="display: none; align-items: center; justify-content: center; border: none; background: #dbeafe; color: #1d4ed8; width: 20px; height: 20px; border-radius: 4px; cursor: pointer; font-size: 0.75rem; font-weight: 700; padding: 0;">
+                            <i class="ph-bold ph-x"></i>
+                        </button>
+                    </div>
                     <div style="display: flex; align-items: center; background: #fef2f2; border: 1px solid #fecaca; padding: 6px 12px; border-radius: 4px; flex-shrink: 0;">
                         <label style="display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 700; color: #dc2626; cursor: pointer; margin: 0;">
                             <input type="checkbox" id="rr-chk-bloquear-manutencao" style="accent-color: #dc2626; cursor: pointer;" onchange="if (typeof window.rrOnToggleBloquearManutencao === 'function') window.rrOnToggleBloquearManutencao(this);">
                             Bloquear Manutenção
                         </label>
                     </div>
-                    <div style="display: flex; flex: 1; gap: 1rem; align-items: center; background: #fffbeb; border: 1px solid #fde68a; padding: 6px 12px; border-radius: 4px;">
+                    <div style="display: flex; flex: 1; min-width: 210px; gap: 1rem; align-items: center; background: #fffbeb; border: 1px solid #fde68a; padding: 6px 12px; border-radius: 4px;">
                         <label style="display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 600; color: #b45309; cursor: pointer; margin: 0;">
                             <input type="checkbox" id="rr-chk-quinzenal" onchange="document.getElementById('rr-data-quinzenal-container').style.display = this.checked ? 'flex' : 'none';">
                             Manutenção Quinzenal

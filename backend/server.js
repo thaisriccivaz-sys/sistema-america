@@ -26078,6 +26078,9 @@ db.run(`CREATE TABLE IF NOT EXISTS os_logistica (
     patrimonio TEXT,
     manutencao_quinzenal INTEGER DEFAULT 0,
     primeira_manutencao TEXT,
+    manutencao_bloqueada INTEGER DEFAULT 0,
+    pausa_inicio TEXT DEFAULT NULL,
+    pausa_fim TEXT DEFAULT NULL,
     status TEXT DEFAULT 'ativo',
     criado_em TEXT DEFAULT (datetime('now')),
     atualizado_em TEXT DEFAULT (datetime('now'))
@@ -26093,6 +26096,8 @@ db.run(`CREATE TABLE IF NOT EXISTS os_logistica (
         db.run("ALTER TABLE os_logistica ADD COLUMN primeira_manutencao TEXT", () => { });
         db.run("ALTER TABLE os_logistica ADD COLUMN habilidade_equipe TEXT", () => { });
         db.run("ALTER TABLE os_logistica ADD COLUMN manutencao_bloqueada INTEGER DEFAULT 0", () => { });
+        db.run("ALTER TABLE os_logistica ADD COLUMN pausa_inicio TEXT DEFAULT NULL", () => { });
+        db.run("ALTER TABLE os_logistica ADD COLUMN pausa_fim TEXT DEFAULT NULL", () => { });
     }
 });
 
@@ -26619,12 +26624,18 @@ app.post('/api/logistica/os', authenticateToken, (req, res) => {
         contrato, data_os, responsavel, telefone, email, tipo_servico,
         hora_inicio, hora_fim, turno, dias_semana, produtos, observacoes,
         observacoes_internas, habilidades, variaveis, link_video, patrimonio,
-        manutencao_quinzenal, primeira_manutencao, habilidade_equipe, manutencao_bloqueada
+        manutencao_quinzenal, primeira_manutencao, habilidade_equipe, manutencao_bloqueada,
+        pausa_inicio, pausa_fim
     } = req.body;
     const loggedUser = req.user ? (req.user.username || req.user.nome || 'UNKNOWN') : 'SYSTEM';
+    const pausaIniVal = (pausa_inicio && String(pausa_inicio).trim()) ? String(pausa_inicio).trim() : null;
+    const pausaFimVal = (pausa_fim && String(pausa_fim).trim()) ? String(pausa_fim).trim() : null;
 
     if (!numero_os || !cliente) {
         return res.status(400).json({ error: 'Número da OS e nome do cliente são obrigatórios.' });
+    }
+    if (pausaIniVal && pausaFimVal && pausaFimVal < pausaIniVal) {
+        return res.status(400).json({ error: 'A data final da pausa não pode ser menor que a data inicial.' });
     }
 
     const sanitizeCliente = (str) => (str || '').replace(/[\p{Emoji}\p{Emoji_Presentation}\p{Extended_Pictographic}\p{So}\uFE00-\uFE0F\u200D\s]+/gu, ' ').trim().toLowerCase();
@@ -26650,8 +26661,8 @@ app.post('/api/logistica/os', authenticateToken, (req, res) => {
             // Cliente OK (mesmo ou nova OS) → insere
             db.run(`INSERT INTO os_logistica (numero_os, tipo_os, cliente, endereco, complemento, cep, lat, lng,
                 contrato, data_os, responsavel, telefone, email, tipo_servico, hora_inicio, hora_fim,
-                turno, dias_semana, produtos, observacoes, observacoes_internas, habilidades, variaveis, link_video, patrimonio, manutencao_quinzenal, primeira_manutencao, habilidade_equipe, manutencao_bloqueada)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                turno, dias_semana, produtos, observacoes, observacoes_internas, habilidades, variaveis, link_video, patrimonio, manutencao_quinzenal, primeira_manutencao, habilidade_equipe, manutencao_bloqueada, pausa_inicio, pausa_fim)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [numero_os, tipo_os, cliente, endereco, complemento, cep,
                     lat ? parseFloat(lat) : null, lng ? parseFloat(lng) : null,
                     contrato, data_os, responsavel, telefone, email, tipo_servico,
@@ -26663,12 +26674,17 @@ app.post('/api/logistica/os', authenticateToken, (req, res) => {
                     typeof variaveis === 'object' ? JSON.stringify(variaveis) : variaveis,
                     link_video, patrimonio, manutencao_quinzenal ? 1 : 0, primeira_manutencao || null,
                     typeof habilidade_equipe === 'object' ? JSON.stringify(habilidade_equipe) : (habilidade_equipe || null),
-                    manutencao_bloqueada ? 1 : 0],
+                    manutencao_bloqueada ? 1 : 0,
+                    pausaIniVal,
+                    pausaFimVal],
                 function (err) {
                     if (err) return res.status(500).json({ error: err.message });
                     const newId = this.lastID;
                     if (manutencao_bloqueada !== undefined && numero_os && String(numero_os).trim()) {
                         db.run(`UPDATE os_logistica SET manutencao_bloqueada = ? WHERE TRIM(CAST(numero_os AS TEXT)) = ?`, [manutencao_bloqueada ? 1 : 0, String(numero_os).trim()]);
+                    }
+                    if ((pausa_inicio !== undefined || pausa_fim !== undefined) && numero_os && String(numero_os).trim()) {
+                        db.run(`UPDATE os_logistica SET pausa_inicio = ?, pausa_fim = ? WHERE TRIM(CAST(numero_os AS TEXT)) = ?`, [pausaIniVal, pausaFimVal, String(numero_os).trim()]);
                     }
                     db.run(`INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id) VALUES (?, ?, ?, ?, ?, ?)`,
                         [loggedUser, 'OS Logística', 'Criação de OS', '', `OS ${numero_os} | ${cliente} | ${tipo_servico || ''}`, newId]);
@@ -26688,7 +26704,8 @@ app.put('/api/logistica/os/:id', authenticateToken, (req, res) => {
         contrato, data_os, responsavel, telefone, email, tipo_servico,
         hora_inicio, hora_fim, turno, dias_semana, produtos, observacoes,
         observacoes_internas, habilidades, variaveis, link_video, patrimonio,
-        manutencao_quinzenal, primeira_manutencao, habilidade_equipe, manutencao_bloqueada
+        manutencao_quinzenal, primeira_manutencao, habilidade_equipe, manutencao_bloqueada,
+        pausa_inicio, pausa_fim
     } = req.body;
     const loggedUser = req.user ? (req.user.username || req.user.nome || 'UNKNOWN') : 'SYSTEM';
     const osId = req.params.id;
@@ -26698,12 +26715,22 @@ app.put('/api/logistica/os/:id', authenticateToken, (req, res) => {
     db.get(`SELECT * FROM os_logistica WHERE id = ?`, [osId], (errOld, oldRow) => {
         if (errOld) return res.status(500).json({ error: errOld.message });
         const manutBloqVal = manutencao_bloqueada !== undefined ? (manutencao_bloqueada ? 1 : 0) : (oldRow && oldRow.manutencao_bloqueada ? 1 : 0);
+        const pausaIniVal = pausa_inicio !== undefined
+            ? ((pausa_inicio && String(pausa_inicio).trim()) ? String(pausa_inicio).trim() : null)
+            : (oldRow && oldRow.pausa_inicio ? oldRow.pausa_inicio : null);
+        const pausaFimVal = pausa_fim !== undefined
+            ? ((pausa_fim && String(pausa_fim).trim()) ? String(pausa_fim).trim() : null)
+            : (oldRow && oldRow.pausa_fim ? oldRow.pausa_fim : null);
+
+        if (pausaIniVal && pausaFimVal && pausaFimVal < pausaIniVal) {
+            return res.status(400).json({ error: 'A data final da pausa não pode ser menor que a data inicial.' });
+        }
 
         db.run(`UPDATE os_logistica SET 
             numero_os=?, tipo_os=?, cliente=?, endereco=?, complemento=?, cep=?, lat=?, lng=?,
             contrato=?, data_os=?, responsavel=?, telefone=?, email=?, tipo_servico=?, hora_inicio=?, hora_fim=?,
             turno=?, dias_semana=?, produtos=?, observacoes=?, observacoes_internas=?, habilidades=?, variaveis=?, link_video=?, patrimonio=?,
-            manutencao_quinzenal=?, primeira_manutencao=?, habilidade_equipe=?, manutencao_bloqueada=?,
+            manutencao_quinzenal=?, primeira_manutencao=?, habilidade_equipe=?, manutencao_bloqueada=?, pausa_inicio=?, pausa_fim=?,
             atualizado_em=datetime('now') WHERE id=?`,
             [numero_os, tipo_os, cliente, endereco, complemento, cep,
                 lat ? parseFloat(lat) : null, lng ? parseFloat(lng) : null,
@@ -26717,11 +26744,16 @@ app.put('/api/logistica/os/:id', authenticateToken, (req, res) => {
                 link_video, patrimonio, manutencao_quinzenal ? 1 : 0, primeira_manutencao || null,
                 typeof habilidade_equipe === 'object' ? JSON.stringify(habilidade_equipe) : (habilidade_equipe || null),
                 manutBloqVal,
+                pausaIniVal,
+                pausaFimVal,
                 osId],
             function (err) {
                 if (err) return res.status(500).json({ error: err.message });
                 if (manutencao_bloqueada !== undefined && numero_os && String(numero_os).trim()) {
                     db.run(`UPDATE os_logistica SET manutencao_bloqueada = ? WHERE TRIM(CAST(numero_os AS TEXT)) = ?`, [manutBloqVal, String(numero_os).trim()]);
+                }
+                if ((pausa_inicio !== undefined || pausa_fim !== undefined) && numero_os && String(numero_os).trim()) {
+                    db.run(`UPDATE os_logistica SET pausa_inicio = ?, pausa_fim = ? WHERE TRIM(CAST(numero_os AS TEXT)) = ?`, [pausaIniVal, pausaFimVal, String(numero_os).trim()]);
                 }
 
                 // Auditoria: detectar campos alterados
@@ -26736,6 +26768,13 @@ app.put('/api/logistica/os/:id', authenticateToken, (req, res) => {
                     if (oldRow.observacoes !== observacoes) changes.push({ campo: 'Observações', old: oldRow.observacoes || '', new: observacoes || '' });
                     if (oldRow.turno !== turno) changes.push({ campo: 'Turno', old: oldRow.turno || '', new: turno || '' });
                     if (oldRow.hora_inicio !== hora_inicio || oldRow.hora_fim !== hora_fim) changes.push({ campo: 'Hor??rio', old: `${oldRow.hora_inicio || ''}-${oldRow.hora_fim || ''}`, new: `${hora_inicio || ''}-${hora_fim || ''}` });
+                    if ((oldRow.pausa_inicio || null) !== pausaIniVal || (oldRow.pausa_fim || null) !== pausaFimVal) {
+                        changes.push({
+                            campo: 'Pausa de Manutenção',
+                            old: `${oldRow.pausa_inicio || '—'} até ${oldRow.pausa_fim || '—'}`,
+                            new: (pausaIniVal || pausaFimVal) ? `${pausaIniVal || '—'} até ${pausaFimVal || '—'}` : 'Sem pausa'
+                        });
+                    }
                     if (changes.length === 0) changes.push({ campo: 'Atualização', old: '', new: `OS ${numero_os} | ${cliente}` });
                     changes.forEach(c => {
                         db.run(`INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -26747,6 +26786,55 @@ app.put('/api/logistica/os/:id', authenticateToken, (req, res) => {
             }
         );
     });
+});
+
+// PATCH /api/logistica/os/pausa — Atualiza imediatamente a pausa (de / até) da OS carregada na tela
+app.patch('/api/logistica/os/pausa', authenticateToken, (req, res) => {
+    const { id, numero_os, pausa_inicio, pausa_fim } = req.body || {};
+    const osId = id ? parseInt(id, 10) : null;
+    const numOsTrim = (numero_os !== undefined && numero_os !== null) ? String(numero_os).trim() : '';
+    if (!osId && !numOsTrim) {
+        return res.status(400).json({ error: 'Informe o ID ou o número da OS para salvar a pausa.' });
+    }
+    const pausaIniVal = (pausa_inicio && String(pausa_inicio).trim()) ? String(pausa_inicio).trim() : null;
+    const pausaFimVal = (pausa_fim && String(pausa_fim).trim()) ? String(pausa_fim).trim() : null;
+    if (pausaIniVal && pausaFimVal && pausaFimVal < pausaIniVal) {
+        return res.status(400).json({ error: 'A data final da pausa não pode ser menor que a data inicial.' });
+    }
+    const loggedUser = req.user ? (req.user.username || req.user.nome || 'UNKNOWN') : 'SYSTEM';
+
+    const finalizarUpdate = (oldRow) => {
+        const sql = (osId && numOsTrim)
+            ? `UPDATE os_logistica SET pausa_inicio = ?, pausa_fim = ?, atualizado_em = datetime('now') WHERE id = ? OR TRIM(CAST(numero_os AS TEXT)) = ?`
+            : (osId
+                ? `UPDATE os_logistica SET pausa_inicio = ?, pausa_fim = ?, atualizado_em = datetime('now') WHERE id = ?`
+                : `UPDATE os_logistica SET pausa_inicio = ?, pausa_fim = ?, atualizado_em = datetime('now') WHERE TRIM(CAST(numero_os AS TEXT)) = ?`);
+        const params = (osId && numOsTrim)
+            ? [pausaIniVal, pausaFimVal, osId, numOsTrim]
+            : [pausaIniVal, pausaFimVal, osId || numOsTrim];
+
+        db.run(sql, params, function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+            const regId = osId || (oldRow && oldRow.id) || 0;
+            const antStr = (oldRow && (oldRow.pausa_inicio || oldRow.pausa_fim))
+                ? `${oldRow.pausa_inicio || '—'} até ${oldRow.pausa_fim || '—'}`
+                : 'Sem pausa';
+            const novoStr = (pausaIniVal || pausaFimVal)
+                ? `${pausaIniVal || '—'} até ${pausaFimVal || '—'}`
+                : 'Sem pausa';
+            db.run(
+                `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id) VALUES (?, ?, ?, ?, ?, ?)`,
+                [loggedUser, 'OS Logística', 'Pausa de Manutenção', antStr, novoStr, regId]
+            );
+            res.json({ ok: true, pausa_inicio: pausaIniVal, pausa_fim: pausaFimVal, updated: this.changes });
+        });
+    };
+
+    if (osId) {
+        db.get('SELECT id, numero_os, pausa_inicio, pausa_fim FROM os_logistica WHERE id = ?', [osId], (_e, r) => finalizarUpdate(r));
+    } else {
+        db.get('SELECT id, numero_os, pausa_inicio, pausa_fim FROM os_logistica WHERE TRIM(CAST(numero_os AS TEXT)) = ? LIMIT 1', [numOsTrim], (_e, r) => finalizarUpdate(r));
+    }
 });
 
 // PATCH /api/logistica/os/:id/observacoes ??? Atualiza apenas a obs do motorista
@@ -27072,6 +27160,28 @@ app.get('/api/logistica/pipeline', authenticateToken, (req, res) => {
     const diaFiltroStr = diaFiltro ? diaFiltro.toLowerCase().substring(0, 3) : '';
     const dataDe = req.query.data_de || req.query.data || '';
     const dataAte = req.query.data_ate || '';
+    const origemPipeline = String(req.query.origem || '').toLowerCase() === 'pipeline';
+    const hojeBr = new Date(Date.now() - 3 * 3600 * 1000).toISOString().split('T')[0];
+
+    function normIsoDate(val) {
+        if (!val) return '';
+        const s = String(val).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.substring(0, 10);
+        const mBr = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+        if (mBr) return `${mBr[3]}-${mBr[2]}-${mBr[1]}`;
+        return '';
+    }
+
+    function estaEmPausaNaData(rowOs, dataIso) {
+        if (!dataIso) return false;
+        let pIni = normIsoDate(rowOs.pausa_inicio);
+        let pFim = normIsoDate(rowOs.pausa_fim);
+        if (!pIni && !pFim) return false;
+        if (pIni && pFim && pFim < pIni) { const tmp = pIni; pIni = pFim; pFim = tmp; }
+        if (pIni && pFim) return dataIso >= pIni && dataIso <= pFim;
+        if (pIni && !pFim) return dataIso >= pIni;
+        return dataIso <= pFim;
+    }
 
     // Abreviações e nomes completos para suportar OS antigas e novas
     const DIAS_ABBR = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -27110,46 +27220,78 @@ app.get('/api/logistica/pipeline', authenticateToken, (req, res) => {
         if (err) return res.status(500).json({ error: err.message });
         const parseField = (val) => { try { return JSON.parse(val || '[]'); } catch (e) { return []; } };
 
-        const diasRange = diasNoIntervalo(dataDe, dataAte);
-        const temFiltroData = !!dataDe;
+        const deIso = normIsoDate(dataDe);
+        const ateIso = normIsoDate(dataAte);
+        const diasRange = diasNoIntervalo(deIso, ateIso);
+        const temFiltroData = !!(deIso || ateIso);
+        const msPerDay = 24 * 60 * 60 * 1000;
+        const spanDias = (deIso && ateIso && ateIso >= deIso)
+            ? Math.round((new Date(ateIso + 'T12:00:00') - new Date(deIso + 'T12:00:00')) / msPerDay)
+            : null;
+        const normalizeDay = (d) => String(d || '').toLowerCase().replace('-feira', '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').substring(0, 3);
+
+        function passaRegraQuinzenal(r, checkIso) {
+            if (r.manutencao_quinzenal !== 1 || !r.primeira_manutencao) return true;
+            const primIso = normIsoDate(r.primeira_manutencao);
+            if (!primIso) return true;
+            const startD = new Date(primIso + 'T12:00:00');
+            const checkD = new Date((checkIso || hojeBr) + 'T12:00:00');
+            const dayStart = startD.getDay() || 7; // 1-7 (Seg-Dom)
+            const startMonday = new Date(startD.getTime() - (dayStart - 1) * msPerDay);
+            const dayCheck = checkD.getDay() || 7;
+            const checkMonday = new Date(checkD.getTime() - (dayCheck - 1) * msPerDay);
+            const diffWeeks = Math.round((checkMonday - startMonday) / (7 * msPerDay));
+            return diffWeeks >= 0 && diffWeeks % 2 === 0;
+        }
 
         const filtradas = (rows || []).filter(r => {
-            if (!temFiltroData && !diaFiltro) return true; // sem filtro de data nem dia: retorna tudo que passou no SQL
+            if (!temFiltroData && !diaFiltro) {
+                // Quando chamado pela tela do Pipeline sem filtro de data, respeita pausa vigente hoje
+                if (origemPipeline && estaEmPausaNaData(r, hojeBr)) return false;
+                return true;
+            }
 
             if (isRecorrente(r.tipo_servico)) {
-                // Recorrente: data_os à a data de início da recorr??ncia
-                const dataInicio = r.data_os || '';
-                // Só aparece se já iniciou (data_os <= data_ate ou data_os <= data_de se sem ate)
-                // Usar a data atual como fallback se for apenas busca por dia de semana
-                const limiteMax = dataAte || dataDe || new Date().toISOString().split('T')[0];
+                const dataInicio = normIsoDate(r.data_os);
+                const limiteMax = ateIso || deIso || hojeBr;
                 if (dataInicio && dataInicio > limiteMax) return false;
 
-                // Lógica de Manutenção Quinzenal (Semana sim, Semana nao)
-                if (r.manutencao_quinzenal === 1 && r.primeira_manutencao) {
-                    const deStr = dataDe || new Date().toISOString().split('T')[0];
-                    const msPerDay = 24 * 60 * 60 * 1000;
-                    const startD = new Date(r.primeira_manutencao + 'T12:00:00');
-                    const checkD = new Date(deStr + 'T12:00:00');
-                    
-                    const dayStart = startD.getDay() || 7; // 1-7 (Seg-Dom)
-                    const startMonday = new Date(startD.getTime() - (dayStart - 1) * msPerDay);
-                    
-                    const dayCheck = checkD.getDay() || 7;
-                    const checkMonday = new Date(checkD.getTime() - (dayCheck - 1) * msPerDay);
-                    
-                    const diffWeeks = Math.round((checkMonday - startMonday) / (7 * msPerDay));
-                    
-                    // Se nao estiver na mesma semana inicial (diff=0), nem em uma quinzena v??lida (diff=2, 4, 6...), filtra fora.
-                    if (diffWeeks < 0 || diffWeeks % 2 !== 0) {
-                        return false; 
-                    }
-                }
-
-                // Verifica se algum dia da semana da OS bate com o intervalo ou filtro expl??cito
                 let dias = [];
                 try { dias = JSON.parse(r.dias_semana || '[]'); } catch (e) { }
+                if (!Array.isArray(dias)) dias = [];
 
-                const normalizeDay = (d) => d.toLowerCase().replace('-feira', '').normalize('NFD').replace(/[\u0300-\u036f]/g, "").substring(0, 3);
+                // Janela fechada (ex: dia específico, semana ou até 2 meses): verifica dia a dia ignorando datas dentro da pausa
+                if (deIso && ateIso && ateIso >= deIso && spanDias !== null && spanDias <= 62) {
+                    const cur = new Date(deIso + 'T12:00:00');
+                    const fim = new Date(ateIso + 'T12:00:00');
+                    const pad2 = (n) => String(n).padStart(2, '0');
+                    while (cur <= fim) {
+                        const curIso = `${cur.getFullYear()}-${pad2(cur.getMonth() + 1)}-${pad2(cur.getDate())}`;
+                        let okDia = true;
+                        if (dataInicio && curIso < dataInicio) okDia = false;
+                        if (okDia && estaEmPausaNaData(r, curIso)) okDia = false;
+                        if (okDia && !passaRegraQuinzenal(r, curIso)) okDia = false;
+                        if (okDia) {
+                            const ndCur = normalizeDay(DIAS_ABBR[cur.getDay()]);
+                            if (diaFiltroStr && !ndCur.startsWith(diaFiltroStr)) okDia = false;
+                            if (okDia && dias.length > 0) {
+                                const bateDiaOs = dias.some(d => {
+                                    const nd = normalizeDay(d);
+                                    return nd.startsWith(ndCur) || ndCur.startsWith(nd);
+                                });
+                                if (!bateDiaOs) okDia = false;
+                            }
+                        }
+                        if (okDia) return true;
+                        cur.setDate(cur.getDate() + 1);
+                    }
+                    return false;
+                }
+
+                // Horizonte aberto (ex: filtro padrão De = hoje / Até = +1 ano): respeita se a data de referência (De / hoje) está em pausa
+                const refIso = deIso || hojeBr;
+                if (estaEmPausaNaData(r, refIso)) return false;
+                if (!passaRegraQuinzenal(r, refIso)) return false;
 
                 if (diaFiltroStr) {
                     return dias.some(d => normalizeDay(d).startsWith(diaFiltroStr));
@@ -27165,14 +27307,16 @@ app.get('/api/logistica/pipeline', authenticateToken, (req, res) => {
                     return false;
                 });
             } else {
-                // Pontual: filtra por data_os
-                if (diaFiltroStr) return false; // Serviços pontuais nao tem dia de semana
+                // Pontual: filtra por data_os e respeita período de pausa
+                if (diaFiltroStr) return false;
 
-                const dataOs = r.data_os || '';
+                const dataOs = normIsoDate(r.data_os);
                 if (!dataOs) return false;
-                if (dataDe && dataAte) return dataOs >= dataDe && dataOs <= dataAte;
-                if (dataDe && !dataAte) return dataOs >= dataDe;
-                if (!dataDe && dataAte) return dataOs <= dataAte;
+                if (estaEmPausaNaData(r, dataOs)) return false;
+                if ((spanDias === null || spanDias > 62) && estaEmPausaNaData(r, deIso || hojeBr)) return false;
+                if (deIso && ateIso) return dataOs >= deIso && dataOs <= ateIso;
+                if (deIso && !ateIso) return dataOs >= deIso;
+                if (!deIso && ateIso) return dataOs <= ateIso;
                 return true;
             }
         });
