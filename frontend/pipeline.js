@@ -343,6 +343,24 @@ async function buscarPipeline() {
             });
         }
 
+        // Sincronizar seleção: remover de _pipelineSelecionados qualquer OS que não esteja mais visível (ex: entrou em pausa no filtro atual)
+        if (_pipelineSelecionados.size > 0) {
+            const idsVisiveis = new Set();
+            ['manutencao', 'entrega', 'retirada', 'avulso'].forEach(k => {
+                (_pipelineDados[k] || []).forEach(item => idsVisiveis.add(Number(item.id)));
+            });
+            for (const selId of Array.from(_pipelineSelecionados.keys())) {
+                if (!idsVisiveis.has(Number(selId))) {
+                    _pipelineSelecionados.delete(selId);
+                }
+            }
+            const nSel = _pipelineSelecionados.size;
+            const btnTxt = document.getElementById('pipeline-btn-simpli-txt');
+            const btnSimpli = document.getElementById('pipeline-btn-simpli');
+            if (btnTxt) btnTxt.textContent = nSel > 0 ? `Exportar (${nSel})` : 'SimpliRoute';
+            if (btnSimpli) btnSimpli.style.background = nSel > 0 ? '#f59e0b' : '#16a34a';
+        }
+
         pipelineRenderKanban(_pipelineDados);
 
         // Se a agenda estiver ativa, re-renderiza ela também com os dados filtrados
@@ -488,11 +506,51 @@ function pipelineBuildTitulo(r) {
     return (prefixo + (r.cliente || '')).trim();
 }
 
+function _pipelineRegistroPausadoNoFiltroAtual(r) {
+    if (!r || (!r.pausa_inicio && !r.pausa_fim)) return false;
+    const pad = n => String(n).padStart(2, '0');
+    const hj = new Date();
+    const hojeIso = `${hj.getFullYear()}-${pad(hj.getMonth() + 1)}-${pad(hj.getDate())}`;
+    const deIso = _agendaNormData(document.getElementById('pipe-filtro-data-de')?.value || '') || hojeIso;
+    const ateIso = _agendaNormData(document.getElementById('pipe-filtro-data-ate')?.value || '') || '';
+    const msDay = 24 * 60 * 60 * 1000;
+    const span = (deIso && ateIso && ateIso >= deIso)
+        ? Math.round((new Date(ateIso + 'T12:00:00') - new Date(deIso + 'T12:00:00')) / msDay)
+        : null;
+
+    if (pipelineIsRecorrente(r.tipo_servico)) {
+        if (deIso && ateIso && ateIso >= deIso && span !== null && span <= 62) {
+            const DIAS_ABBR = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
+            const normDia = d => String(d || '').toLowerCase().replace('-feira', '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').substring(0, 3);
+            const diasOs = Array.isArray(r.dias_semana) ? r.dias_semana.map(normDia) : [];
+            const dataIniOs = _agendaNormData(r.data_os);
+            const cur = new Date(deIso + 'T12:00:00');
+            const fim = new Date(ateIso + 'T12:00:00');
+            while (cur <= fim) {
+                const curIso = `${cur.getFullYear()}-${pad(cur.getMonth() + 1)}-${pad(cur.getDate())}`;
+                const diaOk = diasOs.length === 0 || diasOs.some(d => d.startsWith(DIAS_ABBR[cur.getDay()]) || DIAS_ABBR[cur.getDay()].startsWith(d));
+                const iniciouOk = !dataIniOs || curIso >= dataIniOs;
+                if (diaOk && iniciouOk && !_pipelineOsEmPausaNaData(r, curIso)) {
+                    return false; // Tem ao menos um dia válido fora da pausa
+                }
+                cur.setDate(cur.getDate() + 1);
+            }
+            return true; // Todos os dias previstos no período estão em pausa
+        }
+        return _pipelineOsEmPausaNaData(r, deIso);
+    }
+
+    const dataOs = _agendaNormData(r.data_os);
+    if (dataOs && _pipelineOsEmPausaNaData(r, dataOs)) return true;
+    if ((span === null || span > 62) && _pipelineOsEmPausaNaData(r, deIso)) return true;
+    return false;
+}
+
 async function pipelineExportarExcel(registrosOverride) {
     // Se passado uma lista, usa ela; caso contrário usa todos os dados do pipeline
     let registros;
     if (Array.isArray(registrosOverride)) {
-        registros = registrosOverride.filter(r => !r.manutencao_bloqueada);
+        registros = registrosOverride.filter(r => !r.manutencao_bloqueada && !_pipelineRegistroPausadoNoFiltroAtual(r));
     } else {
 
         if (!_pipelineDados || Object.keys(_pipelineDados).length === 0) {
@@ -510,8 +568,8 @@ async function pipelineExportarExcel(registrosOverride) {
             cat.forEach(r => registros.push(r));
         });
         
-        // --- NOVO: Filtrar manutenções bloqueadas ---
-        registros = registros.filter(r => !r.manutencao_bloqueada);
+        // --- Filtrar manutenções bloqueadas e visitas em período de pausa ---
+        registros = registros.filter(r => !r.manutencao_bloqueada && !_pipelineRegistroPausadoNoFiltroAtual(r));
     }
     if (registros.length === 0) { alert('Nenhum registro para exportar.'); return; }
 
