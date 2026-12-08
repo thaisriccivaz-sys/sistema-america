@@ -9392,23 +9392,107 @@ let _redirectAfterClientSave = false;
 let _redirectAfterContactSave = false;
 let _redirectAfterContactSaveToClient = false;
 
+window._normNomeContatoCliente = function(s) {
+    return String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+};
+
+window._normWhatsContatoCliente = function(val) {
+    let d = String(val || '').replace(/\D+/g, '');
+    if ((d.length === 12 || d.length === 13) && d.startsWith('55')) d = d.slice(2);
+    if ((d.length === 11 || d.length === 12) && d.startsWith('0')) d = d.slice(1);
+    return d.length >= 8 ? d : '';
+};
+
+window._verificarConflitoContatoNaLista = function(listaContatos, nome, celular, opcoesExcluir = {}) {
+    const arr = Array.isArray(listaContatos) ? listaContatos : [];
+    const nAlvo = window._normNomeContatoCliente(nome);
+    const wAlvo = window._normWhatsContatoCliente(celular);
+    const exIdx = (opcoesExcluir && typeof opcoesExcluir.excludeIdx === 'number' && opcoesExcluir.excludeIdx >= 0) ? opcoesExcluir.excludeIdx : -1;
+    const exId = Number(opcoesExcluir && opcoesExcluir.excludeId) || 0;
+    const exCod = String((opcoesExcluir && opcoesExcluir.excludeCodigo) || '').trim();
+
+    for (let i = 0; i < arr.length; i++) {
+        if (exIdx >= 0 && i === exIdx) continue;
+        const c = arr[i];
+        if (!c || typeof c !== 'object') continue;
+        const cId = Number(c.id) || 0;
+        if (exId > 0 && cId > 0 && cId === exId) continue;
+        const cCod = String(c.identificacao || c.codigo || '').trim();
+        if (exCod && exCod !== 'Auto' && exCod !== 'Direto' && cCod && cCod === exCod) continue;
+
+        if (nAlvo && window._normNomeContatoCliente(c.nome) === nAlvo) {
+            return {
+                duplicado: true,
+                motivo: 'nome',
+                mensagem: `Já existe um contato com este mesmo Nome ("${String(c.nome || nome).trim()}") cadastrado neste cliente.`
+            };
+        }
+        if (wAlvo && window._normWhatsContatoCliente(c.celular) === wAlvo) {
+            return {
+                duplicado: true,
+                motivo: 'whatsapp',
+                mensagem: `Já existe um contato com este mesmo WhatsApp / Celular (${String(c.celular || celular).trim()}) cadastrado neste cliente ("${String(c.nome || '').trim()}").`
+            };
+        }
+    }
+    return { duplicado: false };
+};
+
+window._validarListaCompletaContatosClienteSemDuplicidade = function(listaContatos) {
+    const arr = Array.isArray(listaContatos) ? listaContatos : [];
+    const nomesMap = new Map();
+    const whatsMap = new Map();
+    for (let i = 0; i < arr.length; i++) {
+        const ct = arr[i];
+        if (!ct || typeof ct !== 'object') continue;
+        const nNorm = window._normNomeContatoCliente(ct.nome);
+        const wNorm = window._normWhatsContatoCliente(ct.celular);
+        if (nNorm) {
+            if (nomesMap.has(nNorm)) {
+                return {
+                    duplicado: true,
+                    motivo: 'nome',
+                    mensagem: `Não é permitido salvar dois contatos no mesmo cliente com o mesmo nome ("${String(ct.nome || '').trim()}").`
+                };
+            }
+            nomesMap.set(nNorm, ct);
+        }
+        if (wNorm) {
+            if (whatsMap.has(wNorm)) {
+                const ant = whatsMap.get(wNorm);
+                return {
+                    duplicado: true,
+                    motivo: 'whatsapp',
+                    mensagem: `Não é permitido salvar dois contatos no mesmo cliente com o mesmo WhatsApp / Celular (${String(ct.celular || '').trim()} — já utilizado no contato "${String((ant && ant.nome) || '').trim()}").`
+                };
+            }
+            whatsMap.set(wNorm, ct);
+        }
+    }
+    return { duplicado: false };
+};
+
 window.selecionarContatoParaCliente = async function(contatoJsonStr) {
     const c = JSON.parse(decodeURIComponent(contatoJsonStr));
     
-    // Check if already in _clienteContatos
-    const exists = _clienteContatos.some(exist => 
-        exist.nome === c.nome || 
-        (exist.identificacao && exist.identificacao == c.codigo)
+    // Verifica se o mesmo registro já está vinculado
+    const sameRecord = _clienteContatos.some(exist => 
+        (c.id && exist.id && Number(exist.id) === Number(c.id)) ||
+        (exist.identificacao && c.codigo && String(exist.identificacao) === String(c.codigo))
     );
-    
-    if (exists) {
-        Swal.fire({
-            title: 'Aviso',
-            text: 'Este contato já está na lista deste cliente.',
-            icon: 'info',
-            confirmButtonColor: '#3b82f6',
-            confirmButtonText: 'Ok'
-        });
+    if (sameRecord) {
+        window.mostrarAvisoSemFecharModal('Aviso', 'Este contato já está na lista deste cliente.', 'info');
+        return;
+    }
+
+    const dupSel = window._verificarConflitoContatoNaLista(_clienteContatos, c.nome, c.celular, { excludeId: c.id, excludeCodigo: c.codigo });
+    if (dupSel.duplicado) {
+        window.mostrarAvisoSemFecharModal('Contato Duplicado', dupSel.mensagem, 'warning');
         return;
     }
 
@@ -9469,7 +9553,13 @@ window.selecionarContatoParaCliente = async function(contatoJsonStr) {
                     nome_razao_social: document.getElementById('cli-razao-social').value
                 }
             };
-            await apiPut(`/contatos/${c.id}`, payload);
+            const resLink = await apiPut(`/contatos/${c.id}`, payload);
+            if (!resLink || !resLink.success) {
+                _clienteContatos.pop();
+                _renderTabelaContatos();
+                window.mostrarAvisoSemFecharModal('Contato Duplicado', resLink?.error || 'Não foi possível vincular o contato ao cliente.', 'warning');
+                return;
+            }
             if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
         } catch (err) {
             console.error('Erro ao atualizar cliente_id do contato:', err);
@@ -10577,11 +10667,16 @@ window.modalSalvarContatoInline = function() {
     const cargo = document.getElementById('modal-new-con-cargo')?.value.trim() || '';
 
     if (!nome) {
-        Swal.fire('Aviso', 'Por favor, preencha o Nome do contato.', 'warning');
+        window.mostrarAvisoSemFecharModal('Aviso', 'Por favor, preencha o Nome do contato.', 'warning');
         return;
     }
     if (!window.telefoneCompletoValido(celular)) {
-        Swal.fire('Telefone Incompleto', 'Preencha o telefone/celular completo do contato no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
+        window.mostrarAvisoSemFecharModal('Telefone Incompleto', 'Preencha o telefone/celular completo do contato no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
+        return;
+    }
+    const dupInline = window._verificarConflitoContatoNaLista(window._modalClienteContatos || [], nome, celular);
+    if (dupInline.duplicado) {
+        window.mostrarAvisoSemFecharModal('Contato Duplicado', dupInline.mensagem, 'warning');
         return;
     }
 
@@ -11160,6 +11255,12 @@ window.modalSalvarCliente = async function(clientId) {
         ramo_atividade: document.getElementById('modal-cli-ramo-atividade')?.value || '',
         criado_por: document.getElementById('modal-cli-cad-usuario')?.value || (clientId ? '' : window.obterNomeUsuarioLogado())
     };
+
+    const dupModalLista = window._validarListaCompletaContatosClienteSemDuplicidade(window._modalClienteContatos || []);
+    if (dupModalLista.duplicado) {
+        window.mostrarAvisoSemFecharModal('Contato Duplicado', dupModalLista.mensagem, 'warning');
+        return;
+    }
 
     try {
         let res;
@@ -18125,8 +18226,20 @@ window.modalSalvarEdicaoContato = async function(contatoId, idx = -1, origem = '
         return;
     }
 
+    const listaEdicaoLocal = origem === 'modal' ? (window._modalClienteContatos || []) : (_clienteContatos || []);
+    const dupEdicao = window._verificarConflitoContatoNaLista(listaEdicaoLocal, conNome, conCelular, {
+        excludeIdx: idx,
+        excludeId: contatoId,
+        excludeCodigo: document.getElementById('mcon-codigo')?.value || ''
+    });
+    if (dupEdicao.duplicado) {
+        window.mostrarAvisoSemFecharModal('Contato Duplicado', dupEdicao.mensagem, 'warning');
+        return;
+    }
+
     const cargoDepto = document.getElementById('mcon-cargo')?.value || '';
     const repAuto = document.getElementById('mcon-representante')?.value || window.obterNomeUsuarioLogado();
+    const cliIdAlvoEdit = (origem === 'modal' ? (_modalClienteEditandoId || _clienteEditandoId) : _clienteEditandoId) || null;
 
     const payload = {
         codigo: document.getElementById('mcon-codigo')?.value || null,
@@ -18153,9 +18266,9 @@ window.modalSalvarEdicaoContato = async function(contatoId, idx = -1, origem = '
         email_nfe: document.getElementById('mcon-email-nfe')?.checked ? 1 : 0,
         email_os: document.getElementById('mcon-email-os')?.checked ? 1 : 0,
         email_contrato: document.getElementById('mcon-email-contrato')?.checked ? 1 : 0,
-        cliente_id: _clienteEditandoId || null,
-        empresa_cliente: _clienteEditandoId ? {
-            id: _clienteEditandoId,
+        cliente_id: cliIdAlvoEdit,
+        empresa_cliente: cliIdAlvoEdit ? {
+            id: cliIdAlvoEdit,
             ramo_atividade: document.getElementById('mcon-ramo-atividade')?.value || ''
         } : null
     };
@@ -18167,9 +18280,17 @@ window.modalSalvarEdicaoContato = async function(contatoId, idx = -1, origem = '
     try {
         let savedId = contatoId;
         if (contatoId) {
-            await apiPut(`/contatos/${contatoId}`, payload);
-        } else if (_clienteEditandoId) {
+            const resUpd = await apiPut(`/contatos/${contatoId}`, payload);
+            if (!resUpd || !resUpd.success) {
+                window.mostrarAvisoSemFecharModal('Aviso', resUpd?.error || 'Erro ao salvar alterações do contato.', 'warning');
+                return;
+            }
+        } else if (cliIdAlvoEdit) {
             const res = await apiPost('/contatos', payload);
+            if (!res || !res.success) {
+                window.mostrarAvisoSemFecharModal('Aviso', res?.error || 'Erro ao salvar contato.', 'warning');
+                return;
+            }
             if (res && res.id) savedId = res.id;
         }
 
@@ -18192,14 +18313,19 @@ window.modalSalvarEdicaoContato = async function(contatoId, idx = -1, origem = '
             inativo: payload.inativo ? 'Sim' : 'Não'
         };
 
-        if (idx >= 0 && _clienteContatos[idx]) {
-            _clienteContatos[idx] = mapped;
+        const targetArr = origem === 'modal' ? (window._modalClienteContatos || []) : _clienteContatos;
+        if (idx >= 0 && targetArr[idx]) {
+            targetArr[idx] = mapped;
         } else if (savedId) {
-            const foundIdx = _clienteContatos.findIndex(c => Number(c.id) === Number(savedId));
-            if (foundIdx >= 0) _clienteContatos[foundIdx] = mapped;
+            const foundIdx = targetArr.findIndex(c => Number(c.id) === Number(savedId));
+            if (foundIdx >= 0) targetArr[foundIdx] = mapped;
         }
         if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
-        _renderTabelaContatos();
+        if (origem === 'modal' && typeof window.modalRenderTabelaContatos === 'function') {
+            window.modalRenderTabelaContatos();
+        } else {
+            _renderTabelaContatos();
+        }
 
         Swal.close();
         if (typeof mostrarToastSucesso === 'function') {
@@ -18410,6 +18536,12 @@ window.modalSalvarNovoContato = async function() {
     }
     if (!empRazao) {
         alert('Por favor, preencha a Razão Social da Empresa Cliente.');
+        return;
+    }
+
+    const dupNovoCli = window._verificarConflitoContatoNaLista(_clienteContatos || [], conNome, conCelular);
+    if (dupNovoCli.duplicado) {
+        window.mostrarAvisoSemFecharModal('Contato Duplicado', dupNovoCli.mensagem, 'warning');
         return;
     }
 
@@ -19200,6 +19332,11 @@ window.abrirModalNovoContato = function() {
                 Swal.showValidationMessage('Preencha o Telefone completo do contato no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.');
                 return false;
             }
+            const dupSwalNovo = window._verificarConflitoContatoNaLista(_clienteContatos || [], nomeVal, celVal);
+            if (dupSwalNovo.duplicado) {
+                Swal.showValidationMessage(dupSwalNovo.mensagem);
+                return false;
+            }
             return {
                 identificacao: idVal,
                 nome: nomeVal,
@@ -19259,6 +19396,11 @@ window.salvarCliente = async function(btnEl = null) {
     const tel2Main = (document.getElementById('cli-telefone2')?.value || '').trim();
     if (tel2Main && !window.telefoneCompletoValido(tel2Main)) {
         window.mostrarAvisoSemFecharModal('Telefone 2 Incompleto', 'Preencha o Telefone 2 completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
+        return;
+    }
+    const dupListaMain = window._validarListaCompletaContatosClienteSemDuplicidade(_clienteContatos || []);
+    if (dupListaMain.duplicado) {
+        window.mostrarAvisoSemFecharModal('Contato Duplicado', dupListaMain.mensagem, 'warning');
         return;
     }
 

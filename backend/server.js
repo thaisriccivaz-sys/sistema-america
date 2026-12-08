@@ -54797,6 +54797,10 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
   d.nome_razao_social = String(d.nome_razao_social == null ? '' : d.nome_razao_social).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
   d.nome_fantasia = String(d.nome_fantasia == null ? '' : d.nome_fantasia).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+  const dupCtCreate = validarListaContatosJsonSemDuplicados(d.contatos);
+  if (dupCtCreate.duplicado) {
+    return res.status(400).json({ error: dupCtCreate.mensagem });
+  }
   const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
 
   const proceedCreate = () => {
@@ -55169,6 +55173,10 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
   d.nome_razao_social = String(d.nome_razao_social == null ? '' : d.nome_razao_social).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
   d.nome_fantasia = String(d.nome_fantasia == null ? '' : d.nome_fantasia).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+  const dupCtCreate = validarListaContatosJsonSemDuplicados(d.contatos);
+  if (dupCtCreate.duplicado) {
+    return res.status(400).json({ error: dupCtCreate.mensagem });
+  }
   const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
 
   db.get(
@@ -55610,6 +55618,131 @@ function sincronizarJsonContatosDoCliente(clienteId, opcoesRemove, cb) {
   });
 }
 
+function _normNomeContatoDup(s) {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function _normWhatsContatoDup(val) {
+  let d = String(val || '').replace(/\D+/g, '');
+  if ((d.length === 12 || d.length === 13) && d.startsWith('55')) d = d.slice(2);
+  if ((d.length === 11 || d.length === 12) && d.startsWith('0')) d = d.slice(1);
+  return d.length >= 8 ? d : '';
+}
+
+function validarListaContatosJsonSemDuplicados(contatosRaw) {
+  if (!contatosRaw) return { duplicado: false };
+  let lista = [];
+  if (Array.isArray(contatosRaw)) {
+    lista = contatosRaw;
+  } else if (typeof contatosRaw === 'string') {
+    try {
+      const parsed = JSON.parse(contatosRaw);
+      if (Array.isArray(parsed)) lista = parsed;
+    } catch (_) {
+      return { duplicado: false };
+    }
+  }
+  const nomesMap = new Map();
+  const whatsMap = new Map();
+  for (let i = 0; i < lista.length; i++) {
+    const ct = lista[i];
+    if (!ct || typeof ct !== 'object') continue;
+    const nNorm = _normNomeContatoDup(ct.nome);
+    const wNorm = _normWhatsContatoDup(ct.celular);
+    if (nNorm) {
+      if (nomesMap.has(nNorm)) {
+        return {
+          duplicado: true,
+          motivo: 'nome',
+          mensagem: `Não é permitido salvar dois contatos no mesmo cliente com o mesmo nome ("${String(ct.nome || '').trim()}").`
+        };
+      }
+      nomesMap.set(nNorm, ct);
+    }
+    if (wNorm) {
+      if (whatsMap.has(wNorm)) {
+        const anterior = whatsMap.get(wNorm);
+        return {
+          duplicado: true,
+          motivo: 'whatsapp',
+          mensagem: `Não é permitido salvar dois contatos no mesmo cliente com o mesmo WhatsApp / Celular (${String(ct.celular || '').trim()} — já utilizado no contato "${String((anterior && anterior.nome) || '').trim()}").`
+        };
+      }
+      whatsMap.set(wNorm, ct);
+    }
+  }
+  return { duplicado: false };
+}
+
+function verificarDuplicidadeContatoNoCliente(clienteId, nome, celular, excludeContatoId, excludeOldNome, cb) {
+  const cid = Number(clienteId);
+  const nAlvo = _normNomeContatoDup(nome);
+  const wAlvo = _normWhatsContatoDup(celular);
+  if (!cid || !Number.isFinite(cid) || (!nAlvo && !wAlvo)) {
+    return cb(null, { duplicado: false });
+  }
+  const exId = Number(excludeContatoId) || 0;
+  const exOldNomeNorm = _normNomeContatoDup(excludeOldNome);
+
+  db.all('SELECT id, codigo, nome, celular FROM contatos WHERE cliente_id = ?', [cid], (errCt, ctRows) => {
+    if (errCt) return cb(errCt);
+    const rows = Array.isArray(ctRows) ? ctRows : [];
+    for (const r of rows) {
+      if (exId > 0 && Number(r.id) === exId) continue;
+      if (nAlvo && _normNomeContatoDup(r.nome) === nAlvo) {
+        return cb(null, {
+          duplicado: true,
+          motivo: 'nome',
+          mensagem: `Já existe um contato com este mesmo Nome ("${String(r.nome || nome).trim()}") cadastrado neste cliente.`
+        });
+      }
+      if (wAlvo && _normWhatsContatoDup(r.celular) === wAlvo) {
+        return cb(null, {
+          duplicado: true,
+          motivo: 'whatsapp',
+          mensagem: `Já existe um contato com este mesmo WhatsApp / Celular (${String(r.celular || celular).trim()}) cadastrado neste cliente ("${String(r.nome || '').trim()}").`
+        });
+      }
+    }
+
+    // Verifica também contatos legados que estejam apenas na coluna JSON clientes.contatos (sem id/codigo na tabela contatos)
+    db.get('SELECT contatos FROM clientes WHERE id = ?', [cid], (errCli, cliRow) => {
+      if (!errCli && cliRow && cliRow.contatos) {
+        let jsonList = [];
+        try { jsonList = JSON.parse(cliRow.contatos || '[]'); } catch (_) { jsonList = []; }
+        if (Array.isArray(jsonList)) {
+          for (const jc of jsonList) {
+            if (!jc || typeof jc !== 'object') continue;
+            if (jc.id || jc.codigo || jc.identificacao) continue;
+            const jn = _normNomeContatoDup(jc.nome);
+            if (exOldNomeNorm && jn === exOldNomeNorm) continue;
+            if (nAlvo && jn === nAlvo) {
+              return cb(null, {
+                duplicado: true,
+                motivo: 'nome',
+                mensagem: `Já existe um contato com este mesmo Nome ("${String(jc.nome || nome).trim()}") cadastrado neste cliente.`
+              });
+            }
+            if (wAlvo && _normWhatsContatoDup(jc.celular) === wAlvo) {
+              return cb(null, {
+                duplicado: true,
+                motivo: 'whatsapp',
+                mensagem: `Já existe um contato com este mesmo WhatsApp / Celular (${String(jc.celular || celular).trim()}) cadastrado neste cliente ("${String(jc.nome || '').trim()}").`
+              });
+            }
+          }
+        }
+      }
+      return cb(null, { duplicado: false });
+    });
+  });
+}
+
 // POST /api/contatos - Criar novo contato
 app.post('/api/contatos', authenticateToken, (req, res) => {
   const d = req.body;
@@ -55623,40 +55756,48 @@ app.post('/api/contatos', authenticateToken, (req, res) => {
 
   salvarOuAtualizarEmpresa(d.empresa_cliente, (err, clienteId) => {
     if (err) return res.status(500).json({ error: 'Erro ao salvar empresa cliente: ' + err.message });
+    const targetClienteId = clienteId || Number(d.cliente_id) || null;
 
-    const insertContato = (codigo) => {
-      db.run(`INSERT INTO contatos (
-        codigo, nome, tipo, representante, departamento, cargo, origem, influenciador,
-        classificacao, data_nascimento, ramo_atividade, regiao, sexo, celular, telefone,
-        ramal, nextel, email, outra_comunicacao, inativo, email_cobranca, email_nfe,
-        email_os, email_contrato, cliente_id, criado_por, criado_em, atualizado_em
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [
-        codigo, d.nome, d.tipo, d.representante, d.departamento, d.cargo, d.origem, d.influenciador,
-        d.classificacao, d.data_nascimento, d.ramo_atividade, d.regiao, d.sexo, d.celular, d.telefone,
-        d.ramal, d.nextel, d.email, d.outra_comunicacao, d.inativo||0, d.email_cobranca||0, d.email_nfe||0,
-        d.email_os||0, d.email_contrato||0, clienteId, d.criado_por, agora, agora
-      ], function(err2) {
-        if (err2) {
-          if (err2.message.includes('UNIQUE constraint failed: contatos.codigo')) {
-             return res.status(400).json({ error: 'Código de contato duplicado.' });
+    verificarDuplicidadeContatoNoCliente(targetClienteId, d.nome, d.celular, null, null, (errDup, dupRes) => {
+      if (errDup) return res.status(500).json({ error: errDup.message });
+      if (dupRes && dupRes.duplicado) {
+        return res.status(400).json({ error: dupRes.mensagem });
+      }
+
+      const insertContato = (codigo) => {
+        db.run(`INSERT INTO contatos (
+          codigo, nome, tipo, representante, departamento, cargo, origem, influenciador,
+          classificacao, data_nascimento, ramo_atividade, regiao, sexo, celular, telefone,
+          ramal, nextel, email, outra_comunicacao, inativo, email_cobranca, email_nfe,
+          email_os, email_contrato, cliente_id, criado_por, criado_em, atualizado_em
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [
+          codigo, d.nome, d.tipo, d.representante, d.departamento, d.cargo, d.origem, d.influenciador,
+          d.classificacao, d.data_nascimento, d.ramo_atividade, d.regiao, d.sexo, d.celular, d.telefone,
+          d.ramal, d.nextel, d.email, d.outra_comunicacao, d.inativo||0, d.email_cobranca||0, d.email_nfe||0,
+          d.email_os||0, d.email_contrato||0, targetClienteId, d.criado_por, agora, agora
+        ], function(err2) {
+          if (err2) {
+            if (err2.message.includes('UNIQUE constraint failed: contatos.codigo')) {
+               return res.status(400).json({ error: 'Código de contato duplicado.' });
+            }
+            return res.status(500).json({ error: err2.message });
           }
-          return res.status(500).json({ error: err2.message });
-        }
-        const insertedId = this.lastID;
-        sincronizarJsonContatosDoCliente(clienteId, null, () => {
-          res.json({ success: true, id: insertedId, codigo, cliente_id: clienteId });
+          const insertedId = this.lastID;
+          sincronizarJsonContatosDoCliente(targetClienteId, null, () => {
+            res.json({ success: true, id: insertedId, codigo, cliente_id: targetClienteId });
+          });
         });
-      });
-    };
+      };
 
-    if (d.codigo) {
-      insertContato(d.codigo);
-    } else {
-      gerarCodigoContato((codigo) => {
-        insertContato(codigo);
-      });
-    }
+      if (d.codigo) {
+        insertContato(d.codigo);
+      } else {
+        gerarCodigoContato((codigo) => {
+          insertContato(codigo);
+        });
+      }
+    });
   });
 });
 
@@ -55677,31 +55818,40 @@ app.put('/api/contatos/:id', authenticateToken, (req, res) => {
     db.get('SELECT id, codigo, nome, cliente_id FROM contatos WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1', [req.params.id, req.params.id, req.params.id], (errCt, ctRow) => {
       if (errCt) return res.status(500).json({ error: errCt.message });
       if (!ctRow || !ctRow.id) return res.status(404).json({ error: 'Contato não encontrado' });
-      db.run(`UPDATE contatos SET
-        nome=?, tipo=?, representante=?, departamento=?, cargo=?, origem=?, influenciador=?,
-        classificacao=?, data_nascimento=?, ramo_atividade=?, regiao=?, sexo=?, celular=?, telefone=?,
-        ramal=?, nextel=?, email=?, outra_comunicacao=?, inativo=?, email_cobranca=?, email_nfe=?,
-        email_os=?, email_contrato=?, cliente_id=?, atualizado_em=?
-        WHERE id=?`,
-      [
-        d.nome, d.tipo, d.representante, d.departamento, d.cargo, d.origem, d.influenciador,
-        d.classificacao, d.data_nascimento, d.ramo_atividade, d.regiao, d.sexo, d.celular, d.telefone,
-        d.ramal, d.nextel, d.email, d.outra_comunicacao, d.inativo||0, d.email_cobranca||0, d.email_nfe||0,
-        d.email_os||0, d.email_contrato||0, clienteId, agora, ctRow.id
-      ], function(err2) {
-        if (err2) return res.status(500).json({ error: err2.message });
-        if (this.changes === 0) return res.status(404).json({ error: 'Contato não encontrado' });
-        const removeInfo = { oldId: ctRow.id, oldCodigo: ctRow.codigo, oldNome: ctRow.nome };
-        const finalizarSync = () => {
-          sincronizarJsonContatosDoCliente(clienteId, removeInfo, () => {
-            res.json({ success: true, cliente_id: clienteId });
-          });
-        };
-        if (ctRow.cliente_id && Number(ctRow.cliente_id) !== Number(clienteId)) {
-          sincronizarJsonContatosDoCliente(ctRow.cliente_id, removeInfo, finalizarSync);
-        } else {
-          finalizarSync();
+      const targetClienteId = clienteId || Number(d.cliente_id) || ctRow.cliente_id || null;
+
+      verificarDuplicidadeContatoNoCliente(targetClienteId, d.nome, d.celular, ctRow.id, ctRow.nome, (errDup, dupRes) => {
+        if (errDup) return res.status(500).json({ error: errDup.message });
+        if (dupRes && dupRes.duplicado) {
+          return res.status(400).json({ error: dupRes.mensagem });
         }
+
+        db.run(`UPDATE contatos SET
+          nome=?, tipo=?, representante=?, departamento=?, cargo=?, origem=?, influenciador=?,
+          classificacao=?, data_nascimento=?, ramo_atividade=?, regiao=?, sexo=?, celular=?, telefone=?,
+          ramal=?, nextel=?, email=?, outra_comunicacao=?, inativo=?, email_cobranca=?, email_nfe=?,
+          email_os=?, email_contrato=?, cliente_id=?, atualizado_em=?
+          WHERE id=?`,
+        [
+          d.nome, d.tipo, d.representante, d.departamento, d.cargo, d.origem, d.influenciador,
+          d.classificacao, d.data_nascimento, d.ramo_atividade, d.regiao, d.sexo, d.celular, d.telefone,
+          d.ramal, d.nextel, d.email, d.outra_comunicacao, d.inativo||0, d.email_cobranca||0, d.email_nfe||0,
+          d.email_os||0, d.email_contrato||0, targetClienteId, agora, ctRow.id
+        ], function(err2) {
+          if (err2) return res.status(500).json({ error: err2.message });
+          if (this.changes === 0) return res.status(404).json({ error: 'Contato não encontrado' });
+          const removeInfo = { oldId: ctRow.id, oldCodigo: ctRow.codigo, oldNome: ctRow.nome };
+          const finalizarSync = () => {
+            sincronizarJsonContatosDoCliente(targetClienteId, removeInfo, () => {
+              res.json({ success: true, cliente_id: targetClienteId });
+            });
+          };
+          if (ctRow.cliente_id && Number(ctRow.cliente_id) !== Number(targetClienteId)) {
+            sincronizarJsonContatosDoCliente(ctRow.cliente_id, removeInfo, finalizarSync);
+          } else {
+            finalizarSync();
+          }
+        });
       });
     });
   });
