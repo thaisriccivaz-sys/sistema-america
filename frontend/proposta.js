@@ -8200,6 +8200,9 @@ function _renderFormPropostaInt() {
     if (typeof window.aplicarBloqueioCamposPropostaNoContrato === 'function') {
         window.aplicarBloqueioCamposPropostaNoContrato();
     }
+    if (typeof window.aplicarBloqueioContratoAssinado === 'function') {
+        window.aplicarBloqueioContratoAssinado(prop);
+    }
     if (typeof window.aplicarBloqueioContratoComOsAtiva === 'function') {
         window.aplicarBloqueioContratoComOsAtiva(prop);
     }
@@ -8448,6 +8451,98 @@ window.aplicarBloqueioContratoComOsAtiva = function(propOpcional = null) {
     }
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
+    }
+};
+
+window.contratoJaEstaAssinadoBloqueadoEdicao = function(propOpcional = null) {
+    if (window._modoTelaComercial !== 'contrato' || !_propostasEditandoId) return false;
+    const prop = propOpcional || ((_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null);
+    if (!prop) return false;
+    const sitNorm = String(prop.situacao_contrato || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase().replace(/\s+/g, ' ').trim();
+    const sitsAssinadas = [
+        'CONTRATO ASSINADO',
+        'CONTRATO DIGITAL ASSINADO',
+        'ADITIVO ADICIONADO',
+        'ENTREGUE - LIBERADO PARA FATURAMENTO',
+        'SOLICITACAO DE RETIRADA EM ANDAMENTO',
+        'ENCERRADO | CONCLUIDO',
+        'NAO ASSINA CONTRATO - ENTREGA LIBERADA'
+    ];
+    if (sitsAssinadas.includes(sitNorm)) return true;
+    if (prop.contrato_fisico_assinado_r2_key && String(prop.contrato_fisico_assinado_r2_key).trim()) return true;
+    if (prop.assinafy_id && prop.contrato && (
+        String(prop.assinafy_status || '').trim().toLowerCase() === 'assinado' ||
+        (prop.assinafy_signed_r2_key && String(prop.assinafy_signed_r2_key).trim()) ||
+        (prop.assinafy_signed_at && String(prop.assinafy_signed_at).trim())
+    )) {
+        return true;
+    }
+    return false;
+};
+
+window.aplicarBloqueioContratoAssinado = function(propOpcional = null) {
+    const formEl = document.getElementById('form-proposta');
+    const bannerExist = document.getElementById('prop-banner-lock-contrato-assinado');
+    if (bannerExist) bannerExist.remove();
+    if (!formEl) return;
+
+    const prop = propOpcional || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
+    if (!window.contratoJaEstaAssinadoBloqueadoEdicao(prop)) return;
+    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva(prop)) return;
+
+    const msgAssinado = 'Contrato já assinado: nenhuma informação pode ser editada (edição permitida apenas enquanto o contrato estiver Em Elaboração).';
+
+    const chkInt = document.getElementById('prop-chk-interveniente');
+    if (chkInt && chkInt.parentElement && chkInt.parentElement.tagName === 'LABEL') {
+        chkInt.parentElement.style.pointerEvents = 'none';
+        chkInt.parentElement.style.opacity = '0.65';
+        chkInt.parentElement.title = msgAssinado;
+    }
+
+    formEl.querySelectorAll('input, select, textarea, button').forEach(el => {
+        if (el.id === 'prop-codigo') return;
+        const onclickStr = String(el.getAttribute('onclick') || '');
+        const onchangeStr = String(el.getAttribute('onchange') || '');
+        if (
+            onclickStr.includes('pesquisarPropostaPorCodigoInput') ||
+            onclickStr.includes('toggleSecaoContratoAccordion') ||
+            onclickStr.includes('carregarOsContratoAtivo') ||
+            onclickStr.includes('toggleDetalheItemOsContrato') ||
+            onclickStr.includes('abrirOsComercialDaProposta') ||
+            onclickStr.includes('gerarOsComercialDoContrato') ||
+            onclickStr.includes('irParaQuadroOsDoContrato') ||
+            onclickStr.includes('abrirArquivoAnexoContrato') ||
+            onclickStr.includes('visualizarPdfAssinaturaContrato') ||
+            onclickStr.includes('toggleDetalhesDiasProdutoGrid') ||
+            onclickStr.includes('toggleDetalhesDiasLimpaFossaGrid') ||
+            onclickStr.includes('clicarInputComprovantePagamento') ||
+            onchangeStr.includes('anexarComprovantePagamentoQuadroAnexos') ||
+            onclickStr.includes('prop-anexo-contrato-files-inp') ||
+            onchangeStr.includes('enviarArquivosAnexosContrato') ||
+            el.id === 'prop-anexo-contrato-titulo-inp' ||
+            (el.closest && el.closest('#prop-secao-comentarios'))
+        ) {
+            return;
+        }
+        el.disabled = true;
+        if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') el.readOnly = true;
+        if (el.tagName === 'BUTTON') el.style.pointerEvents = 'none';
+        el.title = msgAssinado;
+    });
+
+    const btnSalvar = document.getElementById('btn-prop-salvar');
+    if (btnSalvar) btnSalvar.style.display = 'none';
+
+    if (typeof window.sincronizarChipsEnderecosInstalacaoProposta === 'function') {
+        window.sincronizarChipsEnderecosInstalacaoProposta();
+    }
+    if (typeof window.renderizarResponsaveisContratoChips === 'function') {
+        window.renderizarResponsaveisContratoChips();
+    }
+    if (typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') {
+        window.atualizarQuadroAssinaturaDigitalDom();
     }
 };
 
@@ -8752,7 +8847,8 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
 };
 
 window.marcarPropostaComoEditada = function(opcoes = {}) {
-    if (window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) {
+    if ((window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) ||
+        (window.contratoJaEstaAssinadoBloqueadoEdicao && window.contratoJaEstaAssinadoBloqueadoEdicao())) {
         window._propFormEditadoNaoSalvo = false;
         return;
     }
@@ -8779,10 +8875,8 @@ window.marcarPropostaComoEditada = function(opcoes = {}) {
                 const sitsVoltamElaboracao = [
                     'ENVIADO PARA ASSINATURA DIGITAL',
                     'ENVIADO PARA ASSINATURA',
+                    'CONTRATO ENVIADO PARA ASSINATURA',
                     'AGUARDANDO ASSINATURA',
-                    'CONTRATO ASSINADO',
-                    'CONTRATO DIGITAL ASSINADO',
-                    'ASSINADO',
                     'REPROVADO | CANCELADO',
                     'REPROVADO / CANCELADO',
                     'REPROVADA',
@@ -36493,7 +36587,8 @@ window._enriquecerRotuloRespContratoComEmailETelefone = function(rotuloRaw) {
 
 window.renderizarResponsaveisContratoChips = function() {
     const st = window._garantirEstruturaResponsaveisContrato();
-    const bloqOs = Boolean(window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva());
+    const bloqOs = Boolean(window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva())
+        || Boolean(window.contratoJaEstaAssinadoBloqueadoEdicao && window.contratoJaEstaAssinadoBloqueadoEdicao());
     ['nfe', 'cobranca', 'os'].forEach(tipo => {
         const box = document.getElementById(`prop-resp-chips-${tipo}`);
         if (!box) return;
@@ -37374,13 +37469,28 @@ window.obterStatusOsPendenteLogisticaContrato = function(propOpcional = null, li
         window.contratoSalvoPermiteGerarOs(prop, sitTela)
     );
 
+    const perIniIso = String(document.getElementById('prop-periodo-ini')?.value || prop.periodo_inicio || '').trim().slice(0, 10);
+    let diasAteInicio = null;
+    let periodoInicioBr = '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(perIniIso)) {
+        periodoInicioBr = perIniIso.split('-').reverse().join('/');
+        const hojeIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const dtIni = new Date(perIniIso + 'T00:00:00Z');
+        const dtHj = new Date(hojeIso + 'T00:00:00Z');
+        if (!isNaN(dtIni.getTime()) && !isNaN(dtHj.getTime())) {
+            diasAteInicio = Math.round((dtIni.getTime() - dtHj.getTime()) / 86400000);
+        }
+    }
+
     return {
         aplicavel: true,
         prop,
         osEnviadaLogistica,
         temOsEmElaboracao,
         podeGerarOsAgora,
-        numeroOs: numeroOsRef
+        numeroOs: numeroOsRef,
+        diasAteInicio,
+        periodoInicioBr
     };
 };
 
@@ -37396,10 +37506,19 @@ window.renderizarAvisoContratoSemOsLogistica = function(propOpcional = null, lis
         return;
     }
 
+    const inicioAtrasado = st.diasAteInicio !== null && st.diasAteInicio < 0;
+    const inicioHoje = st.diasAteInicio === 0;
+    const diasAtrasoAbs = inicioAtrasado ? Math.abs(st.diasAteInicio) : 0;
+
     if (hdrBadge) {
-        hdrBadge.innerHTML = st.osEnviadaLogistica
-            ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">✓ OS enviada para a Logística</span>`
-            : `<span style="background:#ffedd5; color:#c2410c; border:1px solid #fdba74; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">⚠ ${st.temOsEmElaboracao && st.numeroOs ? `OS Nº ${_escHtmlProp(st.numeroOs)} não enviada à Logística` : 'Sem OS enviada para a Logística'}</span>`;
+        if (st.osEnviadaLogistica) {
+            hdrBadge.innerHTML = `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">✓ OS enviada para a Logística</span>`;
+        } else {
+            const pillAtrasoHdr = inicioAtrasado
+                ? ` <span style="background:#dc2626; color:#ffffff; padding:1px 7px; border-radius:999px; font-size:0.66rem; font-weight:900; text-transform:none;">🚨 INÍCIO ATRASADO HÁ ${diasAtrasoAbs} ${diasAtrasoAbs === 1 ? 'DIA' : 'DIAS'}</span>`
+                : (inicioHoje ? ` <span style="background:#dc2626; color:#ffffff; padding:1px 7px; border-radius:999px; font-size:0.66rem; font-weight:900; text-transform:none;">🚨 INÍCIO É HOJE</span>` : '');
+            hdrBadge.innerHTML = `<span style="background:#ffedd5; color:#c2410c; border:1px solid #fdba74; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">⚠ ${st.temOsEmElaboracao && st.numeroOs ? `OS Nº ${_escHtmlProp(st.numeroOs)} não enviada à Logística` : 'Sem OS enviada para a Logística'}</span>${pillAtrasoHdr}`;
+        }
     }
 
     if (st.osEnviadaLogistica) return;
@@ -37407,16 +37526,20 @@ window.renderizarAvisoContratoSemOsLogistica = function(propOpcional = null, lis
     const formEl = document.getElementById('form-proposta');
     if (!formEl) return;
 
+    const seloAtrasoBanner = inicioAtrasado
+        ? `<span style="background:#dc2626; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:900; margin-right:6px; white-space:nowrap;">🚨 INÍCIO ATRASADO HÁ ${diasAtrasoAbs} ${diasAtrasoAbs === 1 ? 'DIA' : 'DIAS'} (${_escHtmlProp(st.periodoInicioBr)})</span>`
+        : (inicioHoje ? `<span style="background:#dc2626; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:900; margin-right:6px; white-space:nowrap;">🚨 INÍCIO PREVISTO É HOJE (${_escHtmlProp(st.periodoInicioBr)})</span>` : '');
+
     let msgHtml = '';
     let btnHtml = '';
     if (st.temOsEmElaboracao && st.numeroOs) {
-        msgHtml = `<span><strong>OS pendente de envio para a Logística:</strong> A <strong>OS Nº ${_escHtmlProp(st.numeroOs)}</strong> foi gerada, mas ainda está <strong>EM ELABORAÇÃO</strong> e não foi enviada para a Logística.</span>`;
+        msgHtml = `<span>${seloAtrasoBanner}<strong>OS pendente de envio para a Logística:</strong> A <strong>OS Nº ${_escHtmlProp(st.numeroOs)}</strong> foi gerada, mas ainda está <strong>EM ELABORAÇÃO</strong> e não foi enviada para a Logística.</span>`;
         btnHtml = `<button type="button" onclick="window.abrirOsComercialDaProposta(${Number(st.prop.id)})" style="background:#ea580c; color:#ffffff; border:none; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; white-space:nowrap;">Abrir OS Nº ${_escHtmlProp(st.numeroOs)}</button>`;
     } else if (st.podeGerarOsAgora) {
-        msgHtml = `<span><strong>Sem OS enviada para a Logística:</strong> Este contrato já está assinado/liberado, mas ainda <strong>não possui OS gerada e enviada para a Logística</strong>.</span>`;
+        msgHtml = `<span>${seloAtrasoBanner}<strong>Sem OS enviada para a Logística:</strong> Este contrato já está assinado/liberado, mas ainda <strong>não possui OS gerada e enviada para a Logística</strong>.</span>`;
         btnHtml = `<button type="button" onclick="window.gerarOsComercialDoContrato(${Number(st.prop.id)})" style="background:#ea580c; color:#ffffff; border:none; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; white-space:nowrap;">Gerar OS</button>`;
     } else {
-        msgHtml = `<span><strong>Sem OS enviada para a Logística:</strong> Este contrato ainda <strong>não possui OS enviada para a Logística</strong>. Assim que o contrato estiver assinado/liberado, gere a OS e envie para a Logística.</span>`;
+        msgHtml = `<span>${seloAtrasoBanner}<strong>Sem OS enviada para a Logística:</strong> Este contrato ainda <strong>não possui OS enviada para a Logística</strong>. Assim que o contrato estiver assinado/liberado, gere a OS e envie para a Logística.</span>`;
         btnHtml = `<button type="button" onclick="window.irParaQuadroOsDoContrato()" style="background:#ea580c; color:#ffffff; border:none; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; white-space:nowrap;">Ver OS do Contrato</button>`;
     }
 
@@ -37608,11 +37731,74 @@ window.gerarOsComercialDoContrato = async function(propIdOpcional) {
         }
     }
 
+    const propRefOsGen = (_propostasData || []).find(p => Number(p.id) === propId) || null;
+    const perIniRawGen = String(
+        (Number(_propostasEditandoId) === propId && document.getElementById('prop-periodo-ini')?.value) ||
+        (propRefOsGen && propRefOsGen.periodo_inicio) ||
+        ''
+    ).trim().slice(0, 10);
+    const hojeIsoGen = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const payloadGerarOs = {};
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(perIniRawGen) && perIniRawGen < hojeIsoGen && typeof Swal !== 'undefined') {
+        const dtIniBr = perIniRawGen.split('-').reverse().join('/');
+        const diasAtr = Math.max(1, Math.round((new Date(hojeIsoGen + 'T00:00:00Z').getTime() - new Date(perIniRawGen + 'T00:00:00Z').getTime()) / 86400000));
+        const ehObraOuFossaGen = Boolean(typeof window.contratoPermiteEditarPeriodoNaTelaContrato === 'function' && window.contratoPermiteEditarPeriodoNaTelaContrato(propRefOsGen?.tipo));
+        const respData = await Swal.fire({
+            icon: 'warning',
+            title: 'Período Início do Contrato já passou',
+            width: '560px',
+            html: `
+                <div style="text-align:left; font-family:'Inter',sans-serif; font-size:0.86rem; color:#334155; line-height:1.45;">
+                    <div style="background:#fef2f2; border:1.5px solid #fca5a5; color:#991b1b; border-radius:8px; padding:10px 12px; margin-bottom:12px; font-weight:700;">
+                        🚨 O Período Início cadastrado neste contrato (<strong>${_escHtmlProp(dtIniBr)}</strong>) está atrasado há <strong>${diasAtr} ${diasAtr === 1 ? 'dia' : 'dias'}</strong>.
+                    </div>
+                    <p style="margin:0 0 10px 0;">
+                        ${ehObraOuFossaGen
+                            ? 'Se o contrato ainda estivesse Em Elaboração, o período poderia ser editado no contrato. Como ele já está assinado, confirme abaixo a <strong>nova data real de início / entrega</strong> para preencher na OS e registrar nos Comentários do contrato:'
+                            : 'Confirme abaixo a <strong>nova data real de início / entrega</strong> para preencher automaticamente na OS e deixar registrado nos Comentários do contrato:'}
+                    </p>
+                    <div style="margin-bottom:10px;">
+                        <label style="display:block; font-weight:700; font-size:0.8rem; color:#0f172a; margin-bottom:4px;">Nova Data de Início / Entrega *</label>
+                        <input type="date" id="swal-nova-data-inicio-os" min="${hojeIsoGen}" value="${hojeIsoGen}"
+                            style="width:100%; padding:8px 10px; border:1.5px solid #cbd5e1; border-radius:7px; font-size:0.88rem; box-sizing:border-box;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-weight:700; font-size:0.8rem; color:#475569; margin-bottom:4px;">Observação / Motivo (opcional)</label>
+                        <input type="text" id="swal-obs-nova-data-os" placeholder="Ex: Cliente assinou/liberou entrega após a data inicial..."
+                            style="width:100%; padding:8px 10px; border:1.5px solid #cbd5e1; border-radius:7px; font-size:0.85rem; box-sizing:border-box; text-transform:none;">
+                    </div>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: 'Confirmar Data e Gerar OS',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#16a34a',
+            cancelButtonColor: '#64748b',
+            preConfirm: () => {
+                const nv = String(document.getElementById('swal-nova-data-inicio-os')?.value || '').trim().slice(0, 10);
+                const obs = String(document.getElementById('swal-obs-nova-data-os')?.value || '').trim();
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(nv)) {
+                    Swal.showValidationMessage('Informe uma nova data válida de início/entrega.');
+                    return false;
+                }
+                if (nv < hojeIsoGen) {
+                    Swal.showValidationMessage('A nova data de início/entrega não pode ser anterior a hoje.');
+                    return false;
+                }
+                return { novaData: nv, obs };
+            }
+        });
+        if (!respData.isConfirmed || !respData.value) return;
+        payloadGerarOs.nova_data_inicio_entrega = respData.value.novaData;
+        payloadGerarOs.motivo_ajuste_data_inicio = respData.value.obs || '';
+    }
+
     if (btnGerar && typeof window.ativarLoadingBotao === 'function') {
         window.ativarLoadingBotao(btnGerar, 'Gerando OS...');
     }
     try {
-        const res = await apiPost(`/propostas/${propId}/gerar-os-comercial`, {});
+        const res = await apiPost(`/propostas/${propId}/gerar-os-comercial`, payloadGerarOs);
         if (!res || !res.success) {
             Swal.fire('Aviso', (res && res.error) || 'Não foi possível gerar a OS.', 'warning');
             return;
@@ -43966,6 +44152,23 @@ window.renderizarModalBloqueioOs100Pct = function(dados) {
             ? `Aditivo Nº ${item.codigo_proposta} · Contrato Base Nº ${String(item.contrato || '').padStart(2, '0')} (OS Base Nº ${String(item.os_original_numero || '').padStart(2, '0')})`
             : (item.contrato ? `Contrato Nº ${String(item.contrato).padStart(2, '0')} (Proposta Nº ${item.codigo_proposta})` : `Proposta Assinada Nº ${item.codigo_proposta}`);
         const dtIniFmt = item.periodo_inicio ? String(item.periodo_inicio).slice(0, 10).split('-').reverse().join('/') : '—';
+        const diasAteIniCard = (item.dias_ate_inicio !== null && item.dias_ate_inicio !== undefined) ? Number(item.dias_ate_inicio) : null;
+        const ehAtrasadoCard = diasAteIniCard !== null && diasAteIniCard < 0;
+        const ehHojeCard = diasAteIniCard === 0;
+        const ehAmanhaCard = diasAteIniCard === 1;
+        const diasAtrasoCard = ehAtrasadoCard ? Math.abs(diasAteIniCard) : 0;
+
+        let badgeUrgenciaInicio = '';
+        if (ehAtrasadoCard) {
+            badgeUrgenciaInicio = `<span style="background:#dc2626; color:#ffffff; border:1px solid #991b1b; padding:3px 11px; border-radius:999px; font-size:0.75rem; font-weight:900; box-shadow:0 2px 6px rgba(220,38,38,0.35);">🚨 INÍCIO ATRASADO HÁ ${diasAtrasoCard} ${diasAtrasoCard === 1 ? 'DIA' : 'DIAS'} (${esc(dtIniFmt)})</span>`;
+        } else if (ehHojeCard) {
+            badgeUrgenciaInicio = `<span style="background:#dc2626; color:#ffffff; border:1px solid #991b1b; padding:3px 11px; border-radius:999px; font-size:0.75rem; font-weight:900;">🚨 INÍCIO É HOJE (${esc(dtIniFmt)})</span>`;
+        } else if (ehAmanhaCard) {
+            badgeUrgenciaInicio = `<span style="background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:3px 10px; border-radius:999px; font-size:0.74rem; font-weight:800;">⚠️ INÍCIO AMANHÃ (${esc(dtIniFmt)})</span>`;
+        }
+        const badgeDiaAnterior = item.assinado_dia_anterior
+            ? `<span style="background:#fef2f2; color:#991b1b; border:1px solid #fca5a5; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">⏰ Assinado em dia anterior</span>`
+            : '';
 
         let badgeMotivo = '';
         if (item.falta_comprovante_pix) {
@@ -43980,19 +44183,22 @@ window.renderizarModalBloqueioOs100Pct = function(dados) {
         const lblBotaoAbrir = item.falta_comprovante_pix
             ? 'Abrir Quadro Anexos para Anexar Comprovante e Gerar OS'
             : (temOsJaCriada ? `Abrir OS Nº ${item.numero_os} e Enviar para a Logística` : 'Abrir Agora para Gerar e Enviar OS');
+        const cardBorderColor = (ehAtrasadoCard || ehHojeCard) ? '#ef4444' : (item.falta_comprovante_pix ? '#fca5a5' : '#cbd5e1');
 
         return `
-            <div style="background:#ffffff; color:#0f172a; border-radius:12px; padding:16px 20px; border:2px solid ${item.falta_comprovante_pix ? '#fca5a5' : '#cbd5e1'}; box-shadow:0 8px 24px rgba(0,0,0,0.22); display:flex; flex-direction:column; gap:10px;">
+            <div style="background:${ehAtrasadoCard ? '#fffafb' : '#ffffff'}; color:#0f172a; border-radius:12px; padding:16px 20px; border:${(ehAtrasadoCard || ehHojeCard) ? '2.5px' : '2px'} solid ${cardBorderColor}; box-shadow:0 8px 24px rgba(0,0,0,0.22); display:flex; flex-direction:column; gap:10px;">
                 <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap;">
                     <div style="display:flex; flex-direction:column; gap:4px;">
                         <div style="font-size:0.98rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             <span>${esc(rotuloDoc)}</span>
+                            ${badgeUrgenciaInicio}
+                            ${badgeDiaAnterior}
                             ${dados.eh_gestor ? `<span style="background:#e0e7ff; color:#3730a3; padding:2px 9px; border-radius:999px; font-size:0.73rem; font-weight:800;"><i class="ph ph-user"></i> Atendente: ${esc(item.atendente)}</span>` : ''}
                         </div>
                         <div style="font-size:0.88rem; font-weight:700; color:#1e293b;">${esc(cliExib)}</div>
                         <div style="font-size:0.78rem; color:#475569; display:flex; gap:14px; flex-wrap:wrap;">
                             <span><strong>Condição de Pagamento:</strong> ${esc(item.condicao_pagamento)}</span>
-                            <span><strong>Período Início:</strong> ${esc(dtIniFmt)}</span>
+                            <span style="${ehAtrasadoCard || ehHojeCard ? 'color:#dc2626; font-weight:800;' : ''}"><strong>Período Início:</strong> ${esc(dtIniFmt)}</span>
                         </div>
                     </div>
                     <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px;">

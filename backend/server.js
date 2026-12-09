@@ -5978,8 +5978,15 @@ function calcularSaidaComHoraNoturnaBackend(escalaTipo, entradaStr, intEntradaSt
         if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
         return hh * 60 + mm;
     };
+    const _arredMin30sBaixo = (minFloat) => {
+        const totalSeg = Math.round(Number(minFloat || 0) * 60);
+        const minsInt = Math.floor(totalSeg / 60);
+        const segResto = ((totalSeg % 60) + 60) % 60;
+        return segResto > 30 ? (minsInt + 1) : minsInt;
+    };
     const _fmtHM = (tot) => {
-        const norm = ((Math.round(tot) % 1440) + 1440) % 1440;
+        const minArr = _arredMin30sBaixo(tot);
+        const norm = ((minArr % 1440) + 1440) % 1440;
         return `${String(Math.floor(norm / 60)).padStart(2, '0')}:${String(norm % 60).padStart(2, '0')}`;
     };
 
@@ -6027,8 +6034,8 @@ function calcularSaidaComHoraNoturnaBackend(escalaTipo, entradaStr, intEntradaSt
         intervaloPadraoFim = _fmtHM(entMin + offsetIntIni + duracaoInt);
     }
 
-    // Hora noturna urbana (22:00 às 05:00): arredondada para 52 min de relógio = 60 min computados (1h)
-    const TAXA_NOTURNA = 60 / 52;
+    // Escala 12x36 noturna: hora vale 60 min (sem redução). Demais escalas: 52m30s (52.5 min de relógio = 60 min computados)
+    const TAXA_NOTURNA = is12x36 ? 1 : (60 / 52.5);
     let computado = 0;
     let decorridoRelogio = 0;
     let minNoturnosRelogio = 0;
@@ -6063,13 +6070,14 @@ function calcularSaidaComHoraNoturnaBackend(escalaTipo, entradaStr, intEntradaSt
     }
 
     return {
-        horarioSaida: _fmtHM(entMin + Math.round(decorridoRelogio)),
-        decorridoRelogioMin: Math.round(decorridoRelogio),
-        minutosNoturnosRelogio: Math.round(minNoturnosRelogio),
-        minutosDiurnosRelogio: Math.round(minDiurnosRelogio),
+        horarioSaida: _fmtHM(entMin + decorridoRelogio),
+        decorridoRelogioMin: _arredMin30sBaixo(decorridoRelogio),
+        minutosNoturnosRelogio: _arredMin30sBaixo(minNoturnosRelogio),
+        minutosDiurnosRelogio: _arredMin30sBaixo(minDiurnosRelogio),
         intervaloMins: duracaoInt,
         cargaAlvoMins: cargaAlvo,
-        teveReducaoNoturna: minNoturnosRelogio > 0,
+        teveReducaoNoturna: !is12x36 && minNoturnosRelogio > 0,
+        tevePeriodoNoturno: minNoturnosRelogio > 0,
         intervaloPadraoIni,
         intervaloPadraoFim,
         corrigiuIntervaloForaJanela,
@@ -6107,6 +6115,7 @@ function calcularNovoHorario9h24Colab(c) {
         novo_intervalo_entrada: novoIntEntrada,
         novo_intervalo_saida: novoIntSaida,
         teve_reducao_noturna: calc.teveReducaoNoturna,
+        teve_periodo_noturno: Boolean(calc.tevePeriodoNoturno),
         minutos_noturnos_relogio: calc.minutosNoturnosRelogio,
         precisaAtualizar: saidaAtual !== novoHorSaida
     };
@@ -6241,9 +6250,9 @@ app.post('/api/colaboradores/atualizar-horarios-9h24', authenticateToken, (req, 
     );
 });
 
-// Migração única idempotente na subida: atualizar automaticamente os colaboradores ATIVOS noturnos já cadastrados no banco
+// Migração única idempotente na subida: atualizar automaticamente os colaboradores ATIVOS noturnos já cadastrados no banco (12x36 = 60m; demais escalas = 52m30s arredondando <=30s para baixo)
 db.serialize(() => {
-    db.get("SELECT valor FROM configuracoes_sistema WHERE chave = 'migracao_hora_noturna_52m_v1'", [], (errCfg, rowCfg) => {
+    db.get("SELECT valor FROM configuracoes_sistema WHERE chave = 'migracao_hora_noturna_52m30s_sem_12x36_v2'", [], (errCfg, rowCfg) => {
         if (errCfg || (rowCfg && rowCfg.valor === 'done')) return;
         db.all(
             `/* INCLUIR_SERVICO */ SELECT id, nome_completo, status, escala_tipo, horario_entrada, horario_saida, intervalo_entrada, intervalo_saida
@@ -6256,7 +6265,7 @@ db.serialize(() => {
                 const relatorio = [];
                 for (const c of rows) {
                     const calc = calcularNovoHorario9h24Colab(c);
-                    if (calc.semEntrada || !calc.teve_reducao_noturna || !calc.precisaAtualizar) continue;
+                    if (calc.semEntrada || !calc.teve_periodo_noturno || !calc.precisaAtualizar) continue;
                     await new Promise((resolve) => {
                         db.run(
                             `UPDATE colaboradores
@@ -6271,7 +6280,7 @@ db.serialize(() => {
                     });
                     db.run(
                         `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
-                         VALUES ('SYSTEM', 'Colaboradores', 'horario_saida (Migração Hora Noturna 52m)', ?, ?, ?)`,
+                         VALUES ('SYSTEM', 'Colaboradores', 'horario_saida (Migração Hora Noturna 52m30s / 12x36 60m)', ?, ?, ?)`,
                         [
                             `Escala: ${c.escala_tipo || '-'} | Entrada: ${calc.horario_entrada} | Saída: ${calc.saida_anterior || '-'}`,
                             `Escala: ${c.escala_tipo || '-'} | Entrada: ${calc.horario_entrada} | Saída: ${calc.novo_horario_saida}`,
@@ -6289,9 +6298,9 @@ db.serialize(() => {
                         depois: calc.novo_horario_saida
                     });
                 }
-                console.log(`[HORA NOTURNA 52m] ${relatorio.length} colaborador(es) ativo(s) noturno(s) atualizado(s) no banco.`);
-                db.run("INSERT OR REPLACE INTO configuracoes_sistema (chave, valor) VALUES ('migracao_hora_noturna_52m_v1', 'done')", () => {});
-                db.run("INSERT OR REPLACE INTO configuracoes_sistema (chave, valor) VALUES ('relatorio_hora_noturna_52m_v1', ?)", [JSON.stringify(relatorio)], () => {});
+                console.log(`[HORA NOTURNA 52m30s / 12x36 60m] ${relatorio.length} colaborador(es) ativo(s) noturno(s) atualizado(s) no banco.`);
+                db.run("INSERT OR REPLACE INTO configuracoes_sistema (chave, valor) VALUES ('migracao_hora_noturna_52m30s_sem_12x36_v2', 'done')", () => {});
+                db.run("INSERT OR REPLACE INTO configuracoes_sistema (chave, valor) VALUES ('relatorio_hora_noturna_52m30s_sem_12x36_v2', ?)", [JSON.stringify(relatorio)], () => {});
             }
         );
     });
@@ -44668,7 +44677,9 @@ function resolverContextoUsuarioComercial(userJwt) {
           const nNorm = normStr(nomeColaborador);
           const myUserId = dbUser.id || u.id || null;
           const isThais = uNorm === 'thais.ricci' || uNorm.includes('thais.ricci') || (nNorm.includes('thais') && nNorm.includes('ricci'));
-          const isGestorDepto = listDeptos.some(d => {
+          const isGestorDeptoComercial = listDeptos.some(d => {
+            const nomeDeptoNorm = normStr(d.nome || '');
+            if (!nomeDeptoNorm.includes('comercial')) return false;
             if (myUserId && d.responsavel_usuario_id && Number(d.responsavel_usuario_id) === Number(myUserId)) return true;
             if (uNorm && d.responsavel_username && normStr(d.responsavel_username) === uNorm) return true;
             if (colab && d.responsavel_id && Number(d.responsavel_id) === Number(colab.id)) return true;
@@ -44685,7 +44696,8 @@ function resolverContextoUsuarioComercial(userJwt) {
             cargo: colab ? String(colab.cargo || '').trim() : '',
             foto_url: (colab && colab.id && temFotoColab) ? `/api/colaboradores/foto/${colab.id}` : '',
             is_thais: Boolean(isThais),
-            is_gestor_departamento: Boolean(isThais || isGestorDepto),
+            is_gestor_comercial: Boolean(isThais || isGestorDeptoComercial),
+            is_gestor_departamento: Boolean(isThais || isGestorDeptoComercial),
             pode_excluir_proposta: Boolean(isThais)
           });
         });
@@ -47932,6 +47944,14 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
           const ctHeranca = String(prop.contato_instalacao_contrato || baseCt.contato_instalacao_contrato || '').trim();
           if (ctHeranca) parsedDadosAd.contatos_instalacao = ctHeranca.split(/\s*\|\s*/).filter(Boolean);
         }
+        const novaDataInicioReqAd = String(req.body?.nova_data_inicio_entrega || '').trim().slice(0, 10);
+        const motivoAjusteDataAd = String(req.body?.motivo_ajuste_data_inicio || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(novaDataInicioReqAd)) {
+          parsedDadosAd.data_entrega = novaDataInicioReqAd;
+          parsedDadosAd.data_inicio_nova_frequencia = novaDataInicioReqAd;
+          parsedDadosAd.data_inicio_confirmada_geracao_os = novaDataInicioReqAd;
+          if (motivoAjusteDataAd) parsedDadosAd.motivo_ajuste_data_inicio = motivoAjusteDataAd;
+        }
         const dadosJsonAdFinal = JSON.stringify(parsedDadosAd);
         const endHeranca = String(prop.endereco_instalacao || baseCt.endereco_instalacao || '').trim();
         const tituloAdOs = String(prop.titulo_contrato || baseCt.titulo_contrato || `Aditivo Nº ${String(prop.codigo || propId).padStart(2, '0')} - Ctr ${baseCt.contrato || ''}`).trim();
@@ -48056,21 +48076,40 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
             return tipoCtr === 'EQUIPAMENTOS' ? 'Equipamentos' : 'Envio';
           };
           const tipoOpInicial = resolverTipoOsComercialDoContrato(prop);
-          let dadosOsJsonReset = prop.os_comercial_dados_json || '{}';
-          if (osExistenteEstornada) {
-            try {
-              const parsedDadosOs = JSON.parse(prop.os_comercial_dados_json || '{}') || {};
-              parsedDadosOs.enviada_logistica = false;
-              dadosOsJsonReset = JSON.stringify(parsedDadosOs);
-            } catch (_) {
-              dadosOsJsonReset = '{}';
-            }
+          const novaDataInicioReq = String(req.body?.nova_data_inicio_entrega || '').trim().slice(0, 10);
+          const motivoAjusteDataReq = String(req.body?.motivo_ajuste_data_inicio || '').trim();
+          let dadosOsObjInit = {};
+          try {
+            dadosOsObjInit = JSON.parse(prop.os_comercial_dados_json || '{}') || {};
+          } catch (_) {
+            dadosOsObjInit = {};
           }
+          if (osExistenteEstornada) {
+            dadosOsObjInit.enviada_logistica = false;
+          }
+          if (/^\d{4}-\d{2}-\d{2}$/.test(novaDataInicioReq)) {
+            dadosOsObjInit.data_entrega = novaDataInicioReq;
+            dadosOsObjInit.data_inicio_confirmada_geracao_os = novaDataInicioReq;
+            if (motivoAjusteDataReq) dadosOsObjInit.motivo_ajuste_data_inicio = motivoAjusteDataReq;
+          }
+          const dadosOsJsonReset = JSON.stringify(dadosOsObjInit);
           db.run(
             'UPDATE propostas SET numero_os = ?, numero_os_fixo = ?, status_os = ?, os_criada_em = ?, os_tipo_operacao = ?, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
             [numOsParaGravar, numOsParaGravar, statusInicial, dataHojeIso, tipoOpInicial, dadosOsJsonReset, agora, propId],
             function(errUp) {
               if (errUp) return res.status(500).json({ error: errUp.message });
+              if (/^\d{4}-\d{2}-\d{2}$/.test(novaDataInicioReq)) {
+                const perIniOrigBr = prop.periodo_inicio ? String(prop.periodo_inicio).slice(0, 10).split('-').reverse().join('/') : '—';
+                const novaDataBr = novaDataInicioReq.split('-').reverse().join('/');
+                const txtComAjuste = `[Confirmação de Nova Data ao Gerar OS Nº ${numOsParaGravar}]: O Período Início original do contrato (${perIniOrigBr}) já havia passado. Nova data de início/entrega confirmada: ${novaDataBr}${motivoAjusteDataReq ? ` — Observação: ${motivoAjusteDataReq}` : ''}.`;
+                const autorUser = String(req.user?.username || ctxUser?.username || '').trim();
+                db.run(
+                  `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
+                   VALUES (?, NULL, ?, ?, ?, ?, ?)`,
+                  [propId, autor, autorUser, txtComAjuste, agora, agora],
+                  () => {}
+                );
+              }
               const snap = JSON.stringify(Object.assign({}, prop, {
                 _origem_log: prop.contrato ? 'contrato' : 'proposta',
                 numero_os: numOsParaGravar,
@@ -48485,21 +48524,32 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
   }
 });
 
-// GET /api/comercial/pendencias-bloqueio-os - Lista contratos/aditivos/propostas assinados pendentes de gerar e enviar OS para Logística (bloqueio 16h, 17h e 18h)
+// Helper de janelas de bloqueio operacional de OS Comercial
+function obterJanelaHoraBloqueioOsComercial(horaBr, forcarTeste = false) {
+  if ([16, 17, 18].includes(horaBr)) return horaBr;
+  if (horaBr >= 8 && horaBr < 12) return 8;
+  if (horaBr >= 12 && horaBr < 16) return 12;
+  if (horaBr >= 19) return 19;
+  return forcarTeste ? 16 : null;
+}
+
+// GET /api/comercial/pendencias-bloqueio-os - Lista contratos/aditivos/propostas assinados pendentes de gerar e enviar OS para Logística
 app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, res) => {
   try {
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
     const normU = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const normNomeExato = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
     const userDeptNorm = normU(ctxUser?.departamento || req.user?.departamento || '');
-    const ehGestorComercial = Boolean(ctxUser && (ctxUser.is_gestor_departamento || ctxUser.is_thais));
+    const ehGestorComercial = Boolean(ctxUser && (ctxUser.is_gestor_comercial || ctxUser.is_gestor_departamento || ctxUser.is_thais));
     const ehUsuarioComercial = ehGestorComercial || userDeptNorm.includes('comercial') || normU(req.user?.role || '') === 'comercial';
 
     const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000);
     const hojeIso = agoraBr.toISOString().slice(0, 10);
     const horaBr = agoraBr.getUTCHours();
     const forcarTeste = String(req.query.forcar_teste || '') === '1';
-    const emHorarioBloqueio = [16, 17, 18].includes(horaBr) || forcarTeste;
-    const janelaHora = [16, 17, 18].includes(horaBr) ? horaBr : (forcarTeste ? 16 : null);
+    const emJanelaFechamentoPadrao = [16, 17, 18].includes(horaBr) || forcarTeste;
+    const emExpedienteCobrancaAntecipada = horaBr >= 8 || forcarTeste;
+    const janelaHora = obterJanelaHoraBloqueioOsComercial(horaBr, forcarTeste);
 
     if (!ehUsuarioComercial) {
       return res.json({
@@ -48575,18 +48625,28 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
     };
 
     const usuarioEhDonoDoItem = (p) => {
-      const candsUser = [
+      const candsExact = new Set();
+      [
         ctxUser?.nome_colaborador,
         ctxUser?.username,
         req.user?.nome,
         req.user?.username
-      ].map(normU).filter(Boolean);
-      const atendNorm = normU(p.atendente);
-      const criadorNorm = normU(p.criado_por);
-      return candsUser.some(u =>
-        (atendNorm && (atendNorm === u || atendNorm.includes(u) || u.includes(atendNorm))) ||
-        (criadorNorm && (criadorNorm === u || criadorNorm.includes(u) || u.includes(criadorNorm)))
-      );
+      ].forEach(v => {
+        const n1 = normU(v);
+        const n2 = normNomeExato(v);
+        if (n1) candsExact.add(n1);
+        if (n2) candsExact.add(n2);
+      });
+      if (candsExact.size === 0) return false;
+      const atendRaw = String(p.atendente || '').trim();
+      if (atendRaw) {
+        return candsExact.has(normU(atendRaw)) || candsExact.has(normNomeExato(atendRaw));
+      }
+      const criadorRaw = String(p.criado_por || '').trim();
+      if (criadorRaw) {
+        return candsExact.has(normU(criadorRaw)) || candsExact.has(normNomeExato(criadorRaw));
+      }
+      return false;
     };
 
     const pendencias = [];
@@ -48639,6 +48699,16 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       const anexosItem = mapAnexos.get(Number(p.id)) || [];
       const infoPix = avaliarComprovantePagamentoObrigatorioServer(p, anexosItem);
       const faltaComprovantePix = Boolean(infoPix.exige && !infoPix.ok);
+      const rawDataAssin = String(
+        p.contrato_fisico_assinado_em ||
+        p.assinafy_signed_at ||
+        p.aprovado_em ||
+        p.data_cadastro ||
+        p.atualizado_em ||
+        hojeIso
+      ).trim().slice(0, 10);
+      const assinadoDiaAnterior = /^\d{4}-\d{2}-\d{2}$/.test(rawDataAssin) && rawDataAssin < hojeIso;
+      const inicioHojeAmanhaOuAtrasado = infoPix.diasAteInicio !== null && infoPix.diasAteInicio <= 1;
 
       if (faltaComprovantePix) {
         // PIX Antecipado / 50%+50% sem comprovante só bloqueia a partir de 3 dias antes do Período Início
@@ -48647,17 +48717,18 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         }
       } else {
         // Boleto, PIX Faturado, Remessa sem cobrança (ou PIX já com comprovante anexado): bloqueia desde o mesmo dia da assinatura
-        const rawDataAssin = String(
-          p.contrato_fisico_assinado_em ||
-          p.assinafy_signed_at ||
-          p.aprovado_em ||
-          p.atualizado_em ||
-          p.data_cadastro ||
-          hojeIso
-        ).trim().slice(0, 10);
         if (/^\d{4}-\d{2}-\d{2}$/.test(rawDataAssin) && rawDataAssin > hojeIso) {
           continue;
         }
+      }
+
+      // Regra de horário:
+      // - Se Período Início <= Amanhã (atrasado, hoje ou amanhã) OU se foi assinado em dia anterior (< hoje), cobra desde as 08h continuamente até enviar a OS.
+      // - Caso contrário (assinado hoje com início daqui a 2+ dias), cobra nas janelas de fechamento 16h, 17h e 18h.
+      const bloqueioDesdeManha = Boolean(inicioHojeAmanhaOuAtrasado || assinadoDiaAnterior);
+      const ativoNesteHorario = emJanelaFechamentoPadrao || (bloqueioDesdeManha && emExpedienteCobrancaAntecipada);
+      if (!ativoNesteHorario) {
+        continue;
       }
 
       const justifAtual = mapJustifJanela.get(Number(p.id)) || null;
@@ -48684,6 +48755,9 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         condicao_pagamento: p.condicao_pagamento || '—',
         periodo_inicio: p.periodo_inicio || '',
         dias_ate_inicio: infoPix.diasAteInicio,
+        assinado_dia_anterior: assinadoDiaAnterior,
+        bloqueio_desde_manha: bloqueioDesdeManha,
+        data_assinatura_ref: rawDataAssin,
         numero_os: numOsAtual,
         status_os: p.status_os || '',
         os_em_elaboracao_nao_enviada: osEmElaboracaoNaoEnviada,
@@ -48694,6 +48768,19 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         justificado_por: justifAtual ? justifAtual.usuario_nome : ''
       });
     }
+
+    // Ordenar fila priorizando: 1º Início Atrasado (< 0, mais atrasado primeiro), 2º Início Hoje (0), 3º Início Amanhã (1), 4º Assinado em dia anterior, 5º demais
+    pendencias.sort((a, b) => {
+      const da = (a.dias_ate_inicio !== null && a.dias_ate_inicio !== undefined) ? Number(a.dias_ate_inicio) : 999999;
+      const dbVal = (b.dias_ate_inicio !== null && b.dias_ate_inicio !== undefined) ? Number(b.dias_ate_inicio) : 999999;
+      const urgA = da < 0 ? 0 : (da === 0 ? 1 : (da === 1 ? 2 : (a.assinado_dia_anterior ? 3 : 4)));
+      const urgB = dbVal < 0 ? 0 : (dbVal === 0 ? 1 : (dbVal === 1 ? 2 : (b.assinado_dia_anterior ? 3 : 4)));
+      if (urgA !== urgB) return urgA - urgB;
+      if (da !== dbVal) return da - dbVal;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+
+    const emHorarioBloqueio = pendencias.length > 0 && janelaHora !== null;
 
     res.json({
       success: true,
@@ -48727,7 +48814,7 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
     const hojeIso = agoraBr.toISOString().slice(0, 10);
     const agoraSql = agoraBr.toISOString().replace('T', ' ').substring(0, 19);
     const horaBr = agoraBr.getUTCHours();
-    const janelaHora = Number(req.body?.janela_hora) || ([16, 17, 18].includes(horaBr) ? horaBr : 16);
+    const janelaHora = Number(req.body?.janela_hora) || obterJanelaHoraBloqueioOsComercial(horaBr, true) || 16;
 
     const textoComentario = `[Justificativa de Bloqueio OS (${janelaHora}h) — Aguardando Comprovante PIX]: ${textoJustif}`;
     const comentarioId = await new Promise((resolve, reject) => {
@@ -50583,13 +50670,34 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           return res.status(400).json({ error: 'A situação CONTRATO ASSINADO só pode ser selecionada manualmente após o contrato enviado via Assinafy ser assinado (CONTRATO DIGITAL ASSINADO), ou automaticamente ao anexar o contrato assinado em PDF.' });
         }
       }
+      const sitsContratoJaAssinadoBloqPut = [
+        'CONTRATO ASSINADO',
+        'CONTRATO DIGITAL ASSINADO',
+        'ADITIVO ADICIONADO',
+        'ENTREGUE - LIBERADO PARA FATURAMENTO',
+        'SOLICITACAO DE RETIRADA EM ANDAMENTO',
+        'ENCERRADO | CONCLUIDO',
+        'NAO ASSINA CONTRATO - ENTREGA LIBERADA'
+      ];
+      const contratoOldJaAssinadoPut = Boolean(
+        sitsContratoJaAssinadoBloqPut.includes(oldSitNormPut) ||
+        (oldRow.contrato_fisico_assinado_r2_key && String(oldRow.contrato_fisico_assinado_r2_key).trim()) ||
+        (oldRow.assinafy_id && oldRow.contrato && (
+          String(oldRow.assinafy_status || '').trim().toLowerCase() === 'assinado' ||
+          (oldRow.assinafy_signed_r2_key && String(oldRow.assinafy_signed_r2_key).trim()) ||
+          (oldRow.assinafy_signed_at && String(oldRow.assinafy_signed_at).trim())
+        ))
+      );
+      if (d.modo_contrato && !d.acao_estornar && contratoOldJaAssinadoPut) {
+        return res.status(400).json({
+          error: 'Depois que o contrato é assinado, nenhuma informação pode ser editada (edição permitida apenas enquanto estiver Em Elaboração).'
+        });
+      }
       const sitsCtrVoltamElabPut = [
         'ENVIADO PARA ASSINATURA DIGITAL',
         'ENVIADO PARA ASSINATURA',
+        'CONTRATO ENVIADO PARA ASSINATURA',
         'AGUARDANDO ASSINATURA',
-        'CONTRATO ASSINADO',
-        'CONTRATO DIGITAL ASSINADO',
-        'ASSINADO',
         'REPROVADO | CANCELADO',
         'REPROVADO / CANCELADO',
         'REPROVADA',

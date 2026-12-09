@@ -3361,8 +3361,15 @@ window.calcularSaidaComHoraNoturna = function (escalaTipo, entradaStr, intEntrad
         if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
         return hh * 60 + mm;
     };
+    const _arredMin30sBaixo = (minFloat) => {
+        const totalSeg = Math.round(Number(minFloat || 0) * 60);
+        const minsInt = Math.floor(totalSeg / 60);
+        const segResto = ((totalSeg % 60) + 60) % 60;
+        return segResto > 30 ? (minsInt + 1) : minsInt;
+    };
     const _fmtHM = (tot) => {
-        const norm = ((Math.round(tot) % 1440) + 1440) % 1440;
+        const minArr = _arredMin30sBaixo(tot);
+        const norm = ((minArr % 1440) + 1440) % 1440;
         return `${String(Math.floor(norm / 60)).padStart(2, '0')}:${String(norm % 60).padStart(2, '0')}`;
     };
 
@@ -3411,9 +3418,9 @@ window.calcularSaidaComHoraNoturna = function (escalaTipo, entradaStr, intEntrad
         usouIntervaloPadrao = true;
     }
 
-    // Hora noturna urbana (22:00 às 05:00): arredondada para 52 min de relógio = 60 min computados (1h)
-    // Após 05:00 volta a ser diurno (60 min = 1h, sem prorrogação Súmula 60). Intervalo não trabalhado sai da conta.
-    const TAXA_NOTURNA = 60 / 52;
+    // Escala 12x36 noturna: hora vale 60 min (sem redução). Demais escalas: 52m30s (52.5 min de relógio = 60 min computados).
+    // Após 05:00 volta a ser diurno (60 min = 1h). Intervalo não trabalhado sai da conta.
+    const TAXA_NOTURNA = is12x36 ? 1 : (60 / 52.5);
     let computado = 0;
     let decorridoRelogio = 0;
     let minNoturnosRelogio = 0;
@@ -3448,13 +3455,13 @@ window.calcularSaidaComHoraNoturna = function (escalaTipo, entradaStr, intEntrad
     }
 
     return {
-        horarioSaida: _fmtHM(entMin + Math.round(decorridoRelogio)),
-        decorridoRelogioMin: Math.round(decorridoRelogio),
-        minutosNoturnosRelogio: Math.round(minNoturnosRelogio),
-        minutosDiurnosRelogio: Math.round(minDiurnosRelogio),
+        horarioSaida: _fmtHM(entMin + decorridoRelogio),
+        decorridoRelogioMin: _arredMin30sBaixo(decorridoRelogio),
+        minutosNoturnosRelogio: _arredMin30sBaixo(minNoturnosRelogio),
+        minutosDiurnosRelogio: _arredMin30sBaixo(minDiurnosRelogio),
         intervaloMins: duracaoInt,
         cargaAlvoMins: cargaAlvo,
-        teveReducaoNoturna: minNoturnosRelogio > 0,
+        teveReducaoNoturna: !is12x36 && minNoturnosRelogio > 0,
         intervaloPadraoIni,
         intervaloPadraoFim,
         usouIntervaloPadrao
@@ -3476,7 +3483,7 @@ window.atualizarResumoHoraNoturnaColab = function (calcInfoOpcional) {
         const hNot = Math.floor(info.minutosNoturnosRelogio / 60);
         const mNot = info.minutosNoturnosRelogio % 60;
         const txtNot = `${hNot}h${String(mNot).padStart(2, '0')} no relógio`;
-        infoEl.innerHTML = `<i class="ph-fill ph-moon-stars"></i> Hora noturna reduzida (22h–05h: 1h = 52min • ${txtNot})`;
+        infoEl.innerHTML = `<i class="ph-fill ph-moon-stars"></i> Hora noturna reduzida (22h–05h: 1h = 52m30s • ${txtNot})`;
         infoEl.style.display = 'block';
     } else {
         infoEl.textContent = '';
@@ -4904,7 +4911,7 @@ window.atualizarHorariosColaboradores9h24 = async function () {
                 Swal.fire({
                     icon: 'info',
                     title: 'Horários já estão atualizados',
-                    html: `Todos os colaboradores com horário de entrada preenchido já estão com o horário de saída ajustado (considerando a carga da escala e a <b>hora noturna reduzida de 52min entre 22h e 05h</b>).${jaAtualizados > 0 ? `<br><small style="color:#64748b;">(${jaAtualizados} colaborador(es) conferidos e atualizados)</small>` : ''}`,
+                    html: `Todos os colaboradores com horário de entrada preenchido já estão com o horário de saída ajustado (considerando a carga da escala e a <b>hora noturna de 52m30s entre 22h e 05h, exceto 12x36 com 60min</b>).${jaAtualizados > 0 ? `<br><small style="color:#64748b;">(${jaAtualizados} colaborador(es) conferidos e atualizados)</small>` : ''}`,
                     confirmButtonColor: '#0284c7'
                 });
             } else {
@@ -4938,7 +4945,7 @@ window.atualizarHorariosColaboradores9h24 = async function () {
                 width: '640px',
                 html: `
                     <div style="text-align:left; font-size:0.88rem; color:#334155; line-height:1.45;">
-                        <div>O sistema irá atualizar o horário de saída considerando a carga horária da escala e a <b>hora noturna reduzida (22:00 às 05:00 → 1h = 52min, excluindo o intervalo)</b>, incluindo turnos noturnos <b>12x36</b>.</div>
+                        <div>O sistema irá atualizar o horário de saída considerando a carga horária da escala e a <b>hora noturna reduzida (22:00 às 05:00 → 1h = 52m30s, excluindo o intervalo; escala 12x36 mantém 1h = 60min)</b>.</div>
                         <div style="margin-top:10px; font-weight:700; color:#0f172a;">Colaboradores ativos para atualizar: ${ativos.length}</div>
                         ${listaHtml}
                         ${chkDesligadosHtml}
@@ -5001,7 +5008,7 @@ window.atualizarHorariosColaboradores9h24 = async function () {
             Swal.fire({
                 icon: 'success',
                 title: 'Horários atualizados!',
-                html: `<b>${res.atualizados}</b> colaborador(es) tiveram o horário de saída atualizado considerando a carga horária da escala e a <b>hora noturna reduzida (22h–05h: 1h = 52min)</b>.`,
+                html: `<b>${res.atualizados}</b> colaborador(es) tiveram o horário de saída atualizado considerando a carga horária da escala e a <b>hora noturna reduzida (22h–05h: 1h = 52m30s; 12x36: 1h = 60min)</b>.`,
                 confirmButtonColor: '#16a34a'
             });
         } else {
