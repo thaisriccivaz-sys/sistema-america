@@ -48650,6 +48650,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
     };
 
     const pendencias = [];
+    const pendenciasGestorTodas = [];
 
     for (const p of todasProps) {
       const tUp = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
@@ -48727,21 +48728,13 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       // - Caso contrário (assinado hoje com início daqui a 2+ dias), cobra nas janelas de fechamento 16h, 17h e 18h.
       const bloqueioDesdeManha = Boolean(inicioHojeAmanhaOuAtrasado || assinadoDiaAnterior);
       const ativoNesteHorario = emJanelaFechamentoPadrao || (bloqueioDesdeManha && emExpedienteCobrancaAntecipada);
-      if (!ativoNesteHorario) {
-        continue;
-      }
 
       const justifAtual = mapJustifJanela.get(Number(p.id)) || null;
-      if (!ehGestorComercial) {
-        if (!usuarioEhDonoDoItem(p)) continue;
-        if (justifAtual && faltaComprovantePix) continue; // Já justificou nesta janela de horário
-      }
-
       const numOsAtual = String(p.numero_os || '').trim();
       const stOsAtualNorm = String(p.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const osEmElaboracaoNaoEnviada = Boolean(numOsAtual) && stOsAtualNorm === 'EM ELABORACAO';
 
-      pendencias.push({
+      const objPend = {
         id: Number(p.id),
         categoria: categoriaItem,
         codigo_proposta: String(p.codigo || p.id).padStart(2, '0'),
@@ -48766,11 +48759,26 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         qtd_comprovantes_anexada: infoPix.qtdAnexada,
         justificativa_janela_atual: justifAtual ? justifAtual.justificativa : '',
         justificado_por: justifAtual ? justifAtual.usuario_nome : ''
-      });
+      };
+
+      if (ehGestorComercial) {
+        pendenciasGestorTodas.push(objPend);
+      }
+
+      if (!ativoNesteHorario) {
+        continue;
+      }
+
+      if (!ehGestorComercial) {
+        if (!usuarioEhDonoDoItem(p)) continue;
+        if (justifAtual && faltaComprovantePix) continue; // Já justificou nesta janela de horário
+      }
+
+      pendencias.push(objPend);
     }
 
     // Ordenar fila priorizando: 1º Início Atrasado (< 0, mais atrasado primeiro), 2º Início Hoje (0), 3º Início Amanhã (1), 4º Assinado em dia anterior, 5º demais
-    pendencias.sort((a, b) => {
+    const ordenarPorUrgenciaPendOs = (a, b) => {
       const da = (a.dias_ate_inicio !== null && a.dias_ate_inicio !== undefined) ? Number(a.dias_ate_inicio) : 999999;
       const dbVal = (b.dias_ate_inicio !== null && b.dias_ate_inicio !== undefined) ? Number(b.dias_ate_inicio) : 999999;
       const urgA = da < 0 ? 0 : (da === 0 ? 1 : (da === 1 ? 2 : (a.assinado_dia_anterior ? 3 : 4)));
@@ -48778,7 +48786,11 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       if (urgA !== urgB) return urgA - urgB;
       if (da !== dbVal) return da - dbVal;
       return Number(b.id || 0) - Number(a.id || 0);
-    });
+    };
+    pendencias.sort(ordenarPorUrgenciaPendOs);
+    if (ehGestorComercial) {
+      pendenciasGestorTodas.sort(ordenarPorUrgenciaPendOs);
+    }
 
     const emHorarioBloqueio = pendencias.length > 0 && janelaHora !== null;
 
@@ -48789,7 +48801,8 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       data_ref: hojeIso,
       pode_fechar_x: ehGestorComercial,
       eh_gestor: ehGestorComercial,
-      pendencias
+      pendencias,
+      pendencias_gestor_todas: ehGestorComercial ? pendenciasGestorTodas : []
     });
   } catch (e) {
     console.error('[PENDENCIAS-BLOQUEIO-OS] Erro:', e);

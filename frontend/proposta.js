@@ -43986,7 +43986,86 @@ window._bloqueioOsComercialState = {
     resolucaoAtivaPropostaId: null,
     ultimaJanelaHora: null,
     ultimaDataRef: null,
-    pendenciasAtuais: []
+    ehGestor: false,
+    ultimoDadosApi: null,
+    pendenciasAtuais: [],
+    pendenciasGestorTodas: []
+};
+
+window._ajustarOffsetTopoBarraGestorComercial = function(alturaPx) {
+    const h = Math.max(0, Number(alturaPx) || 0);
+    const topbar = document.querySelector('header.topbar');
+    const tabsBar = document.getElementById('app-tabs-container');
+    if (topbar) {
+        topbar.style.top = h > 0 ? `${h}px` : '';
+    }
+    if (tabsBar) {
+        tabsBar.style.top = h > 0 ? `calc(var(--topbar-height, 60px) + ${h}px)` : 'var(--topbar-height, 60px)';
+    }
+};
+
+window._removerBarraTopoPendenciasGestorComercial = function() {
+    const bar = document.getElementById('banner-pendencias-gestor-comercial');
+    if (bar) bar.remove();
+    window._ajustarOffsetTopoBarraGestorComercial(0);
+};
+
+window._atualizarBarraTopoPendenciasGestorComercial = function(listaPendencias) {
+    const lista = Array.isArray(listaPendencias) ? listaPendencias : [];
+    if (!lista.length) {
+        window._removerBarraTopoPendenciasGestorComercial();
+        return;
+    }
+
+    let bar = document.getElementById('banner-pendencias-gestor-comercial');
+    const host = document.querySelector('.main-wrapper') || document.body;
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'banner-pendencias-gestor-comercial';
+        bar.style.cssText = 'position:sticky; top:0; left:0; right:0; z-index:1005; background:linear-gradient(90deg, #991b1b 0%, #dc2626 50%, #991b1b 100%); color:#ffffff; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-family:Inter,sans-serif; font-size:0.81rem; font-weight:700; box-shadow:0 3px 12px rgba(153,27,27,0.32); border-bottom:1px solid rgba(255,255,255,0.2); box-sizing:border-box;';
+        host.insertBefore(bar, host.firstChild);
+    }
+
+    const total = lista.length;
+    const qtdSemPix = lista.filter(p => Boolean(p && p.falta_comprovante_pix)).length;
+    const qtdSemOs = total - qtdSemPix;
+    const qtdCriticos = lista.filter(p => p && p.dias_ate_inicio !== null && p.dias_ate_inicio !== undefined && Number(p.dias_ate_inicio) <= 0).length;
+
+    const partesDet = [];
+    if (qtdSemOs > 0) {
+        partesDet.push(`<strong>${qtdSemOs}</strong> com OS sem gerar/enviar à Logística`);
+    }
+    if (qtdSemPix > 0) {
+        partesDet.push(`<strong>${qtdSemPix}</strong> com comprovante de pagamento pendente`);
+    }
+    const resumoDetHtml = partesDet.join(' <span style="opacity:0.75; margin:0 4px;">•</span> ');
+    const pillCriticoHtml = qtdCriticos > 0
+        ? `<span style="background:#fef08a; color:#7f1d1d; padding:2px 8px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;">🚨 ${qtdCriticos} com início hoje/atrasado</span>`
+        : '';
+
+    bar.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; line-height:1.35;">
+            <i class="ph ph-warning-octagon" style="font-size:1.15rem; color:#fde047; flex-shrink:0;"></i>
+            <span>Alerta Gestor Comercial (${total} ${total === 1 ? 'pendência em aberto' : 'pendências em aberto'}): ${resumoDetHtml}</span>
+            ${pillCriticoHtml}
+        </div>
+        <button type="button" onclick="window.reabrirPopupPendenciasGestorComercial()"
+            style="background:#ffffff; color:#991b1b; border:none; border-radius:6px; padding:5px 13px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; box-shadow:0 1px 4px rgba(0,0,0,0.18);">
+            <i class="ph ph-list-magnifying-glass" style="font-size:0.95rem;"></i> Ver Pendências (${total})
+        </button>
+    `;
+
+    const hReal = bar.offsetHeight || 40;
+    window._ajustarOffsetTopoBarraGestorComercial(hReal);
+};
+
+window.reabrirPopupPendenciasGestorComercial = function() {
+    if (window._bloqueioOsComercialState.ultimoDadosApi) {
+        window.renderizarModalBloqueioOs100Pct(window._bloqueioOsComercialState.ultimoDadosApi, { forcarAberturaGestor: true });
+    } else {
+        window._forcarReaberturaGestorProximaBusca = true;
+        window.verificarPendenciasBloqueioOsComercial(true);
+    }
 };
 
 window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs = function(pendencias) {
@@ -44046,11 +44125,25 @@ window._removerBarraModoResolucaoBloqueioOs = function() {
 window.abrirItemPendenteBloqueioOs = function(propId, categoria, temOsGerada) {
     const idNum = Number(propId);
     if (!idNum) return;
-    const item = (window._bloqueioOsComercialState.pendenciasAtuais || []).find(p => Number(p.id) === idNum) || { id: idNum, categoria };
-    window._bloqueioOsComercialState.resolucaoAtivaPropostaId = idNum;
+    const baseLista = (window._bloqueioOsComercialState.ehGestor && window._bloqueioOsComercialState.pendenciasGestorTodas?.length)
+        ? window._bloqueioOsComercialState.pendenciasGestorTodas
+        : (window._bloqueioOsComercialState.pendenciasAtuais || []);
+    const item = baseLista.find(p => Number(p.id) === idNum) || { id: idNum, categoria };
     const modal = document.getElementById('modal-bloqueio-os-100pct');
     if (modal) modal.style.display = 'none';
-    window._mostrarBarraModoResolucaoBloqueioOs(item, window._bloqueioOsComercialState.ultimaJanelaHora);
+
+    if (window._bloqueioOsComercialState.ehGestor) {
+        const dRef = window._bloqueioOsComercialState.ultimaDataRef || '';
+        const jHora = window._bloqueioOsComercialState.ultimaJanelaHora || '';
+        if (dRef && jHora) {
+            try { sessionStorage.setItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`, '1'); } catch (_) {}
+        }
+        try { localStorage.setItem('_gestorBarraPendenciasOsAtiva', '1'); } catch (_) {}
+        window._atualizarBarraTopoPendenciasGestorComercial(baseLista);
+    } else {
+        window._bloqueioOsComercialState.resolucaoAtivaPropostaId = idNum;
+        window._mostrarBarraModoResolucaoBloqueioOs(item, window._bloqueioOsComercialState.ultimaJanelaHora);
+    }
 
     if (temOsGerada && !item.falta_comprovante_pix) {
         window.abrirOsComercialDaProposta(idNum);
@@ -44067,8 +44160,13 @@ window.fecharPopupBloqueioOsGestor = function() {
     if (dRef && jHora) {
         try { sessionStorage.setItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`, '1'); } catch (_) {}
     }
+    try { localStorage.setItem('_gestorBarraPendenciasOsAtiva', '1'); } catch (_) {}
     const modal = document.getElementById('modal-bloqueio-os-100pct');
     if (modal) modal.style.display = 'none';
+    const listaGestor = (window._bloqueioOsComercialState.pendenciasGestorTodas && window._bloqueioOsComercialState.pendenciasGestorTodas.length)
+        ? window._bloqueioOsComercialState.pendenciasGestorTodas
+        : (window._bloqueioOsComercialState.pendenciasAtuais || []);
+    window._atualizarBarraTopoPendenciasGestorComercial(listaGestor);
 };
 
 window.salvarJustificativaBloqueioOsPix = async function(propId, btnEl) {
@@ -44105,13 +44203,41 @@ window.salvarJustificativaBloqueioOsPix = async function(propId, btnEl) {
     }
 };
 
-window.renderizarModalBloqueioOs100Pct = function(dados) {
-    const pendencias = Array.isArray(dados?.pendencias) ? dados.pendencias : [];
+window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
+    const ehGestor = Boolean(dados?.eh_gestor || dados?.pode_fechar_x);
+    const pendenciasHorario = Array.isArray(dados?.pendencias) ? dados.pendencias : [];
+    const pendenciasGestorTodas = ehGestor
+        ? (Array.isArray(dados?.pendencias_gestor_todas) && dados.pendencias_gestor_todas.length
+            ? dados.pendencias_gestor_todas
+            : pendenciasHorario)
+        : [];
+    const forcarAberturaGestor = Boolean(opcoes?.forcarAberturaGestor || window._forcarReaberturaGestorProximaBusca);
+    window._forcarReaberturaGestorProximaBusca = false;
+
+    window._bloqueioOsComercialState.ehGestor = ehGestor;
+    window._bloqueioOsComercialState.ultimoDadosApi = dados || null;
+    window._bloqueioOsComercialState.pendenciasGestorTodas = pendenciasGestorTodas;
+
     let modal = document.getElementById('modal-bloqueio-os-100pct');
-    if (!pendencias.length || !dados?.em_horario_bloqueio) {
+
+    if (ehGestor && !pendenciasGestorTodas.length) {
+        try { localStorage.removeItem('_gestorBarraPendenciasOsAtiva'); } catch (_) {}
+        window._removerBarraTopoPendenciasGestorComercial();
+    }
+
+    const pendencias = (ehGestor && forcarAberturaGestor) ? pendenciasGestorTodas : pendenciasHorario;
+
+    if (!pendencias.length || (!dados?.em_horario_bloqueio && !(ehGestor && forcarAberturaGestor))) {
         if (modal) modal.style.display = 'none';
         window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null;
         window._removerBarraModoResolucaoBloqueioOs();
+        if (ehGestor && pendenciasGestorTodas.length > 0) {
+            let barraAtiva = false;
+            try { barraAtiva = localStorage.getItem('_gestorBarraPendenciasOsAtiva') === '1'; } catch (_) {}
+            if (barraAtiva) {
+                window._atualizarBarraTopoPendenciasGestorComercial(pendenciasGestorTodas);
+            }
+        }
         return;
     }
 
@@ -44122,12 +44248,19 @@ window.renderizarModalBloqueioOs100Pct = function(dados) {
     window._bloqueioOsComercialState.pendenciasAtuais = pendencias;
 
     if (dados.pode_fechar_x) {
-        try {
-            if (sessionStorage.getItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`) === '1') {
+        try { localStorage.setItem('_gestorBarraPendenciasOsAtiva', '1'); } catch (_) {}
+        if (!forcarAberturaGestor) {
+            let gestorFechouJanela = false;
+            try {
+                gestorFechouJanela = sessionStorage.getItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`) === '1';
+            } catch (_) {}
+            if (gestorFechouJanela) {
                 if (modal) modal.style.display = 'none';
+                window._atualizarBarraTopoPendenciasGestorComercial(pendenciasGestorTodas);
                 return;
             }
-        } catch (_) {}
+        }
+        window._removerBarraTopoPendenciasGestorComercial();
     } else if (window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs(pendencias)) {
         if (modal) modal.style.display = 'none';
         return;
