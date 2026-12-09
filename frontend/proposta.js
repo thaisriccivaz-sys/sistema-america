@@ -8068,9 +8068,10 @@ function _renderFormPropostaInt() {
                     <!-- Seção: OS do Contrato (Exclusiva na tela de Contratos — fechada por padrão com seta para baixo) -->
                     <div id="prop-secao-os-contrato" style="display:${isModoContratoRender ? 'block' : 'none'}; background:#eff6ff; border:1.5px solid #bfdbfe; border-radius:9px; padding:0.65rem 0.9rem; margin-bottom:0.65rem;">
                         <div onclick="window.toggleSecaoContratoAccordion('os_contrato', event)" style="display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; user-select:none;">
-                            <h4 style="margin:0; font-size:0.82rem; color:#1e40af; font-weight:800; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em;">
+                            <h4 style="margin:0; font-size:0.82rem; color:#1e40af; font-weight:800; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em; flex-wrap:wrap;">
                                 <i class="ph ph-clipboard-text" style="font-size:1.05rem; color:#2563eb;"></i> OS do Contrato
                                 <span id="prop-os-contrato-count-badge" style="background:#dbeafe; color:#1e3a8a; border:1px solid #93c5fd; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:800;">0 OS</span>
+                                <span id="prop-os-contrato-pendente-header-badge"></span>
                             </h4>
                             <div style="display:flex; align-items:center; gap:6px;">
                                 <button type="button" onclick="event.stopPropagation(); window.carregarOsContratoAtivo(null, true);" title="Atualizar lista de OS deste contrato" style="background:#2563eb; color:#ffffff; border:none; padding:4px 9px; border-radius:6px; font-weight:700; font-size:0.72rem; cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:background 0.15s;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
@@ -8202,6 +8203,9 @@ function _renderFormPropostaInt() {
     if (typeof window.aplicarBloqueioContratoComOsAtiva === 'function') {
         window.aplicarBloqueioContratoComOsAtiva(prop);
     }
+    if (typeof window.renderizarAvisoContratoSemOsLogistica === 'function') {
+        window.renderizarAvisoContratoSemOsLogistica(prop);
+    }
     const faseUpRender = String(v('fase_negociacao') || '').trim().toUpperCase();
     const foiAssinadaAssinafyRender = window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(prop);
     const virouContratoRender = Boolean(window.propostaVirouContrato && window.propostaVirouContrato(prop));
@@ -8260,9 +8264,31 @@ function _renderFormPropostaInt() {
     }
 }
 
+window.contratoPermiteEditarPeriodoNaTelaContrato = function(tipoOpcional) {
+    if (window._modoTelaComercial === 'contrato' && !_propostasEditandoId) return false;
+    const propAtu = _propostasEditandoId
+        ? ((_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null)
+        : null;
+    const raw = (tipoOpcional !== undefined && tipoOpcional !== null && String(tipoOpcional).trim() !== '')
+        ? tipoOpcional
+        : (document.getElementById('prop-tipo')?.value || (propAtu && propAtu.tipo) || '');
+    const rawNorm = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    let ef = rawNorm;
+    if (rawNorm === 'INTERVENIENTE') {
+        const tab = String(document.getElementById('prop-tabela')?.value || (propAtu && propAtu.tabela_precos) || '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+        ef = tab || 'OBRA MENSAL';
+    } else if (typeof window.obterTipoEfetivoProposta === 'function') {
+        ef = String(window.obterTipoEfetivoProposta(raw) || rawNorm)
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    }
+    return ef.includes('OBRA') || ef.includes('FOSSA');
+};
+
 window.aplicarBloqueioCamposPropostaNoContrato = function() {
     const isCtr = window._modoTelaComercial === 'contrato';
     const msgAviso = 'Para alterar Produto, Serviço ou Período e Condições, estorne a proposta e faça a alteração na Proposta.';
+    const permiteEditarPeriodoCtr = isCtr && window.contratoPermiteEditarPeriodoNaTelaContrato();
 
     const garantirBannerSomenteLeitura = (bodyEl, idBanner) => {
         if (!bodyEl) return;
@@ -8270,7 +8296,7 @@ window.aplicarBloqueioCamposPropostaNoContrato = function() {
         if (banner) banner.remove();
     };
 
-    // 1. Período e Condições (mantendo Instalação editável para permitir adicionar mais de um endereço de instalação no Contrato)
+    // 1. Período e Condições (mantendo Instalação editável no Contrato, e Período editável apenas para Obra ou Limpa Fossa)
     const bodyPeriodo = document.getElementById('prop-secao-periodo-body');
     if (bodyPeriodo) {
         garantirBannerSomenteLeitura(bodyPeriodo, 'prop-banner-lock-periodo');
@@ -8278,6 +8304,13 @@ window.aplicarBloqueioCamposPropostaNoContrato = function() {
             if (isCtr) {
                 if (el.id === 'prop-cond-pag' || el.id === 'prop-pix-faturado-dias') return;
                 if (el.closest && el.closest('#prop-wrapper-endereco-instalacao')) return;
+                if (permiteEditarPeriodoCtr && (el.id === 'prop-periodo-ini' || el.id === 'prop-periodo-fim' || el.id === 'prop-dias')) {
+                    el.disabled = false;
+                    el.readOnly = false;
+                    el.style.pointerEvents = '';
+                    el.removeAttribute('title');
+                    return;
+                }
                 el.disabled = true;
                 if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') el.readOnly = true;
                 if (el.tagName === 'BUTTON') el.style.pointerEvents = 'none';
@@ -8390,7 +8423,8 @@ window.aplicarBloqueioContratoComOsAtiva = function(propOpcional = null) {
             onclickStr.includes('abrirArquivoAnexoContrato') ||
             onclickStr.includes('visualizarPdfAssinaturaContrato') ||
             onclickStr.includes('toggleDetalhesDiasProdutoGrid') ||
-            onclickStr.includes('toggleDetalhesDiasLimpaFossaGrid')
+            onclickStr.includes('toggleDetalhesDiasLimpaFossaGrid') ||
+            onclickStr.includes('irParaQuadroOsDoContrato')
         ) {
             return;
         }
@@ -8579,6 +8613,10 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
         } else {
             btnEstornarOsCtr.style.display = 'none';
         }
+    }
+
+    if (typeof window.renderizarAvisoContratoSemOsLogistica === 'function') {
+        window.renderizarAvisoContratoSemOsLogistica(prop);
     }
 
     const btnAprovCom = document.getElementById('btn-prop-aprovacao-comercial');
@@ -12591,7 +12629,10 @@ window.onChangePeriodoInicioProposta = function() {
         : null;
     const diasEl = document.getElementById('prop-dias');
     if (diasPadrao !== null && diasEl) {
-        diasEl.value = diasPadrao;
+        const diasAtualCtr = parseInt(diasEl.value || 0, 10);
+        if (!(window._modoTelaComercial === 'contrato' && diasAtualCtr > 0)) {
+            diasEl.value = diasPadrao;
+        }
         window.calcularFimContrato();
         if (typeof window.sincronizarDiasEventoComPeriodoProposta === 'function') window.sincronizarDiasEventoComPeriodoProposta();
         return;
@@ -27717,6 +27758,14 @@ window.sincronizarDiasEventoComPeriodoProposta = function() {
     }
     if (Array.isArray(window._propProdutosAdicionados) && window._propProdutosAdicionados.length > 0 && typeof window.renderizarProdutosPropostaGrid === 'function') {
         window.renderizarProdutosPropostaGrid();
+        if (window._modoTelaComercial === 'contrato') {
+            if (typeof window.aplicarBloqueioCamposPropostaNoContrato === 'function') {
+                window.aplicarBloqueioCamposPropostaNoContrato();
+            }
+            if (typeof window.contratoBloqueadoPorOsAtiva === 'function' && window.contratoBloqueadoPorOsAtiva() && typeof window.aplicarBloqueioContratoComOsAtiva === 'function') {
+                window.aplicarBloqueioContratoComOsAtiva();
+            }
+        }
     }
 };
 
@@ -37248,15 +37297,176 @@ window.toggleDetalheItemOsContrato = function(osId, event) {
     }
 };
 
+window.irParaQuadroOsDoContrato = function() {
+    if (!window._contratoSecoesAbertas) window._contratoSecoesAbertas = {};
+    window._contratoSecoesAbertas.os_contrato = true;
+    const bodyEl = document.getElementById('prop-secao-os_contrato-body');
+    if (bodyEl) bodyEl.style.display = 'block';
+    const caretEl = document.getElementById('prop-caret-os_contrato');
+    if (caretEl) caretEl.style.transform = 'rotate(180deg)';
+    document.getElementById('prop-secao-os-contrato')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+window.obterStatusOsPendenteLogisticaContrato = function(propOpcional = null, listaOsOpcional = null) {
+    const norm = (s) => String(s || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase().replace(/\s+/g, ' ').trim();
+
+    if (window._modoTelaComercial !== 'contrato' || !_propostasEditandoId) {
+        return { aplicavel: false, osEnviadaLogistica: false, temOsEmElaboracao: false, numeroOs: '' };
+    }
+    const prop = propOpcional || ((_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null);
+    if (!prop || !prop.id) {
+        return { aplicavel: false, osEnviadaLogistica: false, temOsEmElaboracao: false, numeroOs: '' };
+    }
+    const tipoNorm = norm(document.getElementById('prop-tipo')?.value || prop.tipo || '').replace(/^PROPOSTA\s+/i, '');
+    if (tipoNorm === 'AVARIA' || tipoNorm === 'AVARIAS') {
+        return { aplicavel: false, osEnviadaLogistica: false, temOsEmElaboracao: false, numeroOs: '' };
+    }
+    const sitTela = document.getElementById('prop-fase')?.value || prop.situacao_contrato || '';
+    const sitNorm = norm(sitTela);
+    const sitSalvaNorm = norm(prop.situacao_contrato || '');
+    const ehCanceladoOuEncerrado = (s) => (
+        s.includes('CANCELAD') ||
+        s.includes('REPROVAD') ||
+        s.includes('ESTORNAD') ||
+        s.includes('ENCERRAD')
+    );
+    if (ehCanceladoOuEncerrado(sitNorm) || ehCanceladoOuEncerrado(sitSalvaNorm)) {
+        return { aplicavel: false, osEnviadaLogistica: false, temOsEmElaboracao: false, numeroOs: '' };
+    }
+
+    const statusNaoEnviados = ['', 'EM ELABORACAO', 'OS ESTORNADA', 'ESTORNADA', 'CANCELADA'];
+    const numOsProp = String(prop.numero_os || '').trim();
+    const stOsPropNorm = norm(prop.status_os || '');
+    let osEnviadaLogistica = Boolean(numOsProp) && !statusNaoEnviados.includes(stOsPropNorm);
+    let temOsEmElaboracao = Boolean(numOsProp) && stOsPropNorm === 'EM ELABORACAO';
+    let numeroOsRef = numOsProp;
+
+    const arrOs = Array.isArray(listaOsOpcional)
+        ? listaOsOpcional
+        : (Array.isArray(window._osContratoCache) ? window._osContratoCache : []);
+    for (const os of arrOs) {
+        if (!os) continue;
+        const stItem = norm(os.status_os || '');
+        const nItem = String(os.numero_os || os.id || '').trim();
+        if (!os.is_os_comercial) {
+            if (!['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stItem)) {
+                osEnviadaLogistica = true;
+                if (!numeroOsRef && nItem) numeroOsRef = nItem;
+            }
+        } else if (nItem) {
+            if (!statusNaoEnviados.includes(stItem)) {
+                osEnviadaLogistica = true;
+                if (!numeroOsRef) numeroOsRef = nItem;
+            } else if (stItem === 'EM ELABORACAO') {
+                temOsEmElaboracao = true;
+                if (!numeroOsRef) numeroOsRef = nItem;
+            }
+        }
+    }
+    if (osEnviadaLogistica) temOsEmElaboracao = false;
+
+    const podeGerarOsAgora = Boolean(
+        !osEnviadaLogistica &&
+        !temOsEmElaboracao &&
+        typeof window.contratoSalvoPermiteGerarOs === 'function' &&
+        window.contratoSalvoPermiteGerarOs(prop, sitTela)
+    );
+
+    return {
+        aplicavel: true,
+        prop,
+        osEnviadaLogistica,
+        temOsEmElaboracao,
+        podeGerarOsAgora,
+        numeroOs: numeroOsRef
+    };
+};
+
+window.renderizarAvisoContratoSemOsLogistica = function(propOpcional = null, listaOsOpcional = null) {
+    const prevBanner = document.getElementById('prop-banner-aviso-os-pendente-logistica');
+    if (prevBanner) prevBanner.remove();
+
+    const hdrBadge = document.getElementById('prop-os-contrato-pendente-header-badge');
+    const st = window.obterStatusOsPendenteLogisticaContrato(propOpcional, listaOsOpcional);
+
+    if (!st.aplicavel) {
+        if (hdrBadge) hdrBadge.innerHTML = '';
+        return;
+    }
+
+    if (hdrBadge) {
+        hdrBadge.innerHTML = st.osEnviadaLogistica
+            ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">✓ OS enviada para a Logística</span>`
+            : `<span style="background:#ffedd5; color:#c2410c; border:1px solid #fdba74; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">⚠ ${st.temOsEmElaboracao && st.numeroOs ? `OS Nº ${_escHtmlProp(st.numeroOs)} não enviada à Logística` : 'Sem OS enviada para a Logística'}</span>`;
+    }
+
+    if (st.osEnviadaLogistica) return;
+
+    const formEl = document.getElementById('form-proposta');
+    if (!formEl) return;
+
+    let msgHtml = '';
+    let btnHtml = '';
+    if (st.temOsEmElaboracao && st.numeroOs) {
+        msgHtml = `<span><strong>OS pendente de envio para a Logística:</strong> A <strong>OS Nº ${_escHtmlProp(st.numeroOs)}</strong> foi gerada, mas ainda está <strong>EM ELABORAÇÃO</strong> e não foi enviada para a Logística.</span>`;
+        btnHtml = `<button type="button" onclick="window.abrirOsComercialDaProposta(${Number(st.prop.id)})" style="background:#ea580c; color:#ffffff; border:none; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; white-space:nowrap;">Abrir OS Nº ${_escHtmlProp(st.numeroOs)}</button>`;
+    } else if (st.podeGerarOsAgora) {
+        msgHtml = `<span><strong>Sem OS enviada para a Logística:</strong> Este contrato já está assinado/liberado, mas ainda <strong>não possui OS gerada e enviada para a Logística</strong>.</span>`;
+        btnHtml = `<button type="button" onclick="window.gerarOsComercialDoContrato(${Number(st.prop.id)})" style="background:#ea580c; color:#ffffff; border:none; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; white-space:nowrap;">Gerar OS</button>`;
+    } else {
+        msgHtml = `<span><strong>Sem OS enviada para a Logística:</strong> Este contrato ainda <strong>não possui OS enviada para a Logística</strong>. Assim que o contrato estiver assinado/liberado, gere a OS e envie para a Logística.</span>`;
+        btnHtml = `<button type="button" onclick="window.irParaQuadroOsDoContrato()" style="background:#ea580c; color:#ffffff; border:none; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; white-space:nowrap;">Ver OS do Contrato</button>`;
+    }
+
+    const banner = document.createElement('div');
+    banner.id = 'prop-banner-aviso-os-pendente-logistica';
+    banner.style.cssText = 'background:#fff7ed; border:1.5px solid #f97316; color:#9a3412; border-radius:8px; padding:0.55rem 0.85rem; margin-bottom:0.65rem; font-size:0.8rem; font-weight:700; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;';
+    banner.innerHTML = `
+        <span style="display:inline-flex; align-items:center; gap:7px;">
+            <i class="ph ph-warning-circle" style="font-size:1.15rem; color:#ea580c; flex-shrink:0;"></i>
+            ${msgHtml}
+        </span>
+        ${btnHtml}
+    `;
+
+    const lockBanner = document.getElementById('prop-banner-lock-os-ativa');
+    if (lockBanner && lockBanner.parentNode === formEl) {
+        formEl.insertBefore(banner, lockBanner.nextSibling);
+    } else {
+        formEl.insertBefore(banner, formEl.firstChild);
+    }
+};
+
 window.renderizarListaOsContrato = function(lista) {
     const arr = Array.isArray(lista) ? lista : (window._osContratoCache || []);
     const badge = document.getElementById('prop-os-contrato-count-badge');
     if (badge) badge.textContent = `${arr.length} OS`;
 
+    if (typeof window.renderizarAvisoContratoSemOsLogistica === 'function') {
+        window.renderizarAvisoContratoSemOsLogistica(null, arr);
+    }
+
     const wrap = document.getElementById('prop-os-contrato-lista-wrap');
     if (!wrap) return;
 
     if (!arr.length) {
+        const stPend = typeof window.obterStatusOsPendenteLogisticaContrato === 'function'
+            ? window.obterStatusOsPendenteLogisticaContrato(null, arr)
+            : { aplicavel: false };
+        if (stPend.aplicavel && !stPend.osEnviadaLogistica) {
+            wrap.innerHTML = `
+                <div style="background:#fff7ed; border:1.5px solid #fdba74; color:#9a3412; border-radius:8px; padding:0.75rem 0.9rem; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:8px; font-size:0.8rem; font-weight:700;">
+                        <i class="ph ph-warning-circle" style="font-size:1.1rem; color:#ea580c; flex-shrink:0;"></i>
+                        <span>Nenhuma Ordem de Serviço (OS) foi enviada para a Logística para este contrato até o momento.</span>
+                    </div>
+                    ${stPend.podeGerarOsAgora ? `<button type="button" onclick="window.gerarOsComercialDoContrato(${Number(stPend.prop.id)})" style="background:#ea580c; color:#ffffff; border:none; height:32px; padding:0 12px; border-radius:6px; font-weight:800; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;"><i class="ph ph-clipboard-text"></i> Gerar OS</button>` : ''}
+                </div>
+            `;
+            return;
+        }
         wrap.innerHTML = `
             <div style="text-align:center; color:#64748b; font-size:0.82rem; padding:0.85rem; background:#ffffff; border:1px dashed #cbd5e1; border-radius:8px;">
                 Nenhuma Ordem de Serviço (OS) vinculada a este contrato até o momento.
