@@ -44535,8 +44535,8 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
 
         return `
             <div style="background:${ehAtrasadoCard ? '#fffafb' : '#ffffff'}; color:#0f172a; border-radius:12px; padding:16px 20px; border:${(ehAtrasadoCard || ehHojeCard) ? '2.5px' : '2px'} solid ${cardBorderColor}; box-shadow:0 8px 24px rgba(0,0,0,0.22); display:flex; flex-direction:column; gap:10px;">
-                <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-                    <div style="display:flex; flex-direction:column; gap:4px;">
+                <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:nowrap;">
+                    <div style="display:flex; flex-direction:column; gap:4px; flex:1 1 0%; min-width:0;">
                         <div style="font-size:0.98rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             <span>${esc(rotuloDoc)}</span>
                             ${badgeUrgenciaInicio}
@@ -44549,10 +44549,10 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                             <span style="${ehAtrasadoCard || ehHojeCard ? 'color:#dc2626; font-weight:800;' : ''}"><strong>Período Início:</strong> ${esc(dtIniFmt)}</span>
                         </div>
                     </div>
-                    <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px;">
+                    <div style="display:flex; flex-direction:column; align-items:flex-end; text-align:right; gap:8px; margin-left:auto; flex-shrink:0;">
                         ${badgeMotivo}
                         <button type="button" onclick="window.abrirItemPendenteBloqueioOs(${Number(item.id)}, '${esc(item.categoria)}', ${temOsJaCriada ? 'true' : 'false'})"
-                            style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.82rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; box-shadow:0 2px 8px rgba(22,163,74,0.35);">
+                            style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.82rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 8px rgba(22,163,74,0.35);">
                             <i class="ph ph-arrow-square-out" style="font-size:1rem;"></i> ${esc(lblBotaoAbrir)}
                         </button>
                     </div>
