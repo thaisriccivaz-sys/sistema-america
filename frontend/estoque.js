@@ -562,6 +562,23 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
             data = data.filter(i => _itemEstaNoMinimoNoEscopo(i));
         }
 
+        const endFiltroTxt = document.getElementById("filtro-estoque-endereco-text")?.textContent?.trim() || "Todos";
+        const tipoLabelFiltro = tipoFilter === "compra"
+            ? "Pedido de Compra"
+            : (tipoFilter === "reposicao" ? "Pedido de Reposição" : (tipoFilter === "sem_tipo" ? "Sem tipo" : "Todos"));
+        window._estoqueExportSnapshot = {
+            linhasDetalhadas: [],
+            linhasResumo: [],
+            filtros: {
+                busca: document.getElementById("filtro-estoque-nome")?.value?.trim() || "",
+                enderecos: endFiltroTxt,
+                categorias: selectedCategorias.length > 0 ? selectedCategorias.join(", ") : "Todas",
+                status: status === "minimo" ? "Estoque Mínimo" : "Todos",
+                veiculo: document.getElementById("filtro-estoque-placa")?.value?.trim() || "",
+                tipo: tipoLabelFiltro
+            }
+        };
+
         if (data.length === 0) {
             table.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Nenhum item encontrado.</td></tr>';
             return;
@@ -900,7 +917,35 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
                             '</td>';
                         }
                         rows += '</tr>';
+
+                        const temAlgumMinTam = saldosFiltrados.some(x => _saldoEstaNoMinimo(x, item, true));
+                        if (!(status === 'minimo' && temAlgumMinTam && !lowEnd)) {
+                            window._estoqueExportSnapshot.linhasDetalhadas.push({
+                                categoria: catAtual,
+                                nome: item.nome || '',
+                                tamanho: tam,
+                                qtdAtual: qtdEnd,
+                                qtdMin: minRef > 0 ? minRef : null,
+                                qtdMax: maxRef > 0 ? maxRef : null,
+                                endereco: s ? window._nomeEnderecoComRua(s) : 'Sem endereço',
+                                tipo: !s ? '—' : ((s.tipo_estoque || 'matriz') === 'reposicao' ? 'Reposição' : 'Matriz'),
+                                situacao: lowEnd ? 'Estoque Mínimo' : 'OK',
+                                isLow: lowEnd,
+                                placas: String(item.placas_vinculadas || '').trim()
+                            });
+                        }
                     });
+                });
+                window._estoqueExportSnapshot.linhasResumo.push({
+                    categoria: catAtual,
+                    nome: item.nome || '',
+                    tamanhos: tamsSorted.join(', ') || '—',
+                    qtdTotal: totalQtdProd,
+                    enderecos: Object.values(enderecosUnicosMap).map(e => e.nome).join(', ') || 'Sem endereço',
+                    tipos: Array.from(tiposUnicosSet).map(tp => tp === 'reposicao' ? 'Reposição' : 'Matriz').join(', ') || '—',
+                    situacao: isLow ? 'Estoque Mínimo' : 'OK',
+                    isLow: isLow,
+                    placas: String(item.placas_vinculadas || '').trim()
                 });
                 return;
             }
@@ -986,6 +1031,46 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
                             '</td>';
                 }
                 rows += '</tr>';
+
+                const temAlgumMinSemTam = linhasParaRenderizar.some(x => _saldoEstaNoMinimo(x, item, false));
+                if (!(status === 'minimo' && linhasParaRenderizar.length > 1 && temAlgumMinSemTam && !lowEnd)) {
+                    const qtdExp = s ? (parseInt(s.quantidade, 10) || 0) : ((saldosMap[item.id] || []).length > 0 ? 0 : (parseInt(item.quantidade_atual, 10) || 0));
+                    const minExp = s ? (parseInt(s.quantidade_minima, 10) || 0) : (parseInt(item.quantidade_minima, 10) || 0);
+                    const maxExp = s ? (parseInt(s.quantidade_maxima, 10) || 0) : (parseInt(item.quantidade_maxima, 10) || 0);
+                    window._estoqueExportSnapshot.linhasDetalhadas.push({
+                        categoria: catAtual,
+                        nome: item.nome || '',
+                        tamanho: '—',
+                        qtdAtual: qtdExp,
+                        qtdMin: minExp > 0 ? minExp : null,
+                        qtdMax: maxExp > 0 ? maxExp : null,
+                        endereco: s ? window._nomeEnderecoComRua(s) : 'Sem endereço',
+                        tipo: !s ? '—' : ((s.tipo_estoque || 'matriz') === 'reposicao' ? 'Reposição' : 'Matriz'),
+                        situacao: lowEnd ? 'Estoque Mínimo' : 'OK',
+                        isLow: lowEnd,
+                        placas: String(item.placas_vinculadas || '').trim()
+                    });
+                }
+            });
+            const qtdTotSemTam = saldosFiltrados.length > 0
+                ? saldosFiltrados.reduce((acc, s) => acc + (parseInt(s.quantidade, 10) || 0), 0)
+                : ((saldosMap[item.id] || []).length > 0 ? 0 : (parseInt(item.quantidade_atual, 10) || 0));
+            const endsResumoSemTam = saldosFiltrados.length > 0
+                ? Array.from(new Set(saldosFiltrados.map(s => window._nomeEnderecoComRua(s)).filter(Boolean))).join(', ')
+                : 'Sem endereço';
+            const tiposResumoSemTam = saldosFiltrados.length > 0
+                ? Array.from(new Set(saldosFiltrados.map(s => (s.tipo_estoque || 'matriz') === 'reposicao' ? 'Reposição' : 'Matriz'))).join(', ')
+                : '—';
+            window._estoqueExportSnapshot.linhasResumo.push({
+                categoria: catAtual,
+                nome: item.nome || '',
+                tamanhos: '—',
+                qtdTotal: qtdTotSemTam,
+                enderecos: endsResumoSemTam,
+                tipos: tiposResumoSemTam,
+                situacao: isLow ? 'Estoque Mínimo' : 'OK',
+                isLow: isLow,
+                placas: String(item.placas_vinculadas || '').trim()
             });
         });
 
@@ -998,6 +1083,247 @@ window.renderEstoqueTable = async function(preserveScroll = false) {
     } catch (e) {
         console.error(e);
         table.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#ef4444;">' + e.message + '</td></tr>';
+    }
+};
+
+window.exportarEstoqueFiltradoExcel = async function(btnEl) {
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Exportando...');
+    }
+    try {
+        if (!window._estoqueExportSnapshot) {
+            await window.renderEstoqueTable(true);
+        }
+        const snap = window._estoqueExportSnapshot;
+        if (!snap || !Array.isArray(snap.linhasDetalhadas) || snap.linhasDetalhadas.length === 0) {
+            if (typeof Swal !== 'undefined') {
+                Swal.fire('Nenhum item para exportar', 'Não há itens exibidos com os filtros atuais em tela.', 'info');
+            } else {
+                alert('Não há itens exibidos com os filtros atuais em tela.');
+            }
+            return;
+        }
+        if (typeof ExcelJS === 'undefined') {
+            throw new Error('Biblioteca ExcelJS não carregada. Atualize a página (F5) e tente novamente.');
+        }
+
+        const agora = new Date();
+        const pad2 = n => String(n).padStart(2, '0');
+        const dataHoraBr = `${pad2(agora.getDate())}/${pad2(agora.getMonth() + 1)}/${agora.getFullYear()} às ${pad2(agora.getHours())}:${pad2(agora.getMinutes())}`;
+        const f = snap.filtros || {};
+        const partesFiltro = [
+            `Categoria: ${f.categorias || 'Todas'}`,
+            `Endereço: ${f.enderecos || 'Todos'}`,
+            `Tipo: ${f.tipo || 'Todos'}`,
+            `Status: ${f.status || 'Todos'}`
+        ];
+        if (f.busca) partesFiltro.push(`Busca: "${f.busca}"`);
+        if (f.veiculo) partesFiltro.push(`Veículo: "${f.veiculo}"`);
+        const resumoFiltrosStr = partesFiltro.join('  |  ');
+
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = 'Sistema América';
+        workbook.created = agora;
+
+        // ── ABA 1: ESTOQUE FILTRADO (Detalhado por Endereço e Tamanho) ──
+        const ws = workbook.addWorksheet('Estoque Filtrado', {
+            views: [{ state: 'frozen', ySplit: 4 }]
+        });
+
+        ws.mergeCells('A1:J1');
+        const cTit = ws.getCell('A1');
+        cTit.value = 'CONTROLE DE ESTOQUE — ITENS FILTRADOS';
+        cTit.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF1E293B' } };
+        cTit.alignment = { vertical: 'middle', horizontal: 'left' };
+        ws.getRow(1).height = 24;
+
+        ws.mergeCells('A2:J2');
+        const cSub = ws.getCell('A2');
+        cSub.value = `Gerado em ${dataHoraBr}  •  ${snap.linhasResumo.length} produto(s) / ${snap.linhasDetalhadas.length} linha(s)  •  ${resumoFiltrosStr}`;
+        cSub.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF475569' } };
+        cSub.alignment = { vertical: 'middle', horizontal: 'left' };
+        ws.getRow(2).height = 18;
+
+        ws.addRow([]);
+
+        const headersDet = [
+            'Categoria',
+            'Nome do Produto',
+            'Tamanho',
+            'Qt. Atual',
+            'Mín.',
+            'Máx.',
+            'Endereço',
+            'Tipo',
+            'Situação',
+            'Veículos Vinculados'
+        ];
+        const hdrRow = ws.addRow(headersDet);
+        hdrRow.height = 22;
+        hdrRow.eachCell((cell) => {
+            cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+            cell.alignment = { vertical: 'middle', horizontal: 'center' };
+            cell.border = {
+                top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+                left: { style: 'thin', color: { argb: 'FF334155' } },
+                bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+                right: { style: 'thin', color: { argb: 'FF334155' } }
+            };
+        });
+
+        let somaQtdTotal = 0;
+        snap.linhasDetalhadas.forEach((item, idx) => {
+            const qtdNum = Number(item.qtdAtual) || 0;
+            somaQtdTotal += qtdNum;
+            const r = ws.addRow([
+                item.categoria || 'Sem Categoria',
+                item.nome || '',
+                item.tamanho || '—',
+                qtdNum,
+                item.qtdMin !== null && item.qtdMin !== undefined ? Number(item.qtdMin) : '',
+                item.qtdMax !== null && item.qtdMax !== undefined ? Number(item.qtdMax) : '',
+                item.endereco || 'Sem endereço',
+                item.tipo || '—',
+                item.situacao || 'OK',
+                item.placas || ''
+            ]);
+            const bgArgb = item.isLow ? 'FFFFF1F2' : (idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF');
+            r.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
+                cell.border = {
+                    top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                    left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                    bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                    right: { style: 'thin', color: { argb: 'FFE2E8F0' } }
+                };
+                const isCenter = [3, 4, 5, 6, 8, 9].includes(colNumber);
+                cell.alignment = { vertical: 'middle', horizontal: isCenter ? 'center' : 'left' };
+                if (colNumber === 4) {
+                    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: item.isLow ? 'FFDC2626' : 'FF059669' } };
+                } else if (colNumber === 9) {
+                    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: item.isLow ? 'FFDC2626' : 'FF15803D' } };
+                } else {
+                    cell.font = { name: 'Calibri', size: 10, bold: colNumber === 2, color: { argb: 'FF1E293B' } };
+                }
+            });
+        });
+
+        const totRow = ws.addRow(['TOTAL FILTRADO', `${snap.linhasResumo.length} produto(s)`, '', somaQtdTotal, '', '', '', '', '', '']);
+        totRow.height = 22;
+        totRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+            cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+            cell.alignment = { vertical: 'middle', horizontal: colNumber === 4 ? 'center' : 'left' };
+            cell.border = {
+                top: { style: 'medium', color: { argb: 'FF94A3B8' } },
+                left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+                bottom: { style: 'medium', color: { argb: 'FF94A3B8' } },
+                right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+            };
+        });
+
+        ws.autoFilter = {
+            from: { row: 4, column: 1 },
+            to: { row: 4 + snap.linhasDetalhadas.length, column: 10 }
+        };
+        const largurasDet = [22, 38, 12, 12, 10, 10, 26, 15, 16, 24];
+        largurasDet.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+
+        // ── ABA 2: RESUMO POR PRODUTO (1 linha por produto filtrado em tela) ──
+        const wsRes = workbook.addWorksheet('Resumo por Produto', {
+            views: [{ state: 'frozen', ySplit: 4 }]
+        });
+        wsRes.mergeCells('A1:H1');
+        wsRes.getCell('A1').value = 'RESUMO POR PRODUTO — CONTROLE DE ESTOQUE';
+        wsRes.getCell('A1').font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF1E293B' } };
+        wsRes.getRow(1).height = 24;
+
+        wsRes.mergeCells('A2:H2');
+        wsRes.getCell('A2').value = `Gerado em ${dataHoraBr}  •  ${resumoFiltrosStr}`;
+        wsRes.getCell('A2').font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF475569' } };
+        wsRes.getRow(2).height = 18;
+
+        wsRes.addRow([]);
+        const hdrRes = wsRes.addRow([
+            'Categoria',
+            'Nome do Produto',
+            'Tamanhos',
+            'Qt. Total (Filtro)',
+            'Endereços (Filtro)',
+            'Tipo',
+            'Situação',
+            'Veículos Vinculados'
+        ]);
+        hdrRes.height = 22;
+        hdrRes.eachCell((cell) => {
+            cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+            cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        });
+
+        snap.linhasResumo.forEach((item, idx) => {
+            const r = wsRes.addRow([
+                item.categoria || 'Sem Categoria',
+                item.nome || '',
+                item.tamanhos || '—',
+                Number(item.qtdTotal) || 0,
+                item.enderecos || 'Sem endereço',
+                item.tipos || '—',
+                item.situacao || 'OK',
+                item.placas || ''
+            ]);
+            const bgArgb = item.isLow ? 'FFFFF1F2' : (idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF');
+            r.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
+                cell.border = {
+                    top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                    left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                    bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                    right: { style: 'thin', color: { argb: 'FFE2E8F0' } }
+                };
+                cell.alignment = { vertical: 'middle', horizontal: [3, 4, 6, 7].includes(colNumber) ? 'center' : 'left' };
+                if (colNumber === 4 || colNumber === 7) {
+                    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: item.isLow ? 'FFDC2626' : 'FF059669' } };
+                } else {
+                    cell.font = { name: 'Calibri', size: 10, bold: colNumber === 2, color: { argb: 'FF1E293B' } };
+                }
+            });
+        });
+
+        wsRes.autoFilter = {
+            from: { row: 4, column: 1 },
+            to: { row: 4 + snap.linhasResumo.length, column: 8 }
+        };
+        [22, 38, 22, 16, 30, 16, 16, 24].forEach((w, i) => { wsRes.getColumn(i + 1).width = w; });
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const nomeArq = `Estoque_Filtrado_${pad2(agora.getDate())}-${pad2(agora.getMonth() + 1)}-${agora.getFullYear()}_${pad2(agora.getHours())}h${pad2(agora.getMinutes())}.xlsx`;
+
+        if (typeof saveAs === 'function') {
+            saveAs(blob, nomeArq);
+        } else {
+            const urlDl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = urlDl;
+            a.download = nomeArq;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(urlDl), 3000);
+        }
+    } catch (err) {
+        console.error('[ESTOQUE EXCEL] Erro ao exportar:', err);
+        if (typeof Swal !== 'undefined') {
+            Swal.fire('Erro ao exportar Excel', err.message || 'Não foi possível gerar a planilha.', 'error');
+        } else {
+            alert('Erro ao exportar Excel: ' + (err.message || 'Falha desconhecida'));
+        }
+    } finally {
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
     }
 };
 

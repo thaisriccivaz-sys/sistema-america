@@ -43,7 +43,7 @@
     <script src="rh_agenda.js?v=1778869020176" defer></script>
     <script src="notificacoes.js?v=20261208v1" defer></script>
     <script src="rota_sucesso.js?v=20260825v9" defer></script>
-    <script src="estoque.js?v=20261207v1" defer></script>
+    <script src="estoque.js?v=20261209v1" defer></script>
     <script src="chamados.js?v=20260730v1" defer></script>
     <script src="controlid.js" defer></script>
     <script src="recibos.js?v=20261204v1" defer></script>
@@ -3927,6 +3927,9 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                             </div>
                         </div>
                         <div id="estoque-itens-header-actions" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                            <button id="btn-estoque-exportar-excel" class="btn btn-primary" onclick="window.exportarEstoqueFiltradoExcel(this)" style="background:#059669; border-color:#059669;" title="Exportar planilha Excel com os itens filtrados na tela">
+                                <i class="ph ph-file-xls"></i> Exportar Excel
+                            </button>
                             <button id="btn-estoque-enviar-compras" class="btn btn-primary" onclick="window.enviarEmailEstoqueMinimo('compra')" style="background:#0f766e; border-color:#0f766e;">
                                 <i class="ph ph-paper-plane-tilt"></i> Enviar Compras
                             </button>
