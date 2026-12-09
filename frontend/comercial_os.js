@@ -59,12 +59,6 @@
         { nome: 'EM ELABORAÇÃO',                bg: '#fef3c7', text: '#b45309', border: '#fcd34d', icon: 'ph-pencil-simple-line' },
         { nome: 'ENVIADO PARA LOGÍSTICA',       bg: '#e0e7ff', text: '#3730a3', border: '#a5b4fc', icon: 'ph-paper-plane-tilt', naoClicavelManual: true },
         { nome: 'ADITIVO ADICIONADO',           bg: '#fef3c7', text: '#b45309', border: '#fcd34d', icon: 'ph-file-plus', naoClicavelManual: true, ocultoMenuManual: true },
-        { nome: 'LIBERADO',                      bg: '#dcfce7', text: '#15803d', border: '#86efac', icon: 'ph-check-circle' },
-        { nome: 'ENTREGA AGENDADA',              bg: '#dbeafe', text: '#1d4ed8', border: '#93c5fd', icon: 'ph-calendar-check' },
-        { nome: 'ENTREGUE - ACOMPANHAMENTO OS',  bg: '#e0f2fe', text: '#0369a1', border: '#7dd3fc', icon: 'ph-truck' },
-        { nome: 'RETIRADA AGENDADA',             bg: '#fef9c3', text: '#a16207', border: '#fde047', icon: 'ph-calendar-plus' },
-        { nome: 'RETIRADA PARCIAL REALIZADA',    bg: '#ffedd5', text: '#c2410c', border: '#fdba74', icon: 'ph-arrows-split' },
-        { nome: 'RETIRADA TOTAL REALIZADA',      bg: '#f1f5f9', text: '#334155', border: '#cbd5e1', icon: 'ph-seal-check' },
         { nome: 'OS ESTORNADA',                  bg: '#f1f5f9', text: '#475569', border: '#cbd5e1', icon: 'ph-arrow-counter-clockwise', naoClicavelManual: true, ocultoMenuManual: true }
     ];
 
@@ -280,8 +274,20 @@
         return `${d}/${m}/${y}`;
     }
 
+    const STATUS_LEGADOS_POS_ENVIO_OS = new Set([
+        'LIBERADO',
+        'ENTREGA AGENDADA',
+        'ENTREGUE - ACOMPANHAMENTO OS',
+        'RETIRADA AGENDADA',
+        'RETIRADA PARCIAL REALIZADA',
+        'RETIRADA TOTAL REALIZADA'
+    ]);
+
     function obterConfigStatusOs(statusRaw) {
         const sNorm = normStr(statusRaw).toUpperCase();
+        if (STATUS_LEGADOS_POS_ENVIO_OS.has(sNorm)) {
+            return OS_COMERCIAL_STATUS_CONFIG.find(c => normStr(c.nome).toUpperCase() === 'ENVIADO PARA LOGISTICA') || OS_COMERCIAL_STATUS_CONFIG[1];
+        }
         return OS_COMERCIAL_STATUS_CONFIG.find(c => normStr(c.nome).toUpperCase() === sNorm)
             || OS_COMERCIAL_STATUS_CONFIG[0];
     }
@@ -1080,7 +1086,8 @@
             os_original_numero: salvo.os_original_numero || '',
             aditivo_resumo_os: salvo.aditivo_resumo_os || null,
 
-            enviada_logistica: Boolean(salvo.enviada_logistica)
+            enviada_logistica: Boolean(salvo.enviada_logistica || String(salvo.enviada_logistica_em || prop.os_enviada_logistica_em || '').trim()),
+            enviada_logistica_em: String(salvo.enviada_logistica_em || prop.os_enviada_logistica_em || '').trim()
         };
     }
 
@@ -1166,6 +1173,15 @@
             const horaRetVal = String(document.getElementById('cos-hora-retirada')?.value ?? d.hora_retirada ?? '').trim();
             if (!retComercial && !horarioIntervaloValidoOs(horaRetVal)) {
                 pendencias.push('Horário da Retirada * (formato HH:MM às HH:MM ou Horário comercial)');
+            }
+        }
+
+        if (!ehEvento && !ehComprasCheck) {
+            const chkManutCom = document.getElementById('cos-chk-manut-comercial');
+            const manutComercial = chkManutCom ? Boolean(chkManutCom.checked) : Boolean(d.manutencao_horario_comercial);
+            const horaManutVal = String(document.getElementById('cos-horario-manutencao')?.value ?? d.horario_manutencao ?? '').trim();
+            if (!manutComercial && !horarioIntervaloValidoOs(horaManutVal)) {
+                pendencias.push('Horário da Manutenção * (formato HH:MM às HH:MM ou Horário comercial)');
             }
         }
 
@@ -1345,10 +1361,99 @@
         const obsOsDom = document.getElementById('cos-obs');
         const observacoesTxt = String(obsOsDom ? obsOsDom.value : ((prop && prop.id) ? (prop.observacoes || '') : (d.observacoes_draft || ''))).trim();
 
+        const fmtDataResumoBr = (isoRaw) => {
+            const s = String(isoRaw || '').trim().slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+            const [yy, mm, dd] = s.split('-');
+            return `${dd}/${mm}/${yy}`;
+        };
+
+        const entregaManutLinhas = [];
+        const permiteRetResumo = osPermiteRetirada(prop, d);
+        if (regrasPS.ehAlteracaoManutencao) {
+            const dtFreqRaw = document.getElementById('cos-data-inicio-frequencia')?.value ?? d.data_inicio_nova_frequencia ?? d.data_entrega ?? '';
+            const dtFreqFmt = fmtDataResumoBr(dtFreqRaw);
+            if (dtFreqFmt) {
+                entregaManutLinhas.push({ rotulo: 'Início nova frequência', valor: dtFreqFmt });
+            }
+        } else {
+            const dtEntRaw = document.getElementById('cos-data-entrega')?.value ?? d.data_entrega ?? '';
+            const dtEntFmt = fmtDataResumoBr(dtEntRaw);
+            const chkEntEl = document.getElementById('cos-chk-entrega-comercial');
+            const entCom = chkEntEl ? Boolean(chkEntEl.checked) : Boolean(d.entrega_horario_comercial);
+            const hrEntRaw = entCom
+                ? '08:00 às 18:00 (Horário comercial)'
+                : String(document.getElementById('cos-hora-entrega')?.value ?? d.hora_entrega ?? '').trim();
+            if (ehCompras) {
+                if (dtEntFmt) entregaManutLinhas.push({ rotulo: 'Data de Entrega', valor: dtEntFmt });
+                if (hrEntRaw) entregaManutLinhas.push({ rotulo: 'Funcionamento', valor: hrEntRaw });
+            } else if (dtEntFmt || hrEntRaw) {
+                const partesEnt = [dtEntFmt, hrEntRaw].filter(Boolean);
+                entregaManutLinhas.push({ rotulo: 'Entrega', valor: partesEnt.join(' · ') });
+            }
+        }
+
+        if (!regrasPS.ehAlteracaoManutencao && !ehCompras && permiteRetResumo) {
+            const dtRetRaw = document.getElementById('cos-data-retirada')?.value ?? d.data_retirada ?? '';
+            const dtRetFmt = fmtDataResumoBr(dtRetRaw);
+            const chkRetEl = document.getElementById('cos-chk-retirada-comercial');
+            const retCom = chkRetEl ? Boolean(chkRetEl.checked) : Boolean(d.retirada_horario_comercial);
+            const hrRetRaw = retCom
+                ? '08:00 às 18:00 (Horário comercial)'
+                : String(document.getElementById('cos-hora-retirada')?.value ?? d.hora_retirada ?? '').trim();
+            if (dtRetFmt || hrRetRaw) {
+                const partesRet = [dtRetFmt, hrRetRaw].filter(Boolean);
+                entregaManutLinhas.push({ rotulo: 'Retirada', valor: partesRet.join(' · ') });
+            }
+        }
+
+        if (!ehCompras && ehEv) {
+            const nomeEvRaw = String(document.getElementById('cos-nome-evento')?.value ?? (isNovo ? (d.nome_evento_draft || '') : v('nome_evento'))).trim();
+            if (nomeEvRaw) {
+                entregaManutLinhas.push({ rotulo: 'Evento', valor: nomeEvRaw });
+            }
+            const diasEvArr = Array.isArray(d.dias_evento) ? d.dias_evento : [];
+            const diasEvFmt = diasEvArr
+                .map(x => {
+                    const dtF = fmtDataResumoBr(x?.data);
+                    const hI = String(x?.hora_inicio || '').trim();
+                    const hF = String(x?.hora_fim || '').trim();
+                    if (!dtF && !hI && !hF) return '';
+                    const hPar = (hI || hF) ? ` (${hI || '—'} às ${hF || '—'})` : '';
+                    return `${dtF || 'Data não informada'}${hPar}`;
+                })
+                .filter(Boolean);
+            if (diasEvFmt.length > 0) {
+                entregaManutLinhas.push({ rotulo: 'Dias do Evento', valor: diasEvFmt.join(' | ') });
+            }
+        }
+
+        if (!ehEv && !ehCompras) {
+            const chkManutEl = document.getElementById('cos-chk-manut-comercial');
+            const manutCom = chkManutEl ? Boolean(chkManutEl.checked) : Boolean(d.manutencao_horario_comercial);
+            const hrManutRaw = manutCom
+                ? '08:00 às 18:00 (Horário comercial)'
+                : String(document.getElementById('cos-horario-manutencao')?.value ?? d.horario_manutencao ?? '').trim();
+            if (hrManutRaw) {
+                entregaManutLinhas.push({ rotulo: 'Manutenção', valor: hrManutRaw });
+            }
+            if (!regrasPS.ehLimpaFossa && Array.isArray(d.dias_semana_manutencao) && d.dias_semana_manutencao.length > 0) {
+                entregaManutLinhas.push({ rotulo: 'Dias da Manutenção', valor: d.dias_semana_manutencao.join(', ') });
+            }
+        }
+
+        const envEmRaw = String((prop && prop.os_enviada_logistica_em) || d.enviada_logistica_em || '').trim();
+        let enviadaLogisticaEmFmt = '';
+        if (envEmRaw) {
+            const mEnv = envEmRaw.match(/^(\d{4})-(\d{2})-(\d{2})[T\s]+(\d{2}):(\d{2})/);
+            enviadaLogisticaEmFmt = mEnv ? `${mEnv[3]}/${mEnv[2]}/${mEnv[1]} às ${mEnv[4]}:${mEnv[5]}` : envEmRaw;
+        }
+
         return {
             ehCompras,
             ehAlteracaoManutencao: regrasPS.ehAlteracaoManutencao,
             ehSubstituicao: regrasPS.ehSubstituicao,
+            permiteRetResumo,
             mostrarProdutos: regrasPS.mostrarQuadroProdutos,
             mostrarServicos: regrasPS.mostrarQuadroServicos,
             mostrarInfoCompras: regrasPS.mostrarQuadroInfoCompras,
@@ -1358,6 +1463,8 @@
             listaEnds,
             zonasEnds,
             distPorEnd,
+            entregaManutLinhas,
+            enviadaLogisticaEmFmt,
             prodsLinhas,
             mudancasManutLinhas,
             itensRetirarSubstLinhas,
@@ -1405,6 +1512,21 @@
                         return `<div style="${idx > 0 ? 'margin-top:3px;' : ''}">${prefixo}${esc(end)}${badgeZona}${subDist}</div>`;
                     }).join('')
                     : vazioSpan('Não informado')}</div>
+            </div>
+        `;
+
+        const tituloBlocoEntManut = r.ehAlteracaoManutencao
+            ? 'Vigência e Manutenção'
+            : (r.ehCompras ? 'Entrega / Coleta' : (r.permiteRetResumo ? 'Entrega, Manutenções e Retiradas' : 'Entrega e Manutenções'));
+        const htmlEntregaManut = `
+            <div style="${blocoStyle}">
+                <span style="${rotuloStyle}">${esc(tituloBlocoEntManut)}</span>
+                <div style="${valorStyle}">
+                    ${r.entregaManutLinhas && r.entregaManutLinhas.length > 0
+                        ? r.entregaManutLinhas.map(l => `<div><strong style="color:#475569;">${esc(l.rotulo)}:</strong> ${esc(l.valor)}</div>`).join('')
+                        : vazioSpan('Não informado')}
+                    ${r.enviadaLogisticaEmFmt ? `<div style="margin-top:3px; font-size:0.7rem; color:#15803d; font-weight:700;"><i class="ph ph-paper-plane-tilt"></i> Enviada à Logística: ${esc(r.enviadaLogisticaEmFmt)}</div>` : ''}
+                </div>
             </div>
         `;
 
@@ -1468,7 +1590,7 @@
             </div>
         ` : '';
 
-        return `${htmlCliente}${htmlContatoInst}${htmlEndereco}${htmlObservacoes}${htmlProdServ}`;
+        return `${htmlCliente}${htmlContatoInst}${htmlEndereco}${htmlEntregaManut}${htmlObservacoes}${htmlProdServ}`;
     }
 
     function atualizarQuadroResumoOs() {
@@ -2303,7 +2425,7 @@
                                 <h4 style="margin:0 0 0.35rem !important; color:#1e3a8a !important; border-bottom:1.5px solid #cbd5e1 !important;">
                                     <i class="ph ph-article" style="color:#2563eb;"></i> Resumo
                                 </h4>
-                                <div id="cos-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:255px; padding-right:2px; text-transform:none;">
+                                <div id="cos-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:315px; padding-right:2px; text-transform:none;">
                                     ${gerarConteudoResumoOsHtml()}
                                 </div>
                             </aside>
@@ -2726,7 +2848,7 @@
                                 ${(!ehEvento && !ehComprasOs) ? `
                                     <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:end; background:rgba(255,255,255,0.75); border:1px solid #bbf7d0; border-radius:6px; padding:0.45rem 0.6rem;">
                                         <div style="flex:1.3 1 210px;">
-                                            <label class="prop-lbl">Horário da Manutenção</label>
+                                            <label class="prop-lbl">Horário da Manutenção <span style="color:#dc2626;">*</span></label>
                                             <input type="text" id="cos-horario-manutencao" inputmode="numeric" maxlength="14"
                                                 data-prev-hora="${esc(d.manutencao_horario_comercial ? '' : (d.horario_manutencao || ''))}"
                                                 value="${esc(d.manutencao_horario_comercial ? '08:00 às 18:00' : (d.horario_manutencao || ''))}"
@@ -5785,7 +5907,7 @@
             } catch (_) {}
         },
 
-        async salvarAlteracoesOS(silencioso = false) {
+        async salvarAlteracoesOS(silencioso = false, opcoes = {}) {
             const tipoOperacao = String(document.getElementById('cos-tipo')?.value || resolverTipoOsComercial(state.osAtual) || '').trim();
             if (!tipoOperacao) {
                 if (!silencioso) Swal.fire('Tipo obrigatório', 'Selecione primeiro o Tipo * de OS.', 'warning');
@@ -5882,6 +6004,24 @@
                 }
                 return false;
             }
+            const ehEventoSalvar = !ehComprasSalvar && !ehLimpaFossaSalvar && normStr(modAtual) === 'evento';
+            if (!ehEventoSalvar && !ehComprasSalvar) {
+                const chkManutEl = document.getElementById('cos-chk-manut-comercial');
+                const inpManutEl = document.getElementById('cos-horario-manutencao');
+                const manutCom = chkManutEl ? Boolean(chkManutEl.checked) : Boolean(state.dadosOs.manutencao_horario_comercial);
+                const hrManutVal = manutCom
+                    ? '08:00 às 18:00'
+                    : String(inpManutEl ? inpManutEl.value : (state.dadosOs.horario_manutencao || '')).trim();
+                state.dadosOs.manutencao_horario_comercial = manutCom;
+                state.dadosOs.horario_manutencao = hrManutVal;
+                if (!manutCom && !horarioIntervaloValidoOs(hrManutVal)) {
+                    if (!silencioso) {
+                        Swal.fire('Horário da Manutenção obrigatório', 'Preencha o Horário da Manutenção (formato HH:MM às HH:MM) ou marque a opção "Horário comercial".', 'warning');
+                        setTimeout(() => document.getElementById('cos-horario-manutencao')?.focus(), 120);
+                    }
+                    return false;
+                }
+            }
             if (!veioDeContrato || ehLimpaFossaSalvar) {
                 if (!veioDeContrato && regrasPS.produtoObrigatorio && regrasPS.itensAtivos.length === 0) {
                     if (!silencioso) {
@@ -5927,6 +6067,7 @@
 
             const payload = {
                 status_os: document.getElementById('cos-status-os')?.value || (state.osAtual && state.osAtual.status_os) || state.statusNovoDraft || 'EM ELABORAÇÃO',
+                acao_enviar_logistica: Boolean(opcoes && opcoes.acaoEnviarLogistica),
                 os_tipo_operacao: tipoOperacao,
                 os_criada_em: document.getElementById('cos-data-cadastro')?.value || (state.osAtual && state.osAtual.os_criada_em) || hojeIso(),
                 observacoes: document.getElementById('cos-obs')?.value ?? ((state.osAtual && state.osAtual.observacoes) || ''),
@@ -5987,6 +6128,22 @@
                     return false;
                 }
                 Object.assign(state.osAtual, payload);
+                if (res.os_enviada_logistica_em !== undefined) {
+                    state.osAtual.os_enviada_logistica_em = res.os_enviada_logistica_em || '';
+                    if (state.dadosOs) {
+                        state.dadosOs.enviada_logistica_em = res.os_enviada_logistica_em || '';
+                        state.dadosOs.enviada_logistica = Boolean(res.os_enviada_logistica_em);
+                    }
+                }
+                if (Array.isArray(window._propostasData)) {
+                    const pIdxSync = window._propostasData.findIndex(pr => Number(pr.id) === Number(state.osAtual.id));
+                    if (pIdxSync >= 0) {
+                        window._propostasData[pIdxSync].status_os = state.osAtual.status_os;
+                        if (res.os_enviada_logistica_em !== undefined) {
+                            window._propostasData[pIdxSync].os_enviada_logistica_em = res.os_enviada_logistica_em || '';
+                        }
+                    }
+                }
                 state.editadoNaoSalvo = false;
                 this.salvarSnapshotAba();
                 renderFormOS();
@@ -6032,7 +6189,7 @@
                 window.ativarLoadingBotao(btnEnv, 'Enviando...');
             }
             try {
-                const ok = await this.salvarAlteracoesOS(true);
+                const ok = await this.salvarAlteracoesOS(true, { acaoEnviarLogistica: true });
                 if (ok) {
                     const numExib = (state.osAtual && state.osAtual.numero_os) || '';
                     if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
@@ -6079,11 +6236,16 @@
                     return;
                 }
                 state.osAtual.status_os = 'OS ESTORNADA';
-                if (state.dadosOs) state.dadosOs.enviada_logistica = false;
+                state.osAtual.os_enviada_logistica_em = '';
+                if (state.dadosOs) {
+                    state.dadosOs.enviada_logistica = false;
+                    state.dadosOs.enviada_logistica_em = '';
+                }
                 if (Array.isArray(window._propostasData)) {
                     const pIdx = window._propostasData.findIndex(pr => Number(pr.id) === propId);
                     if (pIdx >= 0) {
                         window._propostasData[pIdx].status_os = 'OS ESTORNADA';
+                        window._propostasData[pIdx].os_enviada_logistica_em = '';
                     }
                 }
                 renderFormularioOs();

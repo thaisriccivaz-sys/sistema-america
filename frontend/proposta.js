@@ -14396,10 +14396,13 @@ window.aprovarPropostaEdicao = async function() {
             const codPropAprov = propAp?.codigo || resp?.codigo || obter('prop-codigo') || '01';
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso(ehAprovarTelaPropostasNova
-                    ? ('Proposta Nº ' + codPropAprov + ' aprovada com sucesso! E-mail enviado ao Gestor Comercial.')
+                    ? ('Proposta Nº ' + codPropAprov + ' aprovada com sucesso! Popup e e-mail enviados ao Gestor Comercial.')
                     : (aditivoJaAssinadoAssinafy
                         ? ('Aditivo aprovado e incluído no Contrato Nº ' + numCtr + ' com sucesso!')
                         : ('Proposta aprovada! Contrato Nº ' + numCtr + ' gerado com sucesso!')));
+            }
+            if (ehAprovarTelaPropostasNova && typeof window.checkUserNotificacoes === 'function') {
+                setTimeout(() => window.checkUserNotificacoes(), 400);
             }
         } else {
             Swal.fire('Erro', 'Erro ao aprovar proposta: ' + (resp?.error || 'Erro desconhecido'), 'error');
@@ -14484,6 +14487,14 @@ window.abrirPropostaDiretoId = async function(id, forcarNovaAba = false) {
     if (!preMatch) {
         await carregarPropostas().catch(() => {});
         preMatch = (_propostasData || []).find(p => Number(p.id) === targetId);
+    }
+    if (!preMatch) {
+        try {
+            const listaPlural = await apiGet('/propostas?origem_tela=propostas');
+            if (Array.isArray(listaPlural)) {
+                preMatch = listaPlural.find(p => Number(p.id) === targetId) || null;
+            }
+        } catch (_) {}
     }
     const ehRegPropostasNova = preMatch
         ? Boolean(window.registroEhDaTelaPropostasPlural && window.registroEhDaTelaPropostasPlural(preMatch))
@@ -37599,11 +37610,19 @@ window.obterStatusOsPendenteLogisticaContrato = function(propOpcional = null, li
         return { aplicavel: false, osEnviadaLogistica: false, temOsEmElaboracao: false, numeroOs: '' };
     }
 
-    const statusNaoEnviados = ['', 'EM ELABORACAO', 'OS ESTORNADA', 'ESTORNADA', 'CANCELADA'];
+    const statusEstornados = ['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'];
     const numOsProp = String(prop.numero_os || '').trim();
     const stOsPropNorm = norm(prop.status_os || '');
-    let osEnviadaLogistica = Boolean(numOsProp) && !statusNaoEnviados.includes(stOsPropNorm);
-    let temOsEmElaboracao = Boolean(numOsProp) && stOsPropNorm === 'EM ELABORACAO';
+    const temDataEnvioProp = Boolean(String(prop.os_enviada_logistica_em || '').trim()) || (() => {
+        try {
+            const dj = typeof prop.os_comercial_dados_json === 'string'
+                ? JSON.parse(prop.os_comercial_dados_json || '{}')
+                : (prop.os_comercial_dados_json || {});
+            return Boolean(dj && String(dj.enviada_logistica_em || '').trim());
+        } catch (_) { return false; }
+    })();
+    let osEnviadaLogistica = Boolean(numOsProp) && !statusEstornados.includes(stOsPropNorm) && temDataEnvioProp;
+    let temOsEmElaboracao = Boolean(numOsProp) && !statusEstornados.includes(stOsPropNorm) && !osEnviadaLogistica;
     let numeroOsRef = numOsProp;
 
     const arrOs = Array.isArray(listaOsOpcional)
@@ -37614,15 +37633,16 @@ window.obterStatusOsPendenteLogisticaContrato = function(propOpcional = null, li
         const stItem = norm(os.status_os || '');
         const nItem = String(os.numero_os || os.id || '').trim();
         if (!os.is_os_comercial) {
-            if (!['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stItem)) {
+            if (!statusEstornados.includes(stItem)) {
                 osEnviadaLogistica = true;
                 if (!numeroOsRef && nItem) numeroOsRef = nItem;
             }
         } else if (nItem) {
-            if (!statusNaoEnviados.includes(stItem)) {
+            const temDtEnvItem = Boolean(String(os.os_enviada_logistica_em || '').trim());
+            if (!statusEstornados.includes(stItem) && temDtEnvItem) {
                 osEnviadaLogistica = true;
                 if (!numeroOsRef) numeroOsRef = nItem;
-            } else if (stItem === 'EM ELABORACAO') {
+            } else if (!statusEstornados.includes(stItem) && !temDtEnvItem) {
                 temOsEmElaboracao = true;
                 if (!numeroOsRef) numeroOsRef = nItem;
             }
@@ -44211,11 +44231,26 @@ window._atualizarBarraTopoPendenciasGestorComercial = function(listaPendencias) 
         ? `<span style="background:#fef08a; color:#7f1d1d; padding:2px 8px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;">🚨 ${qtdCriticos} com início hoje/atrasado</span>`
         : '';
 
+    const itensComMotivo = lista.filter(p => p && String(p.justificativa_texto || p.justificativa_janela_atual || '').trim());
+    let pillMotivosJustifHtml = '';
+    if (itensComMotivo.length > 0) {
+        const contPorMotivo = {};
+        itensComMotivo.forEach(it => {
+            const m = String(it.justificativa_motivo || (it.falta_comprovante_pix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS')).trim();
+            contPorMotivo[m] = (contPorMotivo[m] || 0) + 1;
+        });
+        const resumoMotivos = Object.entries(contPorMotivo)
+            .map(([mot, qt]) => `${qt}x ${_escHtmlProp(mot)}`)
+            .join(' · ');
+        pillMotivosJustifHtml = `<span style="background:#fef3c7; color:#78350f; border:1px solid #fde68a; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;" title="Clique em Ver Pendências para ler a justificativa completa gravada pelo atendente">💬 Justificativa atendente: ${resumoMotivos}</span>`;
+    }
+
     bar.innerHTML = `
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; line-height:1.35;">
             <i class="ph ph-warning-octagon" style="font-size:1.15rem; color:#fde047; flex-shrink:0;"></i>
             <span>Alerta Gestor Comercial (${total} ${total === 1 ? 'pendência em aberto' : 'pendências em aberto'}): ${resumoDetHtml}</span>
             ${pillCriticoHtml}
+            ${pillMotivosJustifHtml}
         </div>
         <button type="button" onclick="window.reabrirPopupPendenciasGestorComercial()"
             style="background:#ffffff; color:#991b1b; border:none; border-radius:6px; padding:5px 13px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; box-shadow:0 1px 4px rgba(0,0,0,0.18);">
@@ -44337,12 +44372,19 @@ window.fecharPopupBloqueioOsGestor = function() {
     window._atualizarBarraTopoPendenciasGestorComercial(listaGestor);
 };
 
-window.salvarJustificativaBloqueioOsPix = async function(propId, btnEl) {
+window.salvarJustificativaBloqueioOs = async function(propId, btnEl) {
     const idNum = Number(propId);
+    const selMotivoEl = document.getElementById(`sel-motivo-bloq-os-${idNum}`);
     const txtEl = document.getElementById(`txt-justif-bloq-os-${idNum}`);
+    const motivo = String(selMotivoEl ? selMotivoEl.value : '').trim();
     const justificativa = String(txtEl ? txtEl.value : '').trim();
+    if (!motivo) {
+        Swal.fire('Motivo obrigatório', 'Selecione o motivo da pendência (Aguardando comprovante PIX do cliente ou Aguardando informações da OS).', 'warning');
+        if (selMotivoEl) selMotivoEl.focus();
+        return;
+    }
     if (justificativa.length < 5) {
-        Swal.fire('Justificativa obrigatória', 'Informe detalhadamente (mínimo de 5 caracteres) por que o cliente ainda não enviou o comprovante PIX.', 'warning');
+        Swal.fire('Justificativa obrigatória', 'Explique detalhadamente a situação (mínimo de 5 caracteres). O texto será gravado automaticamente nos Comentários do Contrato.', 'warning');
         if (txtEl) txtEl.focus();
         return;
     }
@@ -44351,6 +44393,7 @@ window.salvarJustificativaBloqueioOsPix = async function(propId, btnEl) {
     }
     try {
         const res = await apiPost(`/comercial/pendencias-bloqueio-os/${idNum}/justificar`, {
+            motivo,
             justificativa,
             janela_hora: window._bloqueioOsComercialState.ultimaJanelaHora
         });
@@ -44358,8 +44401,11 @@ window.salvarJustificativaBloqueioOsPix = async function(propId, btnEl) {
             Swal.fire('Aviso', (res && res.error) || 'Não foi possível salvar a justificativa.', 'warning');
             return;
         }
+        if (Number(_propostasEditandoId) === idNum && typeof window.carregarComentariosContratoAtivo === 'function') {
+            window.carregarComentariosContratoAtivo(idNum).catch(() => {});
+        }
         if (typeof mostrarToastSucesso === 'function') {
-            mostrarToastSucesso('Justificativa registrada nos Comentários com sucesso!');
+            mostrarToastSucesso('Justificativa gravada nos Comentários do Contrato! Sua tela foi liberada por 1 hora.');
         }
         await window.verificarPendenciasBloqueioOsComercial(true);
     } catch (e) {
@@ -44370,6 +44416,7 @@ window.salvarJustificativaBloqueioOsPix = async function(propId, btnEl) {
         }
     }
 };
+window.salvarJustificativaBloqueioOsPix = window.salvarJustificativaBloqueioOs;
 
 window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
     const ehGestor = Boolean(dados?.eh_gestor || dados?.pode_fechar_x);
@@ -44511,26 +44558,73 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                     </div>
                 </div>
 
-                ${item.falta_comprovante_pix ? (
-                    item.justificativa_janela_atual
-                        ? `<div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:8px 12px; font-size:0.79rem; color:#166534;">
-                            <strong>✓ Justificado nesta janela (${jHora}h) por ${esc(item.justificado_por || 'Atendente')}:</strong> ${esc(item.justificativa_janela_atual)}
-                           </div>`
-                        : `<div style="background:#fef2f2; border:1px dashed #f87171; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:6px;">
-                            <label style="font-size:0.77rem; font-weight:800; color:#991b1b; margin:0; text-transform:none;">
-                                <i class="ph ph-chat-centered-text"></i> Caso o cliente ainda não tenha enviado o comprovante PIX, preencha uma justificativa obrigatória (será gravada nos Comentários): <span style="color:#dc2626;">*</span>
-                            </label>
-                            <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
-                                <textarea id="txt-justif-bloq-os-${Number(item.id)}" rows="2"
-                                    placeholder="Explique por que o cliente ainda não enviou o comprovante de pagamento PIX..."
-                                    style="flex:1; min-width:240px; padding:8px 10px; border:1px solid #fca5a5; border-radius:7px; font-size:0.82rem; font-family:inherit; resize:vertical; text-transform:none; background:#ffffff; color:#0f172a;"></textarea>
-                                <button type="button" onclick="window.salvarJustificativaBloqueioOsPix(${Number(item.id)}, this)"
-                                    style="background:#dc2626; color:#ffffff; border:none; border-radius:7px; padding:0 16px; height:40px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
-                                    <i class="ph ph-FloppyDisk ph-paper-plane-right"></i> Salvar Justificativa nos Comentários
-                                </button>
+                ${(() => {
+                    const textoJustifSalvo = String(item.justificativa_texto || item.justificativa_janela_atual || '').trim();
+                    const motivoPadraoSel = item.justificativa_motivo
+                        ? String(item.justificativa_motivo).trim()
+                        : (item.falta_comprovante_pix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS');
+                    const horaLibExib = item.liberado_ate_br && String(item.liberado_ate_br).length >= 16
+                        ? String(item.liberado_ate_br).slice(11, 16)
+                        : '';
+                    const horaJustifExib = item.justificado_em && String(item.justificado_em).length >= 16
+                        ? String(item.justificado_em).slice(11, 16)
+                        : '';
+
+                    const blocoDestaqueJustifHtml = textoJustifSalvo ? `
+                        <div style="background:#fffbeb; border:1.5px solid #f59e0b; border-left:5px solid #d97706; border-radius:8px; padding:10px 14px; font-size:0.8rem; color:#78350f; display:flex; flex-direction:column; gap:5px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                                <span style="display:inline-flex; align-items:center; gap:6px; font-weight:900; color:#92400e; font-size:0.81rem;">
+                                    <i class="ph ph-chat-circle-text" style="font-size:1rem; color:#d97706;"></i>
+                                    Motivo informado: <span style="background:#fef3c7; border:1px solid #fbbf24; padding:2px 9px; border-radius:999px; color:#78350f;">${esc(motivoPadraoSel)}</span>
+                                </span>
+                                <span style="font-size:0.74rem; font-weight:800; padding:2px 9px; border-radius:999px; ${item.justificativa_ativa_1h ? 'background:#dcfce7; color:#166534; border:1px solid #86efac;' : 'background:#fee2e2; color:#991b1b; border:1px solid #fca5a5;'}">
+                                    ${item.justificativa_ativa_1h
+                                        ? `⏳ Atendente liberado por 1h${horaLibExib ? ` (até ${esc(horaLibExib)})` : ''}`
+                                        : '⏰ Prazo de 1h encerrado — cobrar cliente novamente'}
+                                </span>
                             </div>
-                           </div>`
-                ) : ''}
+                            <div style="color:#1e293b; font-weight:600; line-height:1.4; white-space:pre-wrap;">${esc(textoJustifSalvo)}</div>
+                            <div style="font-size:0.73rem; color:#64748b;">
+                                Registrado nos Comentários do Contrato por <strong>${esc(item.justificado_por || 'Atendente')}</strong>${horaJustifExib ? ` às ${esc(horaJustifExib)}` : ''}
+                            </div>
+                        </div>
+                    ` : '';
+
+                    const exibirFormJustif = !dados.eh_gestor || !item.justificativa_ativa_1h;
+                    const formJustifHtml = (!dados.eh_gestor && exibirFormJustif) ? `
+                        <div style="background:#fef2f2; border:1px dashed #f87171; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:8px;">
+                            <label style="font-size:0.77rem; font-weight:800; color:#991b1b; margin:0; text-transform:none;">
+                                <i class="ph ph-chat-centered-text"></i> ${textoJustifSalvo && !item.justificativa_ativa_1h
+                                    ? 'O prazo de 1 hora expirou. Cobre o cliente novamente ou atualize o motivo e a justificativa para liberar por mais 1 hora:'
+                                    : 'Caso dependa de retorno do cliente (comprovante PIX ou dados da OS), selecione o motivo e explique a situação para liberar sua tela por 1 hora (será gravado nos Comentários do Contrato):'} <span style="color:#dc2626;">*</span>
+                            </label>
+                            <div style="display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap;">
+                                <div style="min-width:250px; flex:0.8 1 250px;">
+                                    <div style="font-size:0.72rem; font-weight:700; color:#7f1d1d; margin-bottom:3px;">Motivo *</div>
+                                    <select id="sel-motivo-bloq-os-${Number(item.id)}"
+                                        style="width:100%; height:38px; padding:0 10px; border:1px solid #fca5a5; border-radius:7px; font-size:0.81rem; font-weight:700; font-family:inherit; text-transform:none; background:#ffffff; color:#0f172a; cursor:pointer;">
+                                        <option value="Aguardando comprovante PIX do cliente" ${motivoPadraoSel === 'Aguardando comprovante PIX do cliente' ? 'selected' : ''}>Aguardando comprovante PIX do cliente</option>
+                                        <option value="Aguardando informações da OS" ${motivoPadraoSel === 'Aguardando informações da OS' ? 'selected' : ''}>Aguardando informações da OS</option>
+                                    </select>
+                                </div>
+                                <div style="flex:2 1 300px; min-width:240px;">
+                                    <div style="font-size:0.72rem; font-weight:700; color:#7f1d1d; margin-bottom:3px;">Explicação obrigatória (gravada nos Comentários do Contrato) *</div>
+                                    <textarea id="txt-justif-bloq-os-${Number(item.id)}" rows="2"
+                                        placeholder="Explique detalhadamente o que falta o cliente enviar/responder..."
+                                        style="width:100%; padding:8px 10px; border:1px solid #fca5a5; border-radius:7px; font-size:0.82rem; font-family:inherit; resize:vertical; text-transform:none; background:#ffffff; color:#0f172a; box-sizing:border-box;"></textarea>
+                                </div>
+                                <div style="align-self:flex-end;">
+                                    <button type="button" onclick="window.salvarJustificativaBloqueioOs(${Number(item.id)}, this)"
+                                        style="background:#dc2626; color:#ffffff; border:none; border-radius:7px; padding:0 16px; height:40px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
+                                        <i class="ph ph-paper-plane-right"></i> Salvar Justificativa (Liberar 1h)
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    ` : '';
+
+                    return `${blocoDestaqueJustifHtml}${formJustifHtml}`;
+                })()}
             </div>
         `;
     }).join('');
@@ -44547,8 +44641,8 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                     </div>
                     <div style="font-size:0.84rem; color:#cbd5e1; margin-top:2px;">
                         ${dados.pode_fechar_x
-                            ? 'Visão Gestor Comercial: abaixo estão todos os contratos, aditivos e propostas assinadas do departamento que ainda não tiveram a OS enviada para a Logística.'
-                            : 'Atenção: não basta gerar a OS em elaboração — é obrigatório enviá-la para a Logística (ou justificar caso aguarde comprovante PIX do cliente) para liberar o uso do sistema.'}
+                            ? 'Visão Gestor Comercial: abaixo estão todos os contratos, aditivos e propostas assinadas do departamento que ainda não tiveram a OS enviada para a Logística (com destaque para os motivos justificados pelos atendentes).'
+                            : 'Atenção: não basta gerar a OS em elaboração — é obrigatório enviá-la para a Logística (ou selecionar o motivo e justificar para liberar por 1 hora enquanto aguarda o cliente).'}
                     </div>
                 </div>
             </div>

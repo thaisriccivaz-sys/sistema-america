@@ -17139,6 +17139,8 @@ async function checkUserNotificacoes() {
                     bg = '#eff6ff'; color = '#1971c2'; icon = 'ph-currency-dollar'; titulo = 'Custos de Frota'; navTarget = (dados && dados.tipo === 'revisao') ? 'compras-revisao' : 'compras-corretivas';
                 } else if (notif.tipo === 'proposta_pre_aprovada') {
                     bg = '#dcfce7'; color = '#16a34a'; icon = 'ph-check-circle'; titulo = 'PROPOSTA PRÉ APROVADA'; navTarget = 'comercial-propostas';
+                } else if (notif.tipo === 'proposta_aprovada_tela_propostas') {
+                    bg = '#dcfce7'; color = '#15803d'; icon = 'ph-seal-check'; titulo = 'NOVA PROPOSTA APROVADA'; navTarget = 'comercial-propostas-nova';
                 } else if (notif.tipo === 'proposta_assinada_assinafy') {
                     const ehCtrPop = Boolean(dados && dados.eh_contrato);
                     const ehParcialPop = Boolean(dados && dados.assinatura_parcial);
@@ -17490,6 +17492,21 @@ async function checkUserNotificacoes() {
                         <div style="color:#0f172a;font-size:0.9rem;margin-bottom:4px;"><b>Nome do Cliente:</b> ${dados.cliente_nome || '—'}</div>
                         <div style="color:#0f172a;font-size:0.9rem;"><b>Assinado por:</b> ${dados.contato_nome || '—'}</div>
                     `);
+                } else if (notif.tipo === 'proposta_aprovada_tela_propostas') {
+                    const _escPop = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    const _cliApFmt = (typeof window.formatarNomeClienteComIcone === 'function' && dados.cliente_nome)
+                        ? window.formatarNomeClienteComIcone(dados.cliente_nome)
+                        : (dados.cliente_nome || '—');
+                    contentHTML = `
+                        <div style="font-weight:800;font-size:1.05rem;color:${color};margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">
+                            <i class="ph ${icon}"></i> NOVA PROPOSTA APROVADA — Nº ${_escPop(dados.numero_proposta || dados.codigo || '—')}
+                        </div>
+                        <div style="color:#0f172a;font-size:0.88rem;margin-bottom:3px;"><b>Cliente:</b> ${_escPop(_cliApFmt)}</div>
+                        ${dados.contato_nome ? `<div style="color:#0f172a;font-size:0.84rem;margin-bottom:3px;"><b>Contato:</b> ${_escPop(dados.contato_nome)}</div>` : ''}
+                        ${dados.tipo_proposta ? `<div style="color:#0f172a;font-size:0.84rem;margin-bottom:3px;"><b>Tipo:</b> ${_escPop(dados.tipo_proposta)}</div>` : ''}
+                        ${dados.valor_total_fmt ? `<div style="color:#15803d;font-weight:800;font-size:0.9rem;margin-bottom:4px;"><b>Valor Total:</b> ${_escPop(dados.valor_total_fmt)}</div>` : ''}
+                        <div style="color:#64748b;font-size:0.8rem;margin-top:4px;"><b>Aprovada por:</b> ${_escPop(dados.aprovado_por || '—')}${dados.aprovado_em ? ' · ' + _escPop(dados.aprovado_em) : ''}</div>
+                    `;
                 } else if (notif.tipo === 'informacoes_adicionais_contrato') {
                     const _escPop = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                     const _cliCtrFmt = (typeof window.formatarNomeClienteComIcone === 'function' && dados.cliente_nome)
@@ -17555,9 +17572,11 @@ async function checkUserNotificacoes() {
 
                 // Definir ação do botão Ver Detalhes
                 let btnOnClick = `window.markUserNotifLida('${notif.id}'); navigateTo('${navTarget}'); this.closest('[data-notif-id]').remove();`;
-                if ((notif.tipo === 'proposta_pre_aprovada' || notif.tipo === 'proposta_assinada_assinafy') && dados.proposta_id) {
+                if ((notif.tipo === 'proposta_pre_aprovada' || notif.tipo === 'proposta_aprovada_tela_propostas' || notif.tipo === 'proposta_assinada_assinafy') && dados.proposta_id) {
                     if (notif.tipo === 'proposta_assinada_assinafy' && dados.eh_contrato) {
                         btnOnClick = `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); if (typeof window.abrirContratoDaProposta === 'function') { window.abrirContratoDaProposta(${Number(dados.proposta_id)}); } else { navigateTo('comercial-contratos'); }`;
+                    } else if (notif.tipo === 'proposta_aprovada_tela_propostas' || dados.origem_tela === 'propostas') {
+                        btnOnClick = `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); if (typeof window.abrirPropostaDiretoId === 'function') { window.abrirPropostaDiretoId(${Number(dados.proposta_id)}); } else { navigateTo('comercial-propostas-nova'); setTimeout(function(){ if(window.editarProposta) window.editarProposta(${Number(dados.proposta_id)}); }, 500); }`;
                     } else {
                         btnOnClick = `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); if (typeof window.abrirPropostaDiretoId === 'function') { window.abrirPropostaDiretoId(${Number(dados.proposta_id)}); } else { navigateTo('comercial-propostas'); setTimeout(function(){ if(window.editarProposta) window.editarProposta(${Number(dados.proposta_id)}); }, 500); }`;
                     }

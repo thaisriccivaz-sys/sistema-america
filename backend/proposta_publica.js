@@ -1230,9 +1230,15 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
     async function notificarPreAprovacaoProposta(p, agoraIso, agoraBrFmt) {
         try {
             const [usuarios, colabs, emailsCorp, departamentos] = await Promise.all([
-                dbAll('SELECT id, username, nome, email, departamento FROM usuarios').catch(() => []),
+                dbAll('SELECT id, username, nome, email, departamento, ativo FROM usuarios').catch(() => []),
                 dbAll('SELECT id, nome_completo, email, email_corporativo, departamento FROM colaboradores').catch(() => []),
-                dbAll("SELECT email, colaborador_id, colaborador_nome FROM emails_corporativos WHERE status = 'ativo'").catch(() => []),
+                dbAll(`SELECT ec.endereco AS email,
+                              COALESCE(ea.colaborador_id, ec.colaborador_id) AS colaborador_id,
+                              c.nome_completo AS colaborador_nome
+                       FROM emails_corporativos ec
+                       LEFT JOIN emails_atribuicoes ea ON ea.email_id = ec.id
+                       LEFT JOIN colaboradores c ON c.id = COALESCE(ea.colaborador_id, ec.colaborador_id)
+                       WHERE COALESCE(ec.status, 'Ativo') != 'Inativo'`).catch(() => []),
                 dbAll('SELECT id, nome, responsavel_id, responsavel_nome FROM departamentos').catch(() => [])
             ]);
 
@@ -1327,8 +1333,24 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                 ? resolverPessoa(deptoRow.responsavel_nome || '', deptoRow.responsavel_id || null)
                 : { usuario_id: null, email: null };
 
-            const userIdsNotificar = Array.from(new Set([infoAtendente.usuario_id, infoGestor.usuario_id].filter(Boolean)));
-            const emailsNotificar = Array.from(new Set([infoAtendente.email, infoGestor.email].filter(Boolean)));
+            const ehTelaPropostasPluralPub = String(p.origem_tela || '').trim().toLowerCase() === 'propostas';
+            const idsSetPub = new Set([infoAtendente.usuario_id, infoGestor.usuario_id].filter(Boolean));
+            const emailsSetPub = new Set([infoAtendente.email, infoGestor.email].filter(Boolean));
+            if (ehTelaPropostasPluralPub) {
+                emailsSetPub.add('thais.ricci@americarental.com.br');
+                (usuarios || []).forEach(u => {
+                    if (u && u.ativo !== undefined && u.ativo !== null && Number(u.ativo) === 0) return;
+                    const uUn = norm(u?.username || '');
+                    const uNm = norm(u?.nome || '');
+                    const uEm = norm(u?.email || '');
+                    if (uUn === 'thais.ricci' || uUn.includes('thais.ricci') || uEm === 'thais.ricci@americarental.com.br' || (uNm.includes('thais') && uNm.includes('ricci'))) {
+                        if (u.id) idsSetPub.add(Number(u.id));
+                        if (u.email && String(u.email).includes('@')) emailsSetPub.add(String(u.email).trim().toLowerCase());
+                    }
+                });
+            }
+            const userIdsNotificar = Array.from(idsSetPub);
+            const emailsNotificar = Array.from(emailsSetPub);
 
             const numProp = String(obterCodigoExibPub(p) || p.id || '').trim();
             const cliProp = String(p.cliente_nome || '—').trim();

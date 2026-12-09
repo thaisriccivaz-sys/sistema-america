@@ -45329,6 +45329,20 @@ db.run(`CREATE TABLE IF NOT EXISTS comercial_contratos_anexos (
   db.run("ALTER TABLE propostas ADD COLUMN aditivo_fisico_assinado_nome TEXT", () => {});
   db.run("ALTER TABLE propostas ADD COLUMN aditivo_fisico_assinado_em TEXT", () => {});
   db.run("ALTER TABLE propostas ADD COLUMN alerta_antifraude_contrato_json TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN os_enviada_logistica_em TEXT", () => {
+    db.run(
+      `UPDATE propostas
+       SET os_enviada_logistica_em = COALESCE(
+         NULLIF(TRIM(atualizado_em), ''),
+         CASE WHEN TRIM(COALESCE(os_criada_em, '')) != '' THEN TRIM(os_criada_em) || ' 09:00:00' ELSE NULL END,
+         datetime('now', '-3 hours')
+       )
+       WHERE TRIM(COALESCE(numero_os, '')) != ''
+         AND TRIM(COALESCE(os_enviada_logistica_em, '')) = ''
+         AND UPPER(TRIM(COALESCE(status_os, ''))) NOT IN ('', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'OS ESTORNADA', 'ESTORNADA', 'CANCELADA')`,
+      () => {}
+    );
+  });
   db.run(`CREATE TABLE IF NOT EXISTS comercial_os_bloqueio_justificativas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     proposta_id INTEGER NOT NULL,
@@ -45336,11 +45350,36 @@ db.run(`CREATE TABLE IF NOT EXISTS comercial_contratos_anexos (
     janela_hora INTEGER NOT NULL,
     usuario_username TEXT,
     usuario_nome TEXT,
+    motivo TEXT DEFAULT '',
     justificativa TEXT NOT NULL,
+    liberado_ate_ts INTEGER DEFAULT 0,
+    liberado_ate_br TEXT DEFAULT '',
     comentario_id INTEGER,
     criado_em TEXT DEFAULT (datetime('now', '-3 hours'))
-  )`, () => {});
+  )`, () => {
+    db.run("ALTER TABLE comercial_os_bloqueio_justificativas ADD COLUMN motivo TEXT DEFAULT ''", () => {});
+    db.run("ALTER TABLE comercial_os_bloqueio_justificativas ADD COLUMN liberado_ate_ts INTEGER DEFAULT 0", () => {});
+    db.run("ALTER TABLE comercial_os_bloqueio_justificativas ADD COLUMN liberado_ate_br TEXT DEFAULT ''", () => {});
+  });
 });
+
+function osComercialEfetivamenteEnviadaLogisticaServer(p) {
+  if (!p) return false;
+  const numOs = String(p.numero_os || '').trim();
+  if (!numOs) return false;
+  const stNorm = String(p.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  if (['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stNorm)) return false;
+  if (String(p.os_enviada_logistica_em || '').trim()) return true;
+  if (p.os_comercial_dados_json) {
+    try {
+      const dJson = typeof p.os_comercial_dados_json === 'string'
+        ? JSON.parse(p.os_comercial_dados_json || '{}')
+        : p.os_comercial_dados_json;
+      if (dJson && String(dJson.enviada_logistica_em || '').trim()) return true;
+    } catch (_) {}
+  }
+  return false;
+}
 
 function buscarContratoBaseDoAditivoServer(aditivoRow) {
   return new Promise((resolve) => {
@@ -47811,7 +47850,8 @@ app.get('/api/propostas/:id/os-contrato', authenticateToken, (req, res) => {
           numero_os: String(prop.numero_os).trim(),
           contrato: numCtrRaw,
           tipo_servico: prop.os_tipo_operacao || 'Entrega de equipamentos',
-          status_os: prop.status_os || 'LIBERADO',
+          status_os: prop.status_os || 'EM ELABORAÇÃO',
+          os_enviada_logistica_em: prop.os_enviada_logistica_em || '',
           data_os: String(prop.os_criada_em || '').slice(0, 10),
           endereco: prop.endereco_instalacao || '',
           responsavel: prop.contato_instalacao_contrato || prop.contato_nome || '',
@@ -47821,7 +47861,7 @@ app.get('/api/propostas/:id/os-contrato', authenticateToken, (req, res) => {
       }
 
       db.all(
-        `SELECT id, codigo, numero_os, status_os, os_tipo_operacao, os_criada_em, endereco_instalacao, contato_instalacao_contrato, contato_nome, itens, observacoes
+        `SELECT id, codigo, numero_os, status_os, os_enviada_logistica_em, os_tipo_operacao, os_criada_em, endereco_instalacao, contato_instalacao_contrato, contato_nome, itens, observacoes
          FROM propostas
          WHERE UPPER(TRIM(COALESCE(tipo, ''))) IN ('ADITIVO', 'PROPOSTA ADITIVO')
            AND numero_os IS NOT NULL AND TRIM(numero_os) != ''
@@ -47841,6 +47881,7 @@ app.get('/api/propostas/:id/os-contrato', authenticateToken, (req, res) => {
               contrato: numCtrRaw,
               tipo_servico: `${adOs.os_tipo_operacao || 'Envio'} (Aditivo Nº ${codAd})`,
               status_os: adOs.status_os || 'EM ELABORAÇÃO',
+              os_enviada_logistica_em: adOs.os_enviada_logistica_em || '',
               data_os: String(adOs.os_criada_em || '').slice(0, 10),
               endereco: adOs.endereco_instalacao || prop.endereco_instalacao || '',
               responsavel: adOs.contato_instalacao_contrato || adOs.contato_nome || prop.contato_instalacao_contrato || '',
@@ -48237,11 +48278,12 @@ app.post('/api/propostas/:id/estornar-os-comercial', authenticateToken, async (r
       try {
         const parsed = JSON.parse(prop.os_comercial_dados_json || '{}') || {};
         parsed.enviada_logistica = false;
+        delete parsed.enviada_logistica_em;
         dadosJsonNovo = JSON.stringify(parsed);
       } catch (_) {}
 
       db.run(
-        'UPDATE propostas SET numero_os_fixo = COALESCE(NULLIF(TRIM(numero_os_fixo), \'\'), ?), status_os = ?, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
+        'UPDATE propostas SET numero_os_fixo = COALESCE(NULLIF(TRIM(numero_os_fixo), \'\'), ?), status_os = ?, os_enviada_logistica_em = NULL, os_comercial_dados_json = ?, atualizado_em = ? WHERE id = ?',
         [numOs, 'OS ESTORNADA', dadosJsonNovo, agora, propId],
         function(errUp) {
           if (errUp) return res.status(500).json({ error: errUp.message });
@@ -48432,6 +48474,16 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
       if (!prop) return res.status(404).json({ error: 'OS não encontrada.' });
 
       const novoStatusOs = b.status_os !== undefined ? String(b.status_os || 'EM ELABORAÇÃO').trim() : (prop.status_os || 'EM ELABORAÇÃO');
+      const stNovNormEnv = String(novoStatusOs || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const envAntStr = String(prop.os_enviada_logistica_em || '').trim();
+      let novoOsEnviadaEm = null;
+      if (['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stNovNormEnv)) {
+        novoOsEnviadaEm = null;
+      } else if (envAntStr) {
+        novoOsEnviadaEm = envAntStr;
+      } else if (Boolean(b.acao_enviar_logistica) || stNovNormEnv === 'ENVIADO PARA LOGISTICA') {
+        novoOsEnviadaEm = agora;
+      }
       const novoTipoOpOs = b.os_tipo_operacao !== undefined ? String(b.os_tipo_operacao || prop.os_tipo_operacao || 'Envio').trim() : (prop.os_tipo_operacao || 'Envio');
       const novaDataOs = b.os_criada_em !== undefined ? String(b.os_criada_em || '').trim() : (prop.os_criada_em || agora.substring(0, 10));
       const novoTitulo = b.titulo_contrato !== undefined ? String(b.titulo_contrato || '').trim().toUpperCase() : String(prop.titulo_contrato || '').toUpperCase();
@@ -48443,9 +48495,16 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
       const novoContatoInst = b.contato_instalacao_contrato !== undefined ? String(b.contato_instalacao_contrato || '') : (prop.contato_instalacao_contrato || '');
       const novasDatasEntrega = b.datas_entrega_equipamentos !== undefined ? String(b.datas_entrega_equipamentos || '') : (prop.datas_entrega_equipamentos || '');
       const novasDatasRetirada = b.datas_retirada_equipamentos !== undefined ? String(b.datas_retirada_equipamentos || '') : (prop.datas_retirada_equipamentos || '');
-      const novosDadosOsComercialJson = b.os_comercial_dados_json !== undefined
+      let novosDadosOsComercialJson = b.os_comercial_dados_json !== undefined
         ? (typeof b.os_comercial_dados_json === 'string' ? b.os_comercial_dados_json : JSON.stringify(b.os_comercial_dados_json || {}))
         : (prop.os_comercial_dados_json || '');
+      try {
+        const parsedDadosEnv = JSON.parse(novosDadosOsComercialJson || '{}') || {};
+        parsedDadosEnv.enviada_logistica = Boolean(novoOsEnviadaEm);
+        if (novoOsEnviadaEm) parsedDadosEnv.enviada_logistica_em = novoOsEnviadaEm;
+        else delete parsedDadosEnv.enviada_logistica_em;
+        novosDadosOsComercialJson = JSON.stringify(parsedDadosEnv);
+      } catch (_) {}
       const ehAvulsaSemCtr = !String(prop.contrato || '').trim() && !String(prop.codigo || '').trim();
       const podeEditarAtendente = ehAvulsaSemCtr || Boolean(ctxUser && ctxUser.is_gestor_departamento);
       const novoAtendente = (podeEditarAtendente && b.atendente !== undefined && String(b.atendente || '').trim())
@@ -48474,6 +48533,7 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
       db.run(
         `UPDATE propostas SET
           status_os = ?,
+          os_enviada_logistica_em = ?,
           os_tipo_operacao = ?,
           os_criada_em = ?,
           titulo_contrato = ?,
@@ -48496,7 +48556,7 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
           valor_total = ?,
           atualizado_em = ?
          WHERE id = ?`,
-        [novoStatusOs, novoTipoOpOs, novaDataOs, novoTitulo, novasObs, novoEnd, novosContatosJson, novoContatoInst, novasDatasEntrega, novasDatasRetirada, novosDadosOsComercialJson, novoAtendente, novoTipoModalidade, novoClienteNome, novoContatoNome, novoNomeEvento, novosItensJson, novosServicosJson, novoServFreteFob, novoTipoFrete, novoValorTotal, agora, propId],
+        [novoStatusOs, novoOsEnviadaEm, novoTipoOpOs, novaDataOs, novoTitulo, novasObs, novoEnd, novosContatosJson, novoContatoInst, novasDatasEntrega, novasDatasRetirada, novosDadosOsComercialJson, novoAtendente, novoTipoModalidade, novoClienteNome, novoContatoNome, novoNomeEvento, novosItensJson, novosServicosJson, novoServFreteFob, novoTipoFrete, novoValorTotal, agora, propId],
         function(errUp) {
           if (errUp) return res.status(500).json({ error: errUp.message });
           registrarLogsAlteracoesOsComercial(autor, propId, prop, {
@@ -48524,8 +48584,18 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
           const stNovUp = String(novoStatusOs || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
           const stAntUp = String(prop.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
 
+          if (!envAntStr && novoOsEnviadaEm) {
+            const mDtEnv = novoOsEnviadaEm.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):?(\d{2})?/);
+            const dtEnvFmt = mDtEnv ? `${mDtEnv[3]}/${mDtEnv[2]}/${mDtEnv[1]} às ${mDtEnv[4]}:${mDtEnv[5]}${mDtEnv[6] ? ':' + mDtEnv[6] : ''}` : novoOsEnviadaEm;
+            db.run(
+              `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+               VALUES (?, 'Proposta', ?, 'Envio da OS para a Logística', 'Não enviada', ?, '{"_origem_log":"os_comercial"}')`,
+              [autor, propId, `Enviada em ${dtEnvFmt}`]
+            );
+          }
+
           if (tipoPropPatchUp === 'ADITIVO') {
-            if (stNovUp === 'ENVIADO PARA LOGISTICA' && stAntUp !== 'ENVIADO PARA LOGISTICA') {
+            if (!envAntStr && novoOsEnviadaEm) {
               const tipoOpNormPatch = String(novoTipoOpOs || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
               if (tipoOpNormPatch === 'ALTERACAO DE MANUTENCAO') {
                 buscarContratoBaseDoAditivoServer(prop).then((baseCt) => {
@@ -48563,6 +48633,7 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
           res.json({
             success: true,
             status_os: novoStatusOs,
+            os_enviada_logistica_em: novoOsEnviadaEm || '',
             os_tipo_operacao: novoTipoOpOs,
             os_criada_em: novaDataOs,
             os_comercial_dados_json: novosDadosOsComercialJson
@@ -48615,9 +48686,9 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
 
     const todasProps = await new Promise((resolve) => {
       db.all(
-        `SELECT id, codigo, contrato, tipo, atendente, criado_por, cliente_nome, contato_nome,
+        `SELECT id, codigo, contrato, origem_tela, tipo, atendente, criado_por, cliente_nome, contato_nome,
                 fase_negociacao, situacao_contrato, condicao_pagamento, periodo_inicio, periodo_fim,
-                numero_os, numero_os_fixo, status_os, os_tipo_operacao,
+                numero_os, numero_os_fixo, status_os, os_enviada_logistica_em, os_tipo_operacao, os_comercial_dados_json,
                 contrato_vinculado, contrato_vinculado_id, aditivo_operacao,
                 assinafy_status, assinafy_signed_at, assinafy_signed_r2_key,
                 contrato_fisico_assinado_em, aprovado_em, atualizado_em, data_cadastro
@@ -48644,17 +48715,21 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       mapAnexos.get(pid).push(a);
     });
 
-    const justifRows = janelaHora !== null ? await new Promise((resolve) => {
+    const justifRows = await new Promise((resolve) => {
       db.all(
-        `SELECT proposta_id, usuario_nome, justificativa, criado_em
+        `SELECT id, proposta_id, data_ref, janela_hora, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em
          FROM comercial_os_bloqueio_justificativas
-         WHERE data_ref = ? AND janela_hora = ?`,
-        [hojeIso, janelaHora],
+         ORDER BY id DESC`,
+        [],
         (err, rows) => resolve(Array.isArray(rows) ? rows : [])
       );
-    }) : [];
-    const mapJustifJanela = new Map();
-    justifRows.forEach(j => mapJustifJanela.set(Number(j.proposta_id), j));
+    });
+    const mapUltimaJustif = new Map();
+    justifRows.forEach(j => {
+      const pid = Number(j.proposta_id);
+      if (!mapUltimaJustif.has(pid)) mapUltimaJustif.set(pid, j);
+    });
+    const agoraEpochMs = Date.now();
 
     const mapContratosPorId = new Map();
     const mapContratosPorNum = new Map();
@@ -48667,13 +48742,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       }
     });
 
-    const osFoiEnviadaParaLogistica = (p) => {
-      const numOs = String(p?.numero_os || '').trim();
-      if (!numOs) return false;
-      const stNorm = String(p?.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-      if (!stNorm) return false;
-      return !['EM ELABORACAO', 'OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stNorm);
-    };
+    const osFoiEnviadaParaLogistica = (p) => osComercialEfetivamenteEnviadaLogisticaServer(p);
 
     const usuarioEhDonoDoItem = (p) => {
       const candsExact = new Set();
@@ -48781,10 +48850,15 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       const bloqueioDesdeManha = Boolean(inicioHojeAmanhaOuAtrasado || assinadoDiaAnterior);
       const ativoNesteHorario = emJanelaFechamentoPadrao || (bloqueioDesdeManha && emExpedienteCobrancaAntecipada);
 
-      const justifAtual = mapJustifJanela.get(Number(p.id)) || null;
+      const justifAtual = mapUltimaJustif.get(Number(p.id)) || null;
+      const libAteTs = justifAtual ? Number(justifAtual.liberado_ate_ts || 0) : 0;
+      const liberadoPor1HoraAtivo = Boolean(justifAtual && libAteTs > agoraEpochMs);
+      const motivoJustif = justifAtual
+        ? (String(justifAtual.motivo || '').trim() || (faltaComprovantePix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS'))
+        : '';
       const numOsAtual = String(p.numero_os || '').trim();
       const stOsAtualNorm = String(p.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-      const osEmElaboracaoNaoEnviada = Boolean(numOsAtual) && stOsAtualNorm === 'EM ELABORACAO';
+      const osEmElaboracaoNaoEnviada = Boolean(numOsAtual) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsAtualNorm) && !osFoiEnviadaParaLogistica(p);
 
       const objPend = {
         id: Number(p.id),
@@ -48805,12 +48879,19 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         data_assinatura_ref: rawDataAssin,
         numero_os: numOsAtual,
         status_os: p.status_os || '',
+        os_enviada_logistica_em: p.os_enviada_logistica_em || '',
         os_em_elaboracao_nao_enviada: osEmElaboracaoNaoEnviada,
         falta_comprovante_pix: faltaComprovantePix,
         qtd_comprovantes_exigida: infoPix.qtdExigida,
         qtd_comprovantes_anexada: infoPix.qtdAnexada,
-        justificativa_janela_atual: justifAtual ? justifAtual.justificativa : '',
-        justificado_por: justifAtual ? justifAtual.usuario_nome : ''
+        justificativa_ativa_1h: liberadoPor1HoraAtivo,
+        justificativa_motivo: motivoJustif,
+        justificativa_texto: justifAtual ? String(justifAtual.justificativa || '') : '',
+        justificativa_janela_atual: justifAtual ? String(justifAtual.justificativa || '') : '',
+        justificado_por: justifAtual ? String(justifAtual.usuario_nome || '') : '',
+        justificado_em: justifAtual ? String(justifAtual.criado_em || '') : '',
+        liberado_ate_ts: libAteTs,
+        liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : ''
       };
 
       if (ehGestorComercial) {
@@ -48823,7 +48904,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
 
       if (!ehGestorComercial) {
         if (!usuarioEhDonoDoItem(p)) continue;
-        if (justifAtual && faltaComprovantePix) continue; // Já justificou nesta janela de horário
+        if (liberadoPor1HoraAtivo) continue; // Liberado por 1 hora após salvar justificativa; volta a bloquear após 1 hora
       }
 
       pendencias.push(objPend);
@@ -48862,26 +48943,40 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
   }
 });
 
-// POST /api/comercial/pendencias-bloqueio-os/:id/justificar - Salva justificativa obrigatória nos Comentários da Proposta/Contrato e libera a janela atual
+// POST /api/comercial/pendencias-bloqueio-os/:id/justificar - Salva justificativa com motivo nos Comentários do Contrato e libera a tela do atendente por 1 hora
 app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateToken, async (req, res) => {
   try {
     const propId = Number(req.params.id);
     if (!propId) return res.status(400).json({ error: 'ID inválido.' });
+    const motivoRaw = String(req.body?.motivo || '').trim();
+    const mNorm = motivoRaw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    let motivoValido = '';
+    if (mNorm.includes('comprovante') || mNorm.includes('pix')) {
+      motivoValido = 'Aguardando comprovante PIX do cliente';
+    } else if (mNorm.includes('informac') || mNorm.includes('os')) {
+      motivoValido = 'Aguardando informações da OS';
+    }
+    if (!motivoValido) {
+      return res.status(400).json({ error: 'Selecione um motivo válido (Aguardando comprovante PIX do cliente ou Aguardando informações da OS).' });
+    }
     const textoJustif = String(req.body?.justificativa || '').trim();
     if (textoJustif.length < 5) {
-      return res.status(400).json({ error: 'Preencha uma justificativa válida (mínimo de 5 caracteres) informando por que o cliente ainda não enviou o comprovante.' });
+      return res.status(400).json({ error: 'Preencha um texto obrigatório explicando a situação (mínimo de 5 caracteres).' });
     }
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
     const autorNome = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
     const autorUsername = String(req.user?.username || ctxUser?.username || '').trim();
 
-    const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const agoraMs = Date.now();
+    const liberadoAteTs = agoraMs + (60 * 60 * 1000); // Liberação por 1 hora
+    const agoraBr = new Date(agoraMs - 3 * 60 * 60 * 1000);
+    const liberadoAteBr = new Date(liberadoAteTs - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
     const hojeIso = agoraBr.toISOString().slice(0, 10);
     const agoraSql = agoraBr.toISOString().replace('T', ' ').substring(0, 19);
     const horaBr = agoraBr.getUTCHours();
     const janelaHora = Number(req.body?.janela_hora) || obterJanelaHoraBloqueioOsComercial(horaBr, true) || 16;
 
-    const textoComentario = `[Justificativa de Bloqueio OS (${janelaHora}h) — Aguardando Comprovante PIX]: ${textoJustif}`;
+    const textoComentario = `[Justificativa de Bloqueio — ${motivoValido}]: ${textoJustif}`;
     const comentarioId = await new Promise((resolve, reject) => {
       db.run(
         `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
@@ -48896,9 +48991,9 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
 
     await new Promise((resolve, reject) => {
       db.run(
-        `INSERT INTO comercial_os_bloqueio_justificativas (proposta_id, data_ref, janela_hora, usuario_username, usuario_nome, justificativa, comentario_id, criado_em)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [propId, hojeIso, janelaHora, autorUsername, autorNome, textoJustif, comentarioId, agoraSql],
+        `INSERT INTO comercial_os_bloqueio_justificativas (proposta_id, data_ref, janela_hora, usuario_username, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, comentario_id, criado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [propId, hojeIso, janelaHora, autorUsername, autorNome, motivoValido, textoJustif, liberadoAteTs, liberadoAteBr, comentarioId, agoraSql],
         (errJ) => errJ ? reject(errJ) : resolve()
       );
     });
@@ -48906,6 +49001,9 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
     res.json({
       success: true,
       comentario_id: comentarioId,
+      motivo: motivoValido,
+      liberado_ate_ts: liberadoAteTs,
+      liberado_ate_br: liberadoAteBr,
       janela_hora: janelaHora,
       data_ref: hojeIso
     });
@@ -48939,7 +49037,7 @@ app.delete('/api/comercial/os/:id', authenticateToken, async (req, res) => {
         });
       } else {
         db.run(
-          `UPDATE propostas SET numero_os_fixo = COALESCE(NULLIF(TRIM(numero_os_fixo), ''), NULLIF(TRIM(numero_os), '')), numero_os = '', status_os = '', os_criada_em = '', os_tipo_operacao = '', os_comercial_dados_json = '{}' WHERE id = ?`,
+          `UPDATE propostas SET numero_os_fixo = COALESCE(NULLIF(TRIM(numero_os_fixo), ''), NULLIF(TRIM(numero_os), '')), numero_os = '', status_os = '', os_enviada_logistica_em = NULL, os_criada_em = '', os_tipo_operacao = '', os_comercial_dados_json = '{}' WHERE id = ?`,
           [propId],
           function(errUp) {
             if (errUp) return res.status(500).json({ error: errUp.message });
@@ -48965,6 +49063,8 @@ app.post('/api/comercial/os-avulsa', authenticateToken, async (req, res) => {
 
     gerarCodigoOsComercial((novoNumOs) => {
       const statusOs = String(b.status_os || 'EM ELABORAÇÃO').trim();
+      const stAvNorm = statusOs.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const osEnviadaEmAvulsa = (Boolean(b.acao_enviar_logistica) || stAvNorm === 'ENVIADO PARA LOGISTICA') ? agora : null;
       const tipoOpOs = String(b.os_tipo_operacao || 'Envio').trim();
       const dataCriada = String(b.os_criada_em || dataHojeIso).trim();
       const tipoModalidade = String(b.tipo || 'PACOTE OBRA').trim();
@@ -48975,9 +49075,16 @@ app.post('/api/comercial/os-avulsa', authenticateToken, async (req, res) => {
       const nomeEvento = String(b.nome_evento || '').trim();
       const obs = String(b.observacoes || '');
       const atendente = String(b.atendente || autor).trim();
-      const dadosJson = typeof b.os_comercial_dados_json === 'string'
+      let dadosJson = typeof b.os_comercial_dados_json === 'string'
         ? b.os_comercial_dados_json
         : JSON.stringify(b.os_comercial_dados_json || {});
+      try {
+        const parsedAv = JSON.parse(dadosJson || '{}') || {};
+        parsedAv.enviada_logistica = Boolean(osEnviadaEmAvulsa);
+        if (osEnviadaEmAvulsa) parsedAv.enviada_logistica_em = osEnviadaEmAvulsa;
+        else delete parsedAv.enviada_logistica_em;
+        dadosJson = JSON.stringify(parsedAv);
+      } catch (_) {}
       const itensJson = typeof b.itens === 'string'
         ? b.itens
         : JSON.stringify(Array.isArray(b.itens) ? b.itens : []);
@@ -48996,15 +49103,15 @@ app.post('/api/comercial/os-avulsa', authenticateToken, async (req, res) => {
         `INSERT INTO propostas (
            codigo, contrato, tipo, atendente, data_cadastro, fase_negociacao, situacao_contrato,
            titulo_contrato, cliente_nome, contato_nome, endereco_instalacao, nome_evento,
-           observacoes, numero_os, status_os, os_criada_em, os_tipo_operacao, os_comercial_dados_json,
+           observacoes, numero_os, status_os, os_enviada_logistica_em, os_criada_em, os_tipo_operacao, os_comercial_dados_json,
            itens, itens_servicos, servico_frete_fob, tipo_frete, valor_total,
            contato_instalacao_contrato, contatos_responsaveis_contrato_json,
            criado_em, atualizado_em
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           '', '', tipoModalidade, atendente, dataCriada, 'OS Avulsa', 'OS AVULSA',
           titulo, clienteNome, contatoNome, enderecoInst, nomeEvento,
-          obs, novoNumOs, statusOs, dataCriada, tipoOpOs, dadosJson,
+          obs, novoNumOs, statusOs, osEnviadaEmAvulsa, dataCriada, tipoOpOs, dadosJson,
           itensJson, itensServicosJson, servFreteFob, tipoFrete, valorTotal,
           contatoInstalacao, contatosRespJson,
           agora, agora
@@ -50412,11 +50519,12 @@ app.post('/api/propostas/:id/comentarios-contrato', authenticateToken, (req, res
   }
 });
 
-// Enviar e-mail para o Gestor do departamento Comercial quando uma proposta da tela Propostas é aprovada
+// Enviar popup + e-mail para o Gestor do departamento Comercial (e para thais.ricci / thais.ricci@americarental.com.br) quando uma proposta da tela Propostas é aprovada
 async function notificarGestorComercialPropostaAprovada(propostaId, aprovadoPorNome, aprovadoEmIso) {
-  if (!propostaId || typeof sendMailHelper !== 'function') return;
+  if (!propostaId) return;
   const dbGetLoc = (sql, params) => new Promise((ok, ko) => db.get(sql, params || [], (e, r) => e ? ko(e) : ok(r || null)));
   const dbAllLoc = (sql, params) => new Promise((ok, ko) => db.all(sql, params || [], (e, r) => e ? ko(e) : ok(r || [])));
+  const dbRunLoc = (sql, params) => new Promise((ok, ko) => db.run(sql, params || [], function (e) { e ? ko(e) : ok(this); }));
   const normLoc = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   const matchNomeFlex = (a, b) => {
     const sa = normLoc(a).replace(/[._-]+/g, ' ').trim();
@@ -50442,15 +50550,46 @@ async function notificarGestorComercialPropostaAprovada(propostaId, aprovadoPorN
       dbGetLoc('SELECT * FROM propostas WHERE id = ?', [propostaId]),
       dbAllLoc('SELECT id, username, nome, email, departamento, ativo FROM usuarios').catch(() => []),
       dbAllLoc("SELECT id, nome_completo, email, email_corporativo, departamento, status FROM colaboradores WHERE status IS NULL OR LOWER(TRIM(status)) != 'desligado'").catch(() => []),
-      dbAllLoc("SELECT email, colaborador_id, colaborador_nome FROM emails_corporativos WHERE status = 'ativo'").catch(() => []),
+      dbAllLoc(`SELECT ec.endereco AS email,
+                       COALESCE(ea.colaborador_id, ec.colaborador_id) AS colaborador_id,
+                       c.nome_completo AS colaborador_nome
+                FROM emails_corporativos ec
+                LEFT JOIN emails_atribuicoes ea ON ea.email_id = ec.id
+                LEFT JOIN colaboradores c ON c.id = COALESCE(ea.colaborador_id, ec.colaborador_id)
+                WHERE COALESCE(ec.status, 'Ativo') != 'Inativo'`).catch(() => []),
       dbAllLoc('SELECT id, nome, responsavel_id, responsavel_nome FROM departamentos').catch(() => [])
     ]);
     if (!p) return;
 
+    function COALESCE_ATIVO(u) {
+      return u && (u.ativo === undefined || u.ativo === null || Number(u.ativo) === 1);
+    }
+
     const deptosComercial = (departamentos || []).filter(d => normLoc(d.nome).includes('comercial'));
     const emailsGestoresSet = new Set();
+    const userIdsPopupSet = new Set();
 
-    const resolverEmailGestor = (termoNome, colabIdHint) => {
+    // Controle obrigatório solicitado: sempre enviar e-mail para thais.ricci@americarental.com.br e popup para o usuário thais.ricci
+    emailsGestoresSet.add('thais.ricci@americarental.com.br');
+    (usuarios || []).forEach(u => {
+      if (!COALESCE_ATIVO(u)) return;
+      const uUn = normLoc(u.username || '');
+      const uNm = normLoc(u.nome || '');
+      const uEm = normLoc(u.email || '');
+      if (
+        uUn === 'thais.ricci' ||
+        uUn.includes('thais.ricci') ||
+        uEm === 'thais.ricci@americarental.com.br' ||
+        (uNm.includes('thais') && uNm.includes('ricci'))
+      ) {
+        if (u.id) userIdsPopupSet.add(Number(u.id));
+        if (u.email && String(u.email).includes('@')) {
+          emailsGestoresSet.add(String(u.email).trim().toLowerCase());
+        }
+      }
+    });
+
+    const resolverDestinatarioGestor = (termoNome, colabIdHint) => {
       const tNorm = normLoc(termoNome);
       let colab = null;
       if (colabIdHint) {
@@ -50461,18 +50600,30 @@ async function notificarGestorComercialPropostaAprovada(propostaId, aprovadoPorN
           || colabs.find(c => matchNomeFlex(tNorm, c.nome_completo))
           || null;
       }
-      const user = tNorm
-        ? (usuarios.find(u => COALESCE_ATIVO(u) && (normLoc(u.username) === tNorm || normLoc(u.nome) === tNorm))
-            || usuarios.find(u => COALESCE_ATIVO(u) && (matchNomeFlex(tNorm, u.nome) || matchNomeFlex(tNorm, u.username)))
-            || null)
-        : null;
+      const nomeBuscaUser = (colab && colab.nome_completo) || termoNome || '';
+      const nbNorm = normLoc(nomeBuscaUser);
+      const emailColabCorp = colab && colab.email_corporativo ? String(colab.email_corporativo).trim().toLowerCase() : '';
+      const emailColabPess = colab && colab.email ? String(colab.email).trim().toLowerCase() : '';
+
+      let user = null;
+      if (emailColabCorp || emailColabPess) {
+        user = usuarios.find(u => COALESCE_ATIVO(u) && (
+          (emailColabCorp && (normLoc(u.email) === emailColabCorp || normLoc(u.username) === emailColabCorp)) ||
+          (emailColabPess && (normLoc(u.email) === emailColabPess || normLoc(u.username) === emailColabPess))
+        )) || null;
+      }
+      if (!user && nbNorm) {
+        user = usuarios.find(u => COALESCE_ATIVO(u) && (normLoc(u.username) === nbNorm || normLoc(u.nome) === nbNorm))
+          || usuarios.find(u => COALESCE_ATIVO(u) && (matchNomeFlex(nbNorm, u.nome) || matchNomeFlex(nbNorm, u.username)))
+          || null;
+      }
 
       let email = null;
       if (colab) {
         const ec = emailsCorp.find(e => Number(e.colaborador_id) === Number(colab.id))
           || emailsCorp.find(e => matchNomeFlex(e.colaborador_nome, colab.nome_completo));
         if (ec && ec.email && String(ec.email).includes('@')) email = String(ec.email).trim().toLowerCase();
-        else if (colab.email_corporativo && String(colab.email_corporativo).includes('@')) email = String(colab.email_corporativo).trim().toLowerCase();
+        else if (emailColabCorp && emailColabCorp.includes('@')) email = emailColabCorp;
       }
       if (!email && tNorm) {
         const ec2 = emailsCorp.find(e => matchNomeFlex(e.colaborador_nome, termoNome));
@@ -50481,26 +50632,23 @@ async function notificarGestorComercialPropostaAprovada(propostaId, aprovadoPorN
       if (!email && user && user.email && String(user.email).includes('@')) {
         email = String(user.email).trim().toLowerCase();
       }
-      if (!email && colab && colab.email && String(colab.email).includes('@')) {
-        email = String(colab.email).trim().toLowerCase();
+      if (!email && emailColabPess && emailColabPess.includes('@')) {
+        email = emailColabPess;
       }
-      return email;
+      if (!user && email) {
+        user = usuarios.find(u => COALESCE_ATIVO(u) && (normLoc(u.email) === email || normLoc(u.username) === email)) || null;
+      }
+      return { usuario_id: user ? Number(user.id) : null, email };
     };
 
-    function COALESCE_ATIVO(u) {
-      return u && (u.ativo === undefined || u.ativo === null || Number(u.ativo) === 1);
-    }
-
     deptosComercial.forEach(d => {
-      const em = resolverEmailGestor(d.responsavel_nome || '', d.responsavel_id || null);
-      if (em) emailsGestoresSet.add(em);
+      const info = resolverDestinatarioGestor(d.responsavel_nome || '', d.responsavel_id || null);
+      if (info.email) emailsGestoresSet.add(info.email);
+      if (info.usuario_id) userIdsPopupSet.add(info.usuario_id);
     });
 
-    const destinatarios = Array.from(emailsGestoresSet);
-    if (destinatarios.length === 0) {
-      console.warn('[PROPOSTAS] Nenhum e-mail de Gestor do departamento Comercial encontrado para notificação.');
-      return;
-    }
+    const destinatarios = Array.from(emailsGestoresSet).filter(Boolean);
+    const userIdsPopup = Array.from(userIdsPopupSet).filter(Boolean);
 
     const numProp = obterCodigoExibicaoPropostaRow(p) || String(p.id);
     const clienteLimpo = limparEmojiGrupo(p.cliente_nome || '—') || '—';
@@ -50513,53 +50661,83 @@ async function notificarGestorComercialPropostaAprovada(propostaId, aprovadoPorN
     const enderecoFmt = String(p.endereco_instalacao || '—').trim() || '—';
     const condPagFmt = String(p.condicao_pagamento || '—').trim() || '—';
     const valorTotalFmt = Number(p.valor_total || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-    const isoRef = String(aprovadoEmIso || '').trim();
+    const isoAgoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+    const isoRef = String(aprovadoEmIso || '').trim() || isoAgoraBr;
     const dataHoraFmt = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(isoRef)
       ? `${isoRef.slice(0, 10).split('-').reverse().join('/')} às ${isoRef.slice(11, 19)}`
-      : (isoRef || new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19));
+      : isoRef;
     const baseLink = String(process.env.PUBLIC_LINK_BASE || 'https://fluxoar.com.br').replace(/\/+$/, '');
     const linkDiretoProposta = `${baseLink}/?abrir_proposta=${encodeURIComponent(p.id)}`;
 
-    const logoPath = path.join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
-    const temLogo = fs.existsSync(logoPath);
-    const htmlEmail = `
-      <div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#ffffff;">
-        ${temLogo ? `<div style="text-align:center;background:#ffffff;border-bottom:1px solid #e2e8f0;"><img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:620px;height:auto;display:block;"></div>` : ''}
-        <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-          <h2 style="color:#15803d;text-align:center;margin:0 0 14px 0;font-weight:800;">✅ NOVA PROPOSTA APROVADA</h2>
-          <p style="margin:0 0 16px 0;">Uma nova proposta da tela <strong>Propostas</strong> acaba de ser <strong>aprovada</strong> no sistema:</p>
-          <div style="background:#f0fdf4;padding:16px;border-radius:8px;margin:16px 0;border-left:4px solid #16a34a;">
-            <p style="margin:4px 0;"><strong>Proposta Nº:</strong> ${escHtmlLoc(numProp)}</p>
-            <p style="margin:4px 0;"><strong>Tipo:</strong> ${escHtmlLoc(tipoProp)}</p>
-            <p style="margin:4px 0;"><strong>Cliente:</strong> ${escHtmlLoc(clienteLimpo)}</p>
-            <p style="margin:4px 0;"><strong>Contato:</strong> ${escHtmlLoc(contatoNome)}</p>
-            <p style="margin:4px 0;"><strong>Atendente:</strong> ${escHtmlLoc(atendenteProp)}</p>
-            <p style="margin:4px 0;"><strong>Período:</strong> ${escHtmlLoc(periodoFmt)}</p>
-            <p style="margin:4px 0;"><strong>Endereço:</strong> ${escHtmlLoc(enderecoFmt)}</p>
-            <p style="margin:4px 0;"><strong>Condição de Pagamento:</strong> ${escHtmlLoc(condPagFmt)}</p>
-            <p style="margin:4px 0;"><strong>Valor Total:</strong> ${escHtmlLoc(valorTotalFmt)}</p>
-            <p style="margin:4px 0;"><strong>Aprovada por:</strong> ${escHtmlLoc(aprovadoPorNome || 'Sistema')} em ${escHtmlLoc(dataHoraFmt)}</p>
-          </div>
-          <div style="text-align:center;margin:22px 0 8px 0;">
-            <a href="${linkDiretoProposta}" style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:800;font-size:14px;padding:12px 26px;border-radius:8px;">
-              Abrir Proposta Nº ${escHtmlLoc(numProp)} no Sistema
-            </a>
+    // 1. Gerar popup em tempo real para o Gestor Comercial + thais.ricci
+    if (userIdsPopup.length > 0) {
+      const msgPopup = `Proposta Nº ${numProp} (${tipoProp}) aprovada por ${aprovadoPorNome || 'Sistema'} — Cliente: ${clienteLimpo} (${valorTotalFmt})`;
+      const dadosPopupJson = JSON.stringify({
+        proposta_id: Number(p.id),
+        numero_proposta: numProp,
+        codigo: numProp,
+        origem_tela: 'propostas',
+        tipo_proposta: tipoProp,
+        cliente_nome: clienteLimpo,
+        contato_nome: contatoNome,
+        atendente: atendenteProp,
+        periodo: periodoFmt,
+        valor_total_fmt: valorTotalFmt,
+        aprovado_por: aprovadoPorNome || 'Sistema',
+        aprovado_em: dataHoraFmt
+      });
+      for (const uid of userIdsPopup) {
+        await dbRunLoc(
+          `INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados, lida, criado_em)
+           VALUES (?, 'proposta_aprovada_tela_propostas', ?, ?, 0, ?)`,
+          [uid, msgPopup, dadosPopupJson, isoRef]
+        ).catch(errPop => console.error('[PROPOSTAS] Erro ao inserir popup de aprovação:', errPop.message));
+      }
+    }
+
+    // 2. Enviar e-mail para o Gestor Comercial + thais.ricci@americarental.com.br
+    if (typeof sendMailHelper === 'function' && destinatarios.length > 0) {
+      const logoPath = path.join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
+      const temLogo = fs.existsSync(logoPath);
+      const htmlEmail = `
+        <div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#ffffff;">
+          ${temLogo ? `<div style="text-align:center;background:#ffffff;border-bottom:1px solid #e2e8f0;"><img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:620px;height:auto;display:block;"></div>` : ''}
+          <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
+            <h2 style="color:#15803d;text-align:center;margin:0 0 14px 0;font-weight:800;">✅ NOVA PROPOSTA APROVADA</h2>
+            <p style="margin:0 0 16px 0;">Uma nova proposta da tela <strong>Propostas</strong> acaba de ser <strong>aprovada</strong> no sistema:</p>
+            <div style="background:#f0fdf4;padding:16px;border-radius:8px;margin:16px 0;border-left:4px solid #16a34a;">
+              <p style="margin:4px 0;"><strong>Proposta Nº:</strong> ${escHtmlLoc(numProp)}</p>
+              <p style="margin:4px 0;"><strong>Tipo:</strong> ${escHtmlLoc(tipoProp)}</p>
+              <p style="margin:4px 0;"><strong>Cliente:</strong> ${escHtmlLoc(clienteLimpo)}</p>
+              <p style="margin:4px 0;"><strong>Contato:</strong> ${escHtmlLoc(contatoNome)}</p>
+              <p style="margin:4px 0;"><strong>Atendente:</strong> ${escHtmlLoc(atendenteProp)}</p>
+              <p style="margin:4px 0;"><strong>Período:</strong> ${escHtmlLoc(periodoFmt)}</p>
+              <p style="margin:4px 0;"><strong>Endereço:</strong> ${escHtmlLoc(enderecoFmt)}</p>
+              <p style="margin:4px 0;"><strong>Condição de Pagamento:</strong> ${escHtmlLoc(condPagFmt)}</p>
+              <p style="margin:4px 0;"><strong>Valor Total:</strong> ${escHtmlLoc(valorTotalFmt)}</p>
+              <p style="margin:4px 0;"><strong>Aprovada por:</strong> ${escHtmlLoc(aprovadoPorNome || 'Sistema')} em ${escHtmlLoc(dataHoraFmt)}</p>
+            </div>
+            <div style="text-align:center;margin:22px 0 8px 0;">
+              <a href="${linkDiretoProposta}" style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:800;font-size:14px;padding:12px 26px;border-radius:8px;">
+                Abrir Proposta Nº ${escHtmlLoc(numProp)} no Sistema
+              </a>
+            </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
 
-    await sendMailHelper({
-      to: destinatarios.join(', '),
-      subject: `NOVA PROPOSTA APROVADA - Nº ${numProp} - ${clienteLimpo}`,
-      html: htmlEmail,
-      attachments: temLogo ? [{ filename: 'logo-header.png', path: logoPath, cid: 'empresa-logo' }] : []
-    });
+      await sendMailHelper({
+        to: destinatarios.join(', '),
+        subject: `NOVA PROPOSTA APROVADA - Nº ${numProp} - ${clienteLimpo}`,
+        html: htmlEmail,
+        attachments: temLogo ? [{ filename: 'logo-header.png', path: logoPath, cid: 'empresa-logo' }] : []
+      });
+    }
 
     db.run(
       `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
        VALUES (?, 'Proposta', 'Notificação Gestor Comercial', '—', ?, ?)`,
-      [aprovadoPorNome || 'Sistema', `E-mail de proposta aprovada enviado para: ${destinatarios.join(', ')}`, p.id],
+      [aprovadoPorNome || 'Sistema', `Popup (${userIdsPopup.length} usuário(s)) e e-mail enviados para: ${destinatarios.join(', ')}`, p.id],
       () => {}
     );
   } catch (errNotif) {
