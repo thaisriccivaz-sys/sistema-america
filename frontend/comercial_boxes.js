@@ -30,6 +30,15 @@
         return s;
     };
     const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const fmtCnpjCpf = (val) => {
+        const raw = String(val || '').trim();
+        if (!raw || raw === '—') return '—';
+        const dig = raw.replace(/\D/g, '');
+        if (dig.length === 14) return `${dig.slice(0, 2)}.${dig.slice(2, 5)}.${dig.slice(5, 8)}/${dig.slice(8, 12)}-${dig.slice(12, 14)}`;
+        if (dig.length === 11) return `${dig.slice(0, 3)}.${dig.slice(3, 6)}.${dig.slice(6, 9)}-${dig.slice(9, 11)}`;
+        return raw;
+    };
+    window.formatarCnpjCpfProposta = fmtCnpjCpf;
 
     /* ── Lista de Modelos de Proposta e Configurações independentes de Quadro de Valores por Modelo ── */
     window.MODELOS_PROPOSTA_BOXES = [
@@ -1018,7 +1027,7 @@
             norm(cl.nome_razao_social) === cliNorm || norm(cl.nome_fantasia) === cliNorm
         ) || null;
 
-        const cnpj = (clienteObj && clienteObj.cpf_cnpj) ? String(clienteObj.cpf_cnpj).trim() : (prop.cliente_cnpj || '—');
+        const cnpj = fmtCnpjCpf((clienteObj && clienteObj.cpf_cnpj) ? String(clienteObj.cpf_cnpj).trim() : (prop.cliente_cnpj || '—'));
         const contatoNome = String(prop.contato_nome || '').trim();
         let celularContato = prop.contato_celular || prop.contato_telefone || '';
         if (!celularContato && contatoNome && Array.isArray(c.contatos)) {
@@ -1441,7 +1450,7 @@
                                 </div>
                                 <div style="color:#333; margin-top:${u(20)}; word-break:break-word;">
                                     <div class="bq-d" style="font-size:${u(19.5)}; line-height:1.25; text-transform:uppercase; white-space:nowrap; overflow:hidden; margin-bottom:${u(14)};">${esc(razaoSocialTopo)}</div>
-                                    <div style="font-size:${u(18.5)}; line-height:1.25; margin-bottom:${u(15)};">CNPJ: <span class="bq-d">${esc(d.cnpj)}</span></div>
+                                    <div style="font-size:${u(18.5)}; line-height:1.25; margin-bottom:${u(15)};">CNPJ: <span class="bq-d">${esc(fmtCnpjCpf(d.cnpj))}</span></div>
                                     <div style="font-size:${u(18.5)}; line-height:1.25; text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:${u(14)};">CONTATO: <span class="bq-d">${esc(d.contato_nome)}</span></div>
                                     <div style="font-size:${u(18.5)}; line-height:1.25;">CEL.: <span class="bq-d">${esc(d.contato_celular)}</span></div>
                                 </div>
@@ -1485,7 +1494,7 @@
                                 </div>
                                 <div style="font-size:${u(20.5)}; color:#333; line-height:1.58; margin-top:${u(14)}; word-break:break-word;">
                                     <div class="bq-d" style="text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:${u(4)};">${esc(razaoSocialTopo)}</div>
-                                    <div>CNPJ: <span class="bq-d">${esc(d.cnpj)}</span></div>
+                                    <div>CNPJ: <span class="bq-d">${esc(fmtCnpjCpf(d.cnpj))}</span></div>
                                     <div style="text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">CONTATO: <span class="bq-d">${esc(d.contato_nome)}</span></div>
                                     <div>CEL.: <span class="bq-d">${esc(d.contato_celular)}</span></div>
                                 </div>

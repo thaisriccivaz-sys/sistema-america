@@ -16254,7 +16254,7 @@ async function imprimirProposta(id) {
             c.nome_fantasia === p.cliente_nome
         ) || null;
         if (clientObj) {
-            cnpj = clientObj.cpf_cnpj || '—';
+            cnpj = window.formatarDocumentoCnpjCpfProposta(clientObj.cpf_cnpj || '—');
         }
 
         if (modelObj) {
@@ -16390,7 +16390,7 @@ async function imprimirProposta(id) {
             representante: p.representante || p.atendente || 'Comercial',
             email_representante: 'comercial2@americarental.com.br',
             cliente_razao: (clientObj && clientObj.nome_razao_social) || p.cliente_nome || '—',
-            cliente_cnpj: (clientObj && clientObj.cpf_cnpj) || cnpj || '—',
+            cliente_cnpj: window.formatarDocumentoCnpjCpfProposta((clientObj && clientObj.cpf_cnpj) || cnpj || '—'),
             cliente_ie: (clientObj && clientObj.rg_ie) || 'ISENTO',
             cliente_endereco: (clientObj && clientObj.endereco ? `${clientObj.endereco}${clientObj.numero ? ', ' + clientObj.numero : ''}${clientObj.bairro ? ' - ' + clientObj.bairro : ''}` : (p.endereco_instalacao || '—')),
             cliente_municipio: (clientObj && clientObj.municipio) || 'SAO PAULO',
@@ -30982,6 +30982,36 @@ window.filtrarEquipamentosBasePorTipoProposta = function(produtos, tipoPropostaR
     });
 };
 
+window.formatarDocumentoCnpjCpfProposta = function(val) {
+    if (typeof window.formatarCnpjCpfProposta === 'function') return window.formatarCnpjCpfProposta(val);
+    const raw = String(val || '').trim();
+    if (!raw || raw === '—') return '—';
+    const dig = raw.replace(/\D/g, '');
+    if (dig.length === 14) return `${dig.slice(0, 2)}.${dig.slice(2, 5)}.${dig.slice(5, 8)}/${dig.slice(8, 12)}-${dig.slice(12, 14)}`;
+    if (dig.length === 11) return `${dig.slice(0, 3)}.${dig.slice(3, 6)}.${dig.slice(6, 9)}-${dig.slice(9, 11)}`;
+    return raw;
+};
+
+window.produtoTemPalavraVacProposta = function(p) {
+    if (!p) return false;
+    const nome = String(p.nome || p.produto || p.descricao || '');
+    const grupo = String(p.grupo_produto || p.grupo || '').trim().toUpperCase();
+    return /\bvac\b/i.test(nome) || grupo === 'VAC';
+};
+
+window.ordenarProdutosVacPorUltimo = function(lista) {
+    if (!Array.isArray(lista) || lista.length <= 1) return Array.isArray(lista) ? lista : [];
+    if (window._modoTelaComercial === 'contrato') return lista;
+    const semVac = [];
+    const comVac = [];
+    for (let i = 0; i < lista.length; i++) {
+        const item = lista[i];
+        if (window.produtoTemPalavraVacProposta(item)) comVac.push(item);
+        else semVac.push(item);
+    }
+    return semVac.concat(comVac);
+};
+
 window.filtrarListaEquipamentosProposta = function(produtos, { termo = '', grupo = '', fonte = '', tipoProposta = null } = {}) {
     const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     const qVal = normStr(termo);
@@ -30990,7 +31020,7 @@ window.filtrarListaEquipamentosProposta = function(produtos, { termo = '', grupo
 
     const basePorTipo = window.filtrarEquipamentosBasePorTipoProposta(produtos, tipoProposta);
 
-    return basePorTipo.filter(p => {
+    const filtrados = basePorTipo.filter(p => {
         const codStr = normStr(p.codigo || p.id);
         const nomeStr = normStr(p.nome);
         const comboStr = normStr(`${p.codigo || p.id} - ${p.nome || ''}`);
@@ -31003,6 +31033,8 @@ window.filtrarListaEquipamentosProposta = function(produtos, { termo = '', grupo
 
         return matchTermo && matchGrupo && matchFonte;
     });
+
+    return window.ordenarProdutosVacPorUltimo(filtrados);
 };
 
 window.pesquisarOuAbrirBuscaProdutoProposta = async function() {
@@ -31221,7 +31253,9 @@ window.abrirModalBuscaProdutos = async function(termoInicial = '', produtosPreCa
                     fonte: selectFonte?.value || ''
                 });
 
-                if (tbody) tbody.innerHTML = renderRows(typeof window.ordenarPorDestaqueZona === 'function' ? window.ordenarPorDestaqueZona(filtered) : filtered);
+                const listaZona = typeof window.ordenarPorDestaqueZona === 'function' ? window.ordenarPorDestaqueZona(filtered) : filtered;
+                const listaFinal = typeof window.ordenarProdutosVacPorUltimo === 'function' ? window.ordenarProdutosVacPorUltimo(listaZona) : listaZona;
+                if (tbody) tbody.innerHTML = renderRows(listaFinal);
                 if (countSpan) countSpan.textContent = `Total: ${filtered.length} equipamento(s)`;
             };
 
@@ -41481,7 +41515,7 @@ window.gerarHtmlLayoutPropostaPadrao = function(modelo, dadosCustom) {
                 <!-- Dados do Cliente (Contratante) -->
                 <div style="padding-bottom:9px; margin-bottom:9px; border-bottom:1px solid #cbd5e1; font-size:11px; line-height:1.45;">
                     <div style="font-weight:700; font-size:11.5px; color:#0f172a;">${_escHtmlProp(ex.cliente_razao || 'CLIENTE EXEMPLO LTDA')}</div>
-                    <div><strong>CNPJ:</strong> ${_escHtmlProp(ex.cliente_cnpj || '00.000.000/0001-00')} &nbsp;&nbsp; <strong>IE:</strong> ${_escHtmlProp(ex.cliente_ie || 'ISENTO')}</div>
+                    <div><strong>CNPJ:</strong> ${_escHtmlProp(window.formatarDocumentoCnpjCpfProposta(ex.cliente_cnpj || '00.000.000/0001-00'))} &nbsp;&nbsp; <strong>IE:</strong> ${_escHtmlProp(ex.cliente_ie || 'ISENTO')}</div>
                     <div>
                         <strong>Endereço:</strong> ${_escHtmlProp(ex.cliente_endereco || '—')}
                         &nbsp; <strong>Municipio:</strong> ${_escHtmlProp(ex.cliente_municipio || 'SAO PAULO')}

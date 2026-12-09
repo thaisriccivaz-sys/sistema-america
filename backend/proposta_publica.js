@@ -34,6 +34,14 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
     const hojeBr = () => new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const isoData = (v) => { const s = String(v || '').trim().slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; };
     const fmtDataIso = (d) => { const s = isoData(d); return s ? s.split('-').reverse().join('/') : String(d || '').trim(); };
+    const formatarCnpjCpfExibicao = (val) => {
+        const raw = String(val || '').trim();
+        if (!raw || raw === '—') return '—';
+        const dig = raw.replace(/\D/g, '');
+        if (dig.length === 14) return `${dig.slice(0, 2)}.${dig.slice(2, 5)}.${dig.slice(5, 8)}/${dig.slice(8, 12)}-${dig.slice(12, 14)}`;
+        if (dig.length === 11) return `${dig.slice(0, 3)}.${dig.slice(3, 6)}.${dig.slice(6, 9)}-${dig.slice(9, 11)}`;
+        return raw;
+    };
 
     // ── Migrations (somente colunas novas e opcionais) ───────────────────────────
     [
@@ -1004,7 +1012,7 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                 contratada: contratadaPadrao,
                 cliente: {
                     razao_social: (cliente && cliente.nome_razao_social) || cliNomeLimpo || '—',
-                    cnpj: (cliente && cliente.cpf_cnpj) ? String(cliente.cpf_cnpj).trim() : '—',
+                    cnpj: (cliente && cliente.cpf_cnpj) ? formatarCnpjCpfExibicao(cliente.cpf_cnpj) : '—',
                     ie: (cliente && cliente.rg_ie) ? String(cliente.rg_ie).trim() : 'ISENTO',
                     endereco: (cliente && cliente.endereco) ? `${cliente.endereco}${cliente.numero ? ', ' + cliente.numero : ''}${cliente.bairro ? ' - ' + cliente.bairro : ''}` : (rawOriginal || '—'),
                     municipio: (cliente && cliente.municipio) || 'SAO PAULO',
@@ -1030,7 +1038,7 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
             contrato: numSeq,
             codigo_proposta: numSeq,
             razao_social: truncarRazao30(cliNomeLimpo),
-            cnpj: (cliente && cliente.cpf_cnpj) ? String(cliente.cpf_cnpj).trim() : '—',
+            cnpj: (cliente && cliente.cpf_cnpj) ? formatarCnpjCpfExibicao(cliente.cpf_cnpj) : '—',
             contato_nome: contatoNome || '—',
             contato_celular: celular || '—',
             nome_evento: String(p.nome_evento || '').trim() || '—',
