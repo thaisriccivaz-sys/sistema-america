@@ -8235,7 +8235,8 @@ function _renderFormPropostaInt() {
     if (window._modoTelaComercial === 'contrato' && id && typeof window.sincronizarEMesclarAditivosContratoAberto === 'function') {
         window.sincronizarEMesclarAditivosContratoAberto(id);
     }
-    if (id && (faseUpRender === 'ENVIADO PARA ASSINATURA' || (prop && prop.assinafy_id && !foiAssinadaAssinafyRender)) && (window._ultimoSyncAssinafyPropId !== id || (Date.now() - (window._ultimoSyncAssinafyTs || 0) > 3000))) {
+    const sitCtrUpRender = String(prop?.situacao_contrato || '').trim().toUpperCase();
+    if (id && (faseUpRender === 'ENVIADO PARA ASSINATURA' || sitCtrUpRender === 'ENVIADO PARA ASSINATURA DIGITAL' || sitCtrUpRender === 'ENVIADO PARA ASSINATURA' || (prop && prop.assinafy_id && !foiAssinadaAssinafyRender)) && (window._ultimoSyncAssinafyPropId !== id || (Date.now() - (window._ultimoSyncAssinafyTs || 0) > 3000))) {
         window._ultimoSyncAssinafyPropId = id;
         window._ultimoSyncAssinafyTs = Date.now();
         apiPost(`/propostas/${id}/sync-assinafy`, {}).then(async (rSync) => {

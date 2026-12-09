@@ -51719,32 +51719,6 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
           }
         }
 
-        // Verificação Anti-Fraude quando Contrato Personalizado (assinafy_pdf) retorna assinado via Assinafy
-        if (!ehAssinafyTipoPoll && !jaEstavaAssinado && Number(prop.contrato_assinafy_eh_diferenciado) === 1 && pdfBufferAssinafyBaixado && pdfBufferAssinafyBaixado.length > 0) {
-          try {
-            let analiseAntObj = {};
-            try { analiseAntObj = JSON.parse(prop.analise_ia_contrato_json || '{}') || {}; } catch (_) {}
-            const r2KeyMinuta = prop.analise_ia_contrato_r2_key || analiseAntObj.r2_key || null;
-            const localMinuta = analiseAntObj.local_path || null;
-            if (r2KeyMinuta || localMinuta) {
-              const bufMinuta = await baixarBufferDoR2OuLocal(r2KeyMinuta, localMinuta);
-              if (bufMinuta && bufMinuta.length > 0) {
-                const compAssinafy = await compararContratoAssinadoComMinutaAprovadaIA(bufMinuta, pdfBufferAssinafyBaixado, prop);
-                if (compAssinafy && compAssinafy.houve_alteracao_clausulas) {
-                  await dispararAlertaAntifraudeContratoAssinado(
-                    Object.assign({}, prop, { contrato: prop.contrato || contratoAssinadoFinal }),
-                    compAssinafy,
-                    'Retorno Assinado via Assinafy (Contrato Personalizado)',
-                    signedR2Key || ''
-                  );
-                }
-              }
-            }
-          } catch (eAfAssinafy) {
-            console.warn('[ANTIFRAUDE-ASSINAFY] Aviso ao comparar retorno Assinafy com minuta aprovada:', eAfAssinafy.message);
-          }
-        }
-
         const faseAnterior = String(prop.fase_negociacao || 'ENVIADO PARA ASSINATURA');
         const faseAntUpper = faseAnterior.trim().toUpperCase();
         const estavaReprovada = faseAntUpper === 'REPROVADA' || faseAntUpper === 'REPROVADO';
@@ -51774,6 +51748,32 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
           : (prop.assinafy_signatarios_json || null);
 
         const aprovadoEmAssinafy = ehAditivoPoll ? (prop.aprovado_em || null) : (prop.aprovado_em || signedAtVal);
+
+        // Verificação Anti-Fraude quando Contrato Personalizado (assinafy_pdf) retorna assinado via Assinafy
+        if (!ehAssinafyTipoPoll && !jaEstavaAssinado && Number(prop.contrato_assinafy_eh_diferenciado) === 1 && pdfBufferAssinafyBaixado && pdfBufferAssinafyBaixado.length > 0) {
+          try {
+            let analiseAntObj = {};
+            try { analiseAntObj = JSON.parse(prop.analise_ia_contrato_json || '{}') || {}; } catch (_) {}
+            const r2KeyMinuta = prop.analise_ia_contrato_r2_key || analiseAntObj.r2_key || null;
+            const localMinuta = analiseAntObj.local_path || null;
+            if (r2KeyMinuta || localMinuta) {
+              const bufMinuta = await baixarBufferDoR2OuLocal(r2KeyMinuta, localMinuta);
+              if (bufMinuta && bufMinuta.length > 0) {
+                const compAssinafy = await compararContratoAssinadoComMinutaAprovadaIA(bufMinuta, pdfBufferAssinafyBaixado, prop);
+                if (compAssinafy && compAssinafy.houve_alteracao_clausulas) {
+                  await dispararAlertaAntifraudeContratoAssinado(
+                    Object.assign({}, prop, { contrato: prop.contrato || contratoAssinadoFinal }),
+                    compAssinafy,
+                    'Retorno Assinado via Assinafy (Contrato Personalizado)',
+                    signedR2Key || ''
+                  );
+                }
+              }
+            }
+          } catch (eAfAssinafy) {
+            console.warn('[ANTIFRAUDE-ASSINAFY] Aviso ao comparar retorno Assinafy com minuta aprovada:', eAfAssinafy.message);
+          }
+        }
 
         await new Promise((resolve, reject) => {
           db.run(
