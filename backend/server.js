@@ -44249,6 +44249,16 @@ db.run(`CREATE TABLE IF NOT EXISTS propostas (
         console.log('[PROPOSTAS] Alerta ao alterar tabela contrato_vinculado_tipo:', errAlterContVincTipo.message);
       }
     });
+    db.run("ALTER TABLE propostas ADD COLUMN origem_tela TEXT DEFAULT 'proposta'", (errAlterOrigTela) => {
+      if (errAlterOrigTela && !errAlterOrigTela.message.includes('duplicate column name')) {
+        console.log('[PROPOSTAS] Alerta ao alterar tabela origem_tela:', errAlterOrigTela.message);
+      }
+    });
+    db.run("ALTER TABLE propostas ADD COLUMN numero_propostas_tela TEXT", (errAlterNumPropTela) => {
+      if (errAlterNumPropTela && !errAlterNumPropTela.message.includes('duplicate column name')) {
+        console.log('[PROPOSTAS] Alerta ao alterar tabela numero_propostas_tela:', errAlterNumPropTela.message);
+      }
+    });
     db.run(`CREATE TABLE IF NOT EXISTS contratos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       numero_contrato TEXT,
@@ -44388,9 +44398,19 @@ db.run(`CREATE TABLE IF NOT EXISTS propostas (
   }
 });
 
-// Gerar código sequencial único para proposta (01, 02, 03...)
+function obterCodigoExibicaoPropostaRow(p) {
+  if (!p) return '';
+  if (String(p.origem_tela || '').trim().toLowerCase() === 'propostas') {
+    const numTela = String(p.numero_propostas_tela || '').trim();
+    if (numTela) return numTela;
+    return String(p.codigo || '').trim().replace(/^P-/i, '');
+  }
+  return String(p.codigo || '').trim();
+}
+
+// Gerar código sequencial único para proposta da tela Proposta (01, 02, 03...)
 function gerarCodigoProposta(cb) {
-  db.all("SELECT codigo FROM propostas", [], (err, rows) => {
+  db.all("SELECT codigo FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) != 'propostas'", [], (err, rows) => {
     let maxSeq = 0;
     (rows || []).forEach(r => {
       const c = String(r.codigo || '').trim();
@@ -44401,6 +44421,22 @@ function gerarCodigoProposta(cb) {
     });
     const seq = maxSeq + 1;
     cb(String(seq).padStart(2, '0'));
+  });
+}
+
+// Gerar código sequencial próprio para a nova tela Propostas (01, 02, 03...)
+function gerarCodigoPropostasPlural(cb) {
+  db.all("SELECT numero_propostas_tela, codigo FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) = 'propostas'", [], (err, rows) => {
+    let maxSeq = 0;
+    (rows || []).forEach(r => {
+      const raw = String(r.numero_propostas_tela || String(r.codigo || '').replace(/^P-/i, '') || '').trim();
+      if (/^\d+$/.test(raw)) {
+        const n = parseInt(raw, 10);
+        if (n > maxSeq) maxSeq = n;
+      }
+    });
+    const seqStr = String(maxSeq + 1).padStart(2, '0');
+    cb({ numeroExibicao: seqStr, codigoBanco: `P-${seqStr}` });
   });
 }
 
@@ -44584,6 +44620,10 @@ function enriquecerAtendenteNomePropostas(lista, cb) {
       arr.forEach(r => {
         if (r && typeof r === 'object') {
           r.atendente_nome = resolver(r.atendente || r.representante || r.criado_por || '');
+          if (String(r.origem_tela || '').trim().toLowerCase() === 'propostas') {
+            r.codigo_banco = r.codigo;
+            r.codigo = obterCodigoExibicaoPropostaRow(r);
+          }
         }
       });
       cb(lista);
@@ -44593,9 +44633,20 @@ function enriquecerAtendenteNomePropostas(lista, cb) {
 
 app.get('/api/propostas', authenticateToken, (req, res) => {
   const incluirOsAvulsa = String(req.query.incluir_os_avulsa || '').trim() === '1';
-  const sql = incluirOsAvulsa
-    ? 'SELECT * FROM propostas ORDER BY criado_em DESC'
-    : "SELECT * FROM propostas WHERE UPPER(TRIM(COALESCE(situacao_contrato, ''))) != 'OS AVULSA' AND UPPER(TRIM(COALESCE(fase_negociacao, ''))) != 'OS AVULSA' ORDER BY criado_em DESC";
+  const incluirPropostasPlural = String(req.query.incluir_propostas_plural || '').trim() === '1';
+  const apenasPropostasPlural = String(req.query.origem_tela || '').trim().toLowerCase() === 'propostas';
+  const conds = [];
+  if (!incluirOsAvulsa) {
+    conds.push("UPPER(TRIM(COALESCE(situacao_contrato, ''))) != 'OS AVULSA'");
+    conds.push("UPPER(TRIM(COALESCE(fase_negociacao, ''))) != 'OS AVULSA'");
+  }
+  if (apenasPropostasPlural) {
+    conds.push("LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) = 'propostas'");
+  } else if (!incluirPropostasPlural) {
+    conds.push("LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) != 'propostas'");
+  }
+  const whereClause = conds.length > 0 ? ` WHERE ${conds.join(' AND ')}` : '';
+  const sql = `SELECT * FROM propostas${whereClause} ORDER BY criado_em DESC`;
   db.all(sql, [], (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
     enriquecerAtendenteNomePropostas(rows || [], (enriched) => res.json(enriched));
@@ -48653,6 +48704,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
     const pendenciasGestorTodas = [];
 
     for (const p of todasProps) {
+      if (String(p.origem_tela || '').trim().toLowerCase() === 'propostas') continue;
       const tUp = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
       const sitNorm = String(p.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const faseNorm = String(p.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
@@ -50360,14 +50412,172 @@ app.post('/api/propostas/:id/comentarios-contrato', authenticateToken, (req, res
   }
 });
 
+// Enviar e-mail para o Gestor do departamento Comercial quando uma proposta da tela Propostas é aprovada
+async function notificarGestorComercialPropostaAprovada(propostaId, aprovadoPorNome, aprovadoEmIso) {
+  if (!propostaId || typeof sendMailHelper !== 'function') return;
+  const dbGetLoc = (sql, params) => new Promise((ok, ko) => db.get(sql, params || [], (e, r) => e ? ko(e) : ok(r || null)));
+  const dbAllLoc = (sql, params) => new Promise((ok, ko) => db.all(sql, params || [], (e, r) => e ? ko(e) : ok(r || [])));
+  const normLoc = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const matchNomeFlex = (a, b) => {
+    const sa = normLoc(a).replace(/[._-]+/g, ' ').trim();
+    const sb = normLoc(b).replace(/[._-]+/g, ' ').trim();
+    if (!sa || !sb) return false;
+    if (sa === sb || sa.includes(sb) || sb.includes(sa)) return true;
+    const pa = sa.split(/\s+/).filter(x => x.length >= 2);
+    const pb = sb.split(/\s+/).filter(x => x.length >= 2);
+    if (pa.length >= 2 && pa.every(w => pb.includes(w))) return true;
+    if (pb.length >= 2 && pb.every(w => pa.includes(w))) return true;
+    if (pa.length >= 2 && pb.length >= 2 && pa[0] === pb[0] && pa[pa.length - 1] === pb[pb.length - 1]) return true;
+    return false;
+  };
+  const escHtmlLoc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const limparEmojiGrupo = (s) => String(s || '').replace(/^(?:[\u{1F48E}\u{1F947}\u{1F948}\u{1F949}]\s*)+/u, '').trim();
+  const fmtDataBr = (iso) => {
+    const s = String(iso || '').trim().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split('-').reverse().join('/') : (String(iso || '').trim() || '—');
+  };
+
+  try {
+    const [p, usuarios, colabs, emailsCorp, departamentos] = await Promise.all([
+      dbGetLoc('SELECT * FROM propostas WHERE id = ?', [propostaId]),
+      dbAllLoc('SELECT id, username, nome, email, departamento, ativo FROM usuarios').catch(() => []),
+      dbAllLoc("SELECT id, nome_completo, email, email_corporativo, departamento, status FROM colaboradores WHERE status IS NULL OR LOWER(TRIM(status)) != 'desligado'").catch(() => []),
+      dbAllLoc("SELECT email, colaborador_id, colaborador_nome FROM emails_corporativos WHERE status = 'ativo'").catch(() => []),
+      dbAllLoc('SELECT id, nome, responsavel_id, responsavel_nome FROM departamentos').catch(() => [])
+    ]);
+    if (!p) return;
+
+    const deptosComercial = (departamentos || []).filter(d => normLoc(d.nome).includes('comercial'));
+    const emailsGestoresSet = new Set();
+
+    const resolverEmailGestor = (termoNome, colabIdHint) => {
+      const tNorm = normLoc(termoNome);
+      let colab = null;
+      if (colabIdHint) {
+        colab = colabs.find(c => Number(c.id) === Number(colabIdHint)) || null;
+      }
+      if (!colab && tNorm) {
+        colab = colabs.find(c => normLoc(c.nome_completo) === tNorm)
+          || colabs.find(c => matchNomeFlex(tNorm, c.nome_completo))
+          || null;
+      }
+      const user = tNorm
+        ? (usuarios.find(u => COALESCE_ATIVO(u) && (normLoc(u.username) === tNorm || normLoc(u.nome) === tNorm))
+            || usuarios.find(u => COALESCE_ATIVO(u) && (matchNomeFlex(tNorm, u.nome) || matchNomeFlex(tNorm, u.username)))
+            || null)
+        : null;
+
+      let email = null;
+      if (colab) {
+        const ec = emailsCorp.find(e => Number(e.colaborador_id) === Number(colab.id))
+          || emailsCorp.find(e => matchNomeFlex(e.colaborador_nome, colab.nome_completo));
+        if (ec && ec.email && String(ec.email).includes('@')) email = String(ec.email).trim().toLowerCase();
+        else if (colab.email_corporativo && String(colab.email_corporativo).includes('@')) email = String(colab.email_corporativo).trim().toLowerCase();
+      }
+      if (!email && tNorm) {
+        const ec2 = emailsCorp.find(e => matchNomeFlex(e.colaborador_nome, termoNome));
+        if (ec2 && ec2.email && String(ec2.email).includes('@')) email = String(ec2.email).trim().toLowerCase();
+      }
+      if (!email && user && user.email && String(user.email).includes('@')) {
+        email = String(user.email).trim().toLowerCase();
+      }
+      if (!email && colab && colab.email && String(colab.email).includes('@')) {
+        email = String(colab.email).trim().toLowerCase();
+      }
+      return email;
+    };
+
+    function COALESCE_ATIVO(u) {
+      return u && (u.ativo === undefined || u.ativo === null || Number(u.ativo) === 1);
+    }
+
+    deptosComercial.forEach(d => {
+      const em = resolverEmailGestor(d.responsavel_nome || '', d.responsavel_id || null);
+      if (em) emailsGestoresSet.add(em);
+    });
+
+    const destinatarios = Array.from(emailsGestoresSet);
+    if (destinatarios.length === 0) {
+      console.warn('[PROPOSTAS] Nenhum e-mail de Gestor do departamento Comercial encontrado para notificação.');
+      return;
+    }
+
+    const numProp = obterCodigoExibicaoPropostaRow(p) || String(p.id);
+    const clienteLimpo = limparEmojiGrupo(p.cliente_nome || '—') || '—';
+    const contatoNome = String(p.contato_nome || '—').trim() || '—';
+    const tipoProp = String(p.tipo || '—').trim() || '—';
+    const atendenteProp = String(p.atendente || p.representante || p.criado_por || '—').trim() || '—';
+    const perIni = fmtDataBr(p.periodo_inicio);
+    const perFim = fmtDataBr(p.periodo_fim);
+    const periodoFmt = (perIni !== '—' && perFim !== '—') ? `${perIni} até ${perFim}` : (perIni !== '—' ? perIni : '—');
+    const enderecoFmt = String(p.endereco_instalacao || '—').trim() || '—';
+    const condPagFmt = String(p.condicao_pagamento || '—').trim() || '—';
+    const valorTotalFmt = Number(p.valor_total || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const isoRef = String(aprovadoEmIso || '').trim();
+    const dataHoraFmt = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(isoRef)
+      ? `${isoRef.slice(0, 10).split('-').reverse().join('/')} às ${isoRef.slice(11, 19)}`
+      : (isoRef || new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19));
+    const baseLink = String(process.env.PUBLIC_LINK_BASE || 'https://fluxoar.com.br').replace(/\/+$/, '');
+    const linkDiretoProposta = `${baseLink}/?abrir_proposta=${encodeURIComponent(p.id)}`;
+
+    const logoPath = path.join(__dirname, '..', 'frontend', 'assets', 'logo-header.png');
+    const temLogo = fs.existsSync(logoPath);
+    const htmlEmail = `
+      <div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#ffffff;">
+        ${temLogo ? `<div style="text-align:center;background:#ffffff;border-bottom:1px solid #e2e8f0;"><img src="cid:empresa-logo" alt="América Rental" style="width:100%;max-width:620px;height:auto;display:block;"></div>` : ''}
+        <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
+          <h2 style="color:#15803d;text-align:center;margin:0 0 14px 0;font-weight:800;">✅ NOVA PROPOSTA APROVADA</h2>
+          <p style="margin:0 0 16px 0;">Uma nova proposta da tela <strong>Propostas</strong> acaba de ser <strong>aprovada</strong> no sistema:</p>
+          <div style="background:#f0fdf4;padding:16px;border-radius:8px;margin:16px 0;border-left:4px solid #16a34a;">
+            <p style="margin:4px 0;"><strong>Proposta Nº:</strong> ${escHtmlLoc(numProp)}</p>
+            <p style="margin:4px 0;"><strong>Tipo:</strong> ${escHtmlLoc(tipoProp)}</p>
+            <p style="margin:4px 0;"><strong>Cliente:</strong> ${escHtmlLoc(clienteLimpo)}</p>
+            <p style="margin:4px 0;"><strong>Contato:</strong> ${escHtmlLoc(contatoNome)}</p>
+            <p style="margin:4px 0;"><strong>Atendente:</strong> ${escHtmlLoc(atendenteProp)}</p>
+            <p style="margin:4px 0;"><strong>Período:</strong> ${escHtmlLoc(periodoFmt)}</p>
+            <p style="margin:4px 0;"><strong>Endereço:</strong> ${escHtmlLoc(enderecoFmt)}</p>
+            <p style="margin:4px 0;"><strong>Condição de Pagamento:</strong> ${escHtmlLoc(condPagFmt)}</p>
+            <p style="margin:4px 0;"><strong>Valor Total:</strong> ${escHtmlLoc(valorTotalFmt)}</p>
+            <p style="margin:4px 0;"><strong>Aprovada por:</strong> ${escHtmlLoc(aprovadoPorNome || 'Sistema')} em ${escHtmlLoc(dataHoraFmt)}</p>
+          </div>
+          <div style="text-align:center;margin:22px 0 8px 0;">
+            <a href="${linkDiretoProposta}" style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;font-weight:800;font-size:14px;padding:12px 26px;border-radius:8px;">
+              Abrir Proposta Nº ${escHtmlLoc(numProp)} no Sistema
+            </a>
+          </div>
+        </div>
+      </div>
+    `;
+
+    await sendMailHelper({
+      to: destinatarios.join(', '),
+      subject: `NOVA PROPOSTA APROVADA - Nº ${numProp} - ${clienteLimpo}`,
+      html: htmlEmail,
+      attachments: temLogo ? [{ filename: 'logo-header.png', path: logoPath, cid: 'empresa-logo' }] : []
+    });
+
+    db.run(
+      `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
+       VALUES (?, 'Proposta', 'Notificação Gestor Comercial', '—', ?, ?)`,
+      [aprovadoPorNome || 'Sistema', `E-mail de proposta aprovada enviado para: ${destinatarios.join(', ')}`, p.id],
+      () => {}
+    );
+  } catch (errNotif) {
+    console.error('[PROPOSTAS] Erro ao notificar Gestor Comercial sobre aprovação:', errNotif.message);
+  }
+}
+
 // POST /api/propostas - Criar nova proposta
 function sincronizarContratoDaProposta(propostaId) {
   if (!propostaId) return;
-  if (_logisticaEstoqueMod && typeof _logisticaEstoqueMod.sincronizarReservasEstoqueDoContrato === 'function') {
-    _logisticaEstoqueMod.sincronizarReservasEstoqueDoContrato(db, propostaId);
-  }
   db.get('SELECT * FROM propostas WHERE id = ?', [propostaId], (err, p) => {
     if (err || !p) return;
+    if (String(p.origem_tela || '').trim().toLowerCase() === 'propostas') {
+      return;
+    }
+    if (_logisticaEstoqueMod && typeof _logisticaEstoqueMod.sincronizarReservasEstoqueDoContrato === 'function') {
+      _logisticaEstoqueMod.sincronizarReservasEstoqueDoContrato(db, propostaId);
+    }
     const tipoNorm = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
     if (tipoNorm === 'ADITIVO') {
       db.run('DELETE FROM contratos WHERE proposta_id = ?', [p.id], () => {});
@@ -50396,9 +50606,20 @@ function sincronizarContratoDaProposta(propostaId) {
 }
 app.post('/api/propostas', authenticateToken, (req, res) => {
   const d = req.body;
-  gerarCodigoProposta((codigo) => {
+  const ehOrigemPropostasPluralPost = String(d.origem_tela || '').trim().toLowerCase() === 'propostas';
+  const origemTelaPostFinal = ehOrigemPropostasPluralPost ? 'propostas' : 'proposta';
+  const obterCodigosCriacao = (done) => {
+    if (ehOrigemPropostasPluralPost) {
+      gerarCodigoPropostasPlural(({ numeroExibicao, codigoBanco }) => done(codigoBanco, numeroExibicao));
+    } else {
+      gerarCodigoProposta((cod) => done(cod, null));
+    }
+  };
+  obterCodigosCriacao((codigoBanco, numeroPropostasTela) => {
+    const codigoExibicao = ehOrigemPropostasPluralPost ? numeroPropostasTela : codigoBanco;
     const ehAditivoPost = String(d.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') === 'ADITIVO';
-    const isNovaAprovada = !ehAditivoPost && String(d.fase_negociacao || '').trim().toUpperCase() === 'APROVADA';
+    const isFaseAprovadaPost = String(d.fase_negociacao || '').trim().toUpperCase() === 'APROVADA';
+    const isNovaAprovadaGeraContrato = !ehOrigemPropostasPluralPost && !ehAditivoPost && isFaseAprovadaPost;
     const prosseguirInsert = (contrato) => {
       const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
       db.run(`INSERT INTO propostas (
@@ -50412,10 +50633,11 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
         percentual_zona, valor_km, distancia_km, valor_zona_calculado, valor_distancia_calculado,
         itens_servicos, proposta_comparativa, produtos_aprovados, interveniente_nome, contrato_interveniente, interveniente_contato_nome,
         periodo_cobranca_inicio, periodo_cobranca_fim, datas_entrega_equipamentos, datas_retirada_equipamentos, contatos_responsaveis_contrato_json, contato_instalacao_contrato,
-        aditivo_operacao, aditivo_itens_substituidos_json, assinafy_signatarios_json, criado_em, atualizado_em
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        aditivo_operacao, aditivo_itens_substituidos_json, assinafy_signatarios_json, criado_em, atualizado_em,
+        origem_tela, numero_propostas_tela
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
-        codigo, contrato, d.local, d.tipo, d.atendente, d.data_cadastro, d.validade_proposta || null, d.previsao_fechamento,
+        codigoBanco, contrato, d.local, d.tipo, d.atendente, d.data_cadastro, d.validade_proposta || null, d.previsao_fechamento,
         d.fase_negociacao, d.modelo_impressao, d.cliente_nome, d.contato_nome,
         d.periodo_inicio, d.periodo_fim, d.hora_inicio||'00:00', d.hora_fim||'00:00',
         d.dias_contrato||0,
@@ -50448,16 +50670,19 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
         d.aditivo_operacao || null,
         d.aditivo_itens_substituidos_json ? (typeof d.aditivo_itens_substituidos_json === 'string' ? d.aditivo_itens_substituidos_json : JSON.stringify(d.aditivo_itens_substituidos_json)) : null,
         d.assinafy_signatarios_json ? (typeof d.assinafy_signatarios_json === 'string' ? d.assinafy_signatarios_json : JSON.stringify(d.assinafy_signatarios_json)) : null,
-        agora, agora
+        agora, agora,
+        origemTelaPostFinal, numeroPropostasTela
       ], function(err) {
         if (err) return res.status(500).json({ error: err.message });
         const lastIdCreated = this.lastID;
         const usuarioLog = req.user?.username || req.user?.nome || d.criado_por || 'unknown';
         const snapCriacao = JSON.stringify({
           id: lastIdCreated,
-          codigo,
+          codigo: codigoExibicao,
+          origem_tela: origemTelaPostFinal,
+          numero_propostas_tela: numeroPropostasTela,
           contrato: contrato || null,
-          situacao_contrato: isNovaAprovada ? 'AGUARDANDO ASSINATURA' : null,
+          situacao_contrato: isNovaAprovadaGeraContrato ? 'AGUARDANDO ASSINATURA' : null,
           local: d.local,
           tipo: d.tipo,
           atendente: d.atendente,
@@ -50501,34 +50726,47 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
           criado_em: agora,
           atualizado_em: agora
         });
-        if (isNovaAprovada) {
+        if (isNovaAprovadaGeraContrato) {
           resolverContextoUsuarioComercial(req.user).then(ctx => {
             const nomeAprov = (ctx && ctx.nome_colaborador) || usuarioLog;
             db.run("UPDATE propostas SET situacao_contrato = 'EM ELABORAÇÃO', aprovado_por = ?, aprovado_em = ? WHERE id = ?", [nomeAprov, agora, lastIdCreated], () => {});
           }).catch(() => {
             db.run("UPDATE propostas SET situacao_contrato = 'EM ELABORAÇÃO', aprovado_por = ?, aprovado_em = ? WHERE id = ?", [usuarioLog, agora, lastIdCreated], () => {});
           });
+        } else if (ehOrigemPropostasPluralPost && isFaseAprovadaPost) {
+          resolverContextoUsuarioComercial(req.user).then(ctx => {
+            const nomeAprov = (ctx && ctx.nome_colaborador) || usuarioLog;
+            db.run("UPDATE propostas SET aprovado_por = ?, aprovado_em = ? WHERE id = ?", [nomeAprov, agora, lastIdCreated], () => {
+              notificarGestorComercialPropostaAprovada(lastIdCreated, nomeAprov, agora);
+            });
+          }).catch(() => {
+            db.run("UPDATE propostas SET aprovado_por = ?, aprovado_em = ? WHERE id = ?", [usuarioLog, agora, lastIdCreated], () => {
+              notificarGestorComercialPropostaAprovada(lastIdCreated, usuarioLog, agora);
+            });
+          });
         }
         db.run(`INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json) VALUES (?, 'Proposta', 'Criação', '', ?, ?, ?)`,
-          [usuarioLog, contrato ? `Proposta criada com contrato ${contrato}` : `Proposta ${codigo} criada`, lastIdCreated, snapCriacao]);
-        if (typeof evSincronizarPropostaNoEvento === 'function' && d.nome_evento && String(d.nome_evento).trim()) {
+          [usuarioLog, contrato ? `Proposta criada com contrato ${contrato}` : `Proposta ${codigoExibicao} criada`, lastIdCreated, snapCriacao]);
+        if (!ehOrigemPropostasPluralPost && typeof evSincronizarPropostaNoEvento === 'function' && d.nome_evento && String(d.nome_evento).trim()) {
           evSincronizarPropostaNoEvento({
             cliente_nome: d.cliente_nome,
             nome_evento: d.nome_evento,
             periodo_inicio: d.periodo_inicio,
             periodo_fim: d.periodo_fim,
             proposta_id: this.lastID,
-            codigo,
+            codigo: codigoExibicao,
             contrato,
             usuario: usuarioLog
           });
         }
 
-        sincronizarContratoDaProposta(this.lastID);
-        res.json({ success: true, id: this.lastID, codigo, contrato });
+        if (!ehOrigemPropostasPluralPost) {
+          sincronizarContratoDaProposta(this.lastID);
+        }
+        res.json({ success: true, id: this.lastID, codigo: codigoExibicao, contrato, origem_tela: origemTelaPostFinal });
       });
     };
-    if (isNovaAprovada) gerarCodigoContrato(prosseguirInsert);
+    if (isNovaAprovadaGeraContrato) gerarCodigoContrato(prosseguirInsert);
     else prosseguirInsert(null);
   });
 });
@@ -50544,6 +50782,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!oldRow) return res.status(404).json({ error: 'Proposta não encontrada' });
 
+    const ehOrigemPropostasPlural = String(oldRow.origem_tela || d.origem_tela || '').trim().toLowerCase() === 'propostas';
     const oldFaseUpper = String(oldRow.fase_negociacao || '').trim().toUpperCase();
     const reqFaseRaw = String(d.fase_negociacao || '').trim();
     const reqFaseUpper = reqFaseRaw.toUpperCase();
@@ -50560,8 +50799,12 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     const oldSitCtrNorm = String(oldRow.situacao_contrato || '')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .toUpperCase().replace(/\s+/g, ' ').trim();
-    const temContratoGeradoOld = Boolean(!ehAditivoPut && ((oldRow.contrato && String(oldRow.contrato).trim()) || (oldFaseUpper === 'APROVADA' && !ehFluxoAssinafyPut)));
-    const contratoFoiEstornadoOld = (oldSitCtrNorm === 'CONTRATO ESTORNADO' || oldSitCtrNorm === 'ESTORNADO') && oldFaseUpper !== 'APROVADA';
+    const temContratoGeradoOld = ehOrigemPropostasPlural
+      ? false
+      : Boolean(!ehAditivoPut && ((oldRow.contrato && String(oldRow.contrato).trim()) || (oldFaseUpper === 'APROVADA' && !ehFluxoAssinafyPut)));
+    const contratoFoiEstornadoOld = ehOrigemPropostasPlural
+      ? (oldFaseUpper !== 'APROVADA')
+      : ((oldSitCtrNorm === 'CONTRATO ESTORNADO' || oldSitCtrNorm === 'ESTORNADO') && oldFaseUpper !== 'APROVADA');
 
     if (propostaPossuiOsAtivaServer(oldRow)) {
       return res.status(400).json({ error: `Este contrato possui a OS Nº ${oldRow.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro para alterar o contrato.` });
@@ -50575,13 +50818,15 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       if (ehFluxoAssinafyPut && jaAssinadoAssinafy) {
         return res.status(400).json({ error: 'Proposta assinada via Assinafy não pode ser estornada.' });
       }
-      const sitContratoCheck = String(oldRow.situacao_contrato || d.situacao_contrato || '').trim().toUpperCase();
-      const sitPermitidasEstorno = ['', 'AGUARDANDO ASSINATURA', 'CONTRATO ENVIADO PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'CONTRATO ENVIADO', 'REPROVADO | CANCELADO', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'REPROVADA', 'REPROVADO', 'CANCELADA', 'CANCELADO'];
-      if (!sitPermitidasEstorno.includes(sitContratoCheck)) {
-        return res.status(400).json({ error: 'Um contrato apenas pode ser estornado se estiver em situação AGUARDANDO ASSINATURA ou REPROVADO | CANCELADO.' });
+      if (!ehOrigemPropostasPlural) {
+        const sitContratoCheck = String(oldRow.situacao_contrato || d.situacao_contrato || '').trim().toUpperCase();
+        const sitPermitidasEstorno = ['', 'AGUARDANDO ASSINATURA', 'CONTRATO ENVIADO PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'CONTRATO ENVIADO', 'REPROVADO | CANCELADO', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'REPROVADA', 'REPROVADO', 'CANCELADA', 'CANCELADO'];
+        if (!sitPermitidasEstorno.includes(sitContratoCheck)) {
+          return res.status(400).json({ error: 'Um contrato apenas pode ser estornado se estiver em situação AGUARDANDO ASSINATURA ou REPROVADO | CANCELADO.' });
+        }
       }
       d.fase_negociacao = 'Em Elaboração';
-      d.situacao_contrato = 'CONTRATO ESTORNADO';
+      d.situacao_contrato = ehOrigemPropostasPlural ? null : 'CONTRATO ESTORNADO';
       d.percentual_zona = oldRow.percentual_zona || 0;
       d.valor_km = oldRow.valor_km || 0;
       d.distancia_km = oldRow.distancia_km || 0;
@@ -50597,20 +50842,26 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         Object.keys(oldRow).forEach(k => { d[k] = oldRow[k]; });
         d.fase_negociacao = 'PROPOSTA ASSINADA';
       } else {
-        return res.status(400).json({ error: 'Proposta aprovada/assinada não pode ser editada sem estornar o contrato primeiro.' });
+        return res.status(400).json({ error: ehOrigemPropostasPlural ? 'Proposta aprovada/assinada não pode ser editada sem estornar primeiro.' : 'Proposta aprovada/assinada não pode ser editada sem estornar o contrato primeiro.' });
       }
     } else if ((oldFaseUpper === 'APROVADA' && !ehFluxoAssinafyPut) || oldFaseUpper === 'ADITIVO DIGITAL ASSINADO' || oldFaseUpper === 'PROPOSTA ASSINADA' || oldFaseUpper === 'APROVADO - ADITIVO ASSINADO') {
-      if (d.modo_contrato) {
+      if (d.modo_contrato && !ehOrigemPropostasPlural) {
         d.situacao_contrato = reqFaseRaw || oldRow.situacao_contrato || 'EM ELABORAÇÃO';
         d.fase_negociacao = oldRow.fase_negociacao || 'Aprovada';
       } else {
-        return res.status(400).json({ error: 'Proposta aprovada não pode ser editada. Para editar ou reprovar a proposta, estorne o contrato primeiro.' });
+        return res.status(400).json({ error: ehOrigemPropostasPlural ? 'Proposta aprovada não pode ser editada. Para editar ou reprovar a proposta, clique em Estornar primeiro.' : 'Proposta aprovada não pode ser editada. Para editar ou reprovar a proposta, estorne o contrato primeiro.' });
       }
     }
 
     const reqFaseAfterCheck = String(d.fase_negociacao || '').trim().toUpperCase();
     const isAgoraAprovada = reqFaseAfterCheck === 'APROVADA' || reqFaseAfterCheck === 'PROPOSTA ASSINADA' || reqFaseAfterCheck === 'APROVADO - ADITIVO ASSINADO';
-    const isReaprovacaoContrato = !d.modo_contrato && !ehFluxoAssinafyPut && reqFaseAfterCheck === 'APROVADA' && oldFaseUpper !== 'APROVADA';
+    const isNovaAprovacaoTelaPropostasPlural = Boolean(
+      ehOrigemPropostasPlural &&
+      !d.acao_estornar &&
+      isAgoraAprovada &&
+      !['APROVADA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper)
+    );
+    const isReaprovacaoContrato = !ehOrigemPropostasPlural && !d.modo_contrato && !ehFluxoAssinafyPut && reqFaseAfterCheck === 'APROVADA' && oldFaseUpper !== 'APROVADA';
     const isAprovacaoManualAditivo = Boolean(ehAditivoPut && !d.modo_contrato && (reqFaseAfterCheck === 'PROPOSTA ASSINADA' || reqFaseAfterCheck === 'APROVADA') && !['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper));
     const tinhaAssinaturaOuPreAp = Boolean(oldRow.assinatura_r2_key || oldRow.aceite_publico_em || oldFaseUpper === 'PRÉ APROVADA');
     const invalidarAssinaturaPorEdicao = Boolean(d.acao_estornar || ((!jaAssinadoAssinafy || contratoFoiEstornadoOld) && !d.modo_contrato && !isAgoraAprovada && tinhaAssinaturaOuPreAp));
@@ -50622,12 +50873,13 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     }
 
     const jaTemNumContratoValido = Boolean(oldRow.contrato && /^\d+$/.test(String(oldRow.contrato).trim()));
-    const needNovoNumContrato = !ehFluxoAssinafyPut
+    const needNovoNumContrato = !ehOrigemPropostasPlural
+      && !ehFluxoAssinafyPut
       && String(d.fase_negociacao || '').trim().toUpperCase() === 'APROVADA'
       && !jaTemNumContratoValido;
 
     const executarUpdateProposta = async (contratoFinal) => {
-      if (ehAditivoPut) contratoFinal = null;
+      if (ehAditivoPut || ehOrigemPropostasPlural) contratoFinal = null;
       else if (!contratoFinal && oldRow.contrato) contratoFinal = oldRow.contrato;
       const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
       const nomeAutorAcao = ctxUser.nome_colaborador || usuarioLog;
@@ -50726,15 +50978,17 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         (!reqSitNormPut || reqSitNormPut === 'EM ELABORACAO' || reqSitNormPut === oldSitNormPut)
       );
 
-      const sitContratoFinal = d.acao_estornar
-        ? 'CONTRATO ESTORNADO'
-        : (isReaprovacaoContrato || contratoEditadoVoltaElab
-            ? 'EM ELABORAÇÃO'
-            : (d.situacao_contrato !== undefined
-                ? d.situacao_contrato
-                : (String(d.fase_negociacao || '').trim().toUpperCase() === 'APROVADA'
-                    ? (oldFaseUpper === 'APROVADA' && oldRow.situacao_contrato && !['ESTORNADO', 'CONTRATO ESTORNADO'].includes(String(oldRow.situacao_contrato).toUpperCase()) ? oldRow.situacao_contrato : 'EM ELABORAÇÃO')
-                    : (oldRow.situacao_contrato || null))));
+      const sitContratoFinal = ehOrigemPropostasPlural
+        ? null
+        : (d.acao_estornar
+            ? 'CONTRATO ESTORNADO'
+            : (isReaprovacaoContrato || contratoEditadoVoltaElab
+                ? 'EM ELABORAÇÃO'
+                : (d.situacao_contrato !== undefined
+                    ? d.situacao_contrato
+                    : (String(d.fase_negociacao || '').trim().toUpperCase() === 'APROVADA'
+                        ? (oldFaseUpper === 'APROVADA' && oldRow.situacao_contrato && !['ESTORNADO', 'CONTRATO ESTORNADO'].includes(String(oldRow.situacao_contrato).toUpperCase()) ? oldRow.situacao_contrato : 'EM ELABORAÇÃO')
+                        : (oldRow.situacao_contrato || null)))));
 
       const tituloContratoFinal = d.titulo_contrato !== undefined
         ? (String(d.titulo_contrato || '').trim().toUpperCase() || null)
@@ -50863,14 +51117,14 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     ], function(errUpdate) {
       if (errUpdate) return res.status(500).json({ error: errUpdate.message });
       if (this.changes === 0) return res.status(404).json({ error: 'Proposta não encontrada' });
-      if (typeof evSincronizarPropostaNoEvento === 'function' && d.nome_evento && String(d.nome_evento).trim()) {
+      if (!ehOrigemPropostasPlural && typeof evSincronizarPropostaNoEvento === 'function' && d.nome_evento && String(d.nome_evento).trim()) {
         evSincronizarPropostaNoEvento({
           cliente_nome: d.cliente_nome,
           nome_evento: d.nome_evento,
           periodo_inicio: d.periodo_inicio,
           periodo_fim: d.periodo_fim,
           proposta_id: Number(proposalId),
-          codigo: oldRow.codigo,
+          codigo: obterCodigoExibicaoPropostaRow(oldRow) || oldRow.codigo,
           contrato: contratoFinal,
           usuario: nomeAutorAcao
         });
@@ -50884,7 +51138,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       const snapEstadoAtual = JSON.stringify(Object.assign({}, oldRow, d, {
         _origem_log: d.modo_contrato ? 'contrato' : 'proposta',
         id: Number(proposalId),
-        codigo: oldRow.codigo,
+        codigo: obterCodigoExibicaoPropostaRow(oldRow) || oldRow.codigo,
         contrato: contratoFinal,
         situacao_contrato: sitContratoFinal,
         assinafy_id: limparCamposAssinafyAtivos ? null : oldRow.assinafy_id,
@@ -50913,7 +51167,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
 
       const tipoPutLimpoAd = String(d.tipo || oldRow.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
       const fasePutNormAd = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-      if (tipoPutLimpoAd === 'ADITIVO' && ['APROVADA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(fasePutNormAd)) {
+      if (!ehOrigemPropostasPlural && tipoPutLimpoAd === 'ADITIVO' && ['APROVADA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(fasePutNormAd)) {
         aplicarStatusAditivoAdicionadoSeContratoComOs(Object.assign({}, oldRow, d, { id: Number(proposalId) }), nomeAutorAcao);
       }
 
@@ -51046,7 +51300,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       const eraOuEstaEnviada = oldFaseUpper === 'PROPOSTA ENVIADA' || reqFaseUpper === 'PROPOSTA ENVIADA' || Boolean(oldRow.token_publico);
       if (houveAlteracaoNaProposta && eraOuEstaEnviada && !d.acao_estornar && !isAgoraAprovada && !d.modo_contrato) {
         const baseLink = String(process.env.PUBLIC_LINK_BASE || 'https://fluxoar.com.br').replace(/\/+$/, '');
-        const codRef = encodeURIComponent(oldRow.codigo || proposalId);
+        const codRef = encodeURIComponent(obterCodigoExibicaoPropostaRow(oldRow) || proposalId);
         const oldUrl = oldRow.token_publico ? `${baseLink}/proposta/${codRef}/${oldRow.token_publico}` : 'Sem link anterior';
         const novoTokenPublico = require('crypto').randomBytes(24).toString('base64url');
         const newUrl = `${baseLink}/proposta/${codRef}/${novoTokenPublico}`;
@@ -51067,8 +51321,14 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         );
       }
 
-      sincronizarContratoDaProposta(proposalId);
-      res.json({ success: true, contrato: contratoFinal, situacao_contrato: sitContratoFinal });
+      if (ehOrigemPropostasPlural) {
+        if (isNovaAprovacaoTelaPropostasPlural) {
+          notificarGestorComercialPropostaAprovada(proposalId, nomeAutorAcao, agora);
+        }
+      } else {
+        sincronizarContratoDaProposta(proposalId);
+      }
+      res.json({ success: true, contrato: contratoFinal, situacao_contrato: sitContratoFinal, origem_tela: ehOrigemPropostasPlural ? 'propostas' : 'proposta' });
     });
     };
     const prosseguirAposValidarAprovacao = () => {
@@ -51171,18 +51431,19 @@ app.get('/api/propostas/:id/pdf', authenticateToken, async (req, res) => {
     if (!p) return res.status(404).json({ error: 'Proposta não encontrada' });
 
     try {
+      const pRender = Object.assign({}, p, { codigo: obterCodigoExibicaoPropostaRow(p) || p.codigo });
       const ctx = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
       const autorLog = ctx.nome_colaborador || req.user?.username || req.user?.nome || 'unknown';
       db.run(`INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id) VALUES (?, 'Proposta', 'Download de PDF', '', ?, ?)`,
-        [autorLog, `PDF da proposta Nº ${p.codigo || p.id} baixado`, p.id]);
+        [autorLog, `PDF da proposta Nº ${pRender.codigo || p.id} baixado`, p.id]);
 
-      const proposalHtml = gerarHtmlProposta(p);
+      const proposalHtml = gerarHtmlProposta(pRender);
       const htmlPdf = require('html-pdf-node');
       const pdfBuffer = await htmlPdf.generatePdf(
         { content: proposalHtml },
         { format: 'A4', margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }, printBackground: true }
       );
-      const fileName = `Proposta_${p.codigo || p.id}.pdf`;
+      const fileName = `Proposta_${pRender.codigo || p.id}.pdf`;
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
       res.send(pdfBuffer);

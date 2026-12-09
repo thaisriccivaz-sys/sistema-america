@@ -842,6 +842,7 @@ const BREADCRUMB_MAP = {
     'comercial-rel-os': { path: 'Comercial → Relatórios → Relação de OS', code: 'COM022' },
     'comercial-credenciamento': { path: 'Comercial → Solicitar Credencial', code: 'COM001' },
     'comercial-proposta': { path: 'Comercial → Proposta', code: 'COM002' },
+    'comercial-propostas-nova': { path: 'Comercial → Propostas', code: 'COM025' },
     'comercial-aprovacao': { path: 'Comercial → Aprovação', code: 'COM017' },
     'comercial-contratos': { path: 'Comercial → Contratos', code: 'COM010' },
     'comercial-os': { path: 'Comercial → OS', code: 'COM016' },
@@ -1074,7 +1075,7 @@ window.carregarPermissoesOnline = async function () {
         };
         mapPerms['comercial-padrao'] = (_hasPadraoEdicao || _hasPadraoVisualizacao);
 
-        if (mapPerms['comercial-proposta'] || mapPerms['comercial-contratos']) {
+        if (mapPerms['comercial-proposta'] || mapPerms['comercial-propostas-nova'] || mapPerms['comercial-contratos']) {
             if (mapPerms['comercial-enderecos'] === undefined) mapPerms['comercial-enderecos'] = true;
             if (mapPerms['comercial-clientes'] === undefined) mapPerms['comercial-clientes'] = true;
             if (mapPerms['comercial-prospeccao'] === undefined) mapPerms['comercial-prospeccao'] = true;
@@ -1318,7 +1319,7 @@ function updateBreadcrumb(key) {
     const starBtn = document.getElementById('btn-star-page');
     if (starBtn && entryObj) {
         starBtn.style.color = pageColor;
-        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-prospeccao' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'comercial-padrao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
+        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-propostas-nova' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-prospeccao' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'comercial-padrao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
         if (isSimplePage) {
             starBtn.style.display = 'flex';
         } else {
@@ -1442,6 +1443,7 @@ const TAB_META = {
     'comercial-rel-os': { color: '#7048e8', icon: 'ph-clipboard-text', title: 'Relação de OS' },
     'comercial-credenciamento': { color: '#7048e8', icon: 'ph-identification-card', title: 'Solicitar Credencial' },
     'comercial-proposta': { color: '#7048e8', icon: 'ph-file-text', title: 'Proposta' },
+    'comercial-propostas-nova': { color: '#7048e8', icon: 'ph-file-text', title: 'Propostas' },
     'comercial-aprovacao': { color: '#7048e8', icon: 'ph-seal-check', title: 'Aprovação' },
     'comercial-contratos': { color: '#7048e8', icon: 'ph-files', title: 'Contratos' },
     'comercial-os': { color: '#7048e8', icon: 'ph-clipboard-text', title: 'OS' },
@@ -1501,7 +1503,7 @@ function renderAppTabs() {
         const activeColor = t.color || '#0f172a';
         // Cor inativa: mesma cor do departamento mas com opacidade reduzida
         const inactiveColor = activeColor;
-        const displayTitle = ((t.target === 'comercial-proposta' || t.target === 'comercial-contratos' || t.target === 'comercial-os') && t.title) ? t.title : (TAB_META[t.target]?.title || t.title);
+        const displayTitle = ((t.target === 'comercial-proposta' || t.target === 'comercial-propostas-nova' || t.target === 'comercial-contratos' || t.target === 'comercial-os') && t.title) ? t.title : (TAB_META[t.target]?.title || t.title);
         return `
         <div class="app-top-tab ${t.active ? 'active' : ''}" 
              onclick="navigateToTab('${t.tabId}')"
@@ -1575,7 +1577,7 @@ window.navigateToTab = function (tabId) {
     if (prevActiveTab) {
         window._salvarScrollDaAbaAtiva(prevActiveTab);
     }
-    if (prevActiveTab && (prevActiveTab.target === 'comercial-proposta' || prevActiveTab.target === 'comercial-contratos')) {
+    if (prevActiveTab && (prevActiveTab.target === 'comercial-proposta' || prevActiveTab.target === 'comercial-propostas-nova' || prevActiveTab.target === 'comercial-contratos')) {
         if (typeof window.salvarSnapshotEstadoFormComercial === 'function') {
             window.salvarSnapshotEstadoFormComercial(prevActiveTab.target === 'comercial-contratos' ? 'contrato' : 'proposta', prevActiveTab.tabId);
         }
@@ -1584,8 +1586,13 @@ window.navigateToTab = function (tabId) {
     }
     if (tab.target === 'comercial-proposta') {
         window._activePropostaTabId = tab.tabId;
+        window._ehTelaPropostasNova = false;
+    } else if (tab.target === 'comercial-propostas-nova') {
+        window._activePropostasNovaTabId = tab.tabId;
+        window._ehTelaPropostasNova = true;
     } else if (tab.target === 'comercial-contratos') {
         window._activeContratoTabId = tab.tabId;
+        window._ehTelaPropostasNova = false;
     } else if (tab.target === 'comercial-os') {
         window._activeOsComercialTabId = tab.tabId;
     }
@@ -1604,6 +1611,7 @@ window.navigateToTab = function (tabId) {
 
     const _comercialSubTabMap = {
         'comercial-proposta': 'propostas',
+        'comercial-propostas-nova': 'propostas-nova',
         'comercial-contratos': 'contratos',
         'comercial-modelos-propostas': 'modelos-propostas',
         'comercial-tabela-precos': 'tabela-precos',
@@ -1779,7 +1787,7 @@ window.closeAppTab = async function (tabId, forceClose = false) {
     const tabObj = appOpenTabs[idx];
     const wasActive = Boolean(tabObj && tabObj.active);
     if (!forceClose && tabObj) {
-        if (wasActive && (tabObj.target === 'comercial-proposta' || tabObj.target === 'comercial-contratos') && typeof window.salvarSnapshotEstadoFormComercial === 'function') {
+        if (wasActive && (tabObj.target === 'comercial-proposta' || tabObj.target === 'comercial-propostas-nova' || tabObj.target === 'comercial-contratos') && typeof window.salvarSnapshotEstadoFormComercial === 'function') {
             window.salvarSnapshotEstadoFormComercial(tabObj.target === 'comercial-contratos' ? 'contrato' : 'proposta', tabObj.tabId);
         } else if (wasActive && tabObj.target === 'comercial-os' && window._comercialOS && typeof window._comercialOS.salvarSnapshotAba === 'function') {
             window._comercialOS.salvarSnapshotAba(tabObj.tabId);
@@ -1789,7 +1797,7 @@ window.closeAppTab = async function (tabId, forceClose = false) {
     if (idxAfter === -1) return;
     const tabObjAfter = appOpenTabs[idxAfter];
     const wasActiveAfter = Boolean(tabObjAfter && tabObjAfter.active);
-    if (tabObjAfter && (tabObjAfter.target === 'comercial-proposta' || tabObjAfter.target === 'comercial-contratos') && typeof window.limparEstadoAbaComercial === 'function') {
+    if (tabObjAfter && (tabObjAfter.target === 'comercial-proposta' || tabObjAfter.target === 'comercial-propostas-nova' || tabObjAfter.target === 'comercial-contratos') && typeof window.limparEstadoAbaComercial === 'function') {
         window.limparEstadoAbaComercial(tabObjAfter.target === 'comercial-contratos' ? 'contrato' : 'proposta', wasActiveAfter, tabObjAfter.tabId);
     } else if (tabObjAfter && tabObjAfter.target === 'comercial-os' && window._comercialOS && typeof window._comercialOS.limparSnapshotAba === 'function') {
         window._comercialOS.limparSnapshotAba(tabObjAfter.tabId);
@@ -1841,7 +1849,7 @@ function navigateTo(target) {
         if (prevActiveTab) {
             window._salvarScrollDaAbaAtiva(prevActiveTab);
         }
-        if (prevActiveTab && (prevActiveTab.target === 'comercial-proposta' || prevActiveTab.target === 'comercial-contratos')) {
+        if (prevActiveTab && (prevActiveTab.target === 'comercial-proposta' || prevActiveTab.target === 'comercial-propostas-nova' || prevActiveTab.target === 'comercial-contratos')) {
             if (typeof window.salvarSnapshotEstadoFormComercial === 'function') {
                 window.salvarSnapshotEstadoFormComercial(prevActiveTab.target === 'comercial-contratos' ? 'contrato' : 'proposta', prevActiveTab.tabId);
             }
@@ -1850,6 +1858,7 @@ function navigateTo(target) {
         }
         const meta = getTabMeta(target);
         if (target === 'comercial-proposta') {
+            window._ehTelaPropostasNova = false;
             const propTabs = appOpenTabs.filter(t => t.target === 'comercial-proposta');
             let newTabId = 'comercial-proposta';
             const newTitle = 'Proposta';
@@ -1871,7 +1880,31 @@ function navigateTo(target) {
             _abaEhNova = true;
             appOpenTabs.push({ tabId: newTabId, target, title: newTitle, color: meta.color, icon: meta.icon, active: true, _scrollY: 0 });
             appOpenTabs.forEach(t => t.active = (t.tabId === newTabId));
+        } else if (target === 'comercial-propostas-nova') {
+            window._ehTelaPropostasNova = true;
+            const propNovaTabs = appOpenTabs.filter(t => t.target === 'comercial-propostas-nova');
+            let newTabId = 'comercial-propostas-nova';
+            const newTitle = 'Propostas';
+            if (propNovaTabs.length > 0 || appOpenTabs.some(t => t.tabId === 'comercial-propostas-nova')) {
+                let n = 2;
+                while (appOpenTabs.some(t => t.tabId === `comercial-propostas-nova-${n}`)) n++;
+                newTabId = `comercial-propostas-nova-${n}`;
+            }
+            window._activePropostasNovaTabId = newTabId;
+            if (window._snapshotsFormComercial) {
+                delete window._snapshotsFormComercial[newTabId];
+            }
+            if (!window._abrindoRegistroEspecificoComercial) {
+                window._propostasEditandoId_propostas_nova = null;
+                if (typeof window._resetarEstadoMemoriaFormComercial === 'function') {
+                    window._resetarEstadoMemoriaFormComercial('proposta');
+                }
+            }
+            _abaEhNova = true;
+            appOpenTabs.push({ tabId: newTabId, target, title: newTitle, color: meta.color, icon: meta.icon, active: true, _scrollY: 0 });
+            appOpenTabs.forEach(t => t.active = (t.tabId === newTabId));
         } else if (target === 'comercial-contratos') {
+            window._ehTelaPropostasNova = false;
             const ctrTabs = appOpenTabs.filter(t => t.target === 'comercial-contratos');
             let newTabId = 'comercial-contratos';
             const newTitle = 'Contratos';
@@ -1957,6 +1990,7 @@ function navigateTo(target) {
 
     const _comercialSubTabMap = {
         'comercial-proposta': 'propostas',
+        'comercial-propostas-nova': 'propostas-nova',
         'comercial-contratos': 'contratos',
         'comercial-modelos-propostas': 'modelos-propostas',
         'comercial-tabela-precos': 'tabela-precos',

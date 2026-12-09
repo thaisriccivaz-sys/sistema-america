@@ -421,6 +421,7 @@ window.abrirPopupAditivosDoContrato = function(contratoId) {
 
 window.contratoSalvoPermiteGerarOs = function(prop, sitTelaOpcional) {
     if (!prop || !prop.id) return false;
+    if (window.registroEhDaTelaPropostasPlural && window.registroEhDaTelaPropostasPlural(prop)) return false;
     if (window.propostaTemOsAtiva(prop)) return false;
     const normSit = (s) => String(s || '')
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -751,20 +752,55 @@ let _veiculosData = [];
 let _clientesData = [];
 let _propostasEditandoId = null;
 window._modoTelaComercial = window._modoTelaComercial || 'proposta';
+window._ehTelaPropostasNova = Boolean(window._ehTelaPropostasNova);
 window._propostasEditandoId_proposta = null;
+window._propostasEditandoId_propostas_nova = null;
 window._propostasEditandoId_contrato = null;
+window.registroEhDaTelaPropostasPlural = function(p) {
+    return Boolean(p && String(p.origem_tela || '').trim().toLowerCase() === 'propostas');
+};
 window.sincronizarModoComercialComAbaAtiva = function() {
     if (typeof appOpenTabs !== 'undefined' && Array.isArray(appOpenTabs)) {
         const abaAtiva = appOpenTabs.find(t => t && t.active);
         if (abaAtiva) {
             if (abaAtiva.target === 'comercial-contratos') {
                 window._modoTelaComercial = 'contrato';
+                window._ehTelaPropostasNova = false;
+            } else if (abaAtiva.target === 'comercial-propostas-nova') {
+                window._modoTelaComercial = 'proposta';
+                window._ehTelaPropostasNova = true;
             } else if (abaAtiva.target === 'comercial-proposta') {
                 window._modoTelaComercial = 'proposta';
+                window._ehTelaPropostasNova = false;
             }
         }
     }
     return window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta';
+};
+window.ehTelaPropostasPluralAtiva = function(propOpcional = null) {
+    if (window._modoTelaComercial === 'contrato') return false;
+    if (typeof appOpenTabs !== 'undefined' && Array.isArray(appOpenTabs)) {
+        const abaAtiva = appOpenTabs.find(t => t && t.active);
+        if (abaAtiva) {
+            if (abaAtiva.target === 'comercial-propostas-nova') return true;
+            if (abaAtiva.target === 'comercial-proposta' || abaAtiva.target === 'comercial-contratos') return false;
+        }
+    }
+    if (propOpcional && window.registroEhDaTelaPropostasPlural(propOpcional)) return true;
+    return Boolean(window._ehTelaPropostasNova);
+};
+window.obterProximoCodigoPropostaPrevisto = function() {
+    const ehPlural = window.ehTelaPropostasPluralAtiva();
+    let maxSeq = 0;
+    (_propostasData || []).forEach(r => {
+        if (ehPlural ? !window.registroEhDaTelaPropostasPlural(r) : window.registroEhDaTelaPropostasPlural(r)) return;
+        const c = String(r.codigo || '').trim();
+        if (/^\d+$/.test(c)) {
+            const n = parseInt(c, 10);
+            if (n > maxSeq) maxSeq = n;
+        }
+    });
+    return String(maxSeq + 1).padStart(2, '0');
 };
 let _propRegiaoIdentificada = '';
 let _currentPropostaTab = 'form'; // 'lista', 'form' ou 'cadastro-cliente'
@@ -909,8 +945,10 @@ let _empresaSelecionadaCodigo = null;
 
 /* ── Inicialização ──────────────────────────────────────────────────── */
 async function inicializarPropostas(defaultTab) {
-    if (defaultTab === 'contratos') { window._modoTelaComercial = 'contrato'; _propostasEditandoId = window._propostasEditandoId_contrato || null; defaultTab = 'form'; }
-    else if (defaultTab === 'propostas' || defaultTab === 'form') { window._modoTelaComercial = 'proposta'; _propostasEditandoId = window._propostasEditandoId_proposta || null; defaultTab = 'form'; }
+    if (defaultTab === 'contratos') { window._modoTelaComercial = 'contrato'; window._ehTelaPropostasNova = false; _propostasEditandoId = window._propostasEditandoId_contrato || null; defaultTab = 'form'; }
+    else if (defaultTab === 'propostas-nova') { window._modoTelaComercial = 'proposta'; window._ehTelaPropostasNova = true; _propostasEditandoId = window._propostasEditandoId_propostas_nova || null; defaultTab = 'form'; }
+    else if (defaultTab === 'propostas') { window._modoTelaComercial = 'proposta'; window._ehTelaPropostasNova = false; _propostasEditandoId = window._propostasEditandoId_proposta || null; defaultTab = 'form'; }
+    else if (defaultTab === 'form') { window._modoTelaComercial = 'proposta'; _propostasEditandoId = window.ehTelaPropostasPluralAtiva() ? (window._propostasEditandoId_propostas_nova || null) : (window._propostasEditandoId_proposta || null); defaultTab = 'form'; }
     else if (defaultTab === 'prospeccao-cliente') { window._modoTelaCliente = 'prospeccao'; defaultTab = 'cadastro-cliente'; }
     else if (defaultTab === 'cadastro-cliente') { window._modoTelaCliente = 'clientes'; }
     if (defaultTab) {
@@ -2542,6 +2580,7 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         proposta_comparativa: isComparativa ? 1 : 0,
         produtos_aprovados: produtosAprovadosSel,
         servico_precificacao_id: document.getElementById('prop-servico-precificado')?.value ? parseInt(document.getElementById('prop-servico-precificado').value) : null,
+        origem_tela: window.ehTelaPropostasPluralAtiva(_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) ? 'propostas' : 'proposta',
         regiao: _propRegiaoIdentificada || null,
         percentual_zona: obterN('prop-percentual-zona'),
         valor_km: obterN('prop-valor-km'),
@@ -2572,6 +2611,7 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         }
         _propostasEditandoId = finalId;
         if (ehModoContrato) window._propostasEditandoId_contrato = finalId;
+        else if (window.ehTelaPropostasPluralAtiva(propExistente)) window._propostasEditandoId_propostas_nova = finalId;
         else window._propostasEditandoId_proposta = finalId;
 
         let htmlImpressaoSimples = '';
@@ -3729,7 +3769,7 @@ async function carregarPropostas() {
         })(),
         (async () => {
             try {
-                const data = await apiGet('/propostas');
+                const data = await apiGet('/propostas?incluir_propostas_plural=1');
                 _propostasData = Array.isArray(data) ? data : [];
                 if (typeof window.atualizarEstadoBotaoCompararValoresProposta === 'function') {
                     setTimeout(() => window.atualizarEstadoBotaoCompararValoresProposta(), 0);
@@ -4707,6 +4747,7 @@ function renderTelaPropostas() {
 
 window._snapshotsFormComercial = window._snapshotsFormComercial || { proposta: null, contrato: null };
 window._activePropostaTabId = window._activePropostaTabId || 'comercial-proposta';
+window._activePropostasNovaTabId = window._activePropostasNovaTabId || 'comercial-propostas-nova';
 window._activeContratoTabId = window._activeContratoTabId || 'comercial-contratos';
 
 window._obterChaveSnapshotComercial = function(modo, tabIdOverride) {
@@ -4728,11 +4769,18 @@ window._obterChaveSnapshotComercial = function(modo, tabIdOverride) {
         return String(tabIdOverride);
     }
     if (typeof appOpenTabs !== 'undefined' && Array.isArray(appOpenTabs)) {
-        const abaAtiva = appOpenTabs.find(t => t && t.active && t.target === 'comercial-proposta');
+        const abaAtiva = appOpenTabs.find(t => t && t.active && (t.target === 'comercial-proposta' || t.target === 'comercial-propostas-nova'));
         if (abaAtiva && abaAtiva.tabId) {
-            window._activePropostaTabId = abaAtiva.tabId;
+            if (abaAtiva.target === 'comercial-propostas-nova') {
+                window._activePropostasNovaTabId = abaAtiva.tabId;
+            } else {
+                window._activePropostaTabId = abaAtiva.tabId;
+            }
             return abaAtiva.tabId;
         }
+    }
+    if (window._ehTelaPropostasNova) {
+        return window._activePropostasNovaTabId || 'comercial-propostas-nova';
     }
     return window._activePropostaTabId || 'comercial-proposta';
 };
@@ -4742,6 +4790,8 @@ window._resetarEstadoMemoriaFormComercial = function(modo) {
     if (modo === 'contrato') {
         window._propostasEditandoId_contrato = null;
         window._contratoSecoesAbertas = { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
+    } else if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()) {
+        window._propostasEditandoId_propostas_nova = null;
     } else {
         window._propostasEditandoId_proposta = null;
     }
@@ -4776,7 +4826,8 @@ window.salvarSnapshotEstadoFormComercial = function(modo, tabIdOverride) {
     const tabKeyDom = formEl ? formEl.getAttribute('data-tab-key') : '';
     const chave = tabIdOverride || ((tabKeyDom && ((m === 'proposta' && tabKeyDom.startsWith('comercial-proposta')) || (m === 'contrato' && tabKeyDom.startsWith('comercial-contratos')))) ? tabKeyDom : window._obterChaveSnapshotComercial(m));
     const idAttr = formEl ? formEl.getAttribute('data-editando-id') : '';
-    const idRef = idAttr ? Number(idAttr) : (m === 'contrato' ? (window._propostasEditandoId_contrato || null) : (window._propostasEditandoId_proposta || null));
+    const ehSnapNova = Boolean(String(chave || '').startsWith('comercial-propostas-nova')) || (formEl && formEl.getAttribute('data-origem-tela') === 'propostas');
+    const idRef = idAttr ? Number(idAttr) : (m === 'contrato' ? (window._propostasEditandoId_contrato || null) : (ehSnapNova ? (window._propostasEditandoId_propostas_nova || null) : (window._propostasEditandoId_proposta || null)));
     const campos = {};
     viewForm.querySelectorAll('input[id], select[id], textarea[id]').forEach(el => {
         const attrs = {};
@@ -4812,7 +4863,8 @@ window.salvarSnapshotEstadoFormComercial = function(modo, tabIdOverride) {
         aditivoOperacao: window._propAditivoOperacao || 'adicionar',
         aditivoItensSubstituidos: JSON.parse(JSON.stringify(window._propAditivoItensSubstituidos || { produtos: [], servicos: [] })),
         signatariosContratoDraft: JSON.parse(JSON.stringify(window._propSignatariosContratoDraft || [])),
-        modoAssinaturaContratoDraft: window._modoAssinaturaContratoDraft || null
+        modoAssinaturaContratoDraft: window._modoAssinaturaContratoDraft || null,
+        ehTelaPropostasNova: Boolean(ehSnapNova)
     };
     if (typeof window.atualizarTituloAbaPropostaAtiva === 'function') {
         window.atualizarTituloAbaPropostaAtiva(null, chave);
@@ -4827,9 +4879,14 @@ window.restaurarSnapshotEstadoFormComercial = function(modo, tabIdOverride) {
     if (!snap) return false;
     _propostasEditandoId = snap.editandoId || null;
     if (m === 'contrato') {
+        window._ehTelaPropostasNova = false;
         window._propostasEditandoId_contrato = _propostasEditandoId;
         window._contratoSecoesAbertas = { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
+    } else if (Boolean(snap.ehTelaPropostasNova) || String(chave || '').startsWith('comercial-propostas-nova')) {
+        window._ehTelaPropostasNova = true;
+        window._propostasEditandoId_propostas_nova = _propostasEditandoId;
     } else {
+        window._ehTelaPropostasNova = false;
         window._propostasEditandoId_proposta = _propostasEditandoId;
     }
     _renderFormPropostaInt();
@@ -5009,8 +5066,8 @@ window.atualizarTituloAbaPropostaAtiva = function(codigoOverride = null, tabIdOv
     }
 
     const chave = tabIdOverride || (typeof window._obterChaveSnapshotComercial === 'function' ? window._obterChaveSnapshotComercial('proposta') : 'comercial-proposta');
-    const tab = tabsArr.find(t => t && t.tabId === chave) || tabsArr.find(t => t && t.active && t.target === 'comercial-proposta');
-    if (!tab || tab.target !== 'comercial-proposta') return;
+    const tab = tabsArr.find(t => t && t.tabId === chave) || tabsArr.find(t => t && t.active && (t.target === 'comercial-proposta' || t.target === 'comercial-propostas-nova'));
+    if (!tab || (tab.target !== 'comercial-proposta' && tab.target !== 'comercial-propostas-nova')) return;
 
     const snap = window._snapshotsFormComercial && window._snapshotsFormComercial[tab.tabId];
     const isTabAtiva = Boolean(tab.active);
@@ -5033,9 +5090,10 @@ window.atualizarTituloAbaPropostaAtiva = function(codigoOverride = null, tabIdOv
         }
     }
 
+    const sufixoTituloProp = tab.target === 'comercial-propostas-nova' ? 'Propostas' : 'Proposta';
     const novoTitulo = (idRef && codStr && codStr.toUpperCase() !== 'AUTO')
-        ? `${codStr} - Proposta`
-        : 'Proposta';
+        ? `${codStr} - ${sufixoTituloProp}`
+        : sufixoTituloProp;
 
     if (tab.title !== novoTitulo) {
         tab.title = novoTitulo;
@@ -5103,6 +5161,8 @@ window.limparEstadoAbaComercial = function(modo, reRenderSeAtivo = true, tabIdOv
         delete window._snapshotsFormComercial[chave];
     }
     if (m === 'contrato') window._propostasEditandoId_contrato = null;
+    else if (String(chave || '').startsWith('comercial-propostas-nova')) window._propostasEditandoId_propostas_nova = null;
+    else window._propostasEditandoId_proposta = null;
     const modoAtual = window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta';
     if (reRenderSeAtivo && modoAtual === m) {
         window._resetarEstadoMemoriaFormComercial(m);
@@ -5117,11 +5177,13 @@ window.switchPropostaTab = function(tab) {
     const modoAnterior = window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta';
     const formElAtu = document.getElementById('form-proposta');
     const modoDomAtu = formElAtu ? formElAtu.getAttribute('data-modo-comercial') : '';
+    const origemDomAtu = formElAtu ? formElAtu.getAttribute('data-origem-tela') : '';
     const tabKeyDomAtu = formElAtu ? formElAtu.getAttribute('data-tab-key') : '';
     if ((modoDomAtu === 'contrato' || modoDomAtu === 'proposta') && tabKeyDomAtu) {
         window.salvarSnapshotEstadoFormComercial(modoDomAtu, tabKeyDomAtu);
     }
     if (tab === 'contratos') {
+        window._ehTelaPropostasNova = false;
         const chaveAlvoCtr = window._obterChaveSnapshotComercial('contrato');
         if (modoAnterior !== 'contrato' || modoDomAtu !== 'contrato' || tabKeyDomAtu !== chaveAlvoCtr) {
             mudouModoComercial = true;
@@ -5131,12 +5193,24 @@ window.switchPropostaTab = function(tab) {
         _propostasEditandoId = snapAlvoCtr ? (snapAlvoCtr.editandoId || null) : null;
         window._propostasEditandoId_contrato = _propostasEditandoId;
         tab = 'form';
-    } else if (tab === 'propostas') {
-        const chaveAlvoProp = window._obterChaveSnapshotComercial('proposta');
-        if (modoAnterior === 'contrato' || modoDomAtu !== 'proposta' || tabKeyDomAtu !== chaveAlvoProp) {
+    } else if (tab === 'propostas-nova') {
+        window._ehTelaPropostasNova = true;
+        window._modoTelaComercial = 'proposta';
+        const chaveAlvoPropNova = window._obterChaveSnapshotComercial('proposta');
+        if (modoAnterior === 'contrato' || modoDomAtu !== 'proposta' || origemDomAtu !== 'propostas' || tabKeyDomAtu !== chaveAlvoPropNova) {
             mudouModoComercial = true;
         }
+        const snapAlvoNova = window._snapshotsFormComercial && window._snapshotsFormComercial[chaveAlvoPropNova];
+        _propostasEditandoId = snapAlvoNova ? (snapAlvoNova.editandoId || null) : null;
+        window._propostasEditandoId_propostas_nova = _propostasEditandoId;
+        tab = 'form';
+    } else if (tab === 'propostas') {
+        window._ehTelaPropostasNova = false;
         window._modoTelaComercial = 'proposta';
+        const chaveAlvoProp = window._obterChaveSnapshotComercial('proposta');
+        if (modoAnterior === 'contrato' || modoDomAtu !== 'proposta' || origemDomAtu !== 'proposta' || tabKeyDomAtu !== chaveAlvoProp) {
+            mudouModoComercial = true;
+        }
         const snapAlvo = window._snapshotsFormComercial && window._snapshotsFormComercial[chaveAlvoProp];
         _propostasEditandoId = snapAlvo ? (snapAlvo.editandoId || null) : null;
         window._propostasEditandoId_proposta = _propostasEditandoId;
@@ -5145,8 +5219,9 @@ window.switchPropostaTab = function(tab) {
         const modoSinc = typeof window.sincronizarModoComercialComAbaAtiva === 'function'
             ? window.sincronizarModoComercialComAbaAtiva()
             : modoAnterior;
+        const origemAlvoForm = modoSinc === 'contrato' ? 'contrato' : (window.ehTelaPropostasPluralAtiva() ? 'propostas' : 'proposta');
         const chaveAlvoForm = window._obterChaveSnapshotComercial(modoSinc);
-        if (modoSinc !== modoAnterior || (modoDomAtu && modoDomAtu !== modoSinc) || tabKeyDomAtu !== chaveAlvoForm) {
+        if (modoSinc !== modoAnterior || (modoDomAtu && modoDomAtu !== modoSinc) || (origemDomAtu && origemDomAtu !== origemAlvoForm) || tabKeyDomAtu !== chaveAlvoForm) {
             mudouModoComercial = true;
         }
         const snapForm = window._snapshotsFormComercial && window._snapshotsFormComercial[chaveAlvoForm];
@@ -6000,6 +6075,8 @@ async function abrirFormProposta(id, rascunhoDuplicado = null) {
     if (modoAtu === 'contrato') {
         window._propostasEditandoId_contrato = id;
         window._contratoSecoesAbertas = { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
+    } else if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()) {
+        window._propostasEditandoId_propostas_nova = id;
     } else {
         window._propostasEditandoId_proposta = id;
     }
@@ -6017,7 +6094,7 @@ async function abrirFormProposta(id, rascunhoDuplicado = null) {
     if (typeof window.salvarSnapshotEstadoFormComercial === 'function') {
         window.salvarSnapshotEstadoFormComercial(modoAtu);
     }
-    window.switchPropostaTab(modoAtu === 'contrato' ? 'contratos' : 'propostas');
+    window.switchPropostaTab(modoAtu === 'contrato' ? 'contratos' : ((window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()) ? 'propostas-nova' : 'propostas'));
     if (typeof window.salvarSnapshotEstadoFormComercial === 'function') {
         window.salvarSnapshotEstadoFormComercial(modoAtu);
     }
@@ -7072,10 +7149,10 @@ function _renderFormPropostaInt() {
                     <button type="button" id="btn-prop-baixar-pdf" class="prop-btn-pos-salvo" onclick="window.baixarPdfProposta(${id || 'null'})" style="background:#0f172a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${isNovo ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#1e293b'" onmouseout="this.style.background='#0f172a'" onfocus="this.blur()">
                         <i class="ph ph-file-pdf" style="font-size:1rem;"></i> Baixar PDF
                     </button>
-                    <button type="button" id="btn-prop-enviar-whatsapp" class="prop-btn-pos-salvo" onclick="window.enviarPropostaPorWhatsapp(${id || 'null'})" style="background:#16a34a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${isNovo ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
+                    <button type="button" id="btn-prop-enviar-whatsapp" class="prop-btn-pos-salvo" onclick="window.enviarPropostaPorWhatsapp(${id || 'null'})" style="background:#16a34a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(isNovo || (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop))) ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
                         <i class="ph ph-whatsapp-logo" style="font-size:1rem;"></i> Enviar WhatsApp
                     </button>
-                    <button type="button" id="btn-prop-enviar-email" class="prop-btn-pos-salvo" onclick="window.enviarPropostaPorEmail(${id || 'null'})" style="background:#0ea5e9; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${isNovo ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#0284c7'" onmouseout="this.style.background='#0ea5e9'" onfocus="this.blur()">
+                    <button type="button" id="btn-prop-enviar-email" class="prop-btn-pos-salvo" onclick="window.enviarPropostaPorEmail(${id || 'null'})" style="background:#0ea5e9; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(isNovo || (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop))) ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#0284c7'" onmouseout="this.style.background='#0ea5e9'" onfocus="this.blur()">
                         <i class="ph ph-envelope-simple" style="font-size:1rem;"></i> Enviar E-mail
                     </button>
                     <button type="button" id="btn-prop-copiar-link" class="prop-btn-pos-salvo" onclick="window.copiarLinkProposta(${id || 'null'})" title="Gera e copia o link seguro da proposta para enviar ao cliente" style="background:#7c3aed; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(isNovo || window._modoTelaComercial === 'contrato') ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#6d28d9'" onmouseout="this.style.background='#7c3aed'" onfocus="this.blur()">
@@ -7104,7 +7181,7 @@ function _renderFormPropostaInt() {
                         <button type="button" id="btn-prop-estornar-os-contrato" onclick="window.estornarOsComercialDoContrato(${id || 'null'})" title="Estornar a OS vinculada" style="display:${(!isNovo && typeof window.propostaTemOsAtiva === 'function' && window.propostaTemOsAtiva(prop)) ? 'inline-flex' : 'none'}; background:#64748b; color:#ffffff; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#475569'" onmouseout="this.style.background='#64748b'" onfocus="this.blur()">
                             <i class="ph ph-arrow-counter-clockwise" style="font-size:1rem;"></i> <span>Estornar OS</span>
                         </button>
-                        <button type="button" id="btn-prop-abrir-contrato" onclick="window.abrirContratoDaProposta(${id || 'null'})" style="display:${(window._modoTelaComercial !== 'contrato' && Boolean(v('contrato') && String(v('contrato')).trim()) && String(v('tipo') || '').trim().toUpperCase().replace(/^PROPOSTA\\s+/i, '') !== 'ADITIVO') ? 'inline-flex' : 'none'}; background:#eab308; color:#0f172a; border:1px solid #ca8a04; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'" onfocus="this.blur()">
+                        <button type="button" id="btn-prop-abrir-contrato" onclick="window.abrirContratoDaProposta(${id || 'null'})" style="display:${(window._modoTelaComercial !== 'contrato' && !(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && Boolean(v('contrato') && String(v('contrato')).trim()) && String(v('tipo') || '').trim().toUpperCase().replace(/^PROPOSTA\\s+/i, '') !== 'ADITIVO') ? 'inline-flex' : 'none'}; background:#eab308; color:#0f172a; border:1px solid #ca8a04; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'" onfocus="this.blur()">
                             <i class="ph ph-file-text" style="font-size:1rem;"></i> <span id="lbl-btn-prop-abrir-contrato">Contrato Nº ${_escHtmlProp(v('contrato') || '01')}</span>
                         </button>
                         <button type="button" id="btn-prop-abrir-proposta-origem" onclick="window.abrirPropostaDiretoId(${id || 'null'})" title="Abrir a Proposta Nº ${_escHtmlProp(v('codigo') || '01')} vinculada a este contrato" style="display:${(!isNovo && window._modoTelaComercial === 'contrato') ? 'inline-flex' : 'none'}; background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" onfocus="this.blur()">
@@ -7119,7 +7196,7 @@ function _renderFormPropostaInt() {
 
             <!-- Corpo do formulário -->
             <div style="padding:1.5rem;">
-                <form id="form-proposta" data-modo-comercial="${window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta'}" data-tab-key="${typeof window._obterChaveSnapshotComercial === 'function' ? window._obterChaveSnapshotComercial(window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta') : ''}" data-editando-id="${id || ''}" autocomplete="off" onsubmit="return false;" oninput="window._onEdicaoCampoFormProposta && window._onEdicaoCampoFormProposta(event)" onchange="window._onEdicaoCampoFormProposta && window._onEdicaoCampoFormProposta(event)">
+                <form id="form-proposta" data-modo-comercial="${window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta'}" data-origem-tela="${window._modoTelaComercial === 'contrato' ? 'contrato' : ((window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) ? 'propostas' : 'proposta')}" data-tab-key="${typeof window._obterChaveSnapshotComercial === 'function' ? window._obterChaveSnapshotComercial(window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta') : ''}" data-editando-id="${id || ''}" autocomplete="off" onsubmit="return false;" oninput="window._onEdicaoCampoFormProposta && window._onEdicaoCampoFormProposta(event)" onchange="window._onEdicaoCampoFormProposta && window._onEdicaoCampoFormProposta(event)">
 
                     <!-- Topo dividido: 1/3 lateral esquerda (Quadro Resumo) + 2/3 direita (Cabeçalho e Dados do Cliente) -->
                     <div class="prop-topo-resumo-grid">
@@ -8576,7 +8653,12 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
         }
     }
 
+    const ehTelaPropostasNovaAtu = Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop));
     document.querySelectorAll('#prop-toolbar-form .prop-btn-pos-salvo').forEach(btn => {
+        if (ehTelaPropostasNovaAtu && (btn.id === 'btn-prop-enviar-whatsapp' || btn.id === 'btn-prop-enviar-email')) {
+            btn.style.display = 'none';
+            return;
+        }
         if (window._modoTelaComercial === 'contrato' && (btn.id === 'btn-prop-copiar-link' || btn.id === 'btn-prop-desativar-link')) {
             btn.style.display = 'none';
             return;
@@ -8620,6 +8702,9 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
 
     const btnAbrirCtr = document.getElementById('btn-prop-abrir-contrato');
     if (btnAbrirCtr) {
+        if (ehTelaPropostasNovaAtu) {
+            btnAbrirCtr.style.display = 'none';
+        } else {
         const tipoNormAtu = String(document.getElementById('prop-tipo')?.value || (prop && prop.tipo) || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
         if (window._modoTelaComercial !== 'contrato' && _propostasEditandoId && tipoNormAtu === 'ADITIVO') {
             const aditivoAprovadoParaContrato = Boolean(
@@ -8662,6 +8747,7 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
             } else {
                 btnAbrirCtr.style.display = 'none';
             }
+        }
         }
     }
 
@@ -12968,6 +13054,7 @@ window.limparFormPropostaNovo = function() {
         window.limparEstadoAbaComercial(window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta', false);
     }
     if (window._modoTelaComercial === 'contrato') window._propostasEditandoId_contrato = null;
+    else if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()) window._propostasEditandoId_propostas_nova = null;
     else window._propostasEditandoId_proposta = null;
     _propostasEditandoId = null;
     window._propProdutosAdicionados = [];
@@ -13250,6 +13337,7 @@ window.salvarPropostaNova = async function() {
         assinafy_signatarios_json: (Array.isArray(window._propSignatariosContratoDraft) && window._propSignatariosContratoDraft.length > 0) ? JSON.stringify(window._propSignatariosContratoDraft) : undefined,
         proposta_comparativa: document.getElementById('prop-comparativa')?.checked ? 1 : 0,
         servico_precificacao_id: document.getElementById('prop-servico-precificado')?.value ? parseInt(document.getElementById('prop-servico-precificado').value) : null,
+        origem_tela: window.ehTelaPropostasPluralAtiva(_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) ? 'propostas' : 'proposta',
         regiao: _propRegiaoIdentificada || null,
         percentual_zona: obterN('prop-percentual-zona'),
         valor_km: obterN('prop-valor-km'),
@@ -13588,36 +13676,41 @@ window.estornarPropostaEdicao = async function() {
         Swal.fire('Estorno Bloqueado', 'Esta proposta já foi assinada via Assinafy e não pode mais ser estornada.', 'warning');
         return;
     }
-    const sitContratoRaw = String(
-        (window._modoTelaComercial === 'contrato' ? document.getElementById('prop-fase')?.value : '') ||
-        propAtual.situacao_contrato ||
-        'EM ELABORAÇÃO'
-    ).trim();
-    const sitContrato = sitContratoRaw.toUpperCase();
-    const sitPermitida = [
-        '',
-        'AGUARDANDO ASSINATURA',
-        'REPROVADO | CANCELADO',
-        'EM ELABORAÇÃO',
-        'EM ELABORACAO',
-        'REPROVADA',
-        'REPROVADO',
-        'CANCELADA',
-        'CANCELADO'
-    ].includes(sitContrato);
-    if (!sitPermitida) {
-        Swal.fire('Estorno bloqueado', 'Um contrato apenas pode ser estornado se estiver em situação AGUARDANDO ASSINATURA ou REPROVADO | CANCELADO.', 'warning');
-        return;
+    const ehEstornoPropostasNova = Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(propAtual));
+    if (!ehEstornoPropostasNova) {
+        const sitContratoRaw = String(
+            (window._modoTelaComercial === 'contrato' ? document.getElementById('prop-fase')?.value : '') ||
+            propAtual.situacao_contrato ||
+            'EM ELABORAÇÃO'
+        ).trim();
+        const sitContrato = sitContratoRaw.toUpperCase();
+        const sitPermitida = [
+            '',
+            'AGUARDANDO ASSINATURA',
+            'REPROVADO | CANCELADO',
+            'EM ELABORAÇÃO',
+            'EM ELABORACAO',
+            'REPROVADA',
+            'REPROVADO',
+            'CANCELADA',
+            'CANCELADO'
+        ].includes(sitContrato);
+        if (!sitPermitida) {
+            Swal.fire('Estorno bloqueado', 'Um contrato apenas pode ser estornado se estiver em situação AGUARDANDO ASSINATURA ou REPROVADO | CANCELADO.', 'warning');
+            return;
+        }
     }
 
     const confEstorno = await Swal.fire({
-        title: 'Estornar Contrato?',
-        text: 'Tem certeza que gostaria de estornar o contrato? A situação do contrato mudará para CONTRATO ESTORNADO (Fechado) e a proposta voltará para Em Elaboração.',
+        title: ehEstornoPropostasNova ? 'Estornar Proposta?' : 'Estornar Contrato?',
+        text: ehEstornoPropostasNova
+            ? 'Tem certeza que gostaria de estornar a aprovação desta proposta? A proposta voltará para Em Elaboração.'
+            : 'Tem certeza que gostaria de estornar o contrato? A situação do contrato mudará para CONTRATO ESTORNADO (Fechado) e a proposta voltará para Em Elaboração.',
         icon: 'question',
         showCancelButton: true,
         confirmButtonColor: '#dc2626',
         cancelButtonColor: '#64748b',
-        confirmButtonText: 'Sim, estornar contrato',
+        confirmButtonText: ehEstornoPropostasNova ? 'Sim, estornar proposta' : 'Sim, estornar contrato',
         cancelButtonText: 'Cancelar'
     });
     if (!confEstorno.isConfirmed) return;
@@ -13769,6 +13862,7 @@ window.estornarPropostaEdicao = async function() {
         aditivo_itens_substituidos_json: String(tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') === 'ADITIVO' ? JSON.stringify(window._propAditivoItensSubstituidos || { produtos: [], servicos: [] }) : null,
         proposta_comparativa: document.getElementById('prop-comparativa')?.checked ? 1 : 0,
         servico_precificacao_id: document.getElementById('prop-servico-precificado')?.value ? parseInt(document.getElementById('prop-servico-precificado').value) : null,
+        origem_tela: ehEstornoPropostasNova ? 'propostas' : 'proposta',
         regiao: _propRegiaoIdentificada || null
     };
 
@@ -14120,6 +14214,7 @@ window.aprovarPropostaEdicao = async function() {
         proposta_comparativa: isComparativa ? 1 : 0,
         produtos_aprovados: produtosAprovadosSel,
         servico_precificacao_id: document.getElementById('prop-servico-precificado')?.value ? parseInt(document.getElementById('prop-servico-precificado').value) : null,
+        origem_tela: window.ehTelaPropostasPluralAtiva(_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) ? 'propostas' : 'proposta',
         regiao: _propRegiaoIdentificada || null,
         percentual_zona: obterN('prop-percentual-zona'),
         valor_km: obterN('prop-valor-km'),
@@ -14268,7 +14363,18 @@ window.aprovarPropostaEdicao = async function() {
         return;
     }
 
-    Swal.fire({ title: aditivoJaAssinadoAssinafy ? 'Aprovando Aditivo e incluindo no Contrato...' : 'Aprovando Proposta e gerando Contrato...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    const ehAprovarTelaPropostasNova = Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(propExistente));
+    if (ehAprovarTelaPropostasNova) {
+        payload.origem_tela = 'propostas';
+        payload.situacao_contrato = null;
+    }
+    Swal.fire({
+        title: ehAprovarTelaPropostasNova
+            ? 'Aprovando Proposta e notificando Gestor Comercial...'
+            : (aditivoJaAssinadoAssinafy ? 'Aprovando Aditivo e incluindo no Contrato...' : 'Aprovando Proposta e gerando Contrato...'),
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading()
+    });
     try {
         const resp = _propostasEditandoId
             ? await apiPut(`/propostas/${_propostasEditandoId}`, payload)
@@ -14277,16 +14383,23 @@ window.aprovarPropostaEdicao = async function() {
             const finalId = _propostasEditandoId || resp.id;
             await carregarPropostas();
             _propostasEditandoId = finalId;
-            window._propostasEditandoId_proposta = finalId;
-            if (!aditivoJaAssinadoAssinafy) window._propostasEditandoId_contrato = finalId;
+            if (ehAprovarTelaPropostasNova) {
+                window._propostasEditandoId_propostas_nova = finalId;
+            } else {
+                window._propostasEditandoId_proposta = finalId;
+                if (!aditivoJaAssinadoAssinafy) window._propostasEditandoId_contrato = finalId;
+            }
             Swal.close();
             await abrirFormProposta(finalId);
             const propAp = (_propostasData || []).find(p => Number(p.id) === Number(finalId));
             const numCtr = propAp?.contrato || resp?.contrato || payload.contrato_vinculado || propExistente?.contrato_vinculado || '01';
+            const codPropAprov = propAp?.codigo || resp?.codigo || obter('prop-codigo') || '01';
             if (typeof mostrarToastSucesso === 'function') {
-                mostrarToastSucesso(aditivoJaAssinadoAssinafy
-                    ? ('Aditivo aprovado e incluído no Contrato Nº ' + numCtr + ' com sucesso!')
-                    : ('Proposta aprovada! Contrato Nº ' + numCtr + ' gerado com sucesso!'));
+                mostrarToastSucesso(ehAprovarTelaPropostasNova
+                    ? ('Proposta Nº ' + codPropAprov + ' aprovada com sucesso! E-mail enviado ao Gestor Comercial.')
+                    : (aditivoJaAssinadoAssinafy
+                        ? ('Aditivo aprovado e incluído no Contrato Nº ' + numCtr + ' com sucesso!')
+                        : ('Proposta aprovada! Contrato Nº ' + numCtr + ' gerado com sucesso!')));
             }
         } else {
             Swal.fire('Erro', 'Erro ao aprovar proposta: ' + (resp?.error || 'Erro desconhecido'), 'error');
@@ -14322,7 +14435,7 @@ window.abrirContratoDaProposta = async function(id, forcarNovaAba = false) {
     const jaEstaNaAbaContrato = Boolean(!forcarNovaAba && abaAtiva && abaAtiva.target === 'comercial-contratos' && window._modoTelaComercial === 'contrato');
 
     if (!jaEstaNaAbaContrato) {
-        if (abaAtiva && (abaAtiva.target === 'comercial-proposta' || abaAtiva.target === 'comercial-contratos') && typeof window.salvarSnapshotEstadoFormComercial === 'function') {
+        if (abaAtiva && (abaAtiva.target === 'comercial-proposta' || abaAtiva.target === 'comercial-propostas-nova' || abaAtiva.target === 'comercial-contratos') && typeof window.salvarSnapshotEstadoFormComercial === 'function') {
             window.salvarSnapshotEstadoFormComercial(abaAtiva.target === 'comercial-contratos' ? 'contrato' : 'proposta', abaAtiva.tabId);
         }
     }
@@ -14367,37 +14480,50 @@ window.abrirContratoDaProposta = async function(id, forcarNovaAba = false) {
 window.abrirPropostaDiretoId = async function(id, forcarNovaAba = false) {
     const targetId = Number(id);
     if (!targetId) return;
+    let preMatch = (_propostasData || []).find(p => Number(p.id) === targetId);
+    if (!preMatch) {
+        await carregarPropostas().catch(() => {});
+        preMatch = (_propostasData || []).find(p => Number(p.id) === targetId);
+    }
+    const ehRegPropostasNova = preMatch
+        ? Boolean(window.registroEhDaTelaPropostasPlural && window.registroEhDaTelaPropostasPlural(preMatch))
+        : Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva());
+    const navTargetAlvo = ehRegPropostasNova ? 'comercial-propostas-nova' : 'comercial-proposta';
     const tabsArr = (typeof appOpenTabs !== 'undefined' && Array.isArray(appOpenTabs)) ? appOpenTabs : window.appOpenTabs;
     const abaAtiva = Array.isArray(tabsArr) ? tabsArr.find(t => t && t.active) : null;
-    const jaEstaNaAbaProposta = Boolean(!forcarNovaAba && abaAtiva && abaAtiva.target === 'comercial-proposta' && window._modoTelaComercial !== 'contrato');
+    const jaEstaNaAbaProposta = Boolean(!forcarNovaAba && abaAtiva && abaAtiva.target === navTargetAlvo && window._modoTelaComercial !== 'contrato');
 
     if (!jaEstaNaAbaProposta) {
-        if (abaAtiva && (abaAtiva.target === 'comercial-proposta' || abaAtiva.target === 'comercial-contratos') && typeof window.salvarSnapshotEstadoFormComercial === 'function') {
+        if (abaAtiva && (abaAtiva.target === 'comercial-proposta' || abaAtiva.target === 'comercial-propostas-nova' || abaAtiva.target === 'comercial-contratos') && typeof window.salvarSnapshotEstadoFormComercial === 'function') {
             window.salvarSnapshotEstadoFormComercial(abaAtiva.target === 'comercial-contratos' ? 'contrato' : 'proposta', abaAtiva.tabId);
         }
     }
     window._modoTelaComercial = 'proposta';
-    window._propostasEditandoId_proposta = targetId;
+    window._ehTelaPropostasNova = ehRegPropostasNova;
+    if (ehRegPropostasNova) window._propostasEditandoId_propostas_nova = targetId;
+    else window._propostasEditandoId_proposta = targetId;
     _propostasEditandoId = targetId;
     if (!jaEstaNaAbaProposta && typeof window.navigateTo === 'function') {
         window._abrindoRegistroEspecificoComercial = true;
         try {
-            window.navigateTo('comercial-proposta');
+            window.navigateTo(navTargetAlvo);
         } finally {
             window._abrindoRegistroEspecificoComercial = false;
         }
     }
     await carregarPropostas();
     const encontrada = (_propostasData || []).find(p => Number(p.id) === targetId)
-        || (_propostasData || []).find(p => Number(p.codigo) === targetId);
+        || (_propostasData || []).find(p => (ehRegPropostasNova ? window.registroEhDaTelaPropostasPlural(p) : !window.registroEhDaTelaPropostasPlural(p)) && Number(p.codigo) === targetId);
     const realId = encontrada ? Number(encontrada.id) : targetId;
     window._modoTelaComercial = 'proposta';
-    window._propostasEditandoId_proposta = realId;
+    window._ehTelaPropostasNova = ehRegPropostasNova;
+    if (ehRegPropostasNova) window._propostasEditandoId_propostas_nova = realId;
+    else window._propostasEditandoId_proposta = realId;
     _propostasEditandoId = realId;
     if (!document.getElementById('prop-view-form')) {
         renderTelaPropostas();
     }
-    const chaveSnap = typeof window._obterChaveSnapshotComercial === 'function' ? window._obterChaveSnapshotComercial('proposta') : 'proposta';
+    const chaveSnap = typeof window._obterChaveSnapshotComercial === 'function' ? window._obterChaveSnapshotComercial('proposta') : navTargetAlvo;
     if (window._snapshotsFormComercial) {
         delete window._snapshotsFormComercial[chaveSnap];
     }
@@ -14410,7 +14536,8 @@ window.abrirPropostaDiretoId = async function(id, forcarNovaAba = false) {
     }
     setTimeout(async () => {
         if (window._modoTelaComercial === 'proposta' && Number(_propostasEditandoId) !== Number(realId)) {
-            window._propostasEditandoId_proposta = realId;
+            if (ehRegPropostasNova) window._propostasEditandoId_propostas_nova = realId;
+            else window._propostasEditandoId_proposta = realId;
             _propostasEditandoId = realId;
             await abrirFormProposta(realId);
         }
@@ -14498,7 +14625,8 @@ window.duplicarPropostaAtual = async function() {
 
     window._modoTelaComercial = 'proposta';
     _propostasEditandoId = null;
-    window._propostasEditandoId_proposta = null;
+    if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(orig)) window._propostasEditandoId_propostas_nova = null;
+    else window._propostasEditandoId_proposta = null;
     await abrirFormProposta(null, rascunhoDuplicado);
     if (typeof mostrarToastSucesso === 'function') {
         mostrarToastSucesso('Informações duplicadas! Revise os dados e clique em Salvar para gravar a nova proposta.');
@@ -26549,6 +26677,7 @@ window.pesquisarPropostaPorCodigoInput = async function() {
     const termo = raw.toUpperCase() === 'AUTO' ? '' : raw;
     if (termo) {
         const isModoContrato = window._modoTelaComercial === 'contrato';
+        const ehBuscaPropostasNova = !isModoContrato && Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva());
         const termoLower = termo.toLowerCase();
         const termoDigits = termo.replace(/\D/g, '').replace(/^0+/, '');
 
@@ -26557,9 +26686,11 @@ window.pesquisarPropostaPorCodigoInput = async function() {
                 const sitUp = String(p.situacao_contrato || '').trim().toUpperCase();
                 const faseUp = String(p.fase_negociacao || '').trim().toUpperCase();
                 if (sitUp === 'OS AVULSA' || faseUp === 'OS AVULSA') return false;
-                return isModoContrato
-                    ? (Boolean(String(p.contrato || '').trim()) && String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') !== 'ADITIVO')
-                    : true;
+                const ehRegNova = Boolean(window.registroEhDaTelaPropostasPlural && window.registroEhDaTelaPropostasPlural(p));
+                if (isModoContrato) {
+                    return !ehRegNova && Boolean(String(p.contrato || '').trim()) && String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') !== 'ADITIVO';
+                }
+                return ehBuscaPropostasNova ? ehRegNova : !ehRegNova;
             });
             // 1) Busca correspondência exata pelo número do contrato (em modo contrato) ou pelo código da proposta (em modo proposta)
             let achada = baseLista.find(p => {
@@ -26589,7 +26720,7 @@ window.pesquisarPropostaPorCodigoInput = async function() {
         };
 
         try {
-            const freshData = await apiGet('/propostas');
+            const freshData = await apiGet('/propostas?incluir_propostas_plural=1');
             if (Array.isArray(freshData)) _propostasData = freshData;
         } catch (e) {}
 
@@ -26624,7 +26755,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
 
     try {
         const [propostasResp, clientesResp] = await Promise.all([
-            apiGet('/propostas').catch(() => _propostasData),
+            apiGet('/propostas?incluir_propostas_plural=1').catch(() => _propostasData),
             temClientesEmCache ? Promise.resolve(_clientesData) : apiGet('/clientes'),
             (async () => { try { await window.carregarContextoUsuarioComercial(); } catch (e) {} })()
         ]);
@@ -26646,6 +26777,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
         });
 
         const isModoContratoModal = window._modoTelaComercial === 'contrato';
+        const ehModalPropostasNova = !isModoContratoModal && Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva());
         const exibirColExcluirModal = Boolean(window.usuarioLogadoEhThais && window.usuarioLogadoEhThais());
         const extrairNumOrdenacaoModal = (val) => {
             const digits = String(val || '').replace(/\D/g, '');
@@ -26656,9 +26788,11 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
                 const sitUp = String(p.situacao_contrato || '').trim().toUpperCase();
                 const faseUp = String(p.fase_negociacao || '').trim().toUpperCase();
                 if (sitUp === 'OS AVULSA' || faseUp === 'OS AVULSA') return false;
-                return isModoContratoModal
-                    ? (Boolean(String(p.contrato || '').trim()) && String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') !== 'ADITIVO')
-                    : true;
+                const ehRegNova = Boolean(window.registroEhDaTelaPropostasPlural && window.registroEhDaTelaPropostasPlural(p));
+                if (isModoContratoModal) {
+                    return !ehRegNova && Boolean(String(p.contrato || '').trim()) && String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') !== 'ADITIVO';
+                }
+                return ehModalPropostasNova ? ehRegNova : !ehRegNova;
             }).map(p => {
                 const key = p.cliente_nome ? p.cliente_nome.toLowerCase().trim() : '';
                 const cnpj = key ? (clientCnpjMap[key] || '') : '';
@@ -26679,7 +26813,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
         // Adiciona CNPJ e ícone de grupo localmente a cada proposta
         let propostasComCnpj = mapearPropostasComCnpj(_propostasData);
 
-        const totalColunasModal = (isModoContratoModal ? 9 : 8) + (exibirColExcluirModal ? 1 : 0);
+        const totalColunasModal = (isModoContratoModal ? 9 : (ehModalPropostasNova ? 7 : 8)) + (exibirColExcluirModal ? 1 : 0);
 
         const renderRows = (list) => {
             if (list.length === 0) {
@@ -26733,7 +26867,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
                 return `
                     <tr ondblclick="window.selecionarPropostaBusca(${p.id})" style="cursor:pointer; border-bottom:1px solid #e2e8f0; transition: background 0.15s;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background=''">
                         <td style="padding:10px 12px; font-weight:bold; text-align:center; white-space:nowrap;" ondblclick="event.stopPropagation();">${btnPropAzulHtml}</td>
-                        <td style="padding:10px 12px; font-weight:700; color:#0f172a; text-align:center; white-space:nowrap;" ondblclick="event.stopPropagation();">${btnContratoAmareloHtml}</td>
+                        ${ehModalPropostasNova ? '' : `<td style="padding:10px 12px; font-weight:700; color:#0f172a; text-align:center; white-space:nowrap;" ondblclick="event.stopPropagation();">${btnContratoAmareloHtml}</td>`}
                         ${isModoContratoModal ? `<td style="padding:10px 12px; font-weight:600; color:#334155;">${_escHtmlProp(tituloContratoExib)}</td>` : ''}
                         <td style="padding:10px 12px; font-weight:600; color:#1e293b;">${p.cliente_icone ? p.cliente_icone + ' ' : ''}${p.cliente_nome || '—'}</td>
                         <td style="padding:10px 12px; color:#475569; white-space:nowrap;">${p.cliente_cnpj || '—'}</td>
@@ -26787,7 +26921,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
                                 <thead>
                                     <tr style="background:#f8fafc; border-bottom:2px solid #cbd5e1; color:#475569; font-size:0.72rem; text-transform:uppercase; letter-spacing:0.03em;">
                                         <th style="padding:10px 12px; font-weight:700; position:sticky; top:0; background:#f8fafc; z-index:2; text-align:center; width:95px; white-space:nowrap;">Proposta</th>
-                                        <th style="padding:10px 12px; font-weight:700; position:sticky; top:0; background:#f8fafc; z-index:2; text-align:center; width:100px; white-space:nowrap;">${isModoContratoModal ? 'Nº Contrato' : 'Contrato'}</th>
+                                        ${ehModalPropostasNova ? '' : `<th style="padding:10px 12px; font-weight:700; position:sticky; top:0; background:#f8fafc; z-index:2; text-align:center; width:100px; white-space:nowrap;">${isModoContratoModal ? 'Nº Contrato' : 'Contrato'}</th>`}
                                         ${isModoContratoModal ? '<th style="padding:10px 12px; font-weight:700; position:sticky; top:0; background:#f8fafc; z-index:2; min-width:150px;">Título</th>' : ''}
                                         <th style="padding:10px 12px; font-weight:700; position:sticky; top:0; background:#f8fafc; z-index:2;">Razão Social</th>
                                         <th style="padding:10px 12px; font-weight:700; position:sticky; top:0; background:#f8fafc; z-index:2; width:130px; white-space:nowrap;">CNPJ</th>
@@ -26865,7 +26999,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
                     filterProps();
                 }
                 if (temClientesEmCache) {
-                    apiGet('/propostas').then(fresh => {
+                    apiGet('/propostas?incluir_propostas_plural=1').then(fresh => {
                         if (Array.isArray(fresh) && document.getElementById('modal-proposta-tbody')) {
                             _propostasData = fresh;
                             propostasComCnpj = mapearPropostasComCnpj(_propostasData);

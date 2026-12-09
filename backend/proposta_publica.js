@@ -117,6 +117,15 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
     }
 
     const novoToken = () => crypto.randomBytes(24).toString('base64url'); // 32 caracteres
+    const obterCodigoExibPub = (p) => {
+        if (!p) return '';
+        if (String(p.origem_tela || '').trim().toLowerCase() === 'propostas') {
+            const n = String(p.numero_propostas_tela || '').trim();
+            if (n) return n;
+            return String(p.codigo || '').trim().replace(/^P-/i, '');
+        }
+        return String(p.codigo || '').trim();
+    };
 
     async function resolverNomeColabAudit(req) {
         const rawUser = String((req.body && req.body.usuario) || (req.user && (req.user.nome || req.user.username)) || 'Sistema').trim();
@@ -151,10 +160,11 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                 p.token_publico = token;
                 p.token_publico_revogado = 0;
             }
-            const urlLink = `${baseLink()}/proposta/${encodeURIComponent(p.codigo)}/${token}`;
+            const codUrlPub = obterCodigoExibPub(p) || p.codigo;
+            const urlLink = `${baseLink()}/proposta/${encodeURIComponent(codUrlPub)}/${token}`;
             const nomeColab = await resolverNomeColabAudit(req);
             if (gerouNovoLink && estavaRevogado) {
-                const urlAntiga = `${baseLink()}/proposta/${encodeURIComponent(p.codigo)}/${tokenAntigo}`;
+                const urlAntiga = `${baseLink()}/proposta/${encodeURIComponent(codUrlPub)}/${tokenAntigo}`;
                 await dbRun(
                     `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
                      VALUES (?, 'Proposta', 'Novo Link da Proposta', ?, ?, ?)`,
@@ -792,7 +802,7 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
         const resumoDiariasRodape = flagManutDiaria
             ? 'MANUTENÇÃO DIÁRIA'
             : (datasOrd.length > 0 ? datasOrd.map(dIso => fmtDataIso(dIso)).join(', ') : '');
-        const numSeq = formatarSeq(p.codigo, p.contrato, p.id);
+        const numSeq = formatarSeq(obterCodigoExibPub(p), p.contrato, p.id);
         const eventoLikeEfetivo = tipoEhEventoLike(modeloEfetivo);
 
         const valPub = fmtDataIso(p.validade_proposta || ultimoDiaValido(p));
@@ -1050,12 +1060,12 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
         try {
             const { codigo, token } = req.params;
             if (!CODIGO_RE.test(codigo) || !TOKEN_RE.test(token)) return naoEncontrada();
-            let p = await dbGet('SELECT * FROM propostas WHERE codigo = ?', [codigo]);
+            let p = await dbGet('SELECT * FROM propostas WHERE token_publico = ?', [token]);
+            if (!p) {
+                p = await dbGet('SELECT * FROM propostas WHERE codigo = ?', [codigo]);
+            }
             if (!p && /^\d+$/.test(codigo)) {
                 p = await dbGet('SELECT * FROM propostas WHERE CAST(codigo AS INTEGER) = ?', [parseInt(codigo, 10)]);
-            }
-            if (!p) {
-                p = await dbGet('SELECT * FROM propostas WHERE token_publico = ?', [token]);
             }
             if (!p || !tokenConfere(token, p.token_publico)) return naoEncontrada();
             const st = statusLink(p);
@@ -1095,7 +1105,7 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
             if (typeof global.resolverDocumentoContratoMaisAtual === 'function') {
                 documento_contrato_atual = await global.resolverDocumentoContratoMaisAtual(p.id, p).catch(() => null);
             }
-            res.json({ success: true, dados, proposta: p, documento_contrato_atual });
+            res.json({ success: true, dados, proposta: Object.assign({}, p, { codigo: obterCodigoExibPub(p) || p.codigo }), documento_contrato_atual });
         } catch (e) {
             console.error('[PROPOSTA-PUBLICA] Erro ao montar documento assinado:', e.message);
             res.status(500).json({ error: e.message || 'Erro ao carregar documento assinado.' });
@@ -1312,7 +1322,7 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
             const userIdsNotificar = Array.from(new Set([infoAtendente.usuario_id, infoGestor.usuario_id].filter(Boolean)));
             const emailsNotificar = Array.from(new Set([infoAtendente.email, infoGestor.email].filter(Boolean)));
 
-            const numProp = String(p.codigo || p.id || '').trim();
+            const numProp = String(obterCodigoExibPub(p) || p.id || '').trim();
             const cliProp = String(p.cliente_nome || '—').trim();
             const contProp = String(p.contato_nome || '—').trim();
             const linkDiretoProposta = `${baseLink()}/?abrir_proposta=${encodeURIComponent(p.id)}`;
@@ -1379,12 +1389,12 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
         try {
             const { codigo, token } = req.params;
             if (!CODIGO_RE.test(codigo) || !TOKEN_RE.test(token)) return naoEncontrada();
-            let p = await dbGet('SELECT * FROM propostas WHERE codigo = ?', [codigo]);
+            let p = await dbGet('SELECT * FROM propostas WHERE token_publico = ?', [token]);
+            if (!p) {
+                p = await dbGet('SELECT * FROM propostas WHERE codigo = ?', [codigo]);
+            }
             if (!p && /^\d+$/.test(codigo)) {
                 p = await dbGet('SELECT * FROM propostas WHERE CAST(codigo AS INTEGER) = ?', [parseInt(codigo, 10)]);
-            }
-            if (!p) {
-                p = await dbGet('SELECT * FROM propostas WHERE token_publico = ?', [token]);
             }
             if (!p || !tokenConfere(token, p.token_publico)) return naoEncontrada();
             const st = statusLink(p);
