@@ -48293,6 +48293,16 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
     }
 
     if (modoRaw === 'fisico_assinado') {
+      if (typeof global.avaliarDocumentosPfClienteDb === 'function') {
+        const stPfFis = await new Promise((resolve) => {
+          global.avaliarDocumentosPfClienteDb({ clienteNome: propRow.cliente_nome }, (errPf, resPf) => resolve(errPf ? null : resPf));
+        });
+        if (stPfFis && stPfFis.eh_pf && !stPfFis.ok_para_contrato) {
+          return res.status(400).json({
+            error: stPfFis.motivo_pendencia || 'Para cliente Pessoa Física (CPF), é obrigatório anexar o RG/CPF e um Comprovante de Endereço válido (até 6 meses) antes de anexar o contrato assinado.'
+          });
+        }
+      }
       const sitCtrNormUp = String(propRow.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const sitPermitidasFisico = [
         'CONTRATO ENVIADO PARA ASSINATURA',

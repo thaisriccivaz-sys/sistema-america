@@ -1776,7 +1776,7 @@ window.salvarDadosAtuaisContratoAntesUploadPdf = async function() {
     return true;
 };
 
-window.clicarAnexarPdfAssinaturaContrato = function(modo) {
+window.clicarAnexarPdfAssinaturaContrato = async function(modo) {
     if (!_propostasEditandoId) {
         Swal.fire('Atenção', 'Abra um contrato salvo antes de anexar o PDF.', 'warning');
         return;
@@ -1790,6 +1790,10 @@ window.clicarAnexarPdfAssinaturaContrato = function(modo) {
         : 'anexar um PDF de contrato personalizado para assinatura via Assinafy';
     if (typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function') {
         if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, descAcao, modo === 'fisico_assinado')) return;
+    }
+    if (modo === 'fisico_assinado' && typeof window.garantirDocumentosPfAntesDeGerarContrato === 'function') {
+        const okPfFis = await window.garantirDocumentosPfAntesDeGerarContrato(_propostasEditandoId, 'anexar o contrato assinado no sistema');
+        if (!okPfFis) return;
     }
     if (modo === 'assinafy_pdf' && typeof window.iniciarNovoEnvioAssinaturaContrato === 'function') {
         window.iniciarNovoEnvioAssinaturaContrato();
@@ -1818,6 +1822,13 @@ window.uploadPdfAssinaturaContrato = async function(modo, fileList, btnId = '') 
         : 'anexar um PDF de contrato personalizado para assinatura via Assinafy';
     if (typeof window.validarTodosCamposObrigatoriosContratoParaAcao === 'function') {
         if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, descAcao, modo === 'fisico_assinado')) {
+            if (inpEl) inpEl.value = '';
+            return;
+        }
+    }
+    if (modo === 'fisico_assinado' && typeof window.garantirDocumentosPfAntesDeGerarContrato === 'function') {
+        const okPfUp = await window.garantirDocumentosPfAntesDeGerarContrato(_propostasEditandoId, 'anexar o contrato assinado no sistema');
+        if (!okPfUp) {
             if (inpEl) inpEl.value = '';
             return;
         }
@@ -2181,18 +2192,6 @@ window.validarTodosCamposObrigatoriosContratoParaAcao = function(propOverride = 
                     window.abrirModalCadastroCliente(stEndCli.cliente_id, '');
                 }
             });
-            return false;
-        }
-    }
-    if (!jaAssinadoCtr && typeof window.obterEstadoDocumentosPfAtualSync === 'function') {
-        const stPfCtr = window.obterEstadoDocumentosPfAtualSync(propSalva);
-        if (stPfCtr && stPfCtr.eh_pf && !stPfCtr.ok_para_contrato) {
-            Swal.fire({
-                icon: 'warning',
-                title: 'Documentos Obrigatórios — Pessoa Física (CPF)',
-                html: `Para <strong>${_escHtmlProp(nomeAcao)}</strong> de cliente Pessoa Física (CPF), é obrigatório anexar:<br><div style="margin-top:8px;text-align:left;background:#fef2f2;border:1px solid #fecaca;padding:8px 12px;border-radius:8px;color:#991b1b;font-weight:700;font-size:0.84rem;">${(stPfCtr.pendencias || []).map(p => `• ${_escHtmlProp(p)}`).join('<br>')}</div><div style="margin-top:8px;font-size:0.8rem;color:#475569;">Anexe no quadro <strong>Anexos</strong> abaixo (ao salvar no contrato, o documento já fica salvo automaticamente no cadastro do cliente).</div>`
-            });
-            document.getElementById('prop-anexos-pf-obrigatorios-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return false;
         }
     }
@@ -2604,6 +2603,10 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         if (!window.validarTodosCamposObrigatoriosContratoParaAcao(null, 'enviar o contrato para assinatura via Assinafy')) {
             return;
         }
+    }
+    if (ehModoContrato && typeof window.garantirDocumentosPfAntesDeGerarContrato === 'function') {
+        const okPfAssin = await window.garantirDocumentosPfAntesDeGerarContrato(_propostasEditandoId, 'enviar o contrato para assinatura');
+        if (!okPfAssin) return;
     }
     if (ehModoContrato) {
         const propRefEnv = (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null;
@@ -14725,11 +14728,6 @@ window.aprovarPropostaEdicao = async function() {
     if (!_propostasEditandoId || window._propFormEditadoNaoSalvo) {
         Swal.fire('Aviso', 'Salve a proposta antes de aprovar.', 'warning');
         return;
-    }
-    const ehPropostasPluralAprov = Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva());
-    if (!ehPropostasPluralAprov && window._modoTelaComercial !== 'contrato' && typeof window.garantirDocumentosPfAntesDeGerarContrato === 'function') {
-        const okPfAprov = await window.garantirDocumentosPfAntesDeGerarContrato(_propostasEditandoId);
-        if (!okPfAprov) return;
     }
     if (typeof window.carregarCacheDadosQuadroEvento === 'function') {
         await window.carregarCacheDadosQuadroEvento(false);
@@ -44290,21 +44288,21 @@ window.anexarDocumentoPfPeloContrato = async function(categoriaDoc, fileList, bt
     }
 };
 
-window.garantirDocumentosPfAntesDeGerarContrato = async function(propId) {
+window.garantirDocumentosPfAntesDeGerarContrato = async function(propId, acaoLabel = 'enviar o contrato para assinatura') {
     const st = await window.carregarStatusDocumentosPfContrato();
     if (!st || !st.eh_pf || st.ok_para_contrato) return true;
 
     return await new Promise((resolve) => {
         const renderConteudoModalPf = () => {
             const cur = window._statusDocsPfContratoAtual || st;
-            const rgOk = Boolean(cur.tem_rg && cur.rg_atual);
+            const rgOk = Boolean(cur.tem_rg && (cur.rg_atual || (cur.rgs && cur.rgs[0])));
             const compOk = Boolean(cur.tem_comprovante_valido && cur.comprovante_valido_atual);
             const compVenc = Boolean(!compOk && cur.tem_comprovante_vencido && cur.ultimo_comprovante);
             const hist = Array.isArray(cur.historico_comprovantes) ? cur.historico_comprovantes : [];
             return `
                 <div id="swal-pf-docs-wrap" style="text-align:left; font-family:'Inter',sans-serif; font-size:0.84rem; color:#1e293b; text-transform:none;">
                     <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 12px; color:#991b1b; margin-bottom:12px; line-height:1.45;">
-                        Para gerar contrato de cliente <strong>Pessoa Física (CPF)</strong>, é obrigatório ter o <strong>RG/CPF</strong> e um <strong>Comprovante de Endereço</strong> com validade máxima de <strong>6 meses</strong> anexados no cadastro do cliente.
+                        Para <strong>${_escHtmlProp(acaoLabel)}</strong> de cliente <strong>Pessoa Física (CPF)</strong>, é obrigatório ter o <strong>RG/CPF</strong> e um <strong>Comprovante de Endereço</strong> com validade máxima de <strong>6 meses</strong> anexados no cadastro do cliente.
                     </div>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
                         <div style="border:1px solid ${rgOk ? '#86efac' : '#fca5a5'}; background:${rgOk ? '#f0fdf4' : '#fff'}; border-radius:8px; padding:10px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
@@ -44369,14 +44367,14 @@ window.garantirDocumentosPfAntesDeGerarContrato = async function(propId) {
             width: '680px',
             html: renderConteudoModalPf(),
             showCancelButton: true,
-            confirmButtonText: 'Continuar e Gerar Contrato',
+            confirmButtonText: 'Continuar',
             cancelButtonText: 'Cancelar',
             confirmButtonColor: '#1b358f',
             didOpen: () => bindInputsSwalPf(),
             preConfirm: () => {
                 const cur = window._statusDocsPfContratoAtual;
                 if (!cur || !cur.ok_para_contrato) {
-                    Swal.showValidationMessage('Anexe o RG/CPF e um Comprovante de Endereço válido (máx. 6 meses) para gerar o contrato.');
+                    Swal.showValidationMessage('Anexe o RG/CPF e um Comprovante de Endereço válido (máx. 6 meses) para continuar.');
                     return false;
                 }
                 return true;
@@ -44932,17 +44930,9 @@ window.validarRegrasCreditoEEnvioContrato = async function(propIdOpcional = null
         return false;
     }
 
-    if (typeof window.carregarStatusDocumentosPfContrato === 'function') {
-        const stPfEnv = await window.carregarStatusDocumentosPfContrato();
-        if (stPfEnv && stPfEnv.eh_pf && !stPfEnv.ok_para_contrato) {
-            Swal.fire({
-                icon: 'warning',
-                title: 'Documentos Obrigatórios — Pessoa Física (CPF)',
-                html: `Para enviar o contrato de cliente <strong>Pessoa Física (CPF)</strong>, é obrigatório anexar:<br><div style="margin-top:8px;text-align:left;background:#fef2f2;border:1px solid #fecaca;padding:8px 12px;border-radius:8px;color:#991b1b;font-weight:700;font-size:0.84rem;">${(stPfEnv.pendencias || []).map(p => `• ${esc(p)}`).join('<br>')}</div><div style="margin-top:8px;font-size:0.8rem;color:#475569;">Anexe no quadro <strong>Anexos</strong> do contrato (o documento também ficará salvo automaticamente no cadastro do cliente).</div>`
-            });
-            document.getElementById('prop-anexos-pf-obrigatorios-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            return false;
-        }
+    if (typeof window.garantirDocumentosPfAntesDeGerarContrato === 'function') {
+        const okPfEnv = await window.garantirDocumentosPfAntesDeGerarContrato(propId, 'enviar o contrato para assinatura');
+        if (!okPfEnv) return false;
     }
 
     const tipoRaw = document.getElementById('prop-tipo')?.value || (prop && prop.tipo) || '';
