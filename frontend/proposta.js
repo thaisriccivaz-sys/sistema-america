@@ -44474,6 +44474,8 @@ window._bloqueioOsComercialState = {
     ultimaJanelaHora: null,
     ultimaDataRef: null,
     ehGestor: false,
+    popupAbertoGestor: false,
+    modoFiltroAbertoGestor: null,
     ultimoDadosApi: null,
     modoFiltroPopupAtual: null,
     pendenciasAtuais: [],
@@ -44900,6 +44902,8 @@ window.abrirItemPendenteBloqueioOs = function(propId, categoria, temOsGerada) {
     const idNum = Number(propId);
     if (!idNum) return;
     const item = window._buscarItemPendenciaComercialPorId(idNum) || { id: idNum, categoria };
+    window._bloqueioOsComercialState.popupAbertoGestor = false;
+    window._bloqueioOsComercialState.modoFiltroAbertoGestor = null;
     const modal = document.getElementById('modal-bloqueio-os-100pct');
     if (modal) modal.style.display = 'none';
 
@@ -44933,6 +44937,8 @@ window.abrirItemPendenteBloqueioOs = function(propId, categoria, temOsGerada) {
 };
 
 window.fecharPopupBloqueioOsGestor = function() {
+    window._bloqueioOsComercialState.popupAbertoGestor = false;
+    window._bloqueioOsComercialState.modoFiltroAbertoGestor = null;
     const dRef = window._bloqueioOsComercialState.ultimaDataRef || '';
     const jHora = window._bloqueioOsComercialState.ultimaJanelaHora || '';
     if (dRef && jHora) {
@@ -45047,9 +45053,15 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
             : pendenciasExpiradas)
         : [];
 
+    let modal = document.getElementById('modal-bloqueio-os-100pct');
+    const modalJaEstavaVisivel = Boolean(modal && modal.style.display === 'flex');
+
     const reqReabertura = opcoes?.forcarAberturaGestor ? (opcoes.modoFiltro || true) : window._forcarReaberturaGestorProximaBusca;
-    const forcarAberturaGestor = Boolean(reqReabertura);
-    const modoFiltro = typeof reqReabertura === 'string' ? reqReabertura : (opcoes?.modoFiltro || null);
+    const solicitouReaberturaAgora = Boolean(reqReabertura);
+    const manterAbertoAteClicarX = Boolean(ehGestor && (solicitouReaberturaAgora || window._bloqueioOsComercialState.popupAbertoGestor || modalJaEstavaVisivel));
+    const modoFiltro = solicitouReaberturaAgora
+        ? (typeof reqReabertura === 'string' ? reqReabertura : (opcoes?.modoFiltro || null))
+        : (manterAbertoAteClicarX ? window._bloqueioOsComercialState.modoFiltroAbertoGestor : (opcoes?.modoFiltro || null));
     window._forcarReaberturaGestorProximaBusca = false;
 
     window._bloqueioOsComercialState.ehGestor = ehGestor;
@@ -45058,8 +45070,6 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
     window._bloqueioOsComercialState.pendenciasGestorTodas = pendenciasGestorTodas;
     window._bloqueioOsComercialState.pendenciasExpiradasAtuais = pendenciasExpiradas;
     window._bloqueioOsComercialState.pendenciasExpiradasGestorTodas = pendenciasExpiradasGestorTodas;
-
-    let modal = document.getElementById('modal-bloqueio-os-100pct');
 
     if (ehGestor && !pendenciasGestorTodas.length) {
         try { localStorage.removeItem('_gestorBarraPendenciasOsAtiva'); } catch (_) {}
@@ -45074,7 +45084,7 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
     window._bloqueioOsComercialState.ultimaDataRef = dRef;
     window._bloqueioOsComercialState.ultimaJanelaHora = jHora;
 
-    let pendenciasOsAtivas = (ehGestor && forcarAberturaGestor) ? pendenciasGestorTodas : (dados?.em_horario_bloqueio ? pendenciasHorario : []);
+    let pendenciasOsAtivas = (ehGestor && manterAbertoAteClicarX) ? pendenciasGestorTodas : (dados?.em_horario_bloqueio ? pendenciasHorario : []);
     let pendenciasExpAtivas = ehGestor ? pendenciasExpiradasGestorTodas : pendenciasExpiradas;
 
     if (modoFiltro === 'expiradas') {
@@ -45087,6 +45097,8 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
     window._bloqueioOsComercialState.pendenciasAtuais = listaCombinada;
 
     if (!listaCombinada.length) {
+        window._bloqueioOsComercialState.popupAbertoGestor = false;
+        window._bloqueioOsComercialState.modoFiltroAbertoGestor = null;
         if (modal) modal.style.display = 'none';
         window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null;
         window._removerBarraModoResolucaoBloqueioOs();
@@ -45105,7 +45117,7 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
 
     if (dados.pode_fechar_x) {
         try { localStorage.setItem('_gestorBarraPendenciasOsAtiva', '1'); } catch (_) {}
-        if (!forcarAberturaGestor) {
+        if (!manterAbertoAteClicarX) {
             let gestorFechouOs = !pendenciasOsAtivas.length;
             if (pendenciasOsAtivas.length) {
                 try {
@@ -45126,6 +45138,8 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                 return;
             }
         }
+        window._bloqueioOsComercialState.popupAbertoGestor = true;
+        window._bloqueioOsComercialState.modoFiltroAbertoGestor = modoFiltro;
         window._removerBarraTopoPendenciasGestorComercial();
         window._removerBarraTopoExpiradasGestorComercial();
     } else if (window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs(listaCombinada)) {
@@ -45134,6 +45148,11 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
     } else {
         window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null;
         window._removerBarraModoResolucaoBloqueioOs();
+    }
+
+    // Se o popup já está aberto e o usuário está digitando em algum campo dentro dele no momento do polling automático, não recria o DOM
+    if (modalJaEstavaVisivel && !solicitouReaberturaAgora && typeof document !== 'undefined' && document.activeElement && modal.contains && modal.contains(document.activeElement) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+        return;
     }
 
     if (!modal) {
@@ -45191,22 +45210,22 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                 ? 'Abrir Quadro Anexos para Anexar Comprovante e Gerar OS'
                 : (temOsJaCriada ? `Abrir OS Nº ${item.numero_os} e Enviar para a Logística` : 'Abrir Agora para Gerar e Enviar OS'));
         const cardBorderColor = ehExpCard ? '#f59e0b' : ((ehAtrasadoCard || ehHojeCard) ? '#ef4444' : (item.falta_comprovante_pix ? '#fca5a5' : '#cbd5e1'));
-        const miniAvatarResp = window._montarAvatarColaboradorPendenciaHtml(item.responsavel_nome || item.atendente, item.responsavel_foto_url, 24);
+        const miniAvatarResp = window._montarAvatarColaboradorPendenciaHtml(item.responsavel_nome || item.atendente, item.responsavel_foto_url, 26);
 
         return `
             <div style="background:${ehExpCard ? '#fffdf5' : (ehAtrasadoCard ? '#fffafb' : '#ffffff')}; color:#0f172a; border-radius:12px; padding:16px 20px; border:2.5px solid ${cardBorderColor}; box-shadow:0 8px 24px rgba(0,0,0,0.22); display:flex; flex-direction:column; gap:10px;">
                 <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:nowrap;">
-                    <div style="display:flex; flex-direction:column; gap:5px; flex:1 1 0%; min-width:0;">
+                    <div style="display:flex; flex-direction:column; gap:6px; flex:1 1 0%; min-width:0;">
                         <div style="font-size:0.98rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             <span>${esc(rotuloDoc)}</span>
                             ${badgeUrgenciaInicio}
                             ${badgeDiaAnterior}
-                            <span style="background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">
-                                <i class="ph ph-monitor"></i> ${esc(item.tela_origem_nome || (ehExpCard ? 'Comercial → Contratos' : 'Comercial → OS'))}
-                            </span>
-                            <span style="background:#e0e7ff; color:#3730a3; padding:2px 9px 2px 4px; border-radius:999px; font-size:0.73rem; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
+                        </div>
+                        <div style="display:flex; align-items:center;">
+                            <span onclick="window.abrirModalDetalhesPendenciaComercial(${Number(item.id)})" title="Clique para ver detalhes completos da pendência"
+                                style="background:#e0e7ff; color:#3730a3; padding:2px 11px 2px 4px; border-radius:999px; font-size:0.76rem; font-weight:800; display:inline-flex; align-items:center; gap:7px; cursor:pointer;">
                                 ${miniAvatarResp}
-                                <span>Responsável: ${esc(item.responsavel_nome || item.atendente)}</span>
+                                <span>Atendente: ${esc(item.responsavel_nome || item.atendente)}</span>
                             </span>
                         </div>
                         <div style="font-size:0.88rem; font-weight:700; color:#1e293b;">${esc(cliExib)}</div>
@@ -45217,16 +45236,10 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                     </div>
                     <div style="display:flex; flex-direction:column; align-items:flex-end; text-align:right; gap:8px; margin-left:auto; flex-shrink:0;">
                         ${badgeMotivo}
-                        <div style="display:inline-flex; align-items:center; gap:8px; justify-content:flex-end; flex-wrap:nowrap;">
-                            <button type="button" onclick="window.abrirModalDetalhesPendenciaComercial(${Number(item.id)})"
-                                style="background:#1e40af; color:#ffffff; border:none; border-radius:8px; padding:9px 13px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; box-shadow:0 2px 6px rgba(30,64,175,0.28);">
-                                <i class="ph ph-identification-card" style="font-size:1rem;"></i> Ver Detalhes
-                            </button>
-                            <button type="button" onclick="window.abrirItemPendenteBloqueioOs(${Number(item.id)}, '${esc(item.categoria)}', ${temOsJaCriada ? 'true' : 'false'})"
-                                style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.82rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 8px rgba(22,163,74,0.35);">
-                                <i class="ph ph-arrow-square-out" style="font-size:1rem;"></i> ${esc(lblBotaoAbrir)}
-                            </button>
-                        </div>
+                        <button type="button" onclick="window.abrirItemPendenteBloqueioOs(${Number(item.id)}, '${esc(item.categoria)}', ${temOsJaCriada ? 'true' : 'false'})"
+                            style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.82rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 8px rgba(22,163,74,0.35);">
+                            <i class="ph ph-arrow-square-out" style="font-size:1rem;"></i> ${esc(lblBotaoAbrir)}
+                        </button>
                     </div>
                 </div>
 
@@ -45330,9 +45343,7 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
             : `Alerta de Fechamento Operacional (${jHora}:00h) — ${pendenciasOsAtivas.length} OS Pendente(s) de Envio à Logística`);
 
     const subtituloHeaderModal = dados.pode_fechar_x
-        ? (somenteExpiradas
-            ? 'Visão Gestor Comercial: abaixo estão os contratos cujo Período Início expirou sem assinatura do cliente (links Assinafy cancelados automaticamente). Clique em "Ver Detalhes" para ver o responsável e os dados da pendência.'
-            : 'Visão Gestor Comercial: acompanhe abaixo todas as pendências comerciais em aberto. Clique em "Ver Detalhes" em qualquer card para visualizar a tela, o colaborador responsável (com foto) e os dados completos.')
+        ? ''
         : (somenteExpiradas
             ? 'Atenção: o Período Início do(s) contrato(s) abaixo expirou sem assinatura. Atualize o período e reenvie para assinatura, mude para REPROVADO | CANCELADO se não for mais acontecer, ou adie por 1h.'
             : 'Atenção: resolva as pendências abaixo (enviar OS para a Logística ou atualizar/cancelar contrato expirado sem assinatura) ou registre justificativa/adiamento por 1 hora.');
@@ -45347,9 +45358,7 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                     <div style="font-size:1.2rem; font-weight:900; color:#ffffff; letter-spacing:-0.01em;">
                         ${esc(tituloHeaderModal)}
                     </div>
-                    <div style="font-size:0.84rem; color:#cbd5e1; margin-top:2px;">
-                        ${esc(subtituloHeaderModal)}
-                    </div>
+                    ${subtituloHeaderModal ? `<div style="font-size:0.84rem; color:#cbd5e1; margin-top:2px;">${esc(subtituloHeaderModal)}</div>` : ''}
                 </div>
             </div>
             ${dados.pode_fechar_x ? `
