@@ -26488,12 +26488,10 @@ setInterval(() => {
     const SETORES_ORDEM = [
         { id: 'todas', label: 'Todas', icon: 'ph-squares-four' },
         { id: 'comercial', label: 'Comercial', icon: 'ph-handshake' },
-        { id: 'sac', label: 'SAC', icon: 'ph-headset' },
-        { id: 'licencas', label: 'Licenças', icon: 'ph-certificate' },
-        { id: 'candidatos', label: 'Candidatos', icon: 'ph-identification-badge' },
+        { id: 'processos', label: 'Processos', icon: 'ph-headset' },
         { id: 'rh', label: 'RH', icon: 'ph-users' },
         { id: 'logistica', label: 'Logística', icon: 'ph-truck' },
-        { id: 'estoque', label: 'Estoque', icon: 'ph-package' },
+        { id: 'licencas', label: 'Licenças', icon: 'ph-certificate' },
         { id: 'administrativo', label: 'Administrativo', icon: 'ph-buildings' }
     ];
 
@@ -27101,11 +27099,45 @@ setInterval(() => {
                 window.navigateTo('testes-candidatos');
             }
             if (pay.id) {
-                setTimeout(() => {
+                let tentCand = 0;
+                const tentarAbrirCand = () => {
+                    tentCand++;
                     if (typeof window._tcDetalhes === 'function') {
                         window._tcDetalhes(Number(pay.id));
+                        if (document.getElementById('tc-modal') || tentCand >= 10) return;
                     }
-                }, 420);
+                    if (tentCand < 10) setTimeout(tentarAbrirCand, 250);
+                };
+                setTimeout(tentarAbrirCand, 350);
+            }
+            return;
+        }
+
+        if (item.acao_tipo === 'abrir_multa') {
+            const idMulta = Number(pay.id || 0);
+            if (idMulta) {
+                window._multaIdPendenteAbrir = idMulta;
+            }
+            if (typeof window.navigateTo === 'function') {
+                window.navigateTo('logistica-multas');
+            }
+            if (idMulta) {
+                let tentMulta = 0;
+                const tentarAbrirMulta = () => {
+                    tentMulta++;
+                    if (!window._multaIdPendenteAbrir) return;
+                    if (
+                        typeof window.abrirModalGerenciarMulta === 'function' &&
+                        typeof window._temMultaLogisticaCarregada === 'function' &&
+                        window._temMultaLogisticaCarregada(idMulta)
+                    ) {
+                        window._multaIdPendenteAbrir = null;
+                        window.abrirModalGerenciarMulta(idMulta);
+                        return;
+                    }
+                    if (tentMulta < 18) setTimeout(tentarAbrirMulta, 220);
+                };
+                setTimeout(tentarAbrirMulta, 220);
             }
             return;
         }

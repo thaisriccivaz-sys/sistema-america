@@ -14,8 +14,21 @@
     ];
 
     let _candidatos = [];
+    let _filtroNome = "";
     let _dragId = null;
     let _dragStatus = null;
+
+    function _normBuscaCand(s) {
+        return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    }
+    function _escAttrCand(s) {
+        return String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+    function _getCandidatosFiltrados() {
+        const q = _normBuscaCand(_filtroNome);
+        if (!q) return _candidatos;
+        return _candidatos.filter(c => _normBuscaCand(c && c.nome).includes(q));
+    }
 
     const API = (path) => (window.API_URL || "/api").replace(/\/$/, '') + path.replace(/^\/api/, '');
     const token = () => localStorage.getItem("erp_token") || "";
@@ -75,27 +88,72 @@
         } catch(e) { _candidatos = []; }
     }
 
+    function _atualizarTextoBadgeContagem(filtrados) {
+        const total = _candidatos.length;
+        const temFiltro = _normBuscaCand(_filtroNome).length > 0;
+        return temFiltro ? `${filtrados.length} de ${total} candidato(s)` : `${total} candidato(s)`;
+    }
+
+    window._tcFiltrarNome = function(val) {
+        _filtroNome = String(val ?? "");
+        const filtrados = _getCandidatosFiltrados();
+        const colsEl = document.getElementById("tc-kanban-cols");
+        if (colsEl) {
+            colsEl.innerHTML = COLUNAS.map(col => _renderCol(col, filtrados)).join("");
+        }
+        const badgeEl = document.getElementById("tc-count-badge");
+        if (badgeEl) {
+            badgeEl.textContent = _atualizarTextoBadgeContagem(filtrados);
+        }
+        const btnClear = document.getElementById("tc-filtro-clear-btn");
+        if (btnClear) {
+            btnClear.style.display = _filtroNome.trim() ? "inline-flex" : "none";
+        }
+    };
+
+    window._tcLimparFiltroNome = function() {
+        const inp = document.getElementById("tc-filtro-nome");
+        if (inp) {
+            inp.value = "";
+            inp.focus();
+        }
+        window._tcFiltrarNome("");
+    };
+
     function _render() {
         const el = document.getElementById("view-testes-candidatos");
         if (!el) return;
+        const filtrados = _getCandidatosFiltrados();
         el.innerHTML = `
         <div style="padding:16px 20px 0;">
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
                 <h2 style="margin:0;font-size:1.3rem;font-weight:700;color:#1e293b;display:flex;align-items:center;gap:8px;">
                     <i class="ph ph-clipboard-text" style="color:#7c3aed;font-size:1.5rem;"></i> Candidatos
                 </h2>
-                <span style="background:#f3f4f6;border-radius:99px;padding:2px 12px;font-size:0.8rem;color:#64748b;">${_candidatos.length} candidato(s)</span>
+                <span id="tc-count-badge" style="background:#f3f4f6;border-radius:99px;padding:2px 12px;font-size:0.8rem;color:#64748b;">${_atualizarTextoBadgeContagem(filtrados)}</span>
+                <div style="position:relative;min-width:250px;max-width:340px;flex:1 1 250px;">
+                    <i class="ph ph-magnifying-glass" style="position:absolute;left:11px;top:50%;transform:translateY(-50%);color:#64748b;font-size:0.95rem;pointer-events:none;"></i>
+                    <input type="text" id="tc-filtro-nome" value="${_escAttrCand(_filtroNome)}"
+                        oninput="window._tcFiltrarNome(this.value)"
+                        placeholder="Filtrar candidato pelo nome..."
+                        style="width:100%;height:36px;padding:6px 32px 6px 34px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.84rem;background:#ffffff;color:#1e293b;outline:none;box-sizing:border-box;text-transform:none !important;">
+                    <button type="button" id="tc-filtro-clear-btn" onclick="window._tcLimparFiltroNome()" title="Limpar busca"
+                        style="display:${_filtroNome.trim() ? 'inline-flex' : 'none'};position:absolute;right:7px;top:50%;transform:translateY(-50%);background:none;border:none;color:#94a3b8;cursor:pointer;padding:2px;align-items:center;justify-content:center;font-size:0.95rem;">
+                        <i class="ph ph-x-circle"></i>
+                    </button>
+                </div>
                 <button onclick="window._tcNovo()" style="margin-left:auto;background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:0.85rem;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;"><i class="ph ph-plus"></i> Novo Candidato</button>
                 <button onclick="window.initTestesCandidatos()" style="background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;cursor:pointer;color:#64748b;"><i class="ph ph-arrows-clockwise"></i></button>
             </div>
         </div>
-        <div style="display:flex;gap:14px;overflow-x:auto;padding:0 20px 24px;min-height:calc(100vh - 180px);align-items:flex-start;">
-            ${COLUNAS.map(col => _renderCol(col)).join("")}
+        <div id="tc-kanban-cols" style="display:flex;gap:14px;overflow-x:auto;padding:0 20px 24px;min-height:calc(100vh - 180px);align-items:flex-start;">
+            ${COLUNAS.map(col => _renderCol(col, filtrados)).join("")}
         </div>`;
     }
 
-    function _renderCol(col) {
-        const cards = _candidatos.filter(c => c.status === col.id);
+    function _renderCol(col, listaBase) {
+        const base = Array.isArray(listaBase) ? listaBase : _getCandidatosFiltrados();
+        const cards = base.filter(c => c.status === col.id);
         return `<div style="flex-shrink:0;width:230px;background:#f8fafc;border-radius:12px;border:2px solid ${col.cor}22;display:flex;flex-direction:column;"
              ondragover="event.preventDefault()" ondrop="window._tcDrop(event,'${col.id}')">
             <div style="padding:10px 12px;background:${col.cor}11;border-radius:10px 10px 0 0;border-bottom:2px solid ${col.cor}33;display:flex;align-items:center;gap:6px;">
@@ -787,6 +845,9 @@ window._tcSalvEdit = async function(id) {
         try {
             const r = await fetch(API('/api/candidatos-teste/' + id + '/resultado'), { method:"PUT", headers:authH(), body:JSON.stringify({resultado:res}) });
             if (!r.ok) throw new Error((await r.json()).error);
+            if (typeof window.agendarRecalculoBarraPendenciasUnificada === "function") {
+                window.agendarRecalculoBarraPendenciasUnificada(200);
+            }
             await _load(); _render(); window._tcDetalhes(id);
         } catch(e) { Swal.fire({icon:"error", title:"Erro", text:e.message}); }
     };

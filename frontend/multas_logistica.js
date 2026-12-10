@@ -499,6 +499,13 @@ async function carregarMultasLogistica() {
             } else {
                 renderMultasLogistica(container);
             }
+            if (window._multaIdPendenteAbrir) {
+                const idPend = Number(window._multaIdPendenteAbrir);
+                window._multaIdPendenteAbrir = null;
+                if (idPend) {
+                    setTimeout(() => abrirModalGerenciarMulta(idPend), 60);
+                }
+            }
         } else {
             container.innerHTML = '<p style="padding: 1rem; color: red;">Erro ao carregar multas.</p>';
         }
@@ -1338,7 +1345,7 @@ async function salvarNovaMultaLogistica(e) {
 
 
 function abrirModalGerenciarMulta(id, focoMotorista = false) {
-    const multa = multasLogistica.find(m => m.id === id);
+    const multa = multasLogistica.find(m => Number(m.id) === Number(id));
     if (!multa) return;
 
     document.getElementById('modal-gerenciar-multa')?.remove();
@@ -3312,3 +3319,7 @@ function _buildRhMultaDetailsRow(m) {
 }
 
 window._recarregarAbaMultas = carregarMultasLogistica;
+window.abrirModalGerenciarMulta = abrirModalGerenciarMulta;
+window._temMultaLogisticaCarregada = function (id) {
+    return Array.isArray(multasLogistica) && multasLogistica.some(m => Number(m.id) === Number(id));
+};
