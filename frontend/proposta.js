@@ -514,6 +514,29 @@ window.renderBadgeSituacaoContratoHtml = function(sitRaw, mostrarStatusTipo = tr
     </span>`;
 };
 
+window.obterDataHojeBrasiliaIso = function() {
+    try {
+        const s = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    } catch (_) {}
+    return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+};
+
+window.contratoTemPeriodoInicioAtrasadoParaEnvio = function(propOverride = null) {
+    const prop = propOverride || (_propostasEditandoId ? ((_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null) : null);
+    const iniDom = document.getElementById('prop-periodo-ini')?.value || '';
+    const perIni = String(iniDom || (prop && prop.periodo_inicio) || '').trim().slice(0, 10);
+    const hojeIso = window.obterDataHojeBrasiliaIso();
+    const atrasado = Boolean(/^\d{4}-\d{2}-\d{2}$/.test(perIni) && perIni < hojeIso);
+    return {
+        atrasado,
+        periodoInicio: perIni,
+        periodoInicioBr: /^\d{4}-\d{2}-\d{2}$/.test(perIni) ? perIni.split('-').reverse().join('/') : '—',
+        hojeIso,
+        hojeBr: hojeIso.split('-').reverse().join('/')
+    };
+};
+
 window.avaliarBloqueioSituacaoContratoOpcao = function(cfgAlvo, sitAtualRaw) {
     if (!cfgAlvo) return { disabled: false, title: '' };
     const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
@@ -532,6 +555,17 @@ window.avaliarBloqueioSituacaoContratoOpcao = function(cfgAlvo, sitAtualRaw) {
                     motivoOsAtiva: true,
                     numeroOs: propRefOs.numero_os,
                     title: `Já existe a OS Nº ${propRefOs.numero_os} gerada para este contrato. Estorne a OS primeiro para mudar a situação do contrato.`
+                };
+            }
+        }
+        if (['CONTRATO ENVIADO PARA ASSINATURA', 'ENVIADO PARA ASSINATURA DIGITAL', 'ENVIADO PARA ASSINATURA'].includes(alvo)) {
+            const jaAssinado = typeof window.contratoJaEstaAssinadoBloqueadoEdicao === 'function' && window.contratoJaEstaAssinadoBloqueadoEdicao(propRefOs);
+            const infoAtraso = window.contratoTemPeriodoInicioAtrasadoParaEnvio(propRefOs);
+            if (!jaAssinado && infoAtraso.atrasado) {
+                return {
+                    disabled: true,
+                    motivoPeriodoInicioAtrasado: true,
+                    title: `Não é permitido enviar o contrato para assinatura com o Período Início (${infoAtraso.periodoInicioBr}) já atrasado. Atualize o Período Início (enquanto Em Elaboração) e salve primeiro.`
                 };
             }
         }
@@ -703,6 +737,21 @@ window.selecionarFasePropostaCustom = function(valor, disabled, event) {
                 Swal.fire('Situação bloqueada', 'A situação CONTRATO ASSINADO só pode ser selecionada manualmente após o contrato enviado via Assinafy ser assinado (quando estiver em CONTRATO DIGITAL ASSINADO). Para contratos já assinados em PDF, anexe o documento no quadro Assinatura de Contrato.', 'info');
                 return;
             }
+            const valNormEnv = String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+            if (['CONTRATO ENVIADO PARA ASSINATURA', 'ENVIADO PARA ASSINATURA DIGITAL', 'ENVIADO PARA ASSINATURA'].includes(valNormEnv)) {
+                const infoAtr = window.contratoTemPeriodoInicioAtrasadoParaEnvio(propRefOs);
+                if (infoAtr.atrasado) {
+                    const menu = document.getElementById('prop-fase-custom-menu');
+                    if (menu) menu.style.display = 'none';
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Data de Início Atrasada',
+                        html: `Não é permitido enviar o contrato para assinatura com o <strong>Período Início (${_escHtmlProp(infoAtr.periodoInicioBr)})</strong> anterior à data de hoje (<strong>${_escHtmlProp(infoAtr.hojeBr)}</strong>).<br><br>Atualize o <strong>Período Início *</strong> (enquanto o contrato estiver <strong>EM ELABORAÇÃO</strong>) e clique em <strong>Salvar</strong> antes de enviar.`
+                    });
+                    document.getElementById('prop-periodo-ini')?.focus();
+                    return;
+                }
+            }
         }
         return;
     }
@@ -716,6 +765,9 @@ window.selecionarFasePropostaCustom = function(valor, disabled, event) {
     window.atualizarBadgeSituacaoContratoForm(valor);
     if (typeof window.toggleMotivoReprovacao === 'function') {
         window.toggleMotivoReprovacao(valor);
+    }
+    if (window._modoTelaComercial === 'contrato' && typeof window.aplicarBloqueioCamposPropostaNoContrato === 'function') {
+        window.aplicarBloqueioCamposPropostaNoContrato();
     }
     if (typeof window.marcarPropostaComoEditada === 'function') {
         window.marcarPropostaComoEditada({ preservarFase: true });
@@ -1949,6 +2001,24 @@ window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null, 
 window.validarTodosCamposObrigatoriosContratoParaAcao = function(propOverride = null, nomeAcao = 'continuar', exigirEnviado = false) {
     if (window._modoTelaComercial !== 'contrato') return true;
     const propSalva = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
+    const jaAssinadoCtr = typeof window.contratoJaEstaAssinadoBloqueadoEdicao === 'function' && window.contratoJaEstaAssinadoBloqueadoEdicao(propSalva);
+    if (!jaAssinadoCtr && typeof window.contratoTemPeriodoInicioAtrasadoParaEnvio === 'function') {
+        const infoAtraso = window.contratoTemPeriodoInicioAtrasadoParaEnvio(propSalva);
+        const perIniSalvo = String((propSalva && propSalva.periodo_inicio) || '').trim().slice(0, 10);
+        const salvoAtrasado = Boolean(/^\d{4}-\d{2}-\d{2}$/.test(perIniSalvo) && perIniSalvo < infoAtraso.hojeIso);
+        if (infoAtraso.atrasado || salvoAtrasado) {
+            const dtMostrada = infoAtraso.atrasado
+                ? infoAtraso.periodoInicioBr
+                : perIniSalvo.split('-').reverse().join('/');
+            Swal.fire({
+                icon: 'warning',
+                title: 'Data de Início Atrasada',
+                html: `Não é permitido <strong>${_escHtmlProp(nomeAcao)}</strong> quando o <strong>Período Início (${_escHtmlProp(dtMostrada)})</strong> já passou em relação à data de hoje (<strong>${_escHtmlProp(infoAtraso.hojeBr)}</strong>).<br><br>Atualize o <strong>Período Início *</strong> do contrato (enquanto estiver <strong>EM ELABORAÇÃO</strong>) e clique em <strong>Salvar</strong> antes de enviar para assinatura.`
+            });
+            document.getElementById('prop-periodo-ini')?.focus();
+            return false;
+        }
+    }
     const verifTela = window.obterCamposObrigatoriosPendentesProposta(propSalva);
     if (!verifTela.ok) {
         Swal.fire({
@@ -2664,6 +2734,9 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
             await abrirFormProposta(finalId);
             if (ehModoContrato && typeof window.carregarAnexosContratoAtivo === 'function') {
                 await window.carregarAnexosContratoAtivo(finalId, true);
+            }
+            if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
+                window.verificarPendenciasBloqueioOsComercial(true);
             }
             const descTipoPdfEnviado = ehModoContrato
                 ? (modoAssinEnvio === 'assinafy_pdf' ? 'PDF diferenciado anexado ao contrato' : 'PDF do contrato (modelo do sistema)')
@@ -4810,6 +4883,7 @@ window._resetarEstadoMemoriaFormComercial = function(modo) {
     window._modoAssinaturaContratoDraft = null;
     window._propFormEditadoNaoSalvo = false;
     window._propSituacaoContratoAlteradaManualmente = false;
+    window._ultimoPeriodoIniFormValor = document.getElementById('prop-periodo-ini')?.value || '';
     _propRegiaoIdentificada = '';
     window._ultimoClienteNomePropostaAtivo = '';
     window._contratoVinculadoTipoAtivo = '';
@@ -8265,6 +8339,7 @@ function _renderFormPropostaInt() {
     }
     window._propFormEditadoNaoSalvo = false;
     window._propSituacaoContratoAlteradaManualmente = false;
+    window._ultimoPeriodoIniFormValor = document.getElementById('prop-periodo-ini')?.value || '';
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
     }
@@ -8349,25 +8424,20 @@ window.contratoPermiteEditarPeriodoNaTelaContrato = function(tipoOpcional) {
     const propAtu = _propostasEditandoId
         ? ((_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null)
         : null;
-    const raw = (tipoOpcional !== undefined && tipoOpcional !== null && String(tipoOpcional).trim() !== '')
-        ? tipoOpcional
-        : (document.getElementById('prop-tipo')?.value || (propAtu && propAtu.tipo) || '');
-    const rawNorm = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
-    let ef = rawNorm;
-    if (rawNorm === 'INTERVENIENTE') {
-        const tab = String(document.getElementById('prop-tabela')?.value || (propAtu && propAtu.tabela_precos) || '')
-            .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
-        ef = tab || 'OBRA MENSAL';
-    } else if (typeof window.obterTipoEfetivoProposta === 'function') {
-        ef = String(window.obterTipoEfetivoProposta(raw) || rawNorm)
-            .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    if (typeof window.contratoBloqueadoPorOsAtiva === 'function' && window.contratoBloqueadoPorOsAtiva(propAtu)) {
+        return false;
     }
-    return ef.includes('OBRA') || ef.includes('FOSSA');
+    if (typeof window.contratoJaEstaAssinadoBloqueadoEdicao === 'function' && window.contratoJaEstaAssinadoBloqueadoEdicao(propAtu)) {
+        return false;
+    }
+    const sitRaw = document.getElementById('prop-fase')?.value || (propAtu && propAtu.situacao_contrato) || 'EM ELABORAÇÃO';
+    const sitNorm = String(sitRaw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+    return sitNorm === '' || sitNorm === 'EM ELABORACAO';
 };
 
 window.aplicarBloqueioCamposPropostaNoContrato = function() {
     const isCtr = window._modoTelaComercial === 'contrato';
-    const msgAviso = 'Para alterar Produto, Serviço ou Período e Condições, estorne a proposta e faça a alteração na Proposta.';
+    const msgAviso = 'Para alterar Produto, Serviço ou Condições, estorne o contrato na Proposta. O Período do contrato só pode ser editado enquanto estiver EM ELABORAÇÃO.';
     const permiteEditarPeriodoCtr = isCtr && window.contratoPermiteEditarPeriodoNaTelaContrato();
 
     const garantirBannerSomenteLeitura = (bodyEl, idBanner) => {
@@ -8376,7 +8446,7 @@ window.aplicarBloqueioCamposPropostaNoContrato = function() {
         if (banner) banner.remove();
     };
 
-    // 1. Período e Condições (mantendo Instalação editável no Contrato, e Período editável apenas para Obra ou Limpa Fossa)
+    // 1. Período e Condições (mantendo Instalação editável em EM ELABORAÇÃO, e Período editável em TODOS os tipos enquanto EM ELABORAÇÃO)
     const bodyPeriodo = document.getElementById('prop-secao-periodo-body');
     if (bodyPeriodo) {
         garantirBannerSomenteLeitura(bodyPeriodo, 'prop-banner-lock-periodo');
@@ -8426,7 +8496,18 @@ window.aplicarBloqueioCamposPropostaNoContrato = function() {
             if (!isCtr) return;
             const onclickStr = String(el.getAttribute('onclick') || '');
             if (onclickStr.includes('toggleDetalhesDiasProdutoGrid') || onclickStr.includes('toggleDetalhesDiasLimpaFossaGrid')) return;
-            if (el.closest && el.closest('.prop-lf-dias-edit-wrap')) return;
+            if (permiteEditarPeriodoCtr && el.closest && (el.closest('.prop-lf-dias-edit-wrap') || el.closest('.prop-ev-dias-edit-wrap'))) {
+                const spanChip = el.closest('span');
+                const chkComChip = spanChip ? spanChip.querySelector('input[type="checkbox"]') : null;
+                const ehHoraComercialTravada = el.tagName === 'INPUT' && el.type === 'time' && chkComChip && chkComChip.checked;
+                if (!ehHoraComercialTravada) {
+                    el.disabled = false;
+                    el.readOnly = false;
+                    el.style.pointerEvents = '';
+                    el.removeAttribute('title');
+                }
+                return;
+            }
             if (onclickStr.includes('removerProdutoProposta') || onclickStr.includes('removerDiaEventoDeProduto')) {
                 el.style.display = 'none';
                 el.disabled = true;
@@ -12796,18 +12877,46 @@ window.sincronizarMinFiltroPeriodoPropostas = function(corrigirValorInvalido = t
     }
 };
 
+window._deslocarDataIsoPorDias = function(isoDate, deltaDias) {
+    const s = String(isoDate || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isFinite(deltaDias)) return s;
+    const d = new Date(s + 'T12:00:00');
+    if (isNaN(d.getTime())) return s;
+    d.setDate(d.getDate() + Math.trunc(deltaDias));
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+};
+
 window.onChangePeriodoInicioProposta = function() {
+    const iniEl = document.getElementById('prop-periodo-ini');
+    const fimEl = document.getElementById('prop-periodo-fim');
+    const diasEl = document.getElementById('prop-dias');
+    const tipoAtual = document.getElementById('prop-tipo')?.value || '';
+    const newIni = String(iniEl?.value || '').trim().slice(0, 10);
+    const oldIni = String(window._ultimoPeriodoIniFormValor || '').trim().slice(0, 10);
+    let deltaDiasCtr = 0;
+    if (window._modoTelaComercial === 'contrato' && /^\d{4}-\d{2}-\d{2}$/.test(newIni) && /^\d{4}-\d{2}-\d{2}$/.test(oldIni) && newIni !== oldIni) {
+        deltaDiasCtr = Math.round((new Date(newIni + 'T12:00:00') - new Date(oldIni + 'T12:00:00')) / 86400000);
+        const diasPadraoCheck = typeof window.obterDiasContratoPadraoPorTipo === 'function'
+            ? window.obterDiasContratoPadraoPorTipo(tipoAtual)
+            : null;
+        if (deltaDiasCtr !== 0 && diasPadraoCheck === null && fimEl && /^\d{4}-\d{2}-\d{2}$/.test(String(fimEl.value || '').trim().slice(0, 10))) {
+            const novoFimShift = window._deslocarDataIsoPorDias(fimEl.value, deltaDiasCtr);
+            fimEl.value = novoFimShift < newIni ? newIni : novoFimShift;
+        }
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(newIni)) {
+        window._ultimoPeriodoIniFormValor = newIni;
+    }
+
     window.sincronizarMinPeriodoFimProposta(true);
     if (typeof window.calcularValidadePropostaPorTipo === 'function') window.calcularValidadePropostaPorTipo();
     if (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) {
         window.calcularDiasContrato();
         return;
     }
-    const tipoAtual = document.getElementById('prop-tipo')?.value || '';
     const diasPadrao = typeof window.obterDiasContratoPadraoPorTipo === 'function'
         ? window.obterDiasContratoPadraoPorTipo(tipoAtual)
         : null;
-    const diasEl = document.getElementById('prop-dias');
     if (diasPadrao !== null && diasEl) {
         const diasAtualCtr = parseInt(diasEl.value || 0, 10);
         if (!(window._modoTelaComercial === 'contrato' && diasAtualCtr > 0)) {
@@ -12817,7 +12926,6 @@ window.onChangePeriodoInicioProposta = function() {
         if (typeof window.sincronizarDiasEventoComPeriodoProposta === 'function') window.sincronizarDiasEventoComPeriodoProposta();
         return;
     }
-    const fimEl = document.getElementById('prop-periodo-fim');
     const diasVal = parseInt(diasEl?.value || 0, 10);
     if (fimEl && fimEl.value) {
         window.calcularDiasContrato();
@@ -12826,6 +12934,66 @@ window.onChangePeriodoInicioProposta = function() {
     } else {
         window.calcularDiasContrato();
         window.calcularFimContrato();
+    }
+
+    if (window._modoTelaComercial === 'contrato' && deltaDiasCtr !== 0 && /^\d{4}-\d{2}-\d{2}$/.test(newIni)) {
+        const fimRef = String(fimEl?.value || newIni).trim().slice(0, 10) || newIni;
+        const clampIso = (dt) => (dt < newIni ? newIni : (dt > fimRef ? fimRef : dt));
+        const usaEv = typeof window.tipoPropostaUsaDiasEvento === 'function' && window.tipoPropostaUsaDiasEvento(tipoAtual);
+        const ehLf = typeof window.tipoPropostaEhLimpaFossa === 'function' && window.tipoPropostaEhLimpaFossa(tipoAtual);
+        if (usaEv && Array.isArray(window._propProdutosAdicionados)) {
+            window._propProdutosAdicionados.forEach(p => {
+                if (!p || !Array.isArray(p.dias_evento) || !p.dias_evento.length) return;
+                const usados = new Set();
+                p.dias_evento = p.dias_evento.map(entry => {
+                    const parsed = typeof window._parseDiasEventoItem === 'function'
+                        ? window._parseDiasEventoItem(entry)
+                        : { data: String(entry || '').trim().split(' ')[0], horario: String(entry || '').trim().split(' ').slice(1).join(' ') };
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(parsed.data || '')) return entry;
+                    let novaDt = clampIso(window._deslocarDataIsoPorDias(parsed.data, deltaDiasCtr));
+                    while (usados.has(novaDt) && novaDt < fimRef) {
+                        const cand = window._deslocarDataIsoPorDias(novaDt, 1);
+                        if (cand > fimRef) break;
+                        novaDt = cand;
+                    }
+                    usados.add(novaDt);
+                    return parsed.horario ? `${novaDt} ${parsed.horario}` : novaDt;
+                });
+            });
+            if (Array.isArray(window._propDiasEventoSelecionados) && window._propDiasEventoSelecionados.length > 0) {
+                const novoMapaHor = {};
+                const novosSel = [];
+                window._propDiasEventoSelecionados.forEach(dtOld => {
+                    const baseOld = String(dtOld || '').trim().slice(0, 10);
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(baseOld)) return;
+                    const dtNew = clampIso(window._deslocarDataIsoPorDias(baseOld, deltaDiasCtr));
+                    if (!novosSel.includes(dtNew)) novosSel.push(dtNew);
+                    if (window._propDiasEventoHorarios && window._propDiasEventoHorarios[baseOld]) {
+                        novoMapaHor[dtNew] = window._propDiasEventoHorarios[baseOld];
+                    }
+                });
+                window._propDiasEventoSelecionados = novosSel.sort();
+                if (Object.keys(novoMapaHor).length > 0) window._propDiasEventoHorarios = novoMapaHor;
+            }
+        } else if (ehLf && Array.isArray(window._propProdutosAdicionados)) {
+            window._propProdutosAdicionados.forEach(p => {
+                if (!p) return;
+                const origArr = Array.isArray(p.dias_limpa_fossa) && p.dias_limpa_fossa.length
+                    ? p.dias_limpa_fossa
+                    : (Array.isArray(p.dias_evento) ? p.dias_evento : []);
+                if (!origArr.length) return;
+                const shifted = origArr.map(entry => {
+                    const parts = String(entry || '').trim().split(/\s+/);
+                    const d0 = parts[0] || '';
+                    const rest = parts.slice(1).join(' ');
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(d0)) return entry;
+                    const dNew = clampIso(window._deslocarDataIsoPorDias(d0, deltaDiasCtr));
+                    return rest ? `${dNew} ${rest}` : dNew;
+                });
+                p.dias_limpa_fossa = shifted;
+                p.dias_evento = [...shifted];
+            });
+        }
     }
     if (typeof window.sincronizarDiasEventoComPeriodoProposta === 'function') window.sincronizarDiasEventoComPeriodoProposta();
 };
@@ -13159,6 +13327,22 @@ window.salvarPropostaNova = async function() {
                 window.atualizarBadgeSituacaoContratoForm('EM ELABORAÇÃO');
             }
         }
+        const sitFinalCheckNorm = String(fase || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+        if (['CONTRATO ENVIADO PARA ASSINATURA', 'ENVIADO PARA ASSINATURA DIGITAL', 'ENVIADO PARA ASSINATURA'].includes(sitFinalCheckNorm)) {
+            const jaAssinadoSalvar = typeof window.contratoJaEstaAssinadoBloqueadoEdicao === 'function' && window.contratoJaEstaAssinadoBloqueadoEdicao(propExistAssinafy);
+            if (!jaAssinadoSalvar && typeof window.contratoTemPeriodoInicioAtrasadoParaEnvio === 'function') {
+                const infoAtrSalvar = window.contratoTemPeriodoInicioAtrasadoParaEnvio(propExistAssinafy);
+                if (infoAtrSalvar.atrasado) {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Data de Início Atrasada',
+                        html: `Não é permitido colocar o contrato em <strong>${_escHtmlProp(fase)}</strong> com o <strong>Período Início (${_escHtmlProp(infoAtrSalvar.periodoInicioBr)})</strong> anterior à data de hoje (<strong>${_escHtmlProp(infoAtrSalvar.hojeBr)}</strong>).<br><br>Mantenha em <strong>EM ELABORAÇÃO</strong>, atualize o <strong>Período Início *</strong> e salve antes de enviar para assinatura.`
+                    });
+                    document.getElementById('prop-periodo-ini')?.focus();
+                    return;
+                }
+            }
+        }
     }
     if (_propostasEditandoId && window._modoTelaComercial !== 'contrato' && !(window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(tipo))) {
         const fNormSalvar = String(fase || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
@@ -13231,6 +13415,21 @@ window.salvarPropostaNova = async function() {
                 if (faltaHorarioNoItem) {
                     alert('O produto "' + (p.produto || p.descricao || '') + '" tem diária sem horário completo (de ... até ...) ou "Horário comercial". Preencha o horário ou marque "Horário comercial" em cada dia na linha do produto.');
                     return;
+                }
+                if (typeof window.diaEstaDentroDoPeriodoProposta === 'function') {
+                    const entryFora = dItem.find(entry => {
+                        const parsed = window._parseDiasEventoItem(entry);
+                        return parsed.data && !window.diaEstaDentroDoPeriodoProposta(parsed.data);
+                    });
+                    if (entryFora) {
+                        const dtForaIso = window._parseDiasEventoItem(entryFora).data || '';
+                        const dtForaBr = dtForaIso.includes('-') ? dtForaIso.split('-').reverse().join('/') : dtForaIso;
+                        const perAtu = typeof window.obterIntervaloPeriodoProposta === 'function' ? window.obterIntervaloPeriodoProposta() : { ini: '', fim: '' };
+                        const iniBr = perAtu.ini ? perAtu.ini.split('-').reverse().join('/') : '—';
+                        const fimBr = perAtu.fim ? perAtu.fim.split('-').reverse().join('/') : '—';
+                        alert('A diária (' + dtForaBr + ') do produto "' + (p.produto || p.descricao || '') + '" está fora do Período do Contrato (' + iniBr + ' até ' + fimBr + '). Ajuste a diária na linha do produto.');
+                        return;
+                    }
                 }
                 p.dias_evento = dItem.map(entry => {
                     const parsed = window._parseDiasEventoItem(entry);
@@ -13642,6 +13841,9 @@ window.confirmarSalvarProposta = async function(shouldPrint = false) {
                 _propostasEditandoId = finalId;
                 await abrirFormProposta(finalId);
             }
+            if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
+                window.verificarPendenciasBloqueioOsComercial(true);
+            }
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso(ehModoContratoSalvar
                     ? 'Contrato atualizado com sucesso!'
@@ -13775,6 +13977,21 @@ window.estornarPropostaEdicao = async function() {
                 if (faltaHorarioNoItem) {
                     alert('O produto "' + (p.produto || p.descricao || '') + '" tem diária sem horário completo (de ... até ...) ou "Horário comercial". Preencha o horário ou marque "Horário comercial" em cada dia na linha do produto.');
                     return;
+                }
+                if (typeof window.diaEstaDentroDoPeriodoProposta === 'function') {
+                    const entryFora = dItem.find(entry => {
+                        const parsed = window._parseDiasEventoItem(entry);
+                        return parsed.data && !window.diaEstaDentroDoPeriodoProposta(parsed.data);
+                    });
+                    if (entryFora) {
+                        const dtForaIso = window._parseDiasEventoItem(entryFora).data || '';
+                        const dtForaBr = dtForaIso.includes('-') ? dtForaIso.split('-').reverse().join('/') : dtForaIso;
+                        const perAtu = typeof window.obterIntervaloPeriodoProposta === 'function' ? window.obterIntervaloPeriodoProposta() : { ini: '', fim: '' };
+                        const iniBr = perAtu.ini ? perAtu.ini.split('-').reverse().join('/') : '—';
+                        const fimBr = perAtu.fim ? perAtu.fim.split('-').reverse().join('/') : '—';
+                        alert('A diária (' + dtForaBr + ') do produto "' + (p.produto || p.descricao || '') + '" está fora do Período do Contrato (' + iniBr + ' até ' + fimBr + '). Ajuste a diária na linha do produto.');
+                        return;
+                    }
                 }
                 p.dias_evento = dItem.map(entry => {
                     const parsed = window._parseDiasEventoItem(entry);
@@ -15382,6 +15599,7 @@ window._marcarContratoComoEnviadoAssinaturaAuto = function(propId, sincronizarSe
             const sAtu = normSit(pObj.situacao_contrato);
             if (!['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'ENVIADO PARA ASSINATURA DIGITAL', 'ADITIVO ADICIONADO'].includes(sAtu)) {
                 pObj.situacao_contrato = 'CONTRATO ENVIADO PARA ASSINATURA';
+            pObj.contrato_expirado_sem_assinatura = 0;
                 const selFase = document.getElementById('prop-fase');
                 if (selFase && Number(_propostasEditandoId) === Number(idAlvo)) {
                     if (typeof window.atualizarBadgeSituacaoContratoForm === 'function') {
@@ -15405,7 +15623,14 @@ window._marcarContratoComoEnviadoAssinaturaAuto = function(propId, sincronizarSe
                 mudar_situacao_enviado: true,
                 acao: acao || 'Contrato Enviado',
                 detalhe: detalhe || acao || 'Contrato enviado para assinatura'
-            });
+            }).then(() => {
+                if (typeof window.renderizarAvisoContratoExpiradoSemAssinatura === 'function') {
+                    window.renderizarAvisoContratoExpiradoSemAssinatura();
+                }
+                if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
+                    window.verificarPendenciasBloqueioOsComercial(true);
+                }
+            }).catch(() => {});
         } catch (_) {}
     }
 };
@@ -37682,7 +37907,78 @@ window.obterStatusOsPendenteLogisticaContrato = function(propOpcional = null, li
     };
 };
 
+window.focarCampoPeriodoInicioContrato = function() {
+    if (!window._contratoSecoesAbertas) window._contratoSecoesAbertas = {};
+    window._contratoSecoesAbertas.periodo = true;
+    const bodyPer = document.getElementById('prop-secao-periodo-body');
+    if (bodyPer && bodyPer.style.display === 'none') {
+        bodyPer.style.display = 'block';
+    }
+    const inp = document.getElementById('prop-periodo-ini');
+    if (inp) {
+        inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => inp.focus(), 180);
+    }
+};
+
+window.renderizarAvisoContratoExpiradoSemAssinatura = function(propOpcional = null) {
+    const prev = document.getElementById('prop-banner-contrato-expirado-sem-assinatura');
+    if (prev) prev.remove();
+    if (window._modoTelaComercial !== 'contrato' || !_propostasEditandoId) return;
+
+    const prop = propOpcional || ((_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null);
+    if (!prop) return;
+    if (typeof window.contratoJaEstaAssinadoBloqueadoEdicao === 'function' && window.contratoJaEstaAssinadoBloqueadoEdicao(prop)) return;
+
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const sitNorm = norm(document.getElementById('prop-fase')?.value || prop.situacao_contrato || '');
+    if (sitNorm.includes('CANCELAD') || sitNorm.includes('REPROVAD') || sitNorm.includes('ESTORNAD') || sitNorm.includes('ENCERRAD')) return;
+
+    const flagExpirou = Number(prop.contrato_expirado_sem_assinatura) === 1;
+    const infoAtr = typeof window.contratoTemPeriodoInicioAtrasadoParaEnvio === 'function'
+        ? window.contratoTemPeriodoInicioAtrasadoParaEnvio(prop)
+        : { atrasado: false, periodoInicioBr: '' };
+
+    if (!flagExpirou && !infoAtr.atrasado) return;
+
+    const formEl = document.getElementById('form-proposta');
+    if (!formEl) return;
+
+    const dtAntRaw = String(prop.contrato_expirado_periodo_anterior || prop.periodo_inicio || '').trim().slice(0, 10);
+    const dtAntBr = /^\d{4}-\d{2}-\d{2}$/.test(dtAntRaw) ? dtAntRaw.split('-').reverse().join('/') : (infoAtr.periodoInicioBr || '—');
+    const jaAtualizouDataNaTelaOuBanco = flagExpirou && !infoAtr.atrasado;
+
+    const seloPrincipal = flagExpirou
+        ? '⚠️ DATA DE INÍCIO EXPIROU SEM ASSINATURA — ATUALIZE O PERÍODO PARA REENVIAR'
+        : `⚠️ DATA DE INÍCIO JÁ PASSOU (${_escHtmlProp(infoAtr.periodoInicioBr)}) — ATUALIZE O PERÍODO PARA PODER ENVIAR PARA ASSINATURA`;
+
+    const subTexto = flagExpirou
+        ? (jaAtualizouDataNaTelaOuBanco
+            ? `O link de assinatura anterior (Período Início ${_escHtmlProp(dtAntBr)}) foi cancelado automaticamente. Salve a nova data e reenvie o contrato para assinatura — ou mude a situação para REPROVADO | CANCELADO se a locação não for mais acontecer.`
+            : `O Período Início (${_escHtmlProp(dtAntBr)}) passou sem assinatura do cliente e o link anterior no Assinafy foi cancelado automaticamente. Atualize o Período Início, salve e reenvie para assinatura (ou altere para REPROVADO | CANCELADO).`)
+        : 'Enquanto o Período Início estiver anterior à data de hoje, o sistema não permite enviar o contrato para assinatura.';
+
+    const banner = document.createElement('div');
+    banner.id = 'prop-banner-contrato-expirado-sem-assinatura';
+    banner.style.cssText = 'background:#fef2f2; border:2px solid #dc2626; color:#991b1b; border-radius:9px; padding:0.7rem 0.95rem; margin-bottom:0.65rem; font-size:0.81rem; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; box-shadow:0 3px 10px rgba(220,38,38,0.14);';
+    banner.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:260px;">
+            <div style="font-weight:900; color:#b91c1c; font-size:0.84rem; letter-spacing:0.01em;">${seloPrincipal}</div>
+            <div style="font-weight:600; color:#7f1d1d; font-size:0.77rem; line-height:1.35;">${subTexto}</div>
+        </div>
+        <button type="button" onclick="window.focarCampoPeriodoInicioContrato()"
+            style="background:#dc2626; color:#ffffff; border:none; padding:6px 13px; border-radius:6px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; box-shadow:0 2px 6px rgba(220,38,38,0.3);">
+            <i class="ph ph-calendar-plus" style="font-size:0.95rem;"></i> Atualizar Período
+        </button>
+    `;
+
+    formEl.insertBefore(banner, formEl.firstChild);
+};
+
 window.renderizarAvisoContratoSemOsLogistica = function(propOpcional = null, listaOsOpcional = null) {
+    if (typeof window.renderizarAvisoContratoExpiradoSemAssinatura === 'function') {
+        window.renderizarAvisoContratoExpiradoSemAssinatura(propOpcional);
+    }
     const prevBanner = document.getElementById('prop-banner-aviso-os-pendente-logistica');
     if (prevBanner) prevBanner.remove();
 
@@ -44167,7 +44463,10 @@ window.imprimirRelatorioCreditHub = function() {
 };
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BLOQUEIO DE TELA 100% ÀS 16h, 17h E 18h — OS COMERCIAL PENDENTE DE ENVIO
+   BLOQUEIO DE TELA E ALERTAS DO COMERCIAL:
+   1) OS / COMPROVANTE PIX PENDENTES (BARRA VERMELHA DO GESTOR)
+   2) CONTRATOS COM DATA DE INÍCIO EXPIRADA SEM ASSINATURA (BARRA AMARELA DO GESTOR + ADIAR 1H)
+   3) POPUP "VER DETALHES" COM TELA, COLABORADOR RESPONSÁVEL (COM FOTO) E DADOS DA PENDÊNCIA
    ═══════════════════════════════════════════════════════════════════════════ */
 window._bloqueioOsComercialState = {
     verificando: false,
@@ -44176,8 +44475,36 @@ window._bloqueioOsComercialState = {
     ultimaDataRef: null,
     ehGestor: false,
     ultimoDadosApi: null,
+    modoFiltroPopupAtual: null,
     pendenciasAtuais: [],
-    pendenciasGestorTodas: []
+    pendenciasGestorTodas: [],
+    pendenciasExpiradasAtuais: [],
+    pendenciasExpiradasGestorTodas: []
+};
+
+window._obterIniciaisColaboradorPendencia = function(nome) {
+    const partes = String(nome || '').trim().split(/\s+/).filter(Boolean);
+    if (!partes.length) return 'AR';
+    if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+    return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+};
+
+window._montarAvatarColaboradorPendenciaHtml = function(nome, fotoUrl, tamanhoPx = 56) {
+    const esc = _escHtmlProp;
+    const iniciais = esc(window._obterIniciaisColaboradorPendencia(nome));
+    const urlLimpa = String(fotoUrl || '').trim();
+    const sz = Number(tamanhoPx) || 56;
+    const fontSz = Math.max(11, Math.round(sz * 0.36));
+    if (!urlLimpa) {
+        return `<div style="width:${sz}px; height:${sz}px; border-radius:999px; background:linear-gradient(135deg, #1e3a8a, #3b82f6); color:#ffffff; font-size:${fontSz}px; font-weight:900; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; border:2px solid #dbeafe; box-shadow:0 2px 8px rgba(30,58,138,0.22);">${iniciais}</div>`;
+    }
+    return `<div style="position:relative; width:${sz}px; height:${sz}px; border-radius:999px; overflow:hidden; flex-shrink:0; border:2px solid #93c5fd; box-shadow:0 2px 8px rgba(30,58,138,0.22); background:linear-gradient(135deg, #1e3a8a, #3b82f6); display:inline-flex; align-items:center; justify-content:center;">
+        <span style="color:#ffffff; font-size:${fontSz}px; font-weight:900; line-height:1;">${iniciais}</span>
+        <img src="${esc(urlLimpa)}" alt="${esc(nome || 'Colaborador')}"
+            onload="this.style.opacity='1';"
+            onerror="this.style.display='none';"
+            style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition:opacity 0.15s ease;">
+    </div>`;
 };
 
 window._ajustarOffsetTopoBarraGestorComercial = function(alturaPx) {
@@ -44192,10 +44519,81 @@ window._ajustarOffsetTopoBarraGestorComercial = function(alturaPx) {
     }
 };
 
+window._garantirStackBannersGestorComercial = function() {
+    let stack = document.getElementById('stack-banners-gestor-comercial');
+    const host = document.querySelector('.main-wrapper') || document.body;
+    if (!stack) {
+        stack = document.createElement('div');
+        stack.id = 'stack-banners-gestor-comercial';
+        stack.style.cssText = 'position:sticky; top:0; left:0; right:0; z-index:1005; display:flex; flex-direction:column; width:100%; box-sizing:border-box;';
+        host.insertBefore(stack, host.firstChild);
+    }
+    return stack;
+};
+
+window._recalcularOffsetStackBannersGestorComercial = function() {
+    const stack = document.getElementById('stack-banners-gestor-comercial');
+    if (!stack || !stack.children.length) {
+        if (stack) stack.remove();
+        window._ajustarOffsetTopoBarraGestorComercial(0);
+        return;
+    }
+    const hTotal = stack.offsetHeight || (stack.children.length * 40);
+    window._ajustarOffsetTopoBarraGestorComercial(hTotal);
+};
+
 window._removerBarraTopoPendenciasGestorComercial = function() {
     const bar = document.getElementById('banner-pendencias-gestor-comercial');
     if (bar) bar.remove();
-    window._ajustarOffsetTopoBarraGestorComercial(0);
+    window._recalcularOffsetStackBannersGestorComercial();
+};
+
+window._removerBarraTopoExpiradasGestorComercial = function() {
+    const bar = document.getElementById('banner-pendencias-expiradas-gestor-comercial');
+    if (bar) bar.remove();
+    window._recalcularOffsetStackBannersGestorComercial();
+};
+
+window._atualizarBarraTopoExpiradasGestorComercial = function(listaExpiradas) {
+    const lista = Array.isArray(listaExpiradas) ? listaExpiradas : [];
+    if (!lista.length) {
+        window._removerBarraTopoExpiradasGestorComercial();
+        return;
+    }
+    const stack = window._garantirStackBannersGestorComercial();
+    let bar = document.getElementById('banner-pendencias-expiradas-gestor-comercial');
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'banner-pendencias-expiradas-gestor-comercial';
+        bar.style.cssText = 'background:linear-gradient(90deg, #fef08a 0%, #fde047 50%, #facc15 100%); color:#713f12; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-family:Inter,sans-serif; font-size:0.81rem; font-weight:800; box-shadow:0 2px 10px rgba(202,138,4,0.25); border-bottom:1.5px solid #eab308; box-sizing:border-box;';
+        stack.appendChild(bar);
+    }
+
+    const total = lista.length;
+    const adiados1h = lista.filter(p => p && p.justificativa_ativa_1h).length;
+    const pillAdiados = adiados1h > 0
+        ? `<span style="background:#ffffff; color:#92400e; border:1px solid #f59e0b; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;">⏰ ${adiados1h} adiado(s) por 1h pelo atendente</span>`
+        : '';
+
+    bar.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; line-height:1.35;">
+            <i class="ph ph-warning" style="font-size:1.15rem; color:#b45309; flex-shrink:0;"></i>
+            <span>Aviso Gestor Comercial: há <strong>${total}</strong> ${total === 1 ? 'contrato com data de início expirada sem assinatura' : 'contratos com data de início expirada sem assinatura'} aguardando atualização de período ou cancelamento.</span>
+            ${pillAdiados}
+        </div>
+        <div style="display:inline-flex; align-items:center; gap:7px; flex-shrink:0;">
+            ${total === 1 ? `<button type="button" onclick="window.abrirModalDetalhesPendenciaComercial(${Number(lista[0].id)})"
+                style="background:#713f12; color:#fef9c3; border:none; border-radius:6px; padding:5px 12px; font-size:0.75rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px;">
+                <i class="ph ph-identification-card" style="font-size:0.95rem;"></i> Ver Detalhes
+            </button>` : ''}
+            <button type="button" onclick="window.reabrirPopupPendenciasGestorComercial('expiradas')"
+                style="background:#ffffff; color:#713f12; border:1.5px solid #ca8a04; border-radius:6px; padding:5px 13px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; box-shadow:0 1px 3px rgba(0,0,0,0.12);">
+                <i class="ph ph-list-magnifying-glass" style="font-size:0.95rem;"></i> Ver Pendências (${total})
+            </button>
+        </div>
+    `;
+
+    window._recalcularOffsetStackBannersGestorComercial();
 };
 
 window._atualizarBarraTopoPendenciasGestorComercial = function(listaPendencias) {
@@ -44205,13 +44603,13 @@ window._atualizarBarraTopoPendenciasGestorComercial = function(listaPendencias) 
         return;
     }
 
+    const stack = window._garantirStackBannersGestorComercial();
     let bar = document.getElementById('banner-pendencias-gestor-comercial');
-    const host = document.querySelector('.main-wrapper') || document.body;
     if (!bar) {
         bar = document.createElement('div');
         bar.id = 'banner-pendencias-gestor-comercial';
-        bar.style.cssText = 'position:sticky; top:0; left:0; right:0; z-index:1005; background:linear-gradient(90deg, #991b1b 0%, #dc2626 50%, #991b1b 100%); color:#ffffff; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-family:Inter,sans-serif; font-size:0.81rem; font-weight:700; box-shadow:0 3px 12px rgba(153,27,27,0.32); border-bottom:1px solid rgba(255,255,255,0.2); box-sizing:border-box;';
-        host.insertBefore(bar, host.firstChild);
+        bar.style.cssText = 'background:linear-gradient(90deg, #991b1b 0%, #dc2626 50%, #991b1b 100%); color:#ffffff; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-family:Inter,sans-serif; font-size:0.81rem; font-weight:700; box-shadow:0 3px 12px rgba(153,27,27,0.32); border-bottom:1px solid rgba(255,255,255,0.2); box-sizing:border-box;';
+        stack.insertBefore(bar, stack.firstChild);
     }
 
     const total = lista.length;
@@ -44252,23 +44650,190 @@ window._atualizarBarraTopoPendenciasGestorComercial = function(listaPendencias) 
             ${pillCriticoHtml}
             ${pillMotivosJustifHtml}
         </div>
-        <button type="button" onclick="window.reabrirPopupPendenciasGestorComercial()"
+        <button type="button" onclick="window.reabrirPopupPendenciasGestorComercial('os')"
             style="background:#ffffff; color:#991b1b; border:none; border-radius:6px; padding:5px 13px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; box-shadow:0 1px 4px rgba(0,0,0,0.18);">
             <i class="ph ph-list-magnifying-glass" style="font-size:0.95rem;"></i> Ver Pendências (${total})
         </button>
     `;
 
-    const hReal = bar.offsetHeight || 40;
-    window._ajustarOffsetTopoBarraGestorComercial(hReal);
+    window._recalcularOffsetStackBannersGestorComercial();
 };
 
-window.reabrirPopupPendenciasGestorComercial = function() {
+window.reabrirPopupPendenciasGestorComercial = function(modoFiltro = null) {
     if (window._bloqueioOsComercialState.ultimoDadosApi) {
-        window.renderizarModalBloqueioOs100Pct(window._bloqueioOsComercialState.ultimoDadosApi, { forcarAberturaGestor: true });
+        window.renderizarModalBloqueioOs100Pct(window._bloqueioOsComercialState.ultimoDadosApi, { forcarAberturaGestor: true, modoFiltro });
     } else {
-        window._forcarReaberturaGestorProximaBusca = true;
+        window._forcarReaberturaGestorProximaBusca = modoFiltro || true;
         window.verificarPendenciasBloqueioOsComercial(true);
     }
+};
+
+window._buscarItemPendenciaComercialPorId = function(propId) {
+    const idNum = Number(propId);
+    const st = window._bloqueioOsComercialState || {};
+    const todasFontes = [
+        ...(Array.isArray(st.pendenciasExpiradasGestorTodas) ? st.pendenciasExpiradasGestorTodas : []),
+        ...(Array.isArray(st.pendenciasExpiradasAtuais) ? st.pendenciasExpiradasAtuais : []),
+        ...(Array.isArray(st.pendenciasGestorTodas) ? st.pendenciasGestorTodas : []),
+        ...(Array.isArray(st.pendenciasAtuais) ? st.pendenciasAtuais : [])
+    ];
+    return todasFontes.find(p => p && Number(p.id) === idNum) || null;
+};
+
+window.fecharModalDetalhesPendenciaComercial = function() {
+    const m = document.getElementById('modal-detalhes-pendencia-comercial');
+    if (m) m.remove();
+};
+
+window.abrirModalDetalhesPendenciaComercial = function(propId) {
+    const item = window._buscarItemPendenciaComercialPorId(propId);
+    if (!item) return;
+    window.fecharModalDetalhesPendenciaComercial();
+
+    const esc = _escHtmlProp;
+    const ehExpirada = item.tipo_pendencia === 'assinatura_expirada';
+    const cliExib = typeof window.formatarNomeClienteComIcone === 'function'
+        ? window.formatarNomeClienteComIcone(item.cliente_nome || '')
+        : (item.cliente_nome || '—');
+    const rotuloDoc = item.categoria === 'aditivo'
+        ? `Aditivo Nº ${item.codigo_proposta} · Contrato Base Nº ${String(item.contrato || '').padStart(2, '0')}`
+        : (item.contrato ? `Contrato Nº ${String(item.contrato).padStart(2, '0')} (Proposta Nº ${item.codigo_proposta})` : `Proposta Nº ${item.codigo_proposta}`);
+    const fmtDt = (iso) => (iso && /^\d{4}-\d{2}-\d{2}/.test(String(iso))) ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—';
+    const dtIniFmt = fmtDt(item.periodo_inicio);
+    const dtFimFmt = fmtDt(item.periodo_fim);
+    const dtExpAntFmt = fmtDt(item.periodo_expirado_anterior);
+    const valorFmt = Number(item.valor_total || 0) > 0
+        ? 'R$ ' + Number(item.valor_total).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '—';
+    const diasAteIni = (item.dias_ate_inicio !== null && item.dias_ate_inicio !== undefined) ? Number(item.dias_ate_inicio) : null;
+    const textoPrazo = diasAteIni !== null
+        ? (diasAteIni < 0
+            ? `Atrasado há ${Math.abs(diasAteIni)} ${Math.abs(diasAteIni) === 1 ? 'dia' : 'dias'}`
+            : (diasAteIni === 0 ? 'Início previsto é HOJE' : `Início em ${diasAteIni} dia(s)`))
+        : '—';
+
+    const telaNome = item.tela_origem_nome || (ehExpirada ? 'Comercial → Contratos' : 'Comercial → OS');
+    const respNome = item.responsavel_nome || item.atendente || 'Não informado';
+    const respCargo = item.responsavel_cargo || 'Comercial';
+    const respDepto = item.responsavel_departamento || 'Comercial';
+    const avatarHtml = window._montarAvatarColaboradorPendenciaHtml(respNome, item.responsavel_foto_url, 60);
+
+    const tituloTipoPend = ehExpirada
+        ? '⚠️ Data de Início Expirou sem Assinatura do Cliente'
+        : (item.falta_comprovante_pix
+            ? `⚠️ Comprovante de Pagamento PIX Pendente (${item.qtd_comprovantes_anexada}/${item.qtd_comprovantes_exigida})`
+            : (item.os_em_elaboracao_nao_enviada
+                ? `⏳ OS Nº ${item.numero_os} em Elaboração (Não Enviada para a Logística)`
+                : '🚨 Documento Assinado sem OS Gerada e Enviada para a Logística'));
+
+    const textoJustifSalvo = String(item.justificativa_texto || item.justificativa_janela_atual || '').trim();
+    const horaLibExib = item.liberado_ate_br && String(item.liberado_ate_br).length >= 16 ? String(item.liberado_ate_br).slice(11, 16) : '';
+    const temOsJaCriada = Boolean(!ehExpirada && item.numero_os && item.os_em_elaboracao_nao_enviada);
+
+    const overlay = document.createElement('div');
+    overlay.id = 'modal-detalhes-pendencia-comercial';
+    overlay.onclick = (ev) => { if (ev.target === overlay) window.fecharModalDetalhesPendenciaComercial(); };
+    overlay.style.cssText = 'position:fixed; inset:0; z-index:100020; background:rgba(15,23,42,0.72); backdrop-filter:blur(3px); display:flex; align-items:center; justify-content:center; padding:18px; font-family:Inter,sans-serif; box-sizing:border-box;';
+
+    overlay.innerHTML = `
+        <div style="background:#ffffff; color:#0f172a; width:100%; max-width:680px; max-height:90vh; border-radius:16px; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,0.42); display:flex; flex-direction:column; border:1px solid #cbd5e1;">
+            <div style="padding:16px 22px; background:${ehExpirada ? 'linear-gradient(90deg, #fef08a 0%, #facc15 100%)' : 'linear-gradient(90deg, #991b1b 0%, #dc2626 100%)'}; color:${ehExpirada ? '#713f12' : '#ffffff'}; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <i class="ph ph-identification-card" style="font-size:1.45rem;"></i>
+                    <div>
+                        <div style="font-size:1.02rem; font-weight:900;">Detalhes da Pendência Comercial</div>
+                        <div style="font-size:0.77rem; opacity:0.9; font-weight:600;">${esc(rotuloDoc)}</div>
+                    </div>
+                </div>
+                <button type="button" onclick="window.fecharModalDetalhesPendenciaComercial()"
+                    style="background:${ehExpirada ? 'rgba(113,63,18,0.12)' : 'rgba(255,255,255,0.18)'}; color:inherit; border:none; width:34px; height:34px; border-radius:8px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; font-size:1.1rem; font-weight:900;">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+
+            <div style="padding:18px 22px; overflow-y:auto; display:flex; flex-direction:column; gap:14px;">
+                <!-- 1. De que tela se trata a pendência -->
+                <div style="background:#eff6ff; border:1.5px solid #bfdbfe; border-radius:10px; padding:11px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:9px;">
+                        <i class="ph ph-monitor" style="font-size:1.25rem; color:#1d4ed8;"></i>
+                        <div>
+                            <div style="font-size:0.7rem; font-weight:800; color:#1e40af; text-transform:uppercase; letter-spacing:0.03em;">Tela da Pendência</div>
+                            <div style="font-size:0.94rem; font-weight:900; color:#0f172a;">${esc(telaNome)}</div>
+                        </div>
+                    </div>
+                    <span style="background:#dbeafe; color:#1e3a8a; padding:3px 10px; border-radius:999px; font-size:0.74rem; font-weight:800;">
+                        Situação: ${esc(item.situacao_atual_label || '—')}
+                    </span>
+                </div>
+
+                <!-- 2. Colaborador responsável pela pendência (com foto) -->
+                <div style="background:#f8fafc; border:1.5px solid #e2e8f0; border-radius:12px; padding:12px 15px; display:flex; align-items:center; gap:14px;">
+                    ${avatarHtml}
+                    <div style="display:flex; flex-direction:column; gap:2px; min-width:0;">
+                        <div style="font-size:0.7rem; font-weight:800; color:#64748b; text-transform:uppercase; letter-spacing:0.03em;">Colaborador Responsável pela Pendência</div>
+                        <div style="font-size:1.02rem; font-weight:900; color:#0f172a;">${esc(respNome)}</div>
+                        <div style="font-size:0.79rem; font-weight:600; color:#475569;">${esc(respCargo)} · Departamento: ${esc(respDepto)}</div>
+                    </div>
+                </div>
+
+                <!-- 3. Informações completas sobre a pendência -->
+                <div style="background:${ehExpirada ? '#fffbeb' : '#fef2f2'}; border:1.5px solid ${ehExpirada ? '#fcd34d' : '#fecaca'}; border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; gap:6px;">
+                    <div style="font-size:0.86rem; font-weight:900; color:${ehExpirada ? '#92400e' : '#991b1b'};">${esc(tituloTipoPend)}</div>
+                    <div style="font-size:0.81rem; font-weight:600; color:#334155; line-height:1.45;">${esc(item.descricao_pendencia_detalhada || '')}</div>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; font-size:0.81rem;">
+                    <div>
+                        <div style="font-size:0.7rem; color:#64748b; font-weight:700;">Cliente</div>
+                        <div style="font-weight:800; color:#0f172a;">${esc(cliExib)}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:0.7rem; color:#64748b; font-weight:700;">Contato</div>
+                        <div style="font-weight:700; color:#1e293b;">${esc(item.contato_nome || '—')}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:0.7rem; color:#64748b; font-weight:700;">Tipo / Título</div>
+                        <div style="font-weight:700; color:#1e293b;">${esc(item.tipo || '—')}${item.titulo_contrato ? ' · ' + esc(item.titulo_contrato) : ''}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:0.7rem; color:#64748b; font-weight:700;">Condição de Pagamento / Valor</div>
+                        <div style="font-weight:700; color:#1e293b;">${esc(item.condicao_pagamento || '—')}${valorFmt !== '—' ? ' · ' + esc(valorFmt) : ''}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:0.7rem; color:#64748b; font-weight:700;">Período do Contrato</div>
+                        <div style="font-weight:800; color:${diasAteIni !== null && diasAteIni <= 0 ? '#dc2626' : '#0f172a'};">${esc(dtIniFmt)}${dtFimFmt !== '—' ? ' até ' + esc(dtFimFmt) : ''}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:0.7rem; color:#64748b; font-weight:700;">Status do Prazo</div>
+                        <div style="font-weight:800; color:${diasAteIni !== null && diasAteIni <= 0 ? '#dc2626' : '#b45309'};">${esc(textoPrazo)}${ehExpirada && dtExpAntFmt !== '—' ? ` (Expirou em ${esc(dtExpAntFmt)})` : ''}</div>
+                    </div>
+                </div>
+
+                ${textoJustifSalvo ? `
+                    <div style="background:#fffbeb; border:1px solid #f59e0b; border-left:4px solid #d97706; border-radius:8px; padding:10px 12px; font-size:0.8rem;">
+                        <div style="font-weight:800; color:#92400e; margin-bottom:3px;">
+                            💬 Última justificativa / adiamento (${esc(item.justificativa_motivo || 'Informado pelo atendente')})
+                            ${item.justificativa_ativa_1h ? `<span style="background:#dcfce7; color:#166534; padding:1px 8px; border-radius:999px; font-size:0.72rem; margin-left:6px;">Liberado por 1h${horaLibExib ? ' até ' + esc(horaLibExib) : ''}</span>` : ''}
+                        </div>
+                        <div style="color:#1e293b; font-weight:600; white-space:pre-wrap;">${esc(textoJustifSalvo)}</div>
+                    </div>
+                ` : ''}
+            </div>
+
+            <div style="padding:13px 22px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; align-items:center; justify-content:flex-end; gap:10px;">
+                <button type="button" onclick="window.fecharModalDetalhesPendenciaComercial()"
+                    style="background:#ffffff; color:#334155; border:1px solid #cbd5e1; border-radius:8px; padding:8px 15px; font-size:0.8rem; font-weight:700; cursor:pointer;">
+                    Fechar
+                </button>
+                <button type="button" onclick="window.fecharModalDetalhesPendenciaComercial(); window.abrirItemPendenteBloqueioOs(${Number(item.id)}, '${esc(item.categoria || 'contrato')}', ${temOsJaCriada ? 'true' : 'false'});"
+                    style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:8px 16px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                    <i class="ph ph-arrow-square-out" style="font-size:0.98rem;"></i> Abrir ${esc(telaNome)}
+                </button>
+            </div>
+        </div>
+    `;
+
+    document.body.appendChild(overlay);
 };
 
 window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs = function(pendencias) {
@@ -44299,22 +44864,28 @@ window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs = function(pendencias) {
 
 window._mostrarBarraModoResolucaoBloqueioOs = function(item, janelaHora) {
     let bar = document.getElementById('banner-resolucao-bloqueio-os-100');
+    const ehExp = item && item.tipo_pendencia === 'assinatura_expirada';
     if (!bar) {
         bar = document.createElement('div');
         bar.id = 'banner-resolucao-bloqueio-os-100';
-        bar.style.cssText = 'position:fixed; top:0; left:0; right:0; z-index:99990; background:#991b1b; color:#ffffff; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; font-family:Inter,sans-serif; font-size:0.82rem; font-weight:700; box-shadow:0 4px 16px rgba(153,27,27,0.35);';
         document.body.appendChild(bar);
     }
+    bar.style.cssText = ehExp
+        ? 'position:fixed; top:0; left:0; right:0; z-index:99990; background:#b45309; color:#ffffff; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; font-family:Inter,sans-serif; font-size:0.82rem; font-weight:700; box-shadow:0 4px 16px rgba(180,83,9,0.35);'
+        : 'position:fixed; top:0; left:0; right:0; z-index:99990; background:#991b1b; color:#ffffff; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; font-family:Inter,sans-serif; font-size:0.82rem; font-weight:700; box-shadow:0 4px 16px rgba(153,27,27,0.35);';
     const rotulo = item.categoria === 'aditivo'
         ? `Aditivo Nº ${item.codigo_proposta} (Ctr Nº ${String(item.contrato || '').padStart(2, '0')})`
         : (item.contrato ? `Contrato Nº ${String(item.contrato).padStart(2, '0')}` : `Proposta Nº ${item.codigo_proposta}`);
+    const textoInstrucao = ehExp
+        ? `Resolução Obrigatória — <strong>${_escHtmlProp(rotulo)}</strong> expirou sem assinatura: atualize o <strong>Período Início</strong>, salve e <strong>reenvie para assinatura</strong> (ou mude para <strong>REPROVADO | CANCELADO</strong>) para desbloquear sua tela.`
+        : `Resolução Obrigatória (${janelaHora || 16}h): finalize e clique em <strong>Enviar OS para a Logística</strong> referente a <strong>${_escHtmlProp(rotulo)}</strong> para desbloquear o sistema.`;
     bar.innerHTML = `
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <i class="ph ph-warning-octagon" style="font-size:1.15rem; color:#fde047;"></i>
-            <span>Resolução Obrigatória (${janelaHora || 16}h): finalize e clique em <strong>Enviar OS para a Logística</strong> referente a <strong>${_escHtmlProp(rotulo)}</strong> para desbloquear o sistema.</span>
+            <span>${textoInstrucao}</span>
         </div>
         <button type="button" onclick="window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null; window._removerBarraModoResolucaoBloqueioOs(); window.verificarPendenciasBloqueioOsComercial(true);"
-            style="background:#ffffff; color:#991b1b; border:none; border-radius:6px; padding:4px 12px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap;">
+            style="background:#ffffff; color:${ehExp ? '#92400e' : '#991b1b'}; border:none; border-radius:6px; padding:4px 12px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap;">
             Ver Lista de Pendências
         </button>
     `;
@@ -44328,10 +44899,7 @@ window._removerBarraModoResolucaoBloqueioOs = function() {
 window.abrirItemPendenteBloqueioOs = function(propId, categoria, temOsGerada) {
     const idNum = Number(propId);
     if (!idNum) return;
-    const baseLista = (window._bloqueioOsComercialState.ehGestor && window._bloqueioOsComercialState.pendenciasGestorTodas?.length)
-        ? window._bloqueioOsComercialState.pendenciasGestorTodas
-        : (window._bloqueioOsComercialState.pendenciasAtuais || []);
-    const item = baseLista.find(p => Number(p.id) === idNum) || { id: idNum, categoria };
+    const item = window._buscarItemPendenciaComercialPorId(idNum) || { id: idNum, categoria };
     const modal = document.getElementById('modal-bloqueio-os-100pct');
     if (modal) modal.style.display = 'none';
 
@@ -44341,14 +44909,21 @@ window.abrirItemPendenteBloqueioOs = function(propId, categoria, temOsGerada) {
         if (dRef && jHora) {
             try { sessionStorage.setItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`, '1'); } catch (_) {}
         }
+        const sigExp = (window._bloqueioOsComercialState.pendenciasExpiradasGestorTodas || []).map(p => p.id).sort((a, b) => a - b).join(',');
+        if (sigExp) {
+            try { sessionStorage.setItem(`_gestorFechouExpiradas_${dRef}_${sigExp}`, '1'); } catch (_) {}
+        }
         try { localStorage.setItem('_gestorBarraPendenciasOsAtiva', '1'); } catch (_) {}
-        window._atualizarBarraTopoPendenciasGestorComercial(baseLista);
+        window._atualizarBarraTopoPendenciasGestorComercial(window._bloqueioOsComercialState.pendenciasGestorTodas || []);
+        window._atualizarBarraTopoExpiradasGestorComercial(window._bloqueioOsComercialState.pendenciasExpiradasGestorTodas || []);
     } else {
         window._bloqueioOsComercialState.resolucaoAtivaPropostaId = idNum;
         window._mostrarBarraModoResolucaoBloqueioOs(item, window._bloqueioOsComercialState.ultimaJanelaHora);
     }
 
-    if (temOsGerada && !item.falta_comprovante_pix) {
+    if (item.tipo_pendencia === 'assinatura_expirada') {
+        window.abrirContratoDaProposta(idNum);
+    } else if (temOsGerada && !item.falta_comprovante_pix) {
         window.abrirOsComercialDaProposta(idNum);
     } else if (categoria === 'contrato') {
         window.abrirContratoDaProposta(idNum);
@@ -44363,13 +44938,52 @@ window.fecharPopupBloqueioOsGestor = function() {
     if (dRef && jHora) {
         try { sessionStorage.setItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`, '1'); } catch (_) {}
     }
+    const listaExpGestor = window._bloqueioOsComercialState.pendenciasExpiradasGestorTodas || [];
+    const sigExp = listaExpGestor.map(p => p.id).sort((a, b) => a - b).join(',');
+    if (sigExp) {
+        try { sessionStorage.setItem(`_gestorFechouExpiradas_${dRef}_${sigExp}`, '1'); } catch (_) {}
+    }
     try { localStorage.setItem('_gestorBarraPendenciasOsAtiva', '1'); } catch (_) {}
     const modal = document.getElementById('modal-bloqueio-os-100pct');
     if (modal) modal.style.display = 'none';
     const listaGestor = (window._bloqueioOsComercialState.pendenciasGestorTodas && window._bloqueioOsComercialState.pendenciasGestorTodas.length)
         ? window._bloqueioOsComercialState.pendenciasGestorTodas
-        : (window._bloqueioOsComercialState.pendenciasAtuais || []);
+        : [];
     window._atualizarBarraTopoPendenciasGestorComercial(listaGestor);
+    window._atualizarBarraTopoExpiradasGestorComercial(listaExpGestor);
+};
+
+window.adiarPendenciaExpiradaPor1Hora = async function(propId, btnEl) {
+    const idNum = Number(propId);
+    const txtEl = document.getElementById(`txt-adiar-exp-1h-${idNum}`);
+    const obs = String(txtEl ? txtEl.value : '').trim() || 'Adiado por 1 hora para cobrar definição de nova data de início ou cancelamento junto ao cliente.';
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Adiando...');
+    }
+    try {
+        const res = await apiPost(`/comercial/pendencias-bloqueio-os/${idNum}/justificar`, {
+            motivo: 'Adiar por 1h — Cobrando nova data ou cancelamento do cliente',
+            justificativa: obs,
+            janela_hora: window._bloqueioOsComercialState.ultimaJanelaHora || 16
+        });
+        if (!res || !res.success) {
+            Swal.fire('Aviso', (res && res.error) || 'Não foi possível adiar a pendência.', 'warning');
+            return;
+        }
+        if (Number(_propostasEditandoId) === idNum && typeof window.carregarComentariosContratoAtivo === 'function') {
+            window.carregarComentariosContratoAtivo(idNum).catch(() => {});
+        }
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso('Pendência adiada por 1 hora! Sua tela foi liberada temporariamente para cobrar o cliente.');
+        }
+        await window.verificarPendenciasBloqueioOsComercial(true);
+    } catch (e) {
+        Swal.fire('Erro', e.message || 'Erro ao adiar pendência por 1h.', 'error');
+    } finally {
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
+    }
 };
 
 window.salvarJustificativaBloqueioOs = async function(propId, btnEl) {
@@ -44426,12 +45040,24 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
             ? dados.pendencias_gestor_todas
             : pendenciasHorario)
         : [];
-    const forcarAberturaGestor = Boolean(opcoes?.forcarAberturaGestor || window._forcarReaberturaGestorProximaBusca);
+    const pendenciasExpiradas = Array.isArray(dados?.pendencias_expiradas) ? dados.pendencias_expiradas : [];
+    const pendenciasExpiradasGestorTodas = ehGestor
+        ? (Array.isArray(dados?.pendencias_expiradas_gestor_todas) && dados.pendencias_expiradas_gestor_todas.length
+            ? dados.pendencias_expiradas_gestor_todas
+            : pendenciasExpiradas)
+        : [];
+
+    const reqReabertura = opcoes?.forcarAberturaGestor ? (opcoes.modoFiltro || true) : window._forcarReaberturaGestorProximaBusca;
+    const forcarAberturaGestor = Boolean(reqReabertura);
+    const modoFiltro = typeof reqReabertura === 'string' ? reqReabertura : (opcoes?.modoFiltro || null);
     window._forcarReaberturaGestorProximaBusca = false;
 
     window._bloqueioOsComercialState.ehGestor = ehGestor;
     window._bloqueioOsComercialState.ultimoDadosApi = dados || null;
+    window._bloqueioOsComercialState.modoFiltroPopupAtual = modoFiltro;
     window._bloqueioOsComercialState.pendenciasGestorTodas = pendenciasGestorTodas;
+    window._bloqueioOsComercialState.pendenciasExpiradasAtuais = pendenciasExpiradas;
+    window._bloqueioOsComercialState.pendenciasExpiradasGestorTodas = pendenciasExpiradasGestorTodas;
 
     let modal = document.getElementById('modal-bloqueio-os-100pct');
 
@@ -44439,44 +45065,70 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
         try { localStorage.removeItem('_gestorBarraPendenciasOsAtiva'); } catch (_) {}
         window._removerBarraTopoPendenciasGestorComercial();
     }
+    if (ehGestor && !pendenciasExpiradasGestorTodas.length) {
+        window._removerBarraTopoExpiradasGestorComercial();
+    }
 
-    const pendencias = (ehGestor && forcarAberturaGestor) ? pendenciasGestorTodas : pendenciasHorario;
+    const dRef = String(dados?.data_ref || '');
+    const jHora = Number(dados?.janela_hora || 16);
+    window._bloqueioOsComercialState.ultimaDataRef = dRef;
+    window._bloqueioOsComercialState.ultimaJanelaHora = jHora;
 
-    if (!pendencias.length || (!dados?.em_horario_bloqueio && !(ehGestor && forcarAberturaGestor))) {
+    let pendenciasOsAtivas = (ehGestor && forcarAberturaGestor) ? pendenciasGestorTodas : (dados?.em_horario_bloqueio ? pendenciasHorario : []);
+    let pendenciasExpAtivas = ehGestor ? pendenciasExpiradasGestorTodas : pendenciasExpiradas;
+
+    if (modoFiltro === 'expiradas') {
+        pendenciasOsAtivas = [];
+    } else if (modoFiltro === 'os') {
+        pendenciasExpAtivas = [];
+    }
+
+    const listaCombinada = [...pendenciasExpAtivas, ...pendenciasOsAtivas];
+    window._bloqueioOsComercialState.pendenciasAtuais = listaCombinada;
+
+    if (!listaCombinada.length) {
         if (modal) modal.style.display = 'none';
         window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null;
         window._removerBarraModoResolucaoBloqueioOs();
-        if (ehGestor && pendenciasGestorTodas.length > 0) {
-            let barraAtiva = false;
-            try { barraAtiva = localStorage.getItem('_gestorBarraPendenciasOsAtiva') === '1'; } catch (_) {}
-            if (barraAtiva) {
+        if (ehGestor) {
+            let barraOsAtiva = false;
+            try { barraOsAtiva = localStorage.getItem('_gestorBarraPendenciasOsAtiva') === '1'; } catch (_) {}
+            if (barraOsAtiva && pendenciasGestorTodas.length > 0) {
                 window._atualizarBarraTopoPendenciasGestorComercial(pendenciasGestorTodas);
+            }
+            if (pendenciasExpiradasGestorTodas.length > 0) {
+                window._atualizarBarraTopoExpiradasGestorComercial(pendenciasExpiradasGestorTodas);
             }
         }
         return;
     }
 
-    const dRef = String(dados.data_ref || '');
-    const jHora = Number(dados.janela_hora || 16);
-    window._bloqueioOsComercialState.ultimaDataRef = dRef;
-    window._bloqueioOsComercialState.ultimaJanelaHora = jHora;
-    window._bloqueioOsComercialState.pendenciasAtuais = pendencias;
-
     if (dados.pode_fechar_x) {
         try { localStorage.setItem('_gestorBarraPendenciasOsAtiva', '1'); } catch (_) {}
         if (!forcarAberturaGestor) {
-            let gestorFechouJanela = false;
-            try {
-                gestorFechouJanela = sessionStorage.getItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`) === '1';
-            } catch (_) {}
-            if (gestorFechouJanela) {
+            let gestorFechouOs = !pendenciasOsAtivas.length;
+            if (pendenciasOsAtivas.length) {
+                try {
+                    gestorFechouOs = sessionStorage.getItem(`_gestorFechouBloqueioOs_${dRef}_${jHora}`) === '1';
+                } catch (_) {}
+            }
+            const sigExp = pendenciasExpiradasGestorTodas.map(p => p.id).sort((a, b) => a - b).join(',');
+            let gestorFechouExp = !pendenciasExpAtivas.length;
+            if (pendenciasExpAtivas.length && sigExp) {
+                try {
+                    gestorFechouExp = sessionStorage.getItem(`_gestorFechouExpiradas_${dRef}_${sigExp}`) === '1';
+                } catch (_) {}
+            }
+            if (gestorFechouOs && gestorFechouExp) {
                 if (modal) modal.style.display = 'none';
                 window._atualizarBarraTopoPendenciasGestorComercial(pendenciasGestorTodas);
+                window._atualizarBarraTopoExpiradasGestorComercial(pendenciasExpiradasGestorTodas);
                 return;
             }
         }
         window._removerBarraTopoPendenciasGestorComercial();
-    } else if (window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs(pendencias)) {
+        window._removerBarraTopoExpiradasGestorComercial();
+    } else if (window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs(listaCombinada)) {
         if (modal) modal.style.display = 'none';
         return;
     } else {
@@ -44492,7 +45144,10 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
     }
 
     const esc = _escHtmlProp;
-    const cardsHtml = pendencias.map(item => {
+    const somenteExpiradas = pendenciasExpAtivas.length > 0 && pendenciasOsAtivas.length === 0;
+
+    const cardsHtml = listaCombinada.map(item => {
+        const ehExpCard = item.tipo_pendencia === 'assinatura_expirada';
         const cliExib = typeof window.formatarNomeClienteComIcone === 'function'
             ? window.formatarNomeClienteComIcone(item.cliente_nome || '')
             : (item.cliente_nome || '—');
@@ -44514,12 +45169,14 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
         } else if (ehAmanhaCard) {
             badgeUrgenciaInicio = `<span style="background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:3px 10px; border-radius:999px; font-size:0.74rem; font-weight:800;">⚠️ INÍCIO AMANHÃ (${esc(dtIniFmt)})</span>`;
         }
-        const badgeDiaAnterior = item.assinado_dia_anterior
+        const badgeDiaAnterior = (!ehExpCard && item.assinado_dia_anterior)
             ? `<span style="background:#fef2f2; color:#991b1b; border:1px solid #fca5a5; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">⏰ Assinado em dia anterior</span>`
             : '';
 
         let badgeMotivo = '';
-        if (item.falta_comprovante_pix) {
+        if (ehExpCard) {
+            badgeMotivo = `<span style="background:#fee2e2; color:#991b1b; border:1.5px solid #dc2626; padding:3px 10px; border-radius:999px; font-size:0.74rem; font-weight:900;">⚠️ DATA DE INÍCIO EXPIROU SEM ASSINATURA — ATUALIZE O PERÍODO PARA REENVIAR</span>`;
+        } else if (item.falta_comprovante_pix) {
             badgeMotivo = `<span style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:3px 10px; border-radius:999px; font-size:0.75rem; font-weight:800;">⚠️ Sem Comprovante PIX (${item.qtd_comprovantes_anexada}/${item.qtd_comprovantes_exigida}) · Início em ${esc(dtIniFmt)}</span>`;
         } else if (item.os_em_elaboracao_nao_enviada) {
             badgeMotivo = `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:3px 10px; border-radius:999px; font-size:0.75rem; font-weight:800;">⏳ OS Nº ${esc(item.numero_os)} gerada mas ainda EM ELABORAÇÃO (não enviada à Logística)</span>`;
@@ -44527,34 +45184,49 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
             badgeMotivo = `<span style="background:#ffedd5; color:#9a3412; border:1px solid #fdba74; padding:3px 10px; border-radius:999px; font-size:0.75rem; font-weight:800;">🚨 Assinado sem OS gerada e enviada para a Logística</span>`;
         }
 
-        const temOsJaCriada = Boolean(item.numero_os && item.os_em_elaboracao_nao_enviada);
-        const lblBotaoAbrir = item.falta_comprovante_pix
-            ? 'Abrir Quadro Anexos para Anexar Comprovante e Gerar OS'
-            : (temOsJaCriada ? `Abrir OS Nº ${item.numero_os} e Enviar para a Logística` : 'Abrir Agora para Gerar e Enviar OS');
-        const cardBorderColor = (ehAtrasadoCard || ehHojeCard) ? '#ef4444' : (item.falta_comprovante_pix ? '#fca5a5' : '#cbd5e1');
+        const temOsJaCriada = Boolean(!ehExpCard && item.numero_os && item.os_em_elaboracao_nao_enviada);
+        const lblBotaoAbrir = ehExpCard
+            ? 'Abrir Contrato para Atualizar Data ou Cancelar'
+            : (item.falta_comprovante_pix
+                ? 'Abrir Quadro Anexos para Anexar Comprovante e Gerar OS'
+                : (temOsJaCriada ? `Abrir OS Nº ${item.numero_os} e Enviar para a Logística` : 'Abrir Agora para Gerar e Enviar OS'));
+        const cardBorderColor = ehExpCard ? '#f59e0b' : ((ehAtrasadoCard || ehHojeCard) ? '#ef4444' : (item.falta_comprovante_pix ? '#fca5a5' : '#cbd5e1'));
+        const miniAvatarResp = window._montarAvatarColaboradorPendenciaHtml(item.responsavel_nome || item.atendente, item.responsavel_foto_url, 24);
 
         return `
-            <div style="background:${ehAtrasadoCard ? '#fffafb' : '#ffffff'}; color:#0f172a; border-radius:12px; padding:16px 20px; border:${(ehAtrasadoCard || ehHojeCard) ? '2.5px' : '2px'} solid ${cardBorderColor}; box-shadow:0 8px 24px rgba(0,0,0,0.22); display:flex; flex-direction:column; gap:10px;">
+            <div style="background:${ehExpCard ? '#fffdf5' : (ehAtrasadoCard ? '#fffafb' : '#ffffff')}; color:#0f172a; border-radius:12px; padding:16px 20px; border:2.5px solid ${cardBorderColor}; box-shadow:0 8px 24px rgba(0,0,0,0.22); display:flex; flex-direction:column; gap:10px;">
                 <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:nowrap;">
-                    <div style="display:flex; flex-direction:column; gap:4px; flex:1 1 0%; min-width:0;">
+                    <div style="display:flex; flex-direction:column; gap:5px; flex:1 1 0%; min-width:0;">
                         <div style="font-size:0.98rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             <span>${esc(rotuloDoc)}</span>
                             ${badgeUrgenciaInicio}
                             ${badgeDiaAnterior}
-                            ${dados.eh_gestor ? `<span style="background:#e0e7ff; color:#3730a3; padding:2px 9px; border-radius:999px; font-size:0.73rem; font-weight:800;"><i class="ph ph-user"></i> Atendente: ${esc(item.atendente)}</span>` : ''}
+                            <span style="background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">
+                                <i class="ph ph-monitor"></i> ${esc(item.tela_origem_nome || (ehExpCard ? 'Comercial → Contratos' : 'Comercial → OS'))}
+                            </span>
+                            <span style="background:#e0e7ff; color:#3730a3; padding:2px 9px 2px 4px; border-radius:999px; font-size:0.73rem; font-weight:800; display:inline-flex; align-items:center; gap:6px;">
+                                ${miniAvatarResp}
+                                <span>Responsável: ${esc(item.responsavel_nome || item.atendente)}</span>
+                            </span>
                         </div>
                         <div style="font-size:0.88rem; font-weight:700; color:#1e293b;">${esc(cliExib)}</div>
                         <div style="font-size:0.78rem; color:#475569; display:flex; gap:14px; flex-wrap:wrap;">
                             <span><strong>Condição de Pagamento:</strong> ${esc(item.condicao_pagamento)}</span>
-                            <span style="${ehAtrasadoCard || ehHojeCard ? 'color:#dc2626; font-weight:800;' : ''}"><strong>Período Início:</strong> ${esc(dtIniFmt)}</span>
+                            <span style="${ehAtrasadoCard || ehHojeCard || ehExpCard ? 'color:#dc2626; font-weight:800;' : ''}"><strong>Período Início:</strong> ${esc(dtIniFmt)}</span>
                         </div>
                     </div>
                     <div style="display:flex; flex-direction:column; align-items:flex-end; text-align:right; gap:8px; margin-left:auto; flex-shrink:0;">
                         ${badgeMotivo}
-                        <button type="button" onclick="window.abrirItemPendenteBloqueioOs(${Number(item.id)}, '${esc(item.categoria)}', ${temOsJaCriada ? 'true' : 'false'})"
-                            style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.82rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 8px rgba(22,163,74,0.35);">
-                            <i class="ph ph-arrow-square-out" style="font-size:1rem;"></i> ${esc(lblBotaoAbrir)}
-                        </button>
+                        <div style="display:inline-flex; align-items:center; gap:8px; justify-content:flex-end; flex-wrap:nowrap;">
+                            <button type="button" onclick="window.abrirModalDetalhesPendenciaComercial(${Number(item.id)})"
+                                style="background:#1e40af; color:#ffffff; border:none; border-radius:8px; padding:9px 13px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; box-shadow:0 2px 6px rgba(30,64,175,0.28);">
+                                <i class="ph ph-identification-card" style="font-size:1rem;"></i> Ver Detalhes
+                            </button>
+                            <button type="button" onclick="window.abrirItemPendenteBloqueioOs(${Number(item.id)}, '${esc(item.categoria)}', ${temOsJaCriada ? 'true' : 'false'})"
+                                style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.82rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 8px rgba(22,163,74,0.35);">
+                                <i class="ph ph-arrow-square-out" style="font-size:1rem;"></i> ${esc(lblBotaoAbrir)}
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -44562,7 +45234,9 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                     const textoJustifSalvo = String(item.justificativa_texto || item.justificativa_janela_atual || '').trim();
                     const motivoPadraoSel = item.justificativa_motivo
                         ? String(item.justificativa_motivo).trim()
-                        : (item.falta_comprovante_pix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS');
+                        : (ehExpCard
+                            ? 'Adiado por 1h — Cobrando nova data ou cancelamento do cliente'
+                            : (item.falta_comprovante_pix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS'));
                     const horaLibExib = item.liberado_ate_br && String(item.liberado_ate_br).length >= 16
                         ? String(item.liberado_ate_br).slice(11, 16)
                         : '';
@@ -44589,6 +45263,26 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                             </div>
                         </div>
                     ` : '';
+
+                    if (ehExpCard) {
+                        const formAdiarExpHtml = !dados.eh_gestor ? `
+                            <div style="background:#fffbeb; border:1px dashed #f59e0b; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:7px;">
+                                <div style="font-size:0.77rem; font-weight:800; color:#92400e;">
+                                    <i class="ph ph-clock-clockwise"></i> O link anterior do Assinafy foi cancelado automaticamente. Entre no contrato acima para <strong>atualizar o Período Início e reenviar para assinatura</strong> ou mudar para <strong>REPROVADO | CANCELADO</strong> — ou adie por 1 hora enquanto cobra o retorno do cliente:
+                                </div>
+                                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                    <input type="text" id="txt-adiar-exp-1h-${Number(item.id)}"
+                                        placeholder="Observação opcional (ex.: entrei em contato com o cliente aguardando nova data de início)..."
+                                        style="flex:1 1 280px; height:38px; padding:0 11px; border:1px solid #fbbf24; border-radius:7px; font-size:0.81rem; font-family:inherit; text-transform:none; background:#ffffff; color:#0f172a; box-sizing:border-box;">
+                                    <button type="button" onclick="window.adiarPendenciaExpiradaPor1Hora(${Number(item.id)}, this)"
+                                        style="background:#d97706; color:#ffffff; border:none; border-radius:7px; padding:0 16px; height:38px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
+                                        <i class="ph ph-clock-countdown"></i> Adiar por 1h
+                                    </button>
+                                </div>
+                            </div>
+                        ` : '';
+                        return `${blocoDestaqueJustifHtml}${formAdiarExpHtml}`;
+                    }
 
                     const exibirFormJustif = !dados.eh_gestor || !item.justificativa_ativa_1h;
                     const formJustifHtml = (!dados.eh_gestor && exibirFormJustif) ? `
@@ -44629,25 +45323,37 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
         `;
     }).join('');
 
+    const tituloHeaderModal = somenteExpiradas
+        ? `Alerta Comercial — ${pendenciasExpAtivas.length} Contrato(s) com Data de Início Expirada sem Assinatura`
+        : (pendenciasExpAtivas.length > 0
+            ? `Alerta Comercial — ${pendenciasExpAtivas.length} Contrato(s) Expirado(s) s/ Assinatura e ${pendenciasOsAtivas.length} OS Pendente(s)`
+            : `Alerta de Fechamento Operacional (${jHora}:00h) — ${pendenciasOsAtivas.length} OS Pendente(s) de Envio à Logística`);
+
+    const subtituloHeaderModal = dados.pode_fechar_x
+        ? (somenteExpiradas
+            ? 'Visão Gestor Comercial: abaixo estão os contratos cujo Período Início expirou sem assinatura do cliente (links Assinafy cancelados automaticamente). Clique em "Ver Detalhes" para ver o responsável e os dados da pendência.'
+            : 'Visão Gestor Comercial: acompanhe abaixo todas as pendências comerciais em aberto. Clique em "Ver Detalhes" em qualquer card para visualizar a tela, o colaborador responsável (com foto) e os dados completos.')
+        : (somenteExpiradas
+            ? 'Atenção: o Período Início do(s) contrato(s) abaixo expirou sem assinatura. Atualize o período e reenvie para assinatura, mude para REPROVADO | CANCELADO se não for mais acontecer, ou adie por 1h.'
+            : 'Atenção: resolva as pendências abaixo (enviar OS para a Logística ou atualizar/cancelar contrato expirado sem assinatura) ou registre justificativa/adiamento por 1 hora.');
+
     modal.innerHTML = `
-        <div style="padding:20px 28px; background:rgba(15,23,42,0.75); border-bottom:1px solid rgba(255,255,255,0.15); display:flex; align-items:center; justify-content:space-between; gap:16px; flex-shrink:0;">
+        <div style="padding:20px 28px; background:rgba(15,23,42,0.78); border-bottom:1px solid rgba(255,255,255,0.15); display:flex; align-items:center; justify-content:space-between; gap:16px; flex-shrink:0;">
             <div style="display:flex; align-items:center; gap:14px;">
-                <div style="width:48px; height:48px; border-radius:12px; background:#dc2626; display:flex; align-items:center; justify-content:center; flex-shrink:0; box-shadow:0 4px 14px rgba(220,38,38,0.45);">
-                    <i class="ph ph-warning-octagon" style="font-size:1.75rem; color:#ffffff;"></i>
+                <div style="width:48px; height:48px; border-radius:12px; background:${somenteExpiradas ? '#eab308' : '#dc2626'}; display:flex; align-items:center; justify-content:center; flex-shrink:0; box-shadow:0 4px 14px ${somenteExpiradas ? 'rgba(234,179,8,0.4)' : 'rgba(220,38,38,0.45)'};">
+                    <i class="ph ph-warning-octagon" style="font-size:1.75rem; color:${somenteExpiradas ? '#422006' : '#ffffff'};"></i>
                 </div>
                 <div>
                     <div style="font-size:1.2rem; font-weight:900; color:#ffffff; letter-spacing:-0.01em;">
-                        Alerta de Fechamento Operacional (${jHora}:00h) — ${pendencias.length} OS Pendente(s) de Envio à Logística
+                        ${esc(tituloHeaderModal)}
                     </div>
                     <div style="font-size:0.84rem; color:#cbd5e1; margin-top:2px;">
-                        ${dados.pode_fechar_x
-                            ? 'Visão Gestor Comercial: abaixo estão todos os contratos, aditivos e propostas assinadas do departamento que ainda não tiveram a OS enviada para a Logística (com destaque para os motivos justificados pelos atendentes).'
-                            : 'Atenção: não basta gerar a OS em elaboração — é obrigatório enviá-la para a Logística (ou selecionar o motivo e justificar para liberar por 1 hora enquanto aguarda o cliente).'}
+                        ${esc(subtituloHeaderModal)}
                     </div>
                 </div>
             </div>
             ${dados.pode_fechar_x ? `
-                <button type="button" onclick="window.fecharPopupBloqueioOsGestor()" title="Fechar alerta do Gestor nesta janela (${jHora}h)"
+                <button type="button" onclick="window.fecharPopupBloqueioOsGestor()" title="Fechar alerta do Gestor"
                     style="background:rgba(255,255,255,0.14); color:#ffffff; border:1px solid rgba(255,255,255,0.3); border-radius:10px; width:42px; height:42px; font-size:1.25rem; font-weight:900; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
                     <i class="ph ph-x"></i>
                 </button>

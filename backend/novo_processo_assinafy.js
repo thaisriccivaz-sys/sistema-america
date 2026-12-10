@@ -392,11 +392,20 @@ async function enviarDocumentoParaAssinafy(documentId, colaboradorId) {
 }
 
 async function cancelarDocumentoAssinafy(assinafyDocId) {
-    console.log(`[ASSINAFY] Cancelando documento: ${assinafyDocId}`);
-    const r = await req('POST', `/v1/documents/${assinafyDocId}/cancel`, {});
+    if (!assinafyDocId || !String(assinafyDocId).trim()) return false;
+    const docIdTrim = String(assinafyDocId).trim();
+    console.log(`[ASSINAFY] Cancelando documento: ${docIdTrim}`);
+    const r = await req('POST', `/v1/documents/${docIdTrim}/cancel`, {});
     if (r.status >= 200 && r.status < 300) {
-        console.log(`[ASSINAFY] Documento cancelado com sucesso.`);
+        console.log(`[ASSINAFY] Documento cancelado com sucesso via /cancel.`);
         return true;
+    }
+    if (r.status === 404 || r.status === 405 || r.status === 400 || r.status === 422) {
+        const rDel = await req('DELETE', `/v1/documents/${docIdTrim}`, null);
+        if ((rDel.status >= 200 && rDel.status < 300) || rDel.status === 404 || rDel.status === 410) {
+            console.log(`[ASSINAFY] Documento invalidado/excluído com sucesso via DELETE (HTTP ${rDel.status}).`);
+            return true;
+        }
     }
     throw new Error(`Erro ao cancelar documento (HTTP ${r.status}): ${r.json?.message || r.raw.substring(0, 150)}`);
 }

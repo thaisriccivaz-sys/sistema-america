@@ -17163,6 +17163,12 @@ async function checkUserNotificacoes() {
                     icon = 'ph-chats-circle';
                     titulo = 'NOVO COMENTÁRIO NA OS';
                     navTarget = 'comercial-os';
+                } else if (notif.tipo === 'contrato_expirado_sem_assinatura') {
+                    bg = '#fef2f2';
+                    color = '#dc2626';
+                    icon = 'ph-calendar-x';
+                    titulo = 'CONTRATO EXPIROU SEM ASSINATURA';
+                    navTarget = 'comercial-contratos';
                 } else if (notif.tipo === 'nova_prospeccao') {
                     bg = '#ecfeff';
                     color = '#0891b2';
@@ -17534,6 +17540,20 @@ async function checkUserNotificacoes() {
                         <div style="color:#0f172a;font-size:0.88rem;margin-bottom:4px;"><b>Comentado por:</b> ${_escPop(dados.autor_nome || '—')} <span style="color:#64748b;font-size:0.78rem;">(${_escPop(dados.data_hora || '')})</span></div>
                         <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:8px 10px;margin-top:6px;font-size:0.83rem;color:#1e293b;max-height:90px;overflow-y:auto;white-space:pre-wrap;">${_escPop(dados.comentario || notif.mensagem || '')}</div>
                     `;
+                } else if (notif.tipo === 'contrato_expirado_sem_assinatura') {
+                    const _escPop = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    const _cliExpFmt = (typeof window.formatarNomeClienteComIcone === 'function' && dados.cliente_nome)
+                        ? window.formatarNomeClienteComIcone(dados.cliente_nome)
+                        : (dados.cliente_nome || '—');
+                    contentHTML = `
+                        <div style="font-weight:800;font-size:1.02rem;color:${color};margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">
+                            <i class="ph ${icon}"></i> ⚠️ CONTRATO Nº ${_escPop(dados.numero_contrato || '—')} EXPIROU SEM ASSINATURA
+                        </div>
+                        <div style="color:#0f172a;font-size:0.88rem;margin-bottom:3px;"><b>Cliente:</b> ${_escPop(_cliExpFmt)}</div>
+                        <div style="color:#0f172a;font-size:0.84rem;margin-bottom:3px;"><b>Período Início Expirado:</b> <span style="color:#dc2626;font-weight:800;">${_escPop(dados.periodo_inicio_expirado || '—')}</span></div>
+                        <div style="color:#0f172a;font-size:0.84rem;margin-bottom:6px;"><b>Responsável:</b> ${_escPop(dados.atendente || '—')}</div>
+                        <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;font-size:0.8rem;color:#991b1b;font-weight:700;">O link pendente no Assinafy foi cancelado automaticamente e o contrato voltou para <b>EM ELABORAÇÃO</b>. Cobre o cliente para atualizar o período e reenviar ou alterar para <b>REPROVADO | CANCELADO</b>.</div>
+                    `;
                 } else if (notif.tipo === 'nova_prospeccao') {
                     const _escPop = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                     const _cliNomeCru = dados.nome_razao_social || dados.nome_fantasia || 'Novo Cliente';
@@ -17584,6 +17604,8 @@ async function checkUserNotificacoes() {
                     btnOnClick = `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); if (typeof window.abrirContratoDaProposta === 'function') { window.abrirContratoDaProposta(${Number(dados.proposta_id)}); setTimeout(function(){ if(typeof window._ctrToggleDrawerComentarios === 'function') window._ctrToggleDrawerComentarios(true); }, 600); } else { navigateTo('comercial-contratos'); }`;
                 } else if (notif.tipo === 'informacoes_adicionais_os' && dados.proposta_id) {
                     btnOnClick = `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); window._comercialOsAbrirPropostaId = ${Number(dados.proposta_id)}; navigateTo('comercial-os'); setTimeout(function(){ if(typeof window._cosToggleDrawerComentarios === 'function') window._cosToggleDrawerComentarios(true); }, 650);`;
+                } else if (notif.tipo === 'contrato_expirado_sem_assinatura' && dados.proposta_id) {
+                    btnOnClick = `window.markUserNotifLida('${notif.id}'); this.closest('[data-notif-id]').remove(); if (typeof window.abrirContratoDaProposta === 'function') { window.abrirContratoDaProposta(${Number(dados.proposta_id)}); } else { navigateTo('comercial-contratos'); }`;
                 } else if (notif.tipo === 'nova_prospeccao') {
                     const _cliProspId = Number(dados.cliente_id) || 0;
                     btnOnClick = _cliProspId

@@ -343,7 +343,7 @@
         const addDia = `<button type="button" title="Adicionar ou editar diárias deste produto no calendário" onclick="window.abrirCalendarioDiasProdutoGrid(${idx}, event)" style="position:relative; display:inline-flex; align-items:center; gap:3px; border:1px dashed #a78bfa; background:#fff; border-radius:6px; padding:1px 8px; height:22px; font-size:0.68rem; font-weight:700; color:#6d28d9; cursor:pointer;">
                 <i class="ph ph-plus"></i> dia
             </button>`;
-        return `<div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; align-items:center;">${chips}${semDias}${addDia}</div>`;
+        return `<div class="prop-ev-dias-edit-wrap" style="display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; align-items:center;">${chips}${semDias}${addDia}</div>`;
     };
 
     /* Diárias da proposta = união das diárias de todos os produtos (campo propostas.dias_evento) */

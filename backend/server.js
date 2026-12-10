@@ -44976,9 +44976,17 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
       if (propRow && !req.body.nao_mudar_situacao_contrato && (req.body.mudar_situacao_enviado || acaoNorm.includes('pdf') || acaoNorm.includes('whatsapp') || acaoNorm.includes('e-mail') || acaoNorm.includes('email'))) {
         const sitAtuNorm = String(propRow.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
         if (!['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'ENVIADO PARA ASSINATURA DIGITAL', 'ADITIVO ADICIONADO'].includes(sitAtuNorm) && !propostaPossuiOsAtivaServer(propRow)) {
+          if (!contratoJaEstaAssinadoServer(propRow)) {
+            const verifAtr = contratoTemPeriodoInicioAtrasadoServer(propRow);
+            if (verifAtr.atrasado) {
+              return res.status(400).json({
+                error: `Não é permitido enviar o contrato para assinatura com o Período Início (${verifAtr.periodoInicioBr}) já atrasado em relação a hoje (${verifAtr.hojeBr}). Atualize o Período Início (em EM ELABORAÇÃO) e salve primeiro.`
+              });
+            }
+          }
           novaSitContrato = 'CONTRATO ENVIADO PARA ASSINATURA';
           await new Promise((resolve) => {
-            db.run("UPDATE propostas SET situacao_contrato = 'CONTRATO ENVIADO PARA ASSINATURA', atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [proposalId], () => resolve());
+            db.run("UPDATE propostas SET situacao_contrato = 'CONTRATO ENVIADO PARA ASSINATURA', contrato_expirado_sem_assinatura = 0, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [proposalId], () => resolve());
           });
         }
       }
@@ -45343,6 +45351,10 @@ db.run(`CREATE TABLE IF NOT EXISTS comercial_contratos_anexos (
       () => {}
     );
   });
+  db.run("ALTER TABLE propostas ADD COLUMN contrato_expirado_sem_assinatura INTEGER DEFAULT 0", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN contrato_expirado_em TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN contrato_expirado_periodo_anterior TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN assinafy_id_cancelado_expiracao TEXT", () => {});
   db.run(`CREATE TABLE IF NOT EXISTS comercial_os_bloqueio_justificativas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     proposta_id INTEGER NOT NULL,
@@ -46328,6 +46340,284 @@ function validarCamposObrigatoriosContratoBackend(prop) {
   return { ok: pendentes.length === 0, pendentes };
 }
 
+function obterHojeIsoBrasiliaServer() {
+  return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function contratoJaEstaAssinadoServer(prop) {
+  if (!prop) return false;
+  const sitNorm = String(prop.situacao_contrato || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().replace(/\s+/g, ' ').trim();
+  const sitsAssinadas = [
+    'CONTRATO ASSINADO',
+    'CONTRATO DIGITAL ASSINADO',
+    'ADITIVO ADICIONADO',
+    'ENTREGUE - LIBERADO PARA FATURAMENTO',
+    'SOLICITACAO DE RETIRADA EM ANDAMENTO',
+    'ENCERRADO | CONCLUIDO',
+    'NAO ASSINA CONTRATO - ENTREGA LIBERADA'
+  ];
+  if (sitsAssinadas.includes(sitNorm)) return true;
+  if (prop.contrato_fisico_assinado_r2_key && String(prop.contrato_fisico_assinado_r2_key).trim()) return true;
+  if (prop.assinafy_id && prop.contrato && (
+    String(prop.assinafy_status || '').trim().toLowerCase() === 'assinado' ||
+    (prop.assinafy_signed_r2_key && String(prop.assinafy_signed_r2_key).trim()) ||
+    (prop.assinafy_signed_at && String(prop.assinafy_signed_at).trim())
+  )) {
+    return true;
+  }
+  return false;
+}
+
+function contratoTemPeriodoInicioAtrasadoServer(prop, periodoIniOverride = null) {
+  const hojeIso = obterHojeIsoBrasiliaServer();
+  const perIni = String((periodoIniOverride !== null && periodoIniOverride !== undefined ? periodoIniOverride : (prop && prop.periodo_inicio)) || '').trim().slice(0, 10);
+  const atrasado = Boolean(/^\d{4}-\d{2}-\d{2}$/.test(perIni) && perIni < hojeIso);
+  return {
+    atrasado,
+    periodoInicio: perIni,
+    periodoInicioBr: /^\d{4}-\d{2}-\d{2}$/.test(perIni) ? perIni.split('-').reverse().join('/') : '—',
+    hojeIso,
+    hojeBr: hojeIso.split('-').reverse().join('/')
+  };
+}
+
+let _processandoExpiracaoContratosLock = false;
+let _ultimoProcessamentoExpiracaoTs = 0;
+let _ultimaDataVerifExpiracaoCtr = '';
+
+async function notificarContratoExpiradoSemAssinatura(prop, perIniBr, agoraSql) {
+  try {
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const qAll = (sql, params = []) => new Promise((res) => db.all(sql, params, (e, r) => res(Array.isArray(r) ? r : [])));
+    const [usuarios, colabs, departamentos] = await Promise.all([
+      qAll('SELECT id, username, nome, email, departamento FROM usuarios'),
+      qAll('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, status FROM colaboradores'),
+      qAll('SELECT id, nome, responsavel_id, responsavel_nome FROM departamentos')
+    ]);
+
+    const encontrarUsuarioPorNome = (nomeAlvo, colabIdHint) => {
+      const nAlvo = norm(nomeAlvo);
+      let colab = colabIdHint ? (colabs.find(c => Number(c.id) === Number(colabIdHint)) || null) : null;
+      if (!colab && nAlvo) {
+        colab = colabs.find(c => norm(c.nome_completo) === nAlvo) || null;
+      }
+      if (nAlvo) {
+        const uDirect = usuarios.find(u => norm(u.nome) === nAlvo || norm(u.username) === nAlvo);
+        if (uDirect) return Number(uDirect.id);
+      }
+      if (colab) {
+        const nColab = norm(colab.nome_completo);
+        const uColab = usuarios.find(u =>
+          norm(u.nome) === nColab ||
+          norm(u.username) === nColab ||
+          (colab.email_corporativo && u.email && String(u.email).trim().toLowerCase() === String(colab.email_corporativo).trim().toLowerCase()) ||
+          (colab.email && u.email && String(u.email).trim().toLowerCase() === String(colab.email).trim().toLowerCase())
+        );
+        if (uColab) return Number(uColab.id);
+      }
+      return null;
+    };
+
+    const nomeAtend = String(prop.atendente || prop.criado_por || '').trim();
+    const uidAtendente = encontrarUsuarioPorNome(nomeAtend, null);
+
+    const deptoComercial = departamentos.find(d => norm(d.nome) === 'comercial')
+      || departamentos.find(d => norm(d.nome).includes('comercial'))
+      || null;
+    const uidGestor = deptoComercial
+      ? encontrarUsuarioPorNome(deptoComercial.responsavel_nome || '', deptoComercial.responsavel_id || null)
+      : null;
+
+    const uThais = usuarios.find(u => norm(u.username) === 'thais ricci' || String(u.username || '').trim().toLowerCase() === 'thais.ricci');
+    const uidThais = uThais ? Number(uThais.id) : null;
+
+    const destinatariosIds = Array.from(new Set([uidAtendente, uidGestor, uidThais].filter(Boolean)));
+    if (!destinatariosIds.length) return;
+
+    const numCtr = String(prop.contrato || prop.codigo || prop.id).padStart(2, '0');
+    const numProp = String(prop.codigo || prop.id).padStart(2, '0');
+    const cliLimpo = String(prop.cliente_nome || '—').replace(/^(?:\uD83D\uDC8E|\uD83E\uDD47|\uD83E\uDD48|\uD83E\uDD49|💎|🥇|🥈|🥉)\s*/gu, '').trim();
+    const msgNotif = `⚠️ Contrato Nº ${numCtr} (${cliLimpo}) expirou sem assinatura (Período Início: ${perIniBr}). O link de assinatura foi cancelado e o contrato voltou para EM ELABORAÇÃO.`;
+    const dadosJson = JSON.stringify({
+      proposta_id: Number(prop.id),
+      numero_contrato: numCtr,
+      numero_proposta: numProp,
+      cliente_nome: cliLimpo,
+      contato_nome: prop.contato_nome || '',
+      tipo_contrato: prop.tipo || '',
+      atendente: nomeAtend || '—',
+      periodo_inicio_expirado: perIniBr,
+      tela_origem: 'Comercial → Contratos',
+      expirado_em: agoraSql
+    });
+
+    for (const uid of destinatariosIds) {
+      db.run(
+        `INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados, lida, criado_em)
+         VALUES (?, 'contrato_expirado_sem_assinatura', ?, ?, 0, ?)`,
+        [uid, msgNotif, dadosJson, agoraSql]
+      );
+    }
+  } catch (eNotifExp) {
+    console.warn('[CONTRATO-EXPIRADO-NOTIF] Aviso:', eNotifExp.message);
+  }
+}
+
+async function processarContratosExpiradosSemAssinatura(opcoes = {}) {
+  const hojeIso = obterHojeIsoBrasiliaServer();
+  const mudouDia = _ultimaDataVerifExpiracaoCtr !== hojeIso;
+  if (_processandoExpiracaoContratosLock) return { processados: 0 };
+  if (!opcoes.forcar && !mudouDia && (Date.now() - _ultimoProcessamentoExpiracaoTs < 30000)) {
+    return { processados: 0 };
+  }
+  _processandoExpiracaoContratosLock = true;
+  _ultimoProcessamentoExpiracaoTs = Date.now();
+  _ultimaDataVerifExpiracaoCtr = hojeIso;
+
+  try {
+    const candidatos = await new Promise((resolve) => {
+      db.all(
+        `SELECT * FROM propostas
+         WHERE COALESCE(status, 'Ativa') != 'Excluída'
+           AND LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) != 'propostas'
+           AND TRIM(COALESCE(contrato, '')) != ''
+           AND TRIM(COALESCE(periodo_inicio, '')) != ''
+           AND SUBSTR(TRIM(periodo_inicio), 1, 10) < ?`,
+        [hojeIso],
+        (err, rows) => resolve(Array.isArray(rows) ? rows : [])
+      );
+    });
+
+    if (!candidatos.length) return { processados: 0 };
+
+    const sitsAguardandoAssinatura = [
+      'ENVIADO PARA ASSINATURA DIGITAL',
+      'ENVIADO PARA ASSINATURA',
+      'CONTRATO ENVIADO PARA ASSINATURA',
+      'CONTRATO ENVIADO',
+      'AGUARDANDO ASSINATURA'
+    ];
+    const normSit = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const novoProcessoAssinafy = require('./novo_processo_assinafy');
+    let processados = 0;
+
+    for (const cand of candidatos) {
+      const tUp = String(cand.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+      if (tUp === 'ADITIVO' || tUp === 'AVARIA' || tUp === 'AVARIAS') continue;
+      const sitAtuNorm = normSit(cand.situacao_contrato);
+      if (!sitsAguardandoAssinatura.includes(sitAtuNorm)) continue;
+      if (contratoJaEstaAssinadoServer(cand)) continue;
+      if (propostaPossuiOsAtivaServer(cand)) continue;
+
+      const perIni = String(cand.periodo_inicio || '').trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(perIni) || !(perIni < hojeIso)) continue;
+
+      let propAtual = cand;
+      // Antes de cancelar no Assinafy, faz 1 checagem rápida para garantir que o cliente não tenha acabado de assinar antes da virada do dia
+      if (!opcoes.pularSyncAssinafy && propAtual.assinafy_id && String(propAtual.assinafy_id).trim() && typeof pollPropostasAditivoAssinafy === 'function') {
+        try {
+          await pollPropostasAditivoAssinafy(propAtual.id);
+          const recheck = await new Promise((resR) => db.get('SELECT * FROM propostas WHERE id = ?', [propAtual.id], (eR, rR) => resR(rR || null)));
+          if (recheck) propAtual = recheck;
+        } catch (_) {}
+        if (contratoJaEstaAssinadoServer(propAtual) || !sitsAguardandoAssinatura.includes(normSit(propAtual.situacao_contrato))) {
+          continue;
+        }
+      }
+
+      const oldAssinafyId = String(propAtual.assinafy_id || '').trim();
+      let cancelouAssinafyOk = false;
+      if (oldAssinafyId && !opcoes.pularCancelamentoExterno) {
+        try {
+          await novoProcessoAssinafy.cancelarDocumentoAssinafy(oldAssinafyId);
+          cancelouAssinafyOk = true;
+        } catch (eCanc) {
+          console.warn(`[CONTRATO-EXPIRADO] Aviso ao cancelar doc Assinafy ${oldAssinafyId} da proposta #${propAtual.id}:`, eCanc.message);
+        }
+      }
+
+      let sigsReset = propAtual.assinafy_signatarios_json || null;
+      if (sigsReset) {
+        try {
+          const arrS = JSON.parse(sigsReset);
+          if (Array.isArray(arrS)) {
+            sigsReset = JSON.stringify(arrS.map(s => Object.assign({}, s, {
+              status: 'Link expirado — aguardando novo envio',
+              enviado_em: '',
+              assinado_em: '',
+              url: ''
+            })));
+          }
+        } catch (_) {}
+      }
+
+      const agoraSql = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+      const perIniBr = perIni.split('-').reverse().join('/');
+      const sitAnteriorLog = String(propAtual.situacao_contrato || 'ENVIADO PARA ASSINATURA');
+
+      await new Promise((resUp, rejUp) => {
+        db.run(
+          `UPDATE propostas
+           SET situacao_contrato = 'EM ELABORAÇÃO',
+               contrato_expirado_sem_assinatura = 1,
+               contrato_expirado_em = ?,
+               contrato_expirado_periodo_anterior = ?,
+               assinafy_id_cancelado_expiracao = COALESCE(NULLIF(TRIM(assinafy_id), ''), assinafy_id_cancelado_expiracao),
+               assinafy_id = NULL,
+               assinafy_status = CASE WHEN TRIM(COALESCE(assinafy_id, '')) != '' THEN 'Cancelado (Prazo Expirado)' ELSE assinafy_status END,
+               assinafy_url = NULL,
+               assinafy_signatarios_json = ?,
+               atualizado_em = ?
+           WHERE id = ?`,
+          [agoraSql, perIni, sigsReset, agoraSql, propAtual.id],
+          (errU) => errU ? rejUp(errU) : resUp()
+        );
+      });
+
+      sincronizarContratoDaProposta(propAtual.id);
+
+      const snapExp = JSON.stringify(Object.assign({}, propAtual, {
+        _origem_log: 'contrato',
+        situacao_contrato: 'EM ELABORAÇÃO',
+        contrato_expirado_sem_assinatura: 1,
+        contrato_expirado_em: agoraSql,
+        contrato_expirado_periodo_anterior: perIni,
+        assinafy_id_cancelado_expiracao: oldAssinafyId || propAtual.assinafy_id_cancelado_expiracao || null,
+        assinafy_id: null,
+        assinafy_status: oldAssinafyId ? 'Cancelado (Prazo Expirado)' : propAtual.assinafy_status
+      }));
+      const detCancelTxt = oldAssinafyId
+        ? `EM ELABORAÇÃO (Período Início ${perIniBr} expirou sem assinatura — documento Assinafy ${oldAssinafyId} ${cancelouAssinafyOk ? 'cancelado automaticamente' : 'invalidado no sistema'})`
+        : `EM ELABORAÇÃO (Período Início ${perIniBr} expirou sem assinatura — atualize o período para reenviar)`;
+
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+         VALUES (?, 'Proposta', 'Expiração de Prazo sem Assinatura', ?, ?, ?, ?)`,
+        ['SISTEMA (Automático)', `${sitAnteriorLog} (Início: ${perIniBr})`, detCancelTxt, propAtual.id, snapExp]
+      );
+
+      await notificarContratoExpiradoSemAssinatura(propAtual, perIniBr, agoraSql);
+      processados++;
+    }
+
+    return { processados };
+  } catch (errExp) {
+    console.error('[CONTRATO-EXPIRADO] Erro ao processar contratos expirados sem assinatura:', errExp);
+    return { processados: 0 };
+  } finally {
+    _processandoExpiracaoContratosLock = false;
+  }
+}
+
+setInterval(() => {
+  processarContratosExpiradosSemAssinatura().catch(() => {});
+}, 5 * 60 * 1000);
+setTimeout(() => {
+  processarContratosExpiradosSemAssinatura().catch(() => {});
+}, 12000);
+
 // ═══════════════════════════════════════════════════════════════════════════
 // AUDITORIA CONTRATUAL POR IA (GEMINI MULTIMODAL) — CONTRATO PERSONALIZADO,
 // ADITIVO ASSINADO (PDF / ESCANEADO) E VERIFICAÇÃO ANTI-FRAUDE PÓS-APROVAÇÃO
@@ -47047,6 +47337,14 @@ app.post('/api/propostas/:id/analisar-contrato-personalizado-ia', authenticateTo
         error: `Salve todos os campos obrigatórios do contrato na tela de Contratos antes de analisar o contrato personalizado: ${verifCamposCtr.pendentes.join(', ')}.`
       });
     }
+    if (!contratoJaEstaAssinadoServer(propRow)) {
+      const verifAtrIa = contratoTemPeriodoInicioAtrasadoServer(propRow);
+      if (verifAtrIa.atrasado) {
+        return res.status(400).json({
+          error: `Não é permitido enviar/analisar o contrato para assinatura com o Período Início (${verifAtrIa.periodoInicioBr}) já atrasado em relação a hoje (${verifAtrIa.hojeBr}). Atualize o Período Início (em EM ELABORAÇÃO) e salve primeiro.`
+        });
+      }
+    }
 
     const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
     const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
@@ -47132,12 +47430,13 @@ app.post('/api/propostas/:id/analisar-contrato-personalizado-ia', authenticateTo
             `UPDATE propostas
              SET contrato_modo_assinatura = 'fisico_assinado',
                  situacao_contrato = ?,
+                 contrato_expirado_sem_assinatura = CASE WHEN ? = 'CONTRATO ENVIADO PARA ASSINATURA' THEN 0 ELSE COALESCE(contrato_expirado_sem_assinatura, 0) END,
                  analise_ia_contrato_status = 'aprovado_100',
                  analise_ia_contrato_r2_key = ?,
                  analise_ia_contrato_json = ?,
                  atualizado_em = ?
              WHERE id = ?`,
-            [novaSitLiberada, savedR2Key, JSON.stringify(payloadAnalise), agoraSql, propId],
+            [novaSitLiberada, novaSitLiberada, savedR2Key, JSON.stringify(payloadAnalise), agoraSql, propId],
             (eU) => eU ? reject(eU) : resolve()
           );
         });
@@ -47591,6 +47890,14 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
         error: `Salve todos os campos obrigatórios do contrato na tela de Contratos antes de anexar o PDF: ${verifCamposCtr.pendentes.join(', ')}.`
       });
     }
+    if (!contratoJaEstaAssinadoServer(propRow)) {
+      const verifAtrUp = contratoTemPeriodoInicioAtrasadoServer(propRow);
+      if (verifAtrUp.atrasado) {
+        return res.status(400).json({
+          error: `Não é permitido anexar/enviar o contrato com o Período Início (${verifAtrUp.periodoInicioBr}) já atrasado em relação a hoje (${verifAtrUp.hojeBr}). Atualize o Período Início (em EM ELABORAÇÃO) e salve primeiro.`
+        });
+      }
+    }
 
     const statusAnaliseIaAtu = String(propRow.analise_ia_contrato_status || '').trim().toLowerCase();
     const analiseAprovada = statusAnaliseIaAtu === 'aprovado_100' || statusAnaliseIaAtu === 'aprovado_com_senha';
@@ -47683,6 +47990,7 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
                contrato_fisico_assinado_nome = ?,
                contrato_fisico_assinado_em = ?,
                situacao_contrato = 'CONTRATO ASSINADO',
+               contrato_expirado_sem_assinatura = 0,
                aprovado_em = COALESCE(aprovado_em, ?),
                atualizado_em = ?
            WHERE id = ?`,
@@ -48677,28 +48985,87 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       return res.json({
         success: true,
         em_horario_bloqueio: false,
+        em_bloqueio_expiradas: false,
         janela_hora: null,
         pode_fechar_x: true,
         eh_gestor: false,
-        pendencias: []
+        pendencias: [],
+        pendencias_gestor_todas: [],
+        pendencias_expiradas: [],
+        pendencias_expiradas_gestor_todas: []
       });
     }
 
-    const todasProps = await new Promise((resolve) => {
-      db.all(
-        `SELECT id, codigo, contrato, origem_tela, tipo, atendente, criado_por, cliente_nome, contato_nome,
-                fase_negociacao, situacao_contrato, condicao_pagamento, periodo_inicio, periodo_fim,
-                numero_os, numero_os_fixo, status_os, os_enviada_logistica_em, os_tipo_operacao, os_comercial_dados_json,
-                contrato_vinculado, contrato_vinculado_id, aditivo_operacao,
-                assinafy_status, assinafy_signed_at, assinafy_signed_r2_key,
-                contrato_fisico_assinado_em, aprovado_em, atualizado_em, data_cadastro
-         FROM propostas
-         WHERE COALESCE(status, 'Ativa') != 'Excluída'
-         ORDER BY id DESC`,
-        [],
-        (err, rows) => resolve(Array.isArray(rows) ? rows : [])
-      );
-    });
+    await processarContratosExpiradosSemAssinatura({ forcar: forcarTeste }).catch(() => {});
+
+    const [todasProps, usuariosDb, colabsDb] = await Promise.all([
+      new Promise((resolve) => {
+        db.all(
+          `SELECT id, codigo, contrato, titulo_contrato, origem_tela, tipo, atendente, criado_por, cliente_nome, contato_nome,
+                  fase_negociacao, situacao_contrato, condicao_pagamento, periodo_inicio, periodo_fim, valor_total,
+                  numero_os, numero_os_fixo, status_os, os_enviada_logistica_em, os_tipo_operacao, os_comercial_dados_json,
+                  contrato_vinculado, contrato_vinculado_id, aditivo_operacao,
+                  assinafy_status, assinafy_signed_at, assinafy_signed_r2_key,
+                  contrato_fisico_assinado_em, contrato_fisico_assinado_r2_key,
+                  contrato_expirado_sem_assinatura, contrato_expirado_em, contrato_expirado_periodo_anterior,
+                  aprovado_em, atualizado_em, data_cadastro
+           FROM propostas
+           WHERE COALESCE(status, 'Ativa') != 'Excluída'
+           ORDER BY id DESC`,
+          [],
+          (err, rows) => resolve(Array.isArray(rows) ? rows : [])
+        );
+      }),
+      new Promise((resolve) => {
+        db.all('SELECT id, username, nome, email, departamento, role FROM usuarios', [], (e, r) => resolve(Array.isArray(r) ? r : []));
+      }),
+      new Promise((resolve) => {
+        db.all('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, status, foto_base64, foto_path FROM colaboradores', [], (e, r) => resolve(Array.isArray(r) ? r : []));
+      })
+    ]);
+
+    const cacheRespPorChave = new Map();
+    const resolverResponsavelPendencia = (p) => {
+      const chaveBruta = String(p.atendente || p.criado_por || '').trim();
+      const kNorm = normNomeExato(chaveBruta);
+      if (cacheRespPorChave.has(kNorm)) return cacheRespPorChave.get(kNorm);
+
+      let colab = null;
+      let userRow = null;
+      if (kNorm) {
+        colab = colabsDb.find(c => normNomeExato(c.nome_completo) === kNorm || normU(c.nome_completo) === normU(chaveBruta)) || null;
+        userRow = usuariosDb.find(u => normNomeExato(u.nome) === kNorm || normNomeExato(u.username) === kNorm || normU(u.username) === normU(chaveBruta)) || null;
+        if (!colab && userRow && typeof global.matchUsuarioComColaborador === 'function') {
+          colab = global.matchUsuarioComColaborador(userRow, colabsDb) || null;
+        }
+        if (!colab && userRow && userRow.email) {
+          const emLow = String(userRow.email).trim().toLowerCase();
+          colab = colabsDb.find(c => String(c.email_corporativo || '').trim().toLowerCase() === emLow || String(c.email || '').trim().toLowerCase() === emLow) || null;
+        }
+      }
+      const nomeResp = (colab && colab.nome_completo && String(colab.nome_completo).trim())
+        ? String(colab.nome_completo).trim()
+        : (userRow && (userRow.nome || userRow.username) ? String(userRow.nome || userRow.username).trim() : (chaveBruta || 'Não informado'));
+      const cargoResp = (colab && colab.cargo && String(colab.cargo).trim())
+        ? String(colab.cargo).trim()
+        : (userRow && userRow.role ? String(userRow.role).trim() : 'Comercial');
+      const deptoResp = (colab && colab.departamento && String(colab.departamento).trim())
+        ? String(colab.departamento).trim()
+        : (userRow && userRow.departamento ? String(userRow.departamento).trim() : 'Comercial');
+      const fotoUrlResp = (colab && colab.id) ? `/api/colaboradores/foto/${colab.id}` : '';
+      const desligado = Boolean(colab && /desligad|inativ|demitid/i.test(String(colab.status || '')));
+
+      const info = {
+        responsavel_nome: nomeResp,
+        responsavel_cargo: cargoResp,
+        responsavel_departamento: deptoResp,
+        responsavel_colaborador_id: (colab && colab.id) ? Number(colab.id) : null,
+        responsavel_foto_url: fotoUrlResp,
+        responsavel_desligado: desligado
+      };
+      cacheRespPorChave.set(kNorm, info);
+      return info;
+    };
 
     const todosAnexos = await new Promise((resolve) => {
       db.all(
@@ -48771,6 +49138,17 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
 
     const pendencias = [];
     const pendenciasGestorTodas = [];
+    const pendenciasExpiradas = [];
+    const pendenciasExpiradasGestorTodas = [];
+
+    const calcularDiasAteDataIso = (isoStr) => {
+      const s = String(isoStr || '').trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+      const dtAlvo = new Date(s + 'T00:00:00Z');
+      const dtHj = new Date(hojeIso + 'T00:00:00Z');
+      if (isNaN(dtAlvo.getTime()) || isNaN(dtHj.getTime())) return null;
+      return Math.round((dtAlvo.getTime() - dtHj.getTime()) / 86400000);
+    };
 
     for (const p of todasProps) {
       if (String(p.origem_tela || '').trim().toLowerCase() === 'propostas') continue;
@@ -48782,6 +49160,77 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       if (sitNorm === 'OS AVULSA' || faseNorm === 'OS AVULSA') continue;
       if (sitNorm.includes('CANCELAD') || sitNorm.includes('REPROVAD') || sitNorm.includes('ESTORNAD') || sitNorm.includes('ENCERRAD')) continue;
       if (faseNorm.includes('REPROVAD') || faseNorm.includes('CANCELAD')) continue;
+
+      const infoResp = resolverResponsavelPendencia(p);
+      const justifAtual = mapUltimaJustif.get(Number(p.id)) || null;
+      const libAteTs = justifAtual ? Number(justifAtual.liberado_ate_ts || 0) : 0;
+      const liberadoPor1HoraAtivo = Boolean(justifAtual && libAteTs > agoraEpochMs);
+
+      // 1) Pendência de Contrato que EXPIROU SEM ASSINATURA (Período Início passou sem o cliente assinar)
+      const sitsJaReenviadasOuAssinadas = [
+        'CONTRATO ENVIADO PARA ASSINATURA',
+        'ENVIADO PARA ASSINATURA DIGITAL',
+        'ENVIADO PARA ASSINATURA',
+        'CONTRATO ASSINADO',
+        'CONTRATO DIGITAL ASSINADO',
+        'ADITIVO ADICIONADO',
+        'NAO ASSINA CONTRATO - ENTREGA LIBERADA'
+      ];
+      if (
+        Number(p.contrato_expirado_sem_assinatura) === 1 &&
+        Boolean(String(p.contrato || '').trim()) &&
+        !sitsJaReenviadasOuAssinadas.includes(sitNorm) &&
+        !contratoJaEstaAssinadoServer(p)
+      ) {
+        const diasAteIniExp = calcularDiasAteDataIso(p.periodo_inicio);
+        const dtAntRaw = String(p.contrato_expirado_periodo_anterior || p.periodo_inicio || '').trim().slice(0, 10);
+        const dtAntBr = /^\d{4}-\d{2}-\d{2}$/.test(dtAntRaw) ? dtAntRaw.split('-').reverse().join('/') : '—';
+        const dtAtuRaw = String(p.periodo_inicio || '').trim().slice(0, 10);
+        const dtAtuBr = /^\d{4}-\d{2}-\d{2}$/.test(dtAtuRaw) ? dtAtuRaw.split('-').reverse().join('/') : '—';
+        const objExp = {
+          id: Number(p.id),
+          tipo_pendencia: 'assinatura_expirada',
+          tela_origem_nome: 'Comercial → Contratos',
+          categoria: 'contrato',
+          codigo_proposta: String(p.codigo || p.id).padStart(2, '0'),
+          contrato: p.contrato || '',
+          titulo_contrato: p.titulo_contrato || '',
+          tipo: p.tipo || '',
+          cliente_nome: p.cliente_nome || '',
+          contato_nome: p.contato_nome || '',
+          atendente: infoResp.responsavel_nome || p.atendente || p.criado_por || '—',
+          responsavel_nome: infoResp.responsavel_nome,
+          responsavel_cargo: infoResp.responsavel_cargo,
+          responsavel_departamento: infoResp.responsavel_departamento,
+          responsavel_colaborador_id: infoResp.responsavel_colaborador_id,
+          responsavel_foto_url: infoResp.responsavel_foto_url,
+          responsavel_desligado: infoResp.responsavel_desligado,
+          condicao_pagamento: p.condicao_pagamento || '—',
+          valor_total: Number(p.valor_total || 0),
+          periodo_inicio: p.periodo_inicio || '',
+          periodo_fim: p.periodo_fim || '',
+          periodo_expirado_anterior: dtAntRaw,
+          contrato_expirado_em: p.contrato_expirado_em || '',
+          dias_ate_inicio: diasAteIniExp,
+          situacao_atual_label: p.situacao_contrato || 'EM ELABORAÇÃO',
+          descricao_pendencia_detalhada: `O Período Início (${dtAntBr}) expirou sem que o cliente assinasse o contrato. O link anterior no Assinafy foi cancelado automaticamente e o contrato retornou para EM ELABORAÇÃO (período atual: ${dtAtuBr}). É necessário cobrar o cliente, atualizar o Período Início e reenviar para assinatura — ou alterar a situação para REPROVADO | CANCELADO.`,
+          justificativa_ativa_1h: liberadoPor1HoraAtivo,
+          justificativa_motivo: justifAtual ? (String(justifAtual.motivo || '').trim() || 'Adiado por 1h') : '',
+          justificativa_texto: justifAtual ? String(justifAtual.justificativa || '') : '',
+          justificativa_janela_atual: justifAtual ? String(justifAtual.justificativa || '') : '',
+          justificado_por: justifAtual ? String(justifAtual.usuario_nome || '') : '',
+          justificado_em: justifAtual ? String(justifAtual.criado_em || '') : '',
+          liberado_ate_ts: libAteTs,
+          liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : ''
+        };
+        if (ehGestorComercial) {
+          pendenciasExpiradasGestorTodas.push(objExp);
+          pendenciasExpiradas.push(objExp);
+        } else if (!infoResp.responsavel_desligado && usuarioEhDonoDoItem(p) && !liberadoPor1HoraAtivo) {
+          pendenciasExpiradas.push(objExp);
+        }
+        continue;
+      }
 
       let categoriaItem = '';
       let contratoBaseRef = null;
@@ -48850,9 +49299,6 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       const bloqueioDesdeManha = Boolean(inicioHojeAmanhaOuAtrasado || assinadoDiaAnterior);
       const ativoNesteHorario = emJanelaFechamentoPadrao || (bloqueioDesdeManha && emExpedienteCobrancaAntecipada);
 
-      const justifAtual = mapUltimaJustif.get(Number(p.id)) || null;
-      const libAteTs = justifAtual ? Number(justifAtual.liberado_ate_ts || 0) : 0;
-      const liberadoPor1HoraAtivo = Boolean(justifAtual && libAteTs > agoraEpochMs);
       const motivoJustif = justifAtual
         ? (String(justifAtual.motivo || '').trim() || (faltaComprovantePix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS'))
         : '';
@@ -48860,19 +49306,44 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       const stOsAtualNorm = String(p.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const osEmElaboracaoNaoEnviada = Boolean(numOsAtual) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsAtualNorm) && !osFoiEnviadaParaLogistica(p);
 
+      const telaOrigemOp = faltaComprovantePix
+        ? (categoriaItem === 'contrato' ? 'Comercial → Contratos (Quadro Anexos)' : 'Comercial → Proposta (Quadro Anexos)')
+        : (osEmElaboracaoNaoEnviada
+            ? 'Comercial → OS'
+            : (categoriaItem === 'contrato' ? 'Comercial → Contratos' : 'Comercial → Proposta'));
+      const descPendOp = faltaComprovantePix
+        ? `Falta anexar o comprovante de pagamento PIX (${infoPix.qtdAnexada}/${infoPix.qtdExigida}) no quadro Anexos para liberar a geração e o envio da OS para a Logística.`
+        : (osEmElaboracaoNaoEnviada
+            ? `A OS Nº ${numOsAtual} já foi gerada, mas ainda está com status EM ELABORAÇÃO e não foi clicado em "Enviar OS para a Logística".`
+            : 'O documento já está assinado/liberado, mas ainda não teve a OS gerada e enviada para a Logística.');
+
       const objPend = {
         id: Number(p.id),
+        tipo_pendencia: faltaComprovantePix ? 'comprovante_pix' : 'os_logistica',
+        tela_origem_nome: telaOrigemOp,
         categoria: categoriaItem,
         codigo_proposta: String(p.codigo || p.id).padStart(2, '0'),
         contrato: p.contrato || (contratoBaseRef ? contratoBaseRef.contrato : '') || '',
+        titulo_contrato: p.titulo_contrato || '',
         contrato_base_id: contratoBaseRef ? Number(contratoBaseRef.id) : null,
         os_original_numero: contratoBaseRef ? String(contratoBaseRef.numero_os || '') : '',
         tipo: p.tipo || '',
         aditivo_operacao: p.aditivo_operacao || '',
         cliente_nome: p.cliente_nome || '',
-        atendente: p.atendente || p.criado_por || '—',
+        contato_nome: p.contato_nome || '',
+        atendente: infoResp.responsavel_nome || p.atendente || p.criado_por || '—',
+        responsavel_nome: infoResp.responsavel_nome,
+        responsavel_cargo: infoResp.responsavel_cargo,
+        responsavel_departamento: infoResp.responsavel_departamento,
+        responsavel_colaborador_id: infoResp.responsavel_colaborador_id,
+        responsavel_foto_url: infoResp.responsavel_foto_url,
+        responsavel_desligado: infoResp.responsavel_desligado,
         condicao_pagamento: p.condicao_pagamento || '—',
+        valor_total: Number(p.valor_total || 0),
         periodo_inicio: p.periodo_inicio || '',
+        periodo_fim: p.periodo_fim || '',
+        situacao_atual_label: osEmElaboracaoNaoEnviada ? `OS Nº ${numOsAtual} — EM ELABORAÇÃO` : (p.situacao_contrato || p.fase_negociacao || '—'),
+        descricao_pendencia_detalhada: descPendOp,
         dias_ate_inicio: infoPix.diasAteInicio,
         assinado_dia_anterior: assinadoDiaAnterior,
         bloqueio_desde_manha: bloqueioDesdeManha,
@@ -48903,6 +49374,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       }
 
       if (!ehGestorComercial) {
+        if (infoResp.responsavel_desligado) continue;
         if (!usuarioEhDonoDoItem(p)) continue;
         if (liberadoPor1HoraAtivo) continue; // Liberado por 1 hora após salvar justificativa; volta a bloquear após 1 hora
       }
@@ -48921,21 +49393,27 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       return Number(b.id || 0) - Number(a.id || 0);
     };
     pendencias.sort(ordenarPorUrgenciaPendOs);
+    pendenciasExpiradas.sort(ordenarPorUrgenciaPendOs);
     if (ehGestorComercial) {
       pendenciasGestorTodas.sort(ordenarPorUrgenciaPendOs);
+      pendenciasExpiradasGestorTodas.sort(ordenarPorUrgenciaPendOs);
     }
 
     const emHorarioBloqueio = pendencias.length > 0 && janelaHora !== null;
+    const emBloqueioExpiradas = pendenciasExpiradas.length > 0;
 
     res.json({
       success: true,
       em_horario_bloqueio: emHorarioBloqueio,
+      em_bloqueio_expiradas: emBloqueioExpiradas,
       janela_hora: janelaHora,
       data_ref: hojeIso,
       pode_fechar_x: ehGestorComercial,
       eh_gestor: ehGestorComercial,
       pendencias,
-      pendencias_gestor_todas: ehGestorComercial ? pendenciasGestorTodas : []
+      pendencias_gestor_todas: ehGestorComercial ? pendenciasGestorTodas : [],
+      pendencias_expiradas: pendenciasExpiradas,
+      pendencias_expiradas_gestor_todas: ehGestorComercial ? pendenciasExpiradasGestorTodas : []
     });
   } catch (e) {
     console.error('[PENDENCIAS-BLOQUEIO-OS] Erro:', e);
@@ -48943,7 +49421,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
   }
 });
 
-// POST /api/comercial/pendencias-bloqueio-os/:id/justificar - Salva justificativa com motivo nos Comentários do Contrato e libera a tela do atendente por 1 hora
+// POST /api/comercial/pendencias-bloqueio-os/:id/justificar - Salva justificativa/adiamento nos Comentários do Contrato e libera a tela do atendente por 1 hora
 app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateToken, async (req, res) => {
   try {
     const propId = Number(req.params.id);
@@ -48951,16 +49429,23 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
     const motivoRaw = String(req.body?.motivo || '').trim();
     const mNorm = motivoRaw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     let motivoValido = '';
-    if (mNorm.includes('comprovante') || mNorm.includes('pix')) {
+    let ehAdiamentoExpiracao = false;
+    if (mNorm.includes('adiar') || mNorm.includes('expir') || mNorm.includes('assinatura') || mNorm.includes('nova data')) {
+      motivoValido = 'Adiado por 1h — Cobrando nova data ou cancelamento do cliente';
+      ehAdiamentoExpiracao = true;
+    } else if (mNorm.includes('comprovante') || mNorm.includes('pix')) {
       motivoValido = 'Aguardando comprovante PIX do cliente';
     } else if (mNorm.includes('informac') || mNorm.includes('os')) {
       motivoValido = 'Aguardando informações da OS';
     }
     if (!motivoValido) {
-      return res.status(400).json({ error: 'Selecione um motivo válido (Aguardando comprovante PIX do cliente ou Aguardando informações da OS).' });
+      return res.status(400).json({ error: 'Selecione um motivo válido para registrar a justificativa.' });
     }
-    const textoJustif = String(req.body?.justificativa || '').trim();
-    if (textoJustif.length < 5) {
+    let textoJustif = String(req.body?.justificativa || '').trim();
+    if (ehAdiamentoExpiracao && !textoJustif) {
+      textoJustif = 'Adiado por 1 hora para cobrar definição de nova data de início ou cancelamento junto ao cliente.';
+    }
+    if (!ehAdiamentoExpiracao && textoJustif.length < 5) {
       return res.status(400).json({ error: 'Preencha um texto obrigatório explicando a situação (mínimo de 5 caracteres).' });
     }
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
@@ -48976,7 +49461,10 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
     const horaBr = agoraBr.getUTCHours();
     const janelaHora = Number(req.body?.janela_hora) || obterJanelaHoraBloqueioOsComercial(horaBr, true) || 16;
 
-    const textoComentario = `[Justificativa de Bloqueio — ${motivoValido}]: ${textoJustif}`;
+    const prefixoComent = ehAdiamentoExpiracao
+      ? `[Adiamento 1h — Contrato Expirado sem Assinatura]`
+      : `[Justificativa de Bloqueio — ${motivoValido}]`;
+    const textoComentario = `${prefixoComent}: ${textoJustif}`;
     const comentarioId = await new Promise((resolve, reject) => {
       db.run(
         `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
@@ -51168,6 +51656,22 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
                         ? (oldFaseUpper === 'APROVADA' && oldRow.situacao_contrato && !['ESTORNADO', 'CONTRATO ESTORNADO'].includes(String(oldRow.situacao_contrato).toUpperCase()) ? oldRow.situacao_contrato : 'EM ELABORAÇÃO')
                         : (oldRow.situacao_contrato || null)))));
 
+      const sitContratoFinalNorm = String(sitContratoFinal || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      if (!ehOrigemPropostasPlural && !d.acao_estornar && !contratoOldJaAssinadoPut && ['CONTRATO ENVIADO PARA ASSINATURA', 'ENVIADO PARA ASSINATURA DIGITAL', 'ENVIADO PARA ASSINATURA'].includes(sitContratoFinalNorm)) {
+        const verifAtrPut = contratoTemPeriodoInicioAtrasadoServer(oldRow, d.periodo_inicio);
+        if (verifAtrPut.atrasado) {
+          return res.status(400).json({
+            error: `Não é permitido enviar o contrato para assinatura com o Período Início (${verifAtrPut.periodoInicioBr}) já atrasado em relação a hoje (${verifAtrPut.hojeBr}). Mantenha o contrato EM ELABORAÇÃO, atualize o Período Início e salve antes de enviar.`
+          });
+        }
+      }
+      const limparFlagExpiradoPut = (
+        d.acao_estornar ||
+        ['CONTRATO ENVIADO PARA ASSINATURA', 'ENVIADO PARA ASSINATURA DIGITAL', 'ENVIADO PARA ASSINATURA', 'CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'NAO ASSINA CONTRATO - ENTREGA LIBERADA', 'CONTRATO ESTORNADO', 'ESTORNADO'].includes(sitContratoFinalNorm) ||
+        sitContratoFinalNorm.includes('CANCELAD') ||
+        sitContratoFinalNorm.includes('REPROVAD')
+      ) ? 1 : 0;
+
       const tituloContratoFinal = d.titulo_contrato !== undefined
         ? (String(d.titulo_contrato || '').trim().toUpperCase() || null)
         : (oldRow.titulo_contrato ? String(oldRow.titulo_contrato).trim().toUpperCase() : null);
@@ -51230,7 +51734,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         : (isReaprovacaoContrato ? null : (oldRow.observacoes_contrato !== undefined ? oldRow.observacoes_contrato : null));
 
       db.run(`UPDATE propostas SET
-      contrato=?, situacao_contrato=?, titulo_contrato=?, assinatura_r2_key=?, assinatura_mime_type=?, aceite_publico_em=?, aprovado_por=?, aprovado_em=?,
+      contrato=?, situacao_contrato=?, contrato_expirado_sem_assinatura = CASE WHEN ? = 1 THEN 0 ELSE COALESCE(contrato_expirado_sem_assinatura, 0) END, titulo_contrato=?, assinatura_r2_key=?, assinatura_mime_type=?, aceite_publico_em=?, aprovado_por=?, aprovado_em=?,
       assinafy_id = CASE WHEN ? = 1 THEN NULL ELSE assinafy_id END,
       assinafy_status = CASE WHEN ? = 1 THEN NULL ELSE assinafy_status END,
       assinafy_url = CASE WHEN ? = 1 THEN NULL ELSE assinafy_url END,
@@ -51251,7 +51755,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       aditivo_operacao=?, aditivo_itens_substituidos_json=?, atualizado_em=?
       WHERE id=?`,
     [
-      contratoFinal, sitContratoFinal, tituloContratoFinal, assinaturaR2Final, assinaturaMimeFinal, aceiteEmFinal, aprovadoPorFinal, aprovadoEmFinal,
+      contratoFinal, sitContratoFinal, limparFlagExpiradoPut, tituloContratoFinal, assinaturaR2Final, assinaturaMimeFinal, aceiteEmFinal, aprovadoPorFinal, aprovadoEmFinal,
       limparCamposAssinafyAtivos,
       limparCamposAssinafyAtivos,
       limparCamposAssinafyAtivos,
@@ -51641,6 +52145,14 @@ app.post('/api/propostas/:id/enviar-email', authenticateToken, async (req, res) 
   db.get('SELECT * FROM propostas WHERE id = ?', [req.params.id], async (err, p) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!p) return res.status(404).json({ error: 'Proposta não encontrada' });
+    if (ehContratoEmail && !contratoJaEstaAssinadoServer(p)) {
+      const verifAtrEm = contratoTemPeriodoInicioAtrasadoServer(p);
+      if (verifAtrEm.atrasado) {
+        return res.status(400).json({
+          error: `Não é permitido enviar o contrato por e-mail com o Período Início (${verifAtrEm.periodoInicioBr}) já atrasado em relação a hoje (${verifAtrEm.hojeBr}). Atualize o Período Início (em EM ELABORAÇÃO) e salve antes de enviar.`
+        });
+      }
+    }
 
     try {
       const numCtrRef = String(numero_contrato || p.contrato || p.codigo || p.id).trim();
@@ -51727,7 +52239,7 @@ app.post('/api/propostas/:id/enviar-email', authenticateToken, async (req, res) 
         if (!['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'ENVIADO PARA ASSINATURA DIGITAL', 'ADITIVO ADICIONADO'].includes(sitEmailNorm) && !propostaPossuiOsAtivaServer(p)) {
           novaSitContratoEmail = 'CONTRATO ENVIADO PARA ASSINATURA';
           await new Promise((resolve) => {
-            db.run("UPDATE propostas SET situacao_contrato = 'CONTRATO ENVIADO PARA ASSINATURA', atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [p.id], () => resolve());
+            db.run("UPDATE propostas SET situacao_contrato = 'CONTRATO ENVIADO PARA ASSINATURA', contrato_expirado_sem_assinatura = 0, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [p.id], () => resolve());
           });
         }
       } else if (!['APROVADA', 'PRE APROVADA', 'PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(faseAtualNorm)) {
@@ -52539,6 +53051,14 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
           error: `Preencha todos os campos obrigatórios do contrato antes de enviar para assinatura via Assinafy: ${verifCamposAssin.pendentes.join(', ')}.`
         });
       }
+      if (!contratoJaEstaAssinadoServer(p)) {
+        const verifAtrAssin = contratoTemPeriodoInicioAtrasadoServer(p);
+        if (verifAtrAssin.atrasado) {
+          return res.status(400).json({
+            error: `Não é permitido enviar o contrato para assinatura com o Período Início (${verifAtrAssin.periodoInicioBr}) já atrasado em relação a hoje (${verifAtrAssin.hojeBr}). Atualize o Período Início (em EM ELABORAÇÃO) e salve primeiro.`
+          });
+        }
+      }
       const ehModoPdfPersonalizadoAssin = String(p.contrato_modo_assinatura || '').trim().toLowerCase() === 'assinafy_pdf' || Number(p.contrato_assinafy_eh_diferenciado) === 1;
       if (ehModoPdfPersonalizadoAssin) {
         const stIaAssin = String(p.analise_ia_contrato_status || '').trim().toLowerCase();
@@ -52830,6 +53350,7 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
           `UPDATE propostas
            SET fase_negociacao = ?,
                situacao_contrato = ?,
+               contrato_expirado_sem_assinatura = 0,
                contrato = CASE WHEN ? = 1 THEN NULL ELSE contrato END,
                contato_nome = COALESCE(NULLIF(TRIM(?), ''), contato_nome),
                assinafy_id = ?,
