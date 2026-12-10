@@ -54577,14 +54577,16 @@ function salvarOuAtualizarEmpresa(cliData, callback) {
         const email = cliData.email !== undefined ? (cliData.email || row.email) : row.email;
         const ramoAtiv = cliData.ramo_atividade !== undefined ? (cliData.ramo_atividade || row.ramo_atividade) : row.ramo_atividade;
 
+        const origemTelaPropostas = cliData.origem_tela_propostas ? 1 : 0;
         db.run(`UPDATE clientes SET
           nome_razao_social=?, nome_fantasia=?, cpf_cnpj=?, cep=?, endereco=?, numero=?, bairro=?,
           municipio=?, uf=?, grupo_clientes=?, cliente_centralizador=?, telefone=?, ramal=?, fax=?, telefone_2=?, ramal_2=?, website=?, email=?, ramo_atividade=?,
+          origem_tela_propostas = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(origem_tela_propostas, 0) END,
           atualizado_em=?
           WHERE id=?`,
         [
           rSocial, nFantasia, cnpj, cep, endereco, numero, bairro, municipio, uf, grupo, centralizador, tel, ramal, fax, tel2, ramal2, website, email, ramoAtiv || '',
-          agora, idExistente
+          origemTelaPropostas, agora, idExistente
         ], function(err2) {
           if (err2) return callback(err2);
           if (typeof syncEnderecoFaturamentoCliente === 'function') {
@@ -54603,14 +54605,14 @@ function salvarOuAtualizarEmpresa(cliData, callback) {
           db.run(`INSERT INTO clientes (
             codigo, data_cadastro, inativo, cpf_cnpj, nome_razao_social, nome_fantasia, cep, endereco,
             numero, bairro, municipio, uf, grupo_clientes, cliente_centralizador, telefone, ramal, fax, telefone_2, ramal_2, website, email, ramo_atividade,
-            criado_por, criado_em, atualizado_em
-          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            origem_tela_propostas, criado_por, criado_em, atualizado_em
+          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             novoCodigo, agora.substring(0,10), 0, cpfCnpj, cliData.nome_razao_social, cliData.nome_fantasia || cliData.nome_razao_social || '',
             cliData.cep || '', cliData.endereco || '', cliData.numero || '', cliData.bairro || '', cliData.municipio || '',
             cliData.uf || '', cliData.grupo_clientes || '', cliData.cliente_centralizador || '',
             cliData.telefone || '', cliData.ramal || '', cliData.fax || '', cliData.telefone_2 || '', cliData.ramal_2 || '',
-            cliData.website || '', cliData.email || '', cliData.ramo_atividade || '', cliData.criado_por || '', agora, agora
+            cliData.website || '', cliData.email || '', cliData.ramo_atividade || '', cliData.origem_tela_propostas ? 1 : 0, cliData.criado_por || '', agora, agora
           ], function(err2) {
             if (err2) return callback(err2);
             const newCliId = this.lastID;
@@ -54664,6 +54666,12 @@ const uploadClientesAnexosMem = multer({
 db.run('ALTER TABLE clientes ADD COLUMN origem_prospeccao INTEGER DEFAULT 0', (err) => {
   if (err && !String(err.message || '').includes('duplicate column')) {
     console.error('[Migration] clientes.origem_prospeccao:', err.message);
+  }
+});
+// Migration idempotente: coluna origem_tela_propostas (1 = cadastrado/vinculado pela tela Comercial -> Propostas)
+db.run('ALTER TABLE clientes ADD COLUMN origem_tela_propostas INTEGER DEFAULT 0', (err) => {
+  if (err && !String(err.message || '').includes('duplicate column')) {
+    console.error('[Migration] clientes.origem_tela_propostas:', err.message);
   }
 });
 // Migration idempotente: informação específica do cliente (exibida em vermelho na Proposta e Contrato)
@@ -56394,15 +56402,15 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
         nome_fantasia, cep, endereco, numero, complemento, bairro, uf, municipio,
         pais, telefone, ramal, telefone_2, ramal_2, fax, website, email, celular_ddi,
         celular, parametros, fiscal, contatos, validacao_dados, anexo_arquivos,
-        observacoes, info_especifica_comercial, ramo_atividade, atendente, origem_prospeccao, criado_por, criado_em, atualizado_em
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        observacoes, info_especifica_comercial, ramo_atividade, atendente, origem_prospeccao, origem_tela_propostas, criado_por, criado_em, atualizado_em
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         codigo, d.data_cadastro, d.inativo||0, d.cpf_cnpj, d.inscricao_estadual, d.inscricao_municipal,
         d.rg, d.data_nascimento, d.grupo_clientes, d.cliente_centralizador, d.tipo_vinculo_grupo || '', d.nome_razao_social,
         d.nome_fantasia, d.cep, d.endereco, d.numero, d.complemento, d.bairro, d.uf, d.municipio,
         d.pais, d.telefone, d.ramal, d.telefone_2, d.ramal_2, d.fax, d.website, d.email || '', d.celular_ddi,
         d.celular, d.parametros, d.fiscal, d.contatos, d.validacao_dados, d.anexo_arquivos,
-        d.observacoes || '', d.info_especifica_comercial || '', d.ramo_atividade || '', String(d.atendente || '').trim(), d.origem_prospeccao ? 1 : 0, d.criado_por, agora, agora
+        d.observacoes || '', d.info_especifica_comercial || '', d.ramo_atividade || '', String(d.atendente || '').trim(), d.origem_prospeccao ? 1 : 0, d.origem_tela_propostas ? 1 : 0, d.criado_por, agora, agora
       ], function(err) {
         if (err) {
           return res.status(500).json({ error: err.message });
@@ -56410,7 +56418,7 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
         const newClientId = this.lastID;
         syncEnderecoFaturamentoCliente(newClientId, () => {
           // Regra: não enviar e-mail nem popup ao adicionar um novo cliente; o envio ocorre exclusivamente pelo botão "Enviar para Comercial" na Prospecção.
-          res.json({ success: true, id: newClientId, codigo });
+          res.json({ success: true, id: newClientId, codigo, nome_razao_social: d.nome_razao_social, grupo_clientes: d.grupo_clientes || '' });
         });
       });
     };
@@ -56426,11 +56434,115 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
 
   if (docLimpo.length > 0) {
     db.get(
-      `SELECT id, codigo, nome_razao_social FROM clientes WHERE REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cpf_cnpj, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ? LIMIT 1`,
+      `SELECT * FROM clientes WHERE REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cpf_cnpj, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ? LIMIT 1`,
       [docLimpo],
       (dupErr, dupRow) => {
         if (dupErr) return res.status(500).json({ error: dupErr.message });
         if (dupRow) {
+          // Regra especial da tela Comercial -> Propostas (plural):
+          // Se o CNPJ/CPF já estiver cadastrado em Clientes/Proposta, NÃO duplicar o cliente;
+          // marcar origem_tela_propostas = 1 no registro existente, mesclar novos contatos sem duplicidade e confirmar salvamento normalmente.
+          if (Number(d.origem_tela_propostas) === 1) {
+            db.all('SELECT nome, celular, telefone FROM contatos WHERE cliente_id = ?', [dupRow.id], (ctErr, ctRows) => {
+              const normNomeCt = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+              const normWhatsCt = (val) => {
+                let dg = String(val || '').replace(/\D/g, '');
+                if ((dg.length === 12 || dg.length === 13) && dg.startsWith('55')) dg = dg.slice(2);
+                if ((dg.length === 11 || dg.length === 12) && dg.startsWith('0')) dg = dg.slice(1);
+                return dg.length >= 8 ? dg : '';
+              };
+              let existingJsonCt = [];
+              try {
+                const parsedEx = JSON.parse(dupRow.contatos || '[]');
+                if (Array.isArray(parsedEx)) existingJsonCt = parsedEx;
+              } catch (_) { existingJsonCt = []; }
+              let incomingJsonCt = [];
+              try {
+                const parsedIn = typeof d.contatos === 'string' ? JSON.parse(d.contatos || '[]') : (Array.isArray(d.contatos) ? d.contatos : []);
+                if (Array.isArray(parsedIn)) incomingJsonCt = parsedIn;
+              } catch (_) { incomingJsonCt = []; }
+
+              const nomesSet = new Set();
+              const whatsSet = new Set();
+              (ctRows || []).forEach(r => {
+                const nn = normNomeCt(r && r.nome);
+                const nw = normWhatsCt((r && r.celular) || (r && r.telefone));
+                if (nn) nomesSet.add(nn);
+                if (nw) whatsSet.add(nw);
+              });
+              existingJsonCt.forEach(r => {
+                const nn = normNomeCt(r && r.nome);
+                const nw = normWhatsCt((r && r.celular) || (r && r.telefone));
+                if (nn) nomesSet.add(nn);
+                if (nw) whatsSet.add(nw);
+              });
+              incomingJsonCt.forEach(ct => {
+                if (!ct || !ct.nome) return;
+                const nn = normNomeCt(ct.nome);
+                const nw = normWhatsCt(ct.celular || ct.telefone);
+                if ((nn && nomesSet.has(nn)) || (nw && whatsSet.has(nw))) return;
+                if (nn) nomesSet.add(nn);
+                if (nw) whatsSet.add(nw);
+                existingJsonCt.push(ct);
+              });
+
+              const contatosMergedStr = JSON.stringify(existingJsonCt);
+              db.run(
+                `UPDATE clientes SET
+                  origem_tela_propostas = 1,
+                  inscricao_estadual = CASE WHEN TRIM(IFNULL(inscricao_estadual, '')) = '' THEN ? ELSE inscricao_estadual END,
+                  inscricao_municipal = CASE WHEN TRIM(IFNULL(inscricao_municipal, '')) = '' THEN ? ELSE inscricao_municipal END,
+                  grupo_clientes = CASE WHEN TRIM(IFNULL(grupo_clientes, '')) = '' THEN ? ELSE grupo_clientes END,
+                  cep = CASE WHEN TRIM(IFNULL(cep, '')) = '' THEN ? ELSE cep END,
+                  endereco = CASE WHEN TRIM(IFNULL(endereco, '')) = '' THEN ? ELSE endereco END,
+                  numero = CASE WHEN TRIM(IFNULL(numero, '')) = '' THEN ? ELSE numero END,
+                  complemento = CASE WHEN TRIM(IFNULL(complemento, '')) = '' THEN ? ELSE complemento END,
+                  bairro = CASE WHEN TRIM(IFNULL(bairro, '')) = '' THEN ? ELSE bairro END,
+                  uf = CASE WHEN TRIM(IFNULL(uf, '')) = '' THEN ? ELSE uf END,
+                  municipio = CASE WHEN TRIM(IFNULL(municipio, '')) = '' THEN ? ELSE municipio END,
+                  telefone = CASE WHEN TRIM(IFNULL(telefone, '')) = '' THEN ? ELSE telefone END,
+                  celular = CASE WHEN TRIM(IFNULL(celular, '')) = '' THEN ? ELSE celular END,
+                  email = CASE WHEN TRIM(IFNULL(email, '')) = '' THEN ? ELSE email END,
+                  ramo_atividade = CASE WHEN TRIM(IFNULL(ramo_atividade, '')) = '' THEN ? ELSE ramo_atividade END,
+                  contatos = ?,
+                  atualizado_em = ?
+                WHERE id = ?`,
+                [
+                  d.inscricao_estadual || '',
+                  d.inscricao_municipal || '',
+                  d.grupo_clientes || '',
+                  d.cep || '',
+                  d.endereco || '',
+                  d.numero || '',
+                  d.complemento || '',
+                  d.bairro || '',
+                  d.uf || '',
+                  d.municipio || '',
+                  d.telefone || '',
+                  d.celular || '',
+                  d.email || '',
+                  d.ramo_atividade || '',
+                  contatosMergedStr,
+                  agora,
+                  dupRow.id
+                ],
+                function(updErr) {
+                  if (updErr) return res.status(500).json({ error: updErr.message });
+                  syncEnderecoFaturamentoCliente(dupRow.id, () => {
+                    res.json({
+                      success: true,
+                      id: dupRow.id,
+                      codigo: dupRow.codigo,
+                      nome_razao_social: dupRow.nome_razao_social || d.nome_razao_social,
+                      grupo_clientes: dupRow.grupo_clientes || d.grupo_clientes || '',
+                      vinculado_existente: true
+                    });
+                  });
+                }
+              );
+            });
+            return;
+          }
           return res.status(400).json({
             error: `Já existe um cliente cadastrado com este CPF/CNPJ (${dupRow.codigo ? dupRow.codigo + ' - ' : ''}${dupRow.nome_razao_social || ''}).`
           });
@@ -56763,7 +56875,7 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
   const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
 
   db.get(
-    'SELECT id, codigo, cpf_cnpj, nome_razao_social, grupo_clientes, ramo_atividade, tipo_vinculo_grupo, atendente, origem_prospeccao, info_especifica_comercial FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
+    'SELECT id, codigo, cpf_cnpj, nome_razao_social, grupo_clientes, ramo_atividade, tipo_vinculo_grupo, atendente, origem_prospeccao, origem_tela_propostas, info_especifica_comercial FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
     [req.params.id, req.params.id, req.params.id],
     (curErr, curRow) => {
       if (curErr) return res.status(500).json({ error: curErr.message });
@@ -56777,7 +56889,7 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
           nome_fantasia=?, cep=?, endereco=?, numero=?, complemento=?, bairro=?, uf=?, municipio=?,
           pais=?, telefone=?, ramal=?, telefone_2=?, ramal_2=?, fax=?, website=?, email=?, celular_ddi=?,
           celular=?, parametros=?, fiscal=?, contatos=?, validacao_dados=?, anexo_arquivos=?,
-          observacoes=?, info_especifica_comercial=?, ramo_atividade=?, atendente=?, origem_prospeccao=?, atualizado_em=?
+          observacoes=?, info_especifica_comercial=?, ramo_atividade=?, atendente=?, origem_prospeccao=?, origem_tela_propostas=?, atualizado_em=?
           WHERE id=?`,
         [
           d.data_cadastro, d.inativo||0, d.cpf_cnpj, d.inscricao_estadual, d.inscricao_municipal,
@@ -56785,13 +56897,14 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
           d.tipo_vinculo_grupo !== undefined ? (d.tipo_vinculo_grupo || '') : (curRow.tipo_vinculo_grupo || ''),
           d.nome_razao_social,
           d.nome_fantasia, d.cep, d.endereco, d.numero, d.complemento, d.bairro, d.uf, d.municipio,
-          d.pais, d.telefone, d.ramal, d.telefone_2, d.ramal_2, d.fax, d.website, d.email || '', d.celular_ddi,
+          d.pais, d.telefone, d.ramal, d.telefone_2, d.ramal_2, fax, website, d.email || '', d.celular_ddi,
           d.celular, d.parametros, d.fiscal, d.contatos, d.validacao_dados, d.anexo_arquivos,
           d.observacoes || '',
           d.info_especifica_comercial !== undefined ? String(d.info_especifica_comercial || '') : (curRow.info_especifica_comercial || ''),
           d.ramo_atividade !== undefined ? (d.ramo_atividade || '') : (curRow.ramo_atividade || ''),
           d.atendente !== undefined ? String(d.atendente || '').trim() : (curRow.atendente || ''),
           d.origem_prospeccao !== undefined ? (d.origem_prospeccao ? 1 : 0) : (curRow.origem_prospeccao || 0),
+          d.origem_tela_propostas !== undefined ? (d.origem_tela_propostas ? 1 : 0) : (curRow.origem_tela_propostas || 0),
           agora, targetId
         ], function(err) {
           if (err) {

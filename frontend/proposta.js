@@ -952,6 +952,34 @@ window._filtrarClientesParaModoTela = function(lista) {
         : arr;
 };
 
+window.clientePertenceATelaPropostasPlural = function(c) {
+    return Boolean(c && Number(c.origem_tela_propostas) === 1);
+};
+
+window._obterNomeClienteSalvoPropostaEditando = function() {
+    if (!_propostasEditandoId || !Array.isArray(_propostasData)) return '';
+    const propSalva = _propostasData.find(p => Number(p && p.id) === Number(_propostasEditandoId));
+    if (!propSalva || !propSalva.cliente_nome) return '';
+    return typeof window.limparPrefixoGrupoCliente === 'function'
+        ? window.limparPrefixoGrupoCliente(propSalva.cliente_nome)
+        : String(propSalva.cliente_nome || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+};
+
+window._filtrarClientesVisiveisNaTelaPropostaAtual = function(lista, opcoes = {}) {
+    const arr = Array.isArray(lista) ? lista : [];
+    const ehPlural = Boolean((opcoes && opcoes.forcarTelaPropostasPlural) || (typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva()));
+    if (!ehPlural) return arr;
+    const norm = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const nomeSalvoPermitido = opcoes && opcoes.permitirNomeSalvo ? norm(opcoes.permitirNomeSalvo) : '';
+    return arr.filter(c => {
+        if (window.clientePertenceATelaPropostasPlural(c)) return true;
+        if (nomeSalvoPermitido && (norm(c && c.nome_razao_social) === nomeSalvoPermitido || norm(c && c.nome_fantasia) === nomeSalvoPermitido)) {
+            return true;
+        }
+        return false;
+    });
+};
+
 window.salvarSnapshotEstadoTelaCliente = function(modo) {
     const chave = modo === 'prospeccao' ? 'prospeccao' : 'clientes';
     const form = document.getElementById('form-cadastro-cliente');
@@ -10138,11 +10166,12 @@ window.pesquisarClienteProposta = async function(btnEl = null) {
 
     try {
         await new Promise(r => setTimeout(r, 30));
-        let clientes = await window.obterClientesCache(true);
-        if (!clientes || clientes.length === 0) {
-            clientes = await apiGet('/clientes') || [];
-            _clientesCache = clientes;
+        let clientesBase = await window.obterClientesCache(true);
+        if (!clientesBase || clientesBase.length === 0) {
+            clientesBase = await apiGet('/clientes') || [];
+            _clientesCache = clientesBase;
         }
+        let clientes = window._filtrarClientesVisiveisNaTelaPropostaAtual(clientesBase);
 
         if (clientes.length === 0) {
             const confirmCad = await Swal.fire({
@@ -10311,6 +10340,7 @@ window.confirmarCriarNovoClienteFiltro = async function() {
 window.abrirModalCadastroCliente = async function(clientId = null, prefilledName = '') {
     let client = null;
     let _modalClienteEditandoId = clientId;
+    window._modalCadastroClienteAbertoPelaTelaPropostas = Boolean(typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva());
 
     if (_modalClienteEditandoId) {
         try {
@@ -10550,7 +10580,7 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                             <button type="button" onclick="window.modalRecarregarCliente(${_modalClienteEditandoId || 'null'})" title="Atualizar" style="background:#e2e8f0; color:#475569; border:none; width:32px; height:32px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s; outline:none; box-sizing:border-box;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#e2e8f0'">
                                 <i class="ph ph-arrows-clockwise" style="font-size:1.1rem;"></i>
                             </button>
-                            <button type="button" onclick="window.modalSalvarCliente(${_modalClienteEditandoId || 'null'})" style="background:#16a34a; color:white; border:none; padding:0.4rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.8rem; display:inline-flex; align-items:center; gap:5px; height:32px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
+                            <button type="button" id="btn-modal-salvar-cliente" onclick="window.modalSalvarCliente(${_modalClienteEditandoId || 'null'}, this)" style="background:#16a34a; color:white; border:none; padding:0.4rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.8rem; display:inline-flex; align-items:center; gap:5px; height:32px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
                                 <i class="ph ph-check" style="font-size:0.95rem;"></i> Salvar
                             </button>
                             <button type="button" onclick="window.modalExcluirCliente(${_modalClienteEditandoId || 'null'})" style="background:#dc2626; color:white; border:none; padding:0.4rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.8rem; display:inline-flex; align-items:center; gap:5px; height:32px; transition:background 0.15s;" onmouseover="this.style.background='#b91c1c'" onmouseout="this.style.background='#dc2626'">
@@ -11289,7 +11319,8 @@ window.obterClientesCache = async function(forceRefresh = false) {
 
 window.modalAbrirPesquisaCliente = async function(initialQuery = '') {
     try {
-        const clientes = await window.obterClientesCache(true);
+        const clientesTodos = await window.obterClientesCache(true);
+        const clientes = window._filtrarClientesVisiveisNaTelaPropostaAtual(clientesTodos, { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
         if (!clientes || clientes.length === 0) {
             Swal.fire('Aviso', 'Nenhum cliente cadastrado ainda.', 'info');
             return;
@@ -11401,7 +11432,7 @@ window.modalBuscarCNPJ = async function() {
             const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
             const qNorm = normStr(cnpjRaw);
             const cnpjNoZero = cnpj.replace(/^0+/, '');
-            const lista = await window.obterClientesCache();
+            const lista = window._filtrarClientesVisiveisNaTelaPropostaAtual(await window.obterClientesCache(), { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
             const matches = lista.filter(c => {
                 const cod = String(c.codigo || '').toLowerCase();
                 const razao = normStr(c.nome_razao_social);
@@ -11438,9 +11469,9 @@ window.modalBuscarCNPJ = async function() {
     }
 
     try {
-        // Se já existir cadastro no sistema com este CNPJ, carrega os dados internos e contatos primeiro
+        // Se já existir cadastro visível nesta tela com este CNPJ, carrega os dados internos e contatos primeiro
         try {
-            const listaInterna = await window.obterClientesCache();
+            const listaInterna = window._filtrarClientesVisiveisNaTelaPropostaAtual(await window.obterClientesCache(), { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
             const cnpjNoZero = cnpj.replace(/^0+/, '');
             const matchesCli = listaInterna.filter(c => {
                 const cDoc = (c.cpf_cnpj || '').replace(/\D/g, '');
@@ -11565,7 +11596,8 @@ window.modalBuscarCNPJ = async function() {
 
         // Atualizar opções do centralizador
         try {
-            const clientesList = await apiGet('/clientes') || [];
+            const clientesListRaw = await apiGet('/clientes') || [];
+            const clientesList = window._filtrarClientesVisiveisNaTelaPropostaAtual(clientesListRaw, { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
             const existingCli = clientesList.find(c => (c.cpf_cnpj || '').replace(/\D/g, '') === cnpj && c.inscricao_municipal);
             if (existingCli && document.getElementById('modal-cli-im') && !document.getElementById('modal-cli-im').value) {
                 document.getElementById('modal-cli-im').value = existingCli.inscricao_municipal;
@@ -11641,7 +11673,9 @@ window.modalBuscarCEP = async function() {
     }
 };
 
-window.modalSalvarCliente = async function(clientId) {
+window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
+    const btnSalvarModal = btnTrigger || document.getElementById('btn-modal-salvar-cliente');
+    const ehOrigemPropostasPlural = Boolean(!clientId && (window._modalCadastroClienteAbertoPelaTelaPropostas || (typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva())));
     const cpfCnpj = (document.getElementById('modal-cli-cpf-cnpj')?.value || '').trim();
     const rawRazaoModal = (document.getElementById('modal-cli-razao-social')?.value || '').trim();
     const rawFantModal = (document.getElementById('modal-cli-nome-fantasia')?.value || '').trim();
@@ -11677,7 +11711,7 @@ window.modalSalvarCliente = async function(clientId) {
     }
 
     const docDigitsModal = cpfCnpj.replace(/\D/g, '');
-    if (docDigitsModal.length > 0) {
+    if (docDigitsModal.length > 0 && !ehOrigemPropostasPlural) {
         try {
             const listaCli = await apiGet('/clientes') || [];
             const currentCliModal = clientId ? listaCli.find(c => String(c.id) === String(clientId) || String(c.codigo) === String(clientId)) : null;
@@ -11775,6 +11809,7 @@ window.modalSalvarCliente = async function(clientId) {
         observacoes: document.getElementById('modal-cli-observacoes')?.value || '',
         info_especifica_comercial: document.getElementById('modal-cli-info-especifica')?.value || '',
         ramo_atividade: document.getElementById('modal-cli-ramo-atividade')?.value || '',
+        origem_tela_propostas: ehOrigemPropostasPlural ? 1 : undefined,
         criado_por: document.getElementById('modal-cli-cad-usuario')?.value || (clientId ? '' : window.obterNomeUsuarioLogado())
     };
 
@@ -11784,6 +11819,9 @@ window.modalSalvarCliente = async function(clientId) {
         return;
     }
 
+    if (btnSalvarModal && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnSalvarModal, 'Salvando...');
+    }
     try {
         let res;
         if (clientId) {
@@ -11793,20 +11831,23 @@ window.modalSalvarCliente = async function(clientId) {
         }
 
         if (res && res.success) {
+            window._modalCadastroClienteAbertoPelaTelaPropostas = false;
             if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             const finalModalCliId = clientId || res.id;
+            const razaoFinalSalva = String((res && res.nome_razao_social) || razaoSocial).trim();
+            const grupoFinalSalvo = (res && res.grupo_clientes) || payload.grupo_clientes;
             if (window._modalCliEnderecosPendentes && window._modalCliEnderecosPendentes.length > 0 && finalModalCliId && typeof window.salvarEnderecosPendentesCliente === 'function') {
                 await window.salvarEnderecosPendentesCliente('modal', finalModalCliId);
             }
             if (window._modalCliAnexosPendentes && window._modalCliAnexosPendentes.length > 0 && finalModalCliId) {
                 await window.salvarAnexosCliente('modal', finalModalCliId, true);
             }
+            await window.obterClientesCache(true).catch(() => {});
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso(clientId ? 'Cliente atualizado com sucesso!' : 'Cliente cadastrado com sucesso!');
             }
             if (window._criarClienteVinculadoParaCentralizadorId) {
                 window._criarClienteVinculadoParaCentralizadorId = null;
-                await window.obterClientesCache(true).catch(() => {});
                 if (typeof window.renderTabelaClientesGrupoIntervenientes === 'function') {
                     window.renderTabelaClientesGrupoIntervenientes('main');
                 }
@@ -11815,8 +11856,8 @@ window.modalSalvarCliente = async function(clientId) {
                 const propIntervInput = document.getElementById('prop-interveniente');
                 if (propIntervInput) {
                     const nomeFormatado = typeof window.formatarNomeClienteComIcone === 'function'
-                        ? window.formatarNomeClienteComIcone(razaoSocial, payload.grupo_clientes)
-                        : razaoSocial;
+                        ? window.formatarNomeClienteComIcone(razaoFinalSalva, grupoFinalSalvo)
+                        : razaoFinalSalva;
                     propIntervInput.value = nomeFormatado;
                     if (typeof window.onChangeIntervenienteContratoInput === 'function') {
                         window.onChangeIntervenienteContratoInput(nomeFormatado);
@@ -11829,18 +11870,18 @@ window.modalSalvarCliente = async function(clientId) {
                 // Atualizar o input de cliente na tela de proposta principal
                 const propClienteInput = document.getElementById('prop-cliente');
                 if (propClienteInput) {
-                    propClienteInput.value = razaoSocial;
+                    propClienteInput.value = razaoFinalSalva;
                     if (typeof window.onChangeClientePropostaInput === 'function') {
-                        window.onChangeClientePropostaInput(razaoSocial);
+                        window.onChangeClientePropostaInput(razaoFinalSalva);
                     } else if (typeof window.verificarBloqueioFaturamentoProposta === 'function') {
-                        window.verificarBloqueioFaturamentoProposta(razaoSocial);
+                        window.verificarBloqueioFaturamentoProposta(razaoFinalSalva);
                     }
                 }
                 if (typeof window._onAprovacaoClienteSalvo === 'function') {
-                    window._onAprovacaoClienteSalvo(razaoSocial, payload.grupo_clientes);
+                    window._onAprovacaoClienteSalvo(razaoFinalSalva, grupoFinalSalvo);
                 }
                 if (typeof window._onOsComercialClienteSalvo === 'function') {
-                    window._onOsComercialClienteSalvo(razaoSocial, payload.grupo_clientes, finalModalCliId);
+                    window._onOsComercialClienteSalvo(razaoFinalSalva, grupoFinalSalvo, finalModalCliId);
                 }
             }
 
@@ -11883,6 +11924,10 @@ window.modalSalvarCliente = async function(clientId) {
     } catch (e) {
         console.error(e);
         window.mostrarAvisoSemFecharModal('Erro', e.message || 'Erro de comunicação com o servidor.', 'error');
+    } finally {
+        if (btnSalvarModal && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnSalvarModal);
+        }
     }
 };
 
@@ -11958,9 +12003,17 @@ window.pesquisarContatoProposta = async function(btnEl = null) {
             apiGet('/contatos').catch(() => []),
             window.obterClientesCache().catch(() => [])
         ]);
-        const clientes = Array.isArray(clientesCache) ? clientesCache : [];
+        const ehPluralContatos = typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva();
+        const clientes = window._filtrarClientesVisiveisNaTelaPropostaAtual(Array.isArray(clientesCache) ? clientesCache : [], {
+            permitirNomeSalvo: window._obterNomeClienteSalvoPropostaEditando()
+        });
         const mapClientePorId = new Map();
-        clientes.forEach(cl => mapClientePorId.set(Number(cl.id), cl));
+        const nomesClientesVisiveis = new Set();
+        clientes.forEach(cl => {
+            mapClientePorId.set(Number(cl.id), cl);
+            if (cl.nome_razao_social) nomesClientesVisiveis.add(normStr(cl.nome_razao_social));
+            if (cl.nome_fantasia) nomesClientesVisiveis.add(normStr(cl.nome_fantasia));
+        });
 
         // Identifica o cliente atual (por razão social, nome fantasia ou CPF/CNPJ)
         const cliNorm = normStr(clienteNome);
@@ -11981,6 +12034,7 @@ window.pesquisarContatoProposta = async function(btnEl = null) {
 
         (Array.isArray(contatosApi) ? contatosApi : []).forEach(c => {
             const cliVinc = c.cliente_id ? mapClientePorId.get(Number(c.cliente_id)) : null;
+            if (ehPluralContatos && !cliVinc && (!c.cliente_nome || !nomesClientesVisiveis.has(normStr(c.cliente_nome)))) return;
             const empNome = c.cliente_nome || (cliVinc && cliVinc.nome_razao_social) || '';
             const empCnpj = (cliVinc && cliVinc.cpf_cnpj) || '';
             const item = {
@@ -12338,9 +12392,17 @@ window._obterDadosContatosClienteProposta = async function(clienteNomeRaw) {
         apiGet('/contatos').catch(() => []),
         window.obterClientesCache().catch(() => [])
     ]);
-    const clientes = Array.isArray(clientesCache) ? clientesCache : [];
+    const ehPluralDropContatos = typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva();
+    const clientes = window._filtrarClientesVisiveisNaTelaPropostaAtual(Array.isArray(clientesCache) ? clientesCache : [], {
+        permitirNomeSalvo: window._obterNomeClienteSalvoPropostaEditando()
+    });
     const mapClientePorId = new Map();
-    clientes.forEach(cl => mapClientePorId.set(Number(cl.id), cl));
+    const nomesClientesVisiveisDrop = new Set();
+    clientes.forEach(cl => {
+        mapClientePorId.set(Number(cl.id), cl);
+        if (cl.nome_razao_social) nomesClientesVisiveisDrop.add(normStr(cl.nome_razao_social));
+        if (cl.nome_fantasia) nomesClientesVisiveisDrop.add(normStr(cl.nome_fantasia));
+    });
     const cliNorm = normStr(clienteNome);
     const cliDigits = clienteNome.replace(/\D/g, '');
     const cliDigitsNoZero = cliDigits.replace(/^0+/, '');
@@ -12357,6 +12419,7 @@ window._obterDadosContatosClienteProposta = async function(clienteNomeRaw) {
     (Array.isArray(contatosApi) ? contatosApi : []).forEach(c => {
         if (!c || !c.nome) return;
         const cliVinc = c.cliente_id ? mapClientePorId.get(Number(c.cliente_id)) : null;
+        if (ehPluralDropContatos && !cliVinc && (!c.cliente_nome || !nomesClientesVisiveisDrop.has(normStr(c.cliente_nome)))) return;
         const empNome = c.cliente_nome || (cliVinc && cliVinc.nome_razao_social) || '';
         const telRamal = c.telefone ? (c.ramal ? `${c.telefone} Ramal ${c.ramal}` : c.telefone) : '';
         const item = {
@@ -12690,6 +12753,7 @@ window.salvarNovoContatoModalProposta = async function() {
         website: getVal('mcon-emp-site'),
         email: getVal('mcon-emp-email'),
         ramo_atividade: getVal('mcon-ramo-atividade'),
+        origem_tela_propostas: (typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva()) ? 1 : 0,
         criado_por: repAuto
     };
 
@@ -13587,6 +13651,30 @@ window.salvarPropostaNova = async function() {
         return;
     }
     if (!obter('prop-cliente').trim()) { alert('O campo Cliente é obrigatório para salvar a proposta.'); document.getElementById('prop-cliente')?.focus(); return; }
+    if (typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva()) {
+        const cliDigitadoLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
+            ? window.limparPrefixoGrupoCliente(obter('prop-cliente'))
+            : obter('prop-cliente').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+        const normCliChk = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        const listaVisiveisPlural = window._filtrarClientesVisiveisNaTelaPropostaAtual(await window.obterClientesCache(true).catch(() => []), {
+            permitirNomeSalvo: (propExistAssinafy && propExistAssinafy.cliente_nome) || ''
+        });
+        const cliDigitsChk = cliDigitadoLimpo.replace(/\D/g, '');
+        const existeNaTelaPropostas = listaVisiveisPlural.some(c =>
+            normCliChk(c.nome_razao_social) === normCliChk(cliDigitadoLimpo) ||
+            normCliChk(c.nome_fantasia) === normCliChk(cliDigitadoLimpo) ||
+            (cliDigitsChk.length >= 11 && String(c.cpf_cnpj || '').replace(/\D/g, '') === cliDigitsChk)
+        );
+        if (!existeNaTelaPropostas) {
+            await Swal.fire({
+                icon: 'warning',
+                title: 'Cliente não cadastrado em Propostas',
+                text: 'Na tela de Propostas só é permitido utilizar clientes cadastrados por esta tela. Clique no botão "+" ao lado do campo Cliente para cadastrá-lo.'
+            });
+            document.getElementById('prop-cliente')?.focus();
+            return;
+        }
+    }
     if (!obter('prop-contato').trim()) { alert('O campo Contato é obrigatório para salvar a proposta.'); document.getElementById('prop-contato')?.focus(); return; }
     const condCompletaChk = window.obterCondicaoPagamentoCompletaForm();
     if (!condCompletaChk) { alert('O campo Condição de Pagamento é obrigatório.'); document.getElementById('prop-cond-pag')?.focus(); return; }
@@ -14174,6 +14262,30 @@ window.estornarPropostaEdicao = async function() {
     }
     if (!dataCad) { alert('Informe a Data de Cadastro.'); return; }
     if (!obter('prop-cliente').trim()) { alert('O campo Cliente é obrigatório para salvar a proposta.'); document.getElementById('prop-cliente')?.focus(); return; }
+    if (typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva()) {
+        const cliDigitadoLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
+            ? window.limparPrefixoGrupoCliente(obter('prop-cliente'))
+            : obter('prop-cliente').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+        const normCliChk = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        const listaVisiveisPlural = window._filtrarClientesVisiveisNaTelaPropostaAtual(await window.obterClientesCache(true).catch(() => []), {
+            permitirNomeSalvo: (propExistAssinafy && propExistAssinafy.cliente_nome) || ''
+        });
+        const cliDigitsChk = cliDigitadoLimpo.replace(/\D/g, '');
+        const existeNaTelaPropostas = listaVisiveisPlural.some(c =>
+            normCliChk(c.nome_razao_social) === normCliChk(cliDigitadoLimpo) ||
+            normCliChk(c.nome_fantasia) === normCliChk(cliDigitadoLimpo) ||
+            (cliDigitsChk.length >= 11 && String(c.cpf_cnpj || '').replace(/\D/g, '') === cliDigitsChk)
+        );
+        if (!existeNaTelaPropostas) {
+            await Swal.fire({
+                icon: 'warning',
+                title: 'Cliente não cadastrado em Propostas',
+                text: 'Na tela de Propostas só é permitido utilizar clientes cadastrados por esta tela. Clique no botão "+" ao lado do campo Cliente para cadastrá-lo.'
+            });
+            document.getElementById('prop-cliente')?.focus();
+            return;
+        }
+    }
     if (!obter('prop-contato').trim()) { alert('O campo Contato é obrigatório para salvar a proposta.'); document.getElementById('prop-contato')?.focus(); return; }
     const condCompletaChk = window.obterCondicaoPagamentoCompletaForm();
     if (!condCompletaChk) { alert('O campo Condição de Pagamento é obrigatório.'); document.getElementById('prop-cond-pag')?.focus(); return; }
@@ -17638,7 +17750,9 @@ window.filtrarTabelaHistoricoClientes = function(context = 'page') {
     const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const q = normStr(inputEl ? inputEl.value.trim() : '');
     const qDigits = String(inputEl ? inputEl.value : '').replace(/\D/g, '');
-    const lista = isModal ? (_clientesCache || []) : window._filtrarClientesParaModoTela(_clientesCache || []);
+    const lista = isModal
+        ? window._filtrarClientesVisiveisNaTelaPropostaAtual(_clientesCache || [], { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas })
+        : window._filtrarClientesParaModoTela(_clientesCache || []);
 
     const fmtDataCad = (raw) => {
         const s = String(raw || '').trim();
@@ -30906,7 +31020,9 @@ window._obterDadosEnderecosClienteProposta = async function(clienteNomeRaw) {
         : rawCliIn.replace(/^[💎🥇🥈🥉]\s*/, '').trim();
     const normStr = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     const clientesCache = await window.obterClientesCache().catch(() => []);
-    const clientes = Array.isArray(clientesCache) ? clientesCache : [];
+    const clientes = window._filtrarClientesVisiveisNaTelaPropostaAtual(Array.isArray(clientesCache) ? clientesCache : [], {
+        permitirNomeSalvo: window._obterNomeClienteSalvoPropostaEditando()
+    });
     const cliNorm = normStr(clienteNome);
     const cliDigits = clienteNome.replace(/\D/g, '');
     const cliDigitsNoZero = cliDigits.replace(/^0+/, '');
@@ -35565,6 +35681,9 @@ window.renderTabelaClientesGrupoIntervenientes = async function(escopo = 'main',
     if (!lista.length && typeof window.obterClientesCache === 'function') {
         lista = await window.obterClientesCache().catch(() => []);
     }
+    if (typeof window._filtrarClientesVisiveisNaTelaPropostaAtual === 'function') {
+        lista = window._filtrarClientesVisiveisNaTelaPropostaAtual(lista, { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
+    }
 
     const vinculados = (lista || []).filter(c => {
         if (!c || (idAtual && Number(c.id) === Number(idAtual))) return false;
@@ -35880,6 +35999,9 @@ window.buscarClientesComNomeParecido = async function(razaoSocial, nomeFantasia,
     if (typeof window._filtrarClientesParaModoTela === 'function') {
         lista = window._filtrarClientesParaModoTela(lista);
     }
+    if (typeof window._filtrarClientesVisiveisNaTelaPropostaAtual === 'function') {
+        lista = window._filtrarClientesVisiveisNaTelaPropostaAtual(lista, { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
+    }
 
     const similares = [];
     (lista || []).forEach(c => {
@@ -35916,6 +36038,9 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
     let lista = Array.isArray(_clientesCache) && _clientesCache.length > 0 ? _clientesCache : [];
     if (!lista.length && typeof window.obterClientesCache === 'function') {
         lista = await window.obterClientesCache().catch(() => []);
+    }
+    if (typeof window._filtrarClientesVisiveisNaTelaPropostaAtual === 'function') {
+        lista = window._filtrarClientesVisiveisNaTelaPropostaAtual(lista, { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
     }
 
     // Se já tem centralizador preenchido e já escolheu o tipo de vínculo, mantém
@@ -36342,6 +36467,9 @@ window.filtrarDropdownIntervenienteContrato = async function(termo = '', abrir =
     let lista = Array.isArray(_clientesCache) && _clientesCache.length > 0 ? _clientesCache : [];
     if (!lista.length && typeof window.obterClientesCache === 'function') {
         lista = await window.obterClientesCache().catch(() => []);
+    }
+    if (typeof window._filtrarClientesVisiveisNaTelaPropostaAtual === 'function') {
+        lista = window._filtrarClientesVisiveisNaTelaPropostaAtual(lista, { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
     }
     const filtrados = window.filtrarListaClientesInterveniente(lista, termo).slice(0, 60);
 
