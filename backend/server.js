@@ -50009,9 +50009,10 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       celAtribRows,
       computadoresRows,
       justifBarraRows,
+      sacVerTodosUsersDb,
       estoqueDados
     ] = await Promise.all([
-      dbAllSafe('SELECT id, username, nome, email, departamento, role, ativo FROM usuarios'),
+      dbAllSafe('SELECT id, username, nome, email, departamento, role, ativo, grupo_permissao_id FROM usuarios'),
       dbAllSafe('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, status, data_admissao, ferias_programadas_inicio, ferias_programadas_fim, celular_participa, foto_base64, foto_path FROM colaboradores'),
       dbAllSafe('SELECT id, nome, tipo, responsavel_id, responsavel_nome FROM departamentos'),
       dbAllSafe('SELECT * FROM config_notificacoes'),
@@ -50059,6 +50060,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       dbAllSafe('SELECT id, aparelho_id, chip_id, chip_id2, colaborador_id, responsavel_nome, data_inicio, data_fim FROM celulares_atribuicoes WHERE data_fim IS NULL OR TRIM(data_fim) = ""'),
       dbAllSafe('SELECT id, tipo, modelo, patrimonio, numero_serie, colaborador_id, status FROM computadores WHERE colaborador_id IS NOT NULL'),
       dbAllSafe('SELECT id, id_unico, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em FROM pendencias_barra_justificativas ORDER BY id DESC'),
+      dbAllSafe("SELECT DISTINCT u.id AS usuario_id FROM usuarios u JOIN permissoes_grupo pg ON pg.grupo_id = u.grupo_permissao_id WHERE pg.pagina_id = 'sac' AND pg.visualizar = 1 AND COALESCE(u.ativo, 1) = 1"),
       new Promise((resolve) => {
         if (typeof coletarListasEstoqueMinimo !== 'function') return resolve({ itensCompras: [], itensReposicao: [] });
         coletarListasEstoqueMinimo((err, d) => resolve(err || !d ? { itensCompras: [], itensReposicao: [] } : d));
@@ -50148,6 +50150,20 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       return true;
     };
 
+    const dedupResponsaveisLista = (arr) => {
+      const vistos = new Set();
+      const out = [];
+      (Array.isArray(arr) ? arr : []).forEach(r => {
+        const nm = String((r && r.nome) || '').trim();
+        if (!nm) return;
+        const k = normExato(nm);
+        if (!k || vistos.has(k)) return;
+        vistos.add(k);
+        out.push({ nome: nm, foto_url: String((r && r.foto_url) || '').trim() });
+      });
+      return out;
+    };
+
     const obterPrimeiroResponsavelQuadro = (tipo, fallbackNome = 'Equipe Responsável', deptosFallback = []) => {
       const setU = mapNotifUsers.get(tipo);
       if (setU && setU.size > 0) {
@@ -50157,20 +50173,29 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
 
         const operacionais = todosAtivos.filter(x => !ehUsuarioDiretoriaMonitor(x.u));
         if (operacionais.length > 0) {
-          const nomes = operacionais.map(x => (x.c && x.c.nome_completo) || (x.u && (x.u.nome || x.u.username)) || '').filter(Boolean);
-          const comFoto = operacionais.find(x => temFotoValida(x.c)) || operacionais[0];
-          const nomeExib = nomes.length <= 2
-            ? nomes.join(', ')
-            : `${nomes[0]}, ${nomes[1]} (+${nomes.length - 2})`;
-          return {
-            nome: nomeExib || fallbackNome,
-            foto_url: fotoDeColab(comFoto ? comFoto.c : null)
-          };
+          const lista = dedupResponsaveisLista(operacionais.map(x => ({
+            nome: (x.c && x.c.nome_completo) || (x.u && (x.u.nome || x.u.username)) || '',
+            foto_url: fotoDeColab(x.c)
+          })));
+          if (lista.length > 0) {
+            const comFoto = lista.find(x => x.foto_url) || lista[0];
+            return {
+              nome: lista.map(x => x.nome).join(', '),
+              foto_url: comFoto ? comFoto.foto_url : '',
+              lista
+            };
+          }
         }
       }
       const respDepto = obterResponsavelDepto(deptosFallback);
-      if (respDepto) return respDepto;
-      return { nome: fallbackNome, foto_url: '' };
+      if (respDepto) {
+        return {
+          nome: respDepto.nome,
+          foto_url: respDepto.foto_url || '',
+          lista: [{ nome: respDepto.nome, foto_url: respDepto.foto_url || '' }]
+        };
+      }
+      return { nome: fallbackNome, foto_url: '', lista: [{ nome: fallbackNome, foto_url: '' }] };
     };
 
     const mapGrupoPorNomeCli = new Map();
@@ -50283,6 +50308,20 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     );
 
     const pushItem = (item, paraMim, paraEmpresa = true) => {
+      if (Array.isArray(item.responsaveis_lista) && item.responsaveis_lista.length > 0) {
+        const normLista = dedupResponsaveisLista(item.responsaveis_lista);
+        if (normLista.length > 0) {
+          item.responsaveis_lista = normLista;
+          item.responsavel_nome = normLista.map(r => r.nome).join(', ');
+          const primFoto = normLista.find(r => r.foto_url) || normLista[0];
+          item.responsavel_foto_url = primFoto ? primFoto.foto_url : '';
+        }
+      } else {
+        item.responsaveis_lista = [{
+          nome: String(item.responsavel_nome || 'Não informado').trim(),
+          foto_url: String(item.responsavel_foto_url || '').trim()
+        }];
+      }
       const jb = mapUltimaJustifBarra.get(item.id_unico) || null;
       if (jb) {
         const tsJb = Number(jb.liberado_ate_ts || 0);
@@ -50675,6 +50714,42 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       });
     };
 
+    // Usuários com permissão Processos -> SAC (Ver Todos) (pagina_id = 'sac')
+    const todosUsuariosSacVerTodos = (sacVerTodosUsersDb || [])
+      .map(r => Number(r.usuario_id || 0))
+      .filter(Boolean)
+      .map(uid => ({ uid, u: mapUserPorId.get(uid), c: mapColabPorUserId.get(uid) }))
+      .filter(x => x.u && Number(x.u.ativo ?? 1) !== 0);
+    const operacionaisSacVerTodos = todosUsuariosSacVerTodos.filter(x => !ehUsuarioDiretoriaMonitor(x.u));
+    const baseUsuariosSacVerTodos = operacionaisSacVerTodos.length > 0 ? operacionaisSacVerTodos : todosUsuariosSacVerTodos;
+    const setUidSacVerTodos = new Set(baseUsuariosSacVerTodos.map(x => x.uid));
+    const euTenhoSacVerTodos = Boolean(myUserId && setUidSacVerTodos.has(Number(myUserId)));
+    const listaRespSacVerTodos = dedupResponsaveisLista(baseUsuariosSacVerTodos.map(x => ({
+      nome: (x.c && x.c.nome_completo) || (x.u && (x.u.nome || x.u.username)) || '',
+      foto_url: fotoDeColab(x.c)
+    })));
+    const respSacVerTodos = listaRespSacVerTodos.length > 0
+      ? {
+          nome: listaRespSacVerTodos.map(x => x.nome).join(', '),
+          foto_url: (listaRespSacVerTodos.find(x => x.foto_url) || listaRespSacVerTodos[0]).foto_url || '',
+          lista: listaRespSacVerTodos
+        }
+      : respPadraoSac;
+
+    // Gestor do departamento dos usuários com permissão SAC (Ver Todos) / Processos
+    const deptosUsuariosSacVerTodos = new Set(['processos', 'sac']);
+    baseUsuariosSacVerTodos.forEach(x => {
+      const dp = String((x.c && x.c.departamento) || (x.u && x.u.departamento) || '').trim();
+      if (dp) deptosUsuariosSacVerTodos.add(dp);
+    });
+    const souGestorUsuariosSacVerTodos = Array.from(deptosUsuariosSacVerTodos).some(dp => usuarioEhGestorDeptoNome(dp));
+
+    const ehTextoDeptoProcessos = (dpRaw, cgRaw = '') => {
+      const d = normTxt(dpRaw);
+      const g = normTxt(cgRaw);
+      return d.includes('processo') || d === 'sac' || g.includes('processo') || g === 'sac' || g.includes('atendente sac');
+    };
+
     const resolverAtendenteCriadorSac = (r, timelineArr) => {
       const candidatosUser = [];
       if (Array.isArray(timelineArr)) {
@@ -50687,32 +50762,62 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         }
       }
       if (r.opened_by_from_os) candidatosUser.push(String(r.opened_by_from_os).trim());
+      if (candidatosUser.length === 0 && String(r.type_key || '').toLowerCase() === 'credenciamento' && r.contact_name) {
+        candidatosUser.push(String(r.contact_name).trim());
+      }
       for (const candStr of candidatosUser) {
         const cLow = normTxt(candStr);
         const cEx = normExato(candStr);
+        if (cLow === 'comercial' || cLow === 'logistica' || cLow === 'financeiro' || cLow === 'rh' || cLow === 'administrativo') {
+          return {
+            identificado: true,
+            userId: null,
+            nome: candStr,
+            depto: candStr,
+            ehDeptoProcessos: false,
+            foto_url: ''
+          };
+        }
         const uMatch = usuariosDb.find(u =>
           normTxt(u.username) === cLow ||
           normTxt(u.email) === cLow ||
           normExato(u.nome) === cEx
         );
-        if (uMatch && !ehUsuarioDiretoriaMonitor(uMatch)) {
+        if (uMatch) {
           const col = mapColabPorUserId.get(Number(uMatch.id));
+          const deptoRes = (col && col.departamento) || uMatch.departamento || '';
+          const cargoRes = (col && col.cargo) || '';
+          const temPermSacTodos = setUidSacVerTodos.has(Number(uMatch.id)) && !ehUsuarioDiretoriaMonitor(uMatch);
           return {
+            identificado: true,
             userId: Number(uMatch.id),
             nome: (col && col.nome_completo) || uMatch.nome || uMatch.username,
+            depto: deptoRes,
+            ehDeptoProcessos: ehTextoDeptoProcessos(deptoRes, cargoRes) || (temPermSacTodos && !deptoRes),
             foto_url: fotoDeColab(col)
           };
         }
         const colDirect = colabsDb.find(c => normExato(c.nome_completo) === cEx);
         if (colDirect) {
           return {
+            identificado: true,
             userId: null,
             nome: colDirect.nome_completo,
+            depto: colDirect.departamento || '',
+            ehDeptoProcessos: ehTextoDeptoProcessos(colDirect.departamento, colDirect.cargo),
             foto_url: fotoDeColab(colDirect)
           };
         }
       }
-      return { userId: null, nome: respPadraoSac.nome, foto_url: respPadraoSac.foto_url };
+      const abertoAutomaticoExterno = Boolean(r.opened_by_from_os) || String(r.type_key || '').toLowerCase() === 'credenciamento';
+      return {
+        identificado: abertoAutomaticoExterno,
+        userId: null,
+        nome: respSacVerTodos.nome,
+        depto: abertoAutomaticoExterno ? 'Comercial' : '',
+        ehDeptoProcessos: !abertoAutomaticoExterno,
+        foto_url: respSacVerTodos.foto_url
+      };
     };
 
     for (const r of sacRows) {
@@ -50741,72 +50846,96 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       const souAtribuidoNesteSac = tasksAtivas.some(taskEhMinha);
       const infoAtraso = sacEstaAtrasado(r, timelineArr);
 
-      // Verificar se o usuário logado é gestor REAL do setor atribuído (sem jogar todos os setores para thais.ricci / sac_sla_vencido)
-      const gsObj = (logTask && logTask.gestorSetor) || (comTask && comTask.gestorSetor) || (finTask && finTask.gestorSetor) || null;
-      let souGestorPorTicketObj = false;
-      if (gsObj && !ehUsuarioDiretoriaMonitor(myUserRow)) {
-        if (typeof gsObj === 'string') {
-          souGestorPorTicketObj = meusNomesNorm.has(normTxt(gsObj)) || meusNomesNorm.has(normExato(gsObj));
-        } else if (typeof gsObj === 'object') {
-          if (myUserId && gsObj.id && Number(gsObj.id) === Number(myUserId)) souGestorPorTicketObj = true;
-          if (gsObj.login && meusNomesNorm.has(normTxt(gsObj.login))) souGestorPorTicketObj = true;
-          if (gsObj.nome && (meusNomesNorm.has(normTxt(gsObj.nome)) || meusNomesNorm.has(normExato(gsObj.nome)))) souGestorPorTicketObj = true;
+      // Gestor do departamento que está com a resposta atrasada:
+      // - Se houver tarefa(s) pendente(s) em Logística / Comercial / Financeiro: gestor daquele(s) departamento(s)
+      // - Se não houver tarefa externa pendente (atrasado na própria fila do SAC): gestor de Processos / dos usuários SAC (Ver Todos)
+      let souGestorDeptoAtrasado = false;
+      if (infoAtraso.atrasado) {
+        if (tasksAtivas.length > 0) {
+          const gsObjsAtivos = tasksAtivas.map(t => t.gestorSetor).filter(Boolean);
+          let matchGsObj = false;
+          if (!ehUsuarioDiretoriaMonitor(myUserRow)) {
+            for (const gsObj of gsObjsAtivos) {
+              if (typeof gsObj === 'string') {
+                if (meusNomesNorm.has(normTxt(gsObj)) || meusNomesNorm.has(normExato(gsObj))) { matchGsObj = true; break; }
+              } else if (typeof gsObj === 'object') {
+                if (myUserId && gsObj.id && Number(gsObj.id) === Number(myUserId)) { matchGsObj = true; break; }
+                if (gsObj.login && meusNomesNorm.has(normTxt(gsObj.login))) { matchGsObj = true; break; }
+                if (gsObj.nome && (meusNomesNorm.has(normTxt(gsObj.nome)) || meusNomesNorm.has(normExato(gsObj.nome)))) { matchGsObj = true; break; }
+              }
+            }
+          }
+          souGestorDeptoAtrasado = matchGsObj || tasksAtivas.some(t => usuarioEhGestorDeptoNome(t.setorNome));
+        } else {
+          souGestorDeptoAtrasado = souGestorUsuariosSacVerTodos;
         }
       }
-      const souGestorPorDeptoTask = tasksAtivas.some(t => usuarioEhGestorDeptoNome(t.setorNome));
+
       const criadorSacInfo = resolverAtendenteCriadorSac(r, timelineArr);
-      const souCriadorSacSemTask = tasksAtivas.length === 0 && Boolean(
-        (criadorSacInfo.userId && myUserId && Number(criadorSacInfo.userId) === Number(myUserId)) ||
-        (criadorSacInfo.nome && meusNomesNorm.has(normExato(criadorSacInfo.nome)) && !ehUsuarioDiretoriaMonitor(myUserRow))
-      );
-      const souGestorProcessos = tasksAtivas.length === 0 && usuarioEhGestorDeptoNome('Processos');
+      const ehNovoSacOutroDepto = stageLow === 'abertura' && criadorSacInfo.identificado && !criadorSacInfo.ehDeptoProcessos;
 
-      // Regra:
-      // - Usuário atribuído vê IMEDIATAMENTE quando o SAC estiver em 'aguardando_setores' (mesmo antes de vencer), ou se estiver atrasado atribuído a ele.
-      // - Gestor real do setor atribuído vê APENAS quando atrasar.
-      // - Chamado atrasado na fila interna de Processos (sem setor externo aguardado) aparece para o atendente do SAC responsável e para o Gestor de Processos (e na Visão Geral da Empresa).
-      const visivelParaAtribuido = souAtribuidoNesteSac && (stageLow === 'aguardando_setores' || infoAtraso.atrasado);
-      const visivelParaGestor = !visivelParaAtribuido && infoAtraso.atrasado && (souGestorPorTicketObj || souGestorPorDeptoTask || souCriadorSacSemTask || souGestorProcessos);
-      const entraNaEmpresa = (stageLow === 'aguardando_setores' && tasksAtivas.length > 0) || infoAtraso.atrasado;
+      // Regras combinadas:
+      // 1) Novo SAC na coluna Abertura aberto por outro departamento (fora de Processos): aparece para usuários com permissão SAC (Ver Todos).
+      // 2) Em Aguardando Setores: aparece imediatamente para o colaborador marcado no chamado.
+      // 3) Quando qualquer SAC atrasar: aparece para os usuários com permissão SAC (Ver Todos), para o gestor do departamento que está com a resposta atrasada e (se houver colaborador marcado) para o colaborador marcado.
+      const visivelNovoAbertura = ehNovoSacOutroDepto && euTenhoSacVerTodos;
+      const visivelAguardandoAtribuido = souAtribuidoNesteSac && (stageLow === 'aguardando_setores' || infoAtraso.atrasado);
+      const visivelQuandoAtrasar = infoAtraso.atrasado && (euTenhoSacVerTodos || souGestorDeptoAtrasado || souAtribuidoNesteSac);
+      const paraMimSac = Boolean(visivelNovoAbertura || visivelAguardandoAtribuido || visivelQuandoAtrasar);
+      const entraNaEmpresa = Boolean(ehNovoSacOutroDepto || (stageLow === 'aguardando_setores' && tasksAtivas.length > 0) || infoAtraso.atrasado);
 
-      if (!entraNaEmpresa && !visivelParaAtribuido && !visivelParaGestor) continue;
+      if (!entraNaEmpresa && !paraMimSac) continue;
 
-      const primTask = tasksAtivas.find(taskEhMinha) || tasksAtivas[0] || null;
-      let respNomeSac = primTask ? (primTask.assignedToName || primTask.assignedTo || 'Responsável') : criadorSacInfo.nome;
-      let respFotoSac = (primTask && primTask.assignedToPhoto) ? primTask.assignedToPhoto : '';
-      if (!respFotoSac && primTask) {
-        const infoR = resolverRespComercial(respNomeSac);
-        respNomeSac = infoR.nome;
-        respFotoSac = infoR.foto_url;
-      } else if (!primTask) {
-        respFotoSac = criadorSacInfo.foto_url;
+      let listaRespsSac = [];
+      if (tasksAtivas.length > 0) {
+        listaRespsSac = dedupResponsaveisLista(tasksAtivas.map(t => {
+          const rawNm = t.assignedToName || t.assignedTo || 'Responsável';
+          const infoR = resolverRespComercial(rawNm);
+          return {
+            nome: infoR.nome || rawNm,
+            foto_url: t.assignedToPhoto || infoR.foto_url || ''
+          };
+        }));
+      } else {
+        listaRespsSac = respSacVerTodos.lista;
       }
+
+      const setoresAguardadosTxt = tasksAtivas.length > 0
+        ? `Setor aguardado: ${Array.from(new Set(tasksAtivas.map(t => t.setorNome))).join(', ')} · `
+        : (ehNovoSacOutroDepto ? `Aberto por: ${criadorSacInfo.nome}${criadorSacInfo.depto ? ' (' + criadorSacInfo.depto + ')' : ''} · ` : '');
+      const nomeColunaExib = stageLow === 'aguardando_setores'
+        ? 'Aguard. Setores'
+        : (stageLow === 'abertura' ? 'Abertura' : (r.stage || '—'));
 
       const protoFmt = String(r.protocol || '').padStart(4, '0');
       const urgSac = infoAtraso.atrasado
         ? `🚨 ${infoAtraso.motivo.toUpperCase()}`
-        : '⏳ AGUARDANDO RESPOSTA DO SETOR';
+        : (ehNovoSacOutroDepto ? '🆕 NOVO SAC — COLUNA ABERTURA' : '⏳ AGUARDANDO RESPOSTA DO SETOR');
+      const detSac = infoAtraso.atrasado
+        ? infoAtraso.motivo
+        : (ehNovoSacOutroDepto ? 'Novo SAC aberto por outro departamento' : 'Aguardando resposta no chamado');
 
       pushItem({
         id_unico: `sac_${r.id}`,
         setor: 'processos',
         setor_label: 'Processos',
-        subtipo: 'sac_chamado',
+        subtipo: ehNovoSacOutroDepto && !infoAtraso.atrasado ? 'sac_novo_outro_depto' : 'sac_chamado',
         tela_origem: 'Processos → SAC',
-        responsavel_nome: respNomeSac,
-        responsavel_foto_url: respFotoSac,
+        responsavel_nome: listaRespsSac[0] ? listaRespsSac[0].nome : respSacVerTodos.nome,
+        responsavel_foto_url: listaRespsSac[0] ? listaRespsSac[0].foto_url : respSacVerTodos.foto_url,
+        responsaveis_lista: listaRespsSac,
         cliente_nome: r.client_name || '',
         cliente_grupo: resolverGrupoCli(r.client_name),
         titulo: `SAC Nº ${protoFmt}${r.type_key ? ' · ' + String(r.type_key).replace(/_/g, ' ').toUpperCase() : ''}`,
         urgencia_badge: urgSac,
         urgencia_cor: 'vermelho',
-        subtitulo: `${primTask ? 'Setor aguardado: ' + primTask.setorNome + ' · ' : ''}Coluna: ${stageLow === 'aguardando_setores' ? 'Aguard. Setores' : (r.stage || '—')}${r.os_number ? ' · OS: ' + r.os_number : ''}`,
-        detalhe_direita: infoAtraso.atrasado ? infoAtraso.motivo : 'Aguardando resposta no chamado',
+        subtitulo: `${setoresAguardadosTxt}Coluna: ${nomeColunaExib}${r.os_number ? ' · OS: ' + r.os_number : ''}`,
+        detalhe_direita: detSac,
         justificada_ativa: false,
         acao_label: `Abrir SAC Nº ${protoFmt}`,
         acao_tipo: 'abrir_sac',
         acao_payload: { id: String(r.id), protocol: protoFmt }
-      }, visivelParaAtribuido || visivelParaGestor, entraNaEmpresa);
+      }, paraMimSac, entraNaEmpresa);
     }
 
     // ════════════════════════════════════════════════════════════════════════
@@ -50877,45 +51006,49 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     });
 
     for (const [empKey, cfgEmp] of Object.entries(CATALOGO_LICENCAS_BARRA)) {
-      const limiteDiasAviso = empKey === 'outras-licencas' ? 5 : 30;
       for (const docNome of cfgEmp.docs) {
         const chaveDoc = `${empKey}|${licencaChaveNome(docNome)}`;
         const lic = mapLicRow.get(chaveDoc) || null;
-        const temPdf = Boolean(lic && (lic.file_name || lic.file_path || lic.r2_key));
         const semVal = isDocSemValidadeServer(empKey, docNome);
         const valEfetiva = semVal ? null : resolverValidadeEfetivaServer(empKey, docNome, lic);
         const diasAteVenc = valEfetiva ? calcularDiasAteIso(valEfetiva) : null;
+        const tipoRegraLic = licencaRegraTipo(empKey, docNome);
+        const ehRegraDiaFixo = tipoRegraLic === 'dia_01' || tipoRegraLic === 'dia_20';
 
-        let motivoLic = '';
-        let badgeLic = '';
-        if (!temPdf) {
-          motivoLic = 'Documento sem PDF anexado';
-          badgeLic = '📄 SEM PDF ANEXADO';
-        } else if (!semVal && diasAteVenc !== null && diasAteVenc <= 0) {
-          const dAbsLic = Math.abs(diasAteVenc);
-          motivoLic = diasAteVenc === 0 ? `Vence HOJE (${fmtIsoBr(valEfetiva)})` : `Vencida há ${dAbsLic} ${dAbsLic === 1 ? 'dia' : 'dias'}`;
-          badgeLic = diasAteVenc === 0 ? `🚨 VENCE HOJE (${fmtIsoBr(valEfetiva)})` : `🚨 VENCIDA HÁ ${dAbsLic} ${dAbsLic === 1 ? 'DIA' : 'DIAS'}`;
-        } else if (!semVal && diasAteVenc !== null && diasAteVenc <= limiteDiasAviso) {
-          motivoLic = `Vence em ${diasAteVenc} ${diasAteVenc === 1 ? 'dia' : 'dias'} (${fmtIsoBr(valEfetiva)})`;
-          badgeLic = `⚠️ VENCE EM ${diasAteVenc} ${diasAteVenc === 1 ? 'DIA' : 'DIAS'} (${fmtIsoBr(valEfetiva)})`;
-        } else {
-          continue;
-        }
+        // Regra: na barra de pendências entram APENAS as licenças já vencidas
+        const jaVencida = !semVal && diasAteVenc !== null && (ehRegraDiaFixo ? diasAteVenc <= 0 : diasAteVenc < 0);
+        if (!jaVencida) continue;
+
+        const dAbsLic = Math.abs(diasAteVenc);
+        const motivoLic = diasAteVenc === 0
+          ? `Venceu hoje (${fmtIsoBr(valEfetiva)})`
+          : `Vencida há ${dAbsLic} ${dAbsLic === 1 ? 'dia' : 'dias'}`;
+        const badgeLic = diasAteVenc === 0
+          ? `🚨 VENCIDA HOJE (${fmtIsoBr(valEfetiva)})`
+          : `🚨 VENCIDA HÁ ${dAbsLic} ${dAbsLic === 1 ? 'DIA' : 'DIAS'}`;
 
         const rawEmailNotif = mapLicEmail.get(chaveDoc) || '';
         const listaEmailsLic = licencaNormalizarEmails(rawEmailNotif);
         const ehMeuEmailLic = listaEmailsLic.some(em => meusEmailsSet.has(em));
 
-        let respNomeLic = listaEmailsLic.length ? listaEmailsLic.join('; ') : 'Sem e-mail Notifica cadastrado';
-        let respFotoLic = '';
+        const listaRespsLic = [];
         for (const em of listaEmailsLic) {
           const dono = mapEmailCorpDonos.get(em);
           if (dono && dono.colab) {
-            respNomeLic = `${dono.colab.nome_completo} (${em})`;
-            respFotoLic = fotoDeColab(dono.colab);
-            break;
+            listaRespsLic.push({
+              nome: `${dono.colab.nome_completo} (${em})`,
+              foto_url: fotoDeColab(dono.colab)
+            });
+          } else {
+            listaRespsLic.push({
+              nome: em,
+              foto_url: ''
+            });
           }
         }
+        const listaRespsLicFinal = listaRespsLic.length > 0
+          ? dedupResponsaveisLista(listaRespsLic)
+          : [{ nome: 'Sem e-mail Notifica cadastrado', foto_url: '' }];
 
         pushItem({
           id_unico: `lic_${empKey}_${licencaNormNome(docNome).replace(/[^a-z0-9]+/g, '_')}`,
@@ -50923,8 +51056,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           setor_label: 'Licenças',
           subtipo: 'licenca_pendente',
           tela_origem: `Administrativo → Licenças (${cfgEmp.label})`,
-          responsavel_nome: respNomeLic,
-          responsavel_foto_url: respFotoLic,
+          responsavel_nome: listaRespsLicFinal[0].nome,
+          responsavel_foto_url: listaRespsLicFinal[0].foto_url,
+          responsaveis_lista: listaRespsLicFinal,
           titulo: `${docNome} — ${cfgEmp.label}`,
           urgencia_badge: badgeLic,
           urgencia_cor: 'vermelho',
@@ -50961,9 +51095,12 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         const uCriador = mapUserPorId.get(Number(cand.criado_por_id));
         if (uCriador && !ehUsuarioDiretoriaMonitor(uCriador)) {
           const cCriador = mapColabPorUserId.get(Number(cand.criado_por_id));
+          const nmCr = (cCriador && cCriador.nome_completo) || uCriador.nome || uCriador.username || respCandRh.nome;
+          const ftCr = fotoDeColab(cCriador) || respCandRh.foto_url;
           respInfo = {
-            nome: (cCriador && cCriador.nome_completo) || uCriador.nome || uCriador.username || respCandRh.nome,
-            foto_url: fotoDeColab(cCriador) || respCandRh.foto_url
+            nome: nmCr,
+            foto_url: ftCr,
+            lista: [{ nome: nmCr, foto_url: ftCr }]
           };
         }
       }
@@ -50982,6 +51119,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         tela_origem: 'RH → Candidatos',
         responsavel_nome: respInfo.nome,
         responsavel_foto_url: respInfo.foto_url,
+        responsaveis_lista: respInfo.lista,
         titulo: `${cand.nome || 'Candidato'}${cand.tipo ? ' — ' + cand.tipo : ''}`,
         urgencia_badge: badgeCand,
         urgencia_cor: 'vermelho',
@@ -51024,6 +51162,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           tela_origem: 'Logística → Frota (CRLV)',
           responsavel_nome: respCrlv.nome,
           responsavel_foto_url: respCrlv.foto_url,
+          responsaveis_lista: respCrlv.lista,
           titulo: `Placa ${v.placa} — ${v.marca_modelo_versao || v.tipo_veiculo || 'Veículo'}`,
           urgencia_badge: `🚨 CRLV VENCIDO (${nomesMeses[mesVenc]}/${anoVenc})`,
           urgencia_cor: 'vermelho',
@@ -51067,6 +51206,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         tela_origem: 'Logística → Multas',
         responsavel_nome: respMultas.nome,
         responsavel_foto_url: respMultas.foto_url,
+        responsaveis_lista: respMultas.lista,
         titulo: `AIT ${ml.numero_ait || '#' + ml.id} · Placa ${ml.placa || '—'}`,
         urgencia_badge: badgeMulta,
         urgencia_cor: 'vermelho',
@@ -51098,6 +51238,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         tela_origem: 'Logística → Credenciamento',
         responsavel_nome: respCred.nome,
         responsavel_foto_url: respCred.foto_url,
+        responsaveis_lista: respCred.lista,
         cliente_nome: cr.cliente_nome || '',
         cliente_grupo: resolverGrupoCli(cr.cliente_nome),
         titulo: `Credenciamento${cr.os ? ' · OS ' + cr.os : ''}`,
@@ -51126,6 +51267,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         tela_origem: 'Logística → Equipes',
         responsavel_nome: respEquipe.nome,
         responsavel_foto_url: respEquipe.foto_url,
+        responsaveis_lista: respEquipe.lista,
         titulo: `${col.nome_completo || 'Colaborador'} — ${col.cargo || col.departamento || 'Operacional'}`,
         urgencia_badge: '👥 AGUARDANDO DISTRIBUIÇÃO EM EQUIPE',
         urgencia_cor: 'vermelho',
@@ -51158,22 +51300,12 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       const sitForm = normTxt(formExp?.situacao || '');
       if (sitForm === 'finalizado' || sitForm === 'preenchido' || sitForm === 'concluido') continue;
 
-      const d1 = calcularDiasAteIso(prazos.prazo1_fim);
+      // Regra: considerar APENAS o 2º Período (90 dias) faltando 3 dias ou menos para vencer
       const d2 = calcularDiasAteIso(prazos.prazo2_fim);
-      let cicloLabel = '';
-      let diasExp = null;
-      let dataFimCiclo = '';
-      if (d1 !== null && d1 >= 0 && d1 <= 3) {
-        cicloLabel = '1º Período (45 dias)';
-        diasExp = d1;
-        dataFimCiclo = prazos.prazo1_fim;
-      } else if (d2 !== null && d2 >= 0 && d2 <= 3) {
-        cicloLabel = '2º Período (90 dias)';
-        diasExp = d2;
-        dataFimCiclo = prazos.prazo2_fim;
-      } else {
-        continue;
-      }
+      if (d2 === null || d2 < 0 || d2 > 3) continue;
+      const cicloLabel = '2º Período (90 dias)';
+      const diasExp = d2;
+      const dataFimCiclo = prazos.prazo2_fim;
 
       const dRow = mapDeptoPorNome.get(normTxt(c.departamento)) || null;
       const gestorColab = (dRow && dRow.responsavel_id) ? mapColabPorId.get(Number(dRow.responsavel_id)) : null;
@@ -51184,7 +51316,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       );
 
       pushItem({
-        id_unico: `exp_${c.id}_${cicloLabel.startsWith('1') ? '45' : '90'}`,
+        id_unico: `exp_${c.id}_90`,
         setor: 'rh',
         setor_label: 'RH',
         subtipo: 'experiencia_vencendo',
@@ -51192,7 +51324,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         responsavel_nome: gestorNome,
         responsavel_foto_url: fotoDeColab(gestorColab),
         titulo: `${c.nome_completo} — ${cicloLabel}`,
-        urgencia_badge: diasExp === 0 ? `🚨 VENCE HOJE (${fmtIsoBr(dataFimCiclo)})` : `⚠️ VENCE EM ${diasExp} DIA(S) (${fmtIsoBr(dataFimCiclo)})`,
+        urgencia_badge: diasExp === 0 ? `🚨 VENCE HOJE (${fmtIsoBr(dataFimCiclo)})` : `⚠️ VENCE EM ${diasExp} ${diasExp === 1 ? 'DIA' : 'DIAS'} (${fmtIsoBr(dataFimCiclo)})`,
         urgencia_cor: 'vermelho',
         subtitulo: `Cargo: ${c.cargo || '—'} · Depto: ${c.departamento || '—'} · Admissão: ${fmtIsoBr(c.data_admissao)}`,
         detalhe_direita: 'Avaliação de experiência ainda não finalizada',
@@ -51206,6 +51338,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     // ════════════════════════════════════════════════════════════════════════
     // 11) RH — FÉRIAS A VENCER EM <= 60 DIAS DO PRAZO CONCESSIVO SEM AGENDAMENTO
     // ════════════════════════════════════════════════════════════════════════
+    // Regra: aparece APENAS para os colaboradores/usuários marcados no quadro "Férias a vencer sem agendamento" (nunca para o próprio colaborador cujas férias vão vencer se ele não estiver marcado nesse quadro)
     const euVejoFerias = euEstouNoQuadro('ferias_vencer_sem_agendamento');
     const respFerias = obterPrimeiroResponsavelQuadro('ferias_vencer_sem_agendamento', 'RH — Férias', ['rh', 'recursos humanos']);
     const parseIso12h = (s) => {
@@ -51252,6 +51385,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         tela_origem: 'RH → Férias',
         responsavel_nome: respFerias.nome,
         responsavel_foto_url: respFerias.foto_url,
+        responsaveis_lista: respFerias.lista,
         titulo: `${c.nome_completo} — ${c.departamento || c.cargo || 'Colaborador'}`,
         urgencia_badge: badgeFerias,
         urgencia_cor: 'vermelho',
@@ -51285,6 +51419,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         tela_origem: 'Administrativo → Estoque (Pedido de Compra)',
         responsavel_nome: respEstCompra.nome,
         responsavel_foto_url: respEstCompra.foto_url,
+        responsaveis_lista: respEstCompra.lista,
         titulo: `${nomeProd}`,
         urgencia_badge: `📦 SALDO ${it.quantidade_atual} / MÍN. ${qtdMin}`,
         urgencia_cor: 'vermelho',
@@ -51315,6 +51450,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         tela_origem: 'Administrativo → Estoque (Reposição)',
         responsavel_nome: respEstRepos.nome,
         responsavel_foto_url: respEstRepos.foto_url,
+        responsaveis_lista: respEstRepos.lista,
         titulo: `${nomeProd}`,
         urgencia_badge: `🔄 SALDO ${it.quantidade_atual} / MÍN. ${qtdMin}`,
         urgencia_cor: 'vermelho',
@@ -51355,6 +51491,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           tela_origem: 'Administrativo → Celulares',
           responsavel_nome: respCel.nome,
           responsavel_foto_url: respCel.foto_url,
+          responsaveis_lista: respCel.lista,
           titulo: `${c.nome_completo} — Sem celular/chip atribuído`,
           urgencia_badge: '📱 PENDENTE ATRIBUIR CELULAR',
           urgencia_cor: 'vermelho',
@@ -51374,6 +51511,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           tela_origem: 'Administrativo → Celulares',
           responsavel_nome: respCel.nome,
           responsavel_foto_url: respCel.foto_url,
+          responsaveis_lista: respCel.lista,
           titulo: `${c.nome_completo} — Colaborador Desligado com celular ativo`,
           urgencia_badge: '🚨 PENDENTE DEVOLUÇÃO / BAIXA DE CELULAR',
           urgencia_cor: 'vermelho',
@@ -51406,8 +51544,8 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       const comps = mapCompPorColab.get(cid) || [];
       const deptoLow = normTxt(c.departamento);
       const cargoLow = normTxt(c.cargo);
-      const nomeColabLow = normTxt(c.nome_completo);
-      const dispensaComputador = /\bjoaquim\b/.test(nomeColabLow);
+      const nomeColabExato = normExato(c.nome_completo);
+      const dispensaComputador = nomeColabExato === 'joaquim santana neri';
       const ehColabAdmin = (setDeptosAdmin.has(deptoLow) || setDeptosAdmin.has(cargoLow)) && deptoLow !== 'limpeza' && !dispensaComputador;
 
       if (!ehDesligado && ehColabAdmin && comps.length === 0) {
@@ -51419,6 +51557,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           tela_origem: 'Administrativo → Computadores',
           responsavel_nome: respComp.nome,
           responsavel_foto_url: respComp.foto_url,
+          responsaveis_lista: respComp.lista,
           titulo: `${c.nome_completo} — Sem computador atribuído`,
           urgencia_badge: '💻 PENDENTE ATRIBUIR COMPUTADOR',
           urgencia_cor: 'vermelho',
@@ -51439,6 +51578,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           tela_origem: 'Administrativo → Computadores',
           responsavel_nome: respComp.nome,
           responsavel_foto_url: respComp.foto_url,
+          responsaveis_lista: respComp.lista,
           titulo: `${c.nome_completo} — Colaborador Desligado com computador vinculado`,
           urgencia_badge: '🚨 PENDENTE DEVOLUÇÃO / BAIXA DE COMPUTADOR',
           urgencia_cor: 'vermelho',
@@ -65943,6 +66083,7 @@ app.get('/api/computadores/colaboradores', authenticateToken, (req, res) => {
         LEFT JOIN departamentos d ON LOWER(TRIM(c.departamento)) = LOWER(TRIM(d.nome)) OR LOWER(TRIM(c.cargo)) = LOWER(TRIM(d.nome))
         WHERE TRIM(d.tipo) = 'Administrativo' 
           AND (c.status IS NULL OR LOWER(c.status) NOT LIKE '%desligado%')
+          AND LOWER(TRIM(COALESCE(c.nome_completo, ''))) != 'joaquim santana neri'
         ORDER BY LOWER(c.nome_completo) ASC
     `, [], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });

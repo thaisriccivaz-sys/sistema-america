@@ -26656,9 +26656,9 @@ setInterval(() => {
         const urlLimpa = String(fotoUrl || '').trim();
         const fSz = Math.max(11, Math.round(sz * 0.36));
         if (!urlLimpa) {
-            return `<div style="width:${sz}px;height:${sz}px;border-radius:999px;background:linear-gradient(135deg,#1e3a8a,#3b82f6);color:#fff;font-size:${fSz}px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border:2px solid #dbeafe;">${escH(ini)}</div>`;
+            return `<div title="${escH(nome || '')}" style="width:${sz}px;height:${sz}px;border-radius:999px;background:linear-gradient(135deg,#1e3a8a,#3b82f6);color:#fff;font-size:${fSz}px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border:2px solid #dbeafe;">${escH(ini)}</div>`;
         }
-        return `<div style="position:relative;width:${sz}px;height:${sz}px;border-radius:999px;overflow:hidden;flex-shrink:0;border:2px solid #93c5fd;background:linear-gradient(135deg,#1e3a8a,#3b82f6);display:inline-flex;align-items:center;justify-content:center;">
+        return `<div title="${escH(nome || '')}" style="position:relative;width:${sz}px;height:${sz}px;border-radius:999px;overflow:hidden;flex-shrink:0;border:2px solid #93c5fd;background:linear-gradient(135deg,#1e3a8a,#3b82f6);display:inline-flex;align-items:center;justify-content:center;">
             <span style="color:#fff;font-size:${fSz}px;font-weight:800;">${escH(ini)}</span>
             <img src="${escH(urlLimpa)}" alt="${escH(nome || '')}" onload="this.style.opacity='1';" onerror="this.style.display='none';" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 0.15s;">
         </div>`;
@@ -26781,7 +26781,19 @@ setInterval(() => {
                 : item.cliente_nome)
             : '';
 
-        const avatarHtml = montarAvatarHtml(item.responsavel_nome || 'Responsável', item.responsavel_foto_url || '', 38);
+        const listaResps = (Array.isArray(item.responsaveis_lista) ? item.responsaveis_lista : [])
+            .filter(r => r && String(r.nome || '').trim())
+            .map(r => ({ nome: String(r.nome).trim(), foto_url: String(r.foto_url || '').trim() }));
+        if (listaResps.length === 0) {
+            listaResps.push({
+                nome: String(item.responsavel_nome || 'Não informado').trim(),
+                foto_url: String(item.responsavel_foto_url || '').trim()
+            });
+        }
+        const temMultiplosResps = listaResps.length > 1;
+        const avataresHtml = temMultiplosResps
+            ? `<div style="display:inline-flex; align-items:center; gap:5px; flex-shrink:0; flex-wrap:wrap;">${listaResps.map(r => montarAvatarHtml(r.nome, r.foto_url, 36)).join('')}</div>`
+            : montarAvatarHtml(listaResps[0].nome, listaResps[0].foto_url, 38);
         const ehJustif1h = Boolean(item.justificada_ativa);
         const qtdAdiam = Number(item.qtd_adiamentos || 0);
         const horaLib = item.liberado_ate_br && String(item.liberado_ate_br).length >= 16 ? String(item.liberado_ate_br).slice(11, 16) : '';
@@ -26872,13 +26884,20 @@ setInterval(() => {
                             ${escH(item.titulo || 'Pendência')}
                         </div>
 
-                        <div style="display:flex; align-items:center; gap:9px; margin-top:2px;">
-                            ${avatarHtml}
+                        <div style="display:flex; align-items:${temMultiplosResps ? 'flex-start' : 'center'}; gap:9px; margin-top:2px;">
+                            ${avataresHtml}
                             <div style="min-width:0;">
-                                <div style="font-size:0.8rem; font-weight:800; color:#1e293b;">
-                                    ${rotuloResponsavelPrefix}: <span style="color:#0f172a;">${escH(item.responsavel_nome || 'Não informado')}</span>
-                                </div>
-                                ${item.subtitulo ? `<div style="font-size:0.77rem; color:#475569; font-weight:600; margin-top:1px;">${escH(item.subtitulo)}</div>` : ''}
+                                ${temMultiplosResps ? `
+                                    <div style="font-size:0.74rem; font-weight:800; color:#475569; line-height:1.2;">Responsáveis:</div>
+                                    <div style="display:flex; flex-direction:column; gap:2px; margin-top:2px;">
+                                        ${listaResps.map(r => `<div style="font-size:0.8rem; font-weight:800; color:#0f172a; line-height:1.25;">${escH(r.nome)}</div>`).join('')}
+                                    </div>
+                                ` : `
+                                    <div style="font-size:0.8rem; font-weight:800; color:#1e293b;">
+                                        ${rotuloResponsavelPrefix}: <span style="color:#0f172a;">${escH(listaResps[0].nome || 'Não informado')}</span>
+                                    </div>
+                                `}
+                                ${item.subtitulo ? `<div style="font-size:0.77rem; color:#475569; font-weight:600; margin-top:${temMultiplosResps ? '3px' : '1px'};">${escH(item.subtitulo)}</div>` : ''}
                             </div>
                         </div>
                     </div>

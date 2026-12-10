@@ -112,7 +112,10 @@
                 fetch('/api/emails', { headers: { 'Authorization': 'Bearer ' + _tok() } }).then(function(res) { return res.json(); }).catch(function() { return []; })
             ]);
             _computadores = r[0] || [];
-            _colaboradores = r[1] || [];
+            _colaboradores = (r[1] || []).filter(function (c) {
+                var nm = String((c && c.nome_completo) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+                return nm !== 'joaquim santana neri';
+            });
             _emails = Array.isArray(r[2]) ? r[2] : [];
         } catch (e) {
             console.error('[COMPUTADORES]', e);
@@ -209,6 +212,8 @@
         var fq = _filterQ.trim().toLowerCase();
         var filtered = _colaboradores.filter(function (c) {
             if (c.departamento && c.departamento.toLowerCase() === 'limpeza') return false;
+            var nomeNormComp = String(c.nome_completo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+            if (nomeNormComp === 'joaquim santana neri') return false;
             if (!fq) return true;
             return (c.nome_completo && c.nome_completo.toLowerCase().includes(fq)) ||
                 (c.departamento && c.departamento.toLowerCase().includes(fq));
