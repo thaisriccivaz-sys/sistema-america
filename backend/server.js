@@ -48998,7 +48998,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
 
     await processarContratosExpiradosSemAssinatura({ forcar: forcarTeste }).catch(() => {});
 
-    const [todasProps, usuariosDb, colabsDb] = await Promise.all([
+    const [todasProps, usuariosDb, colabsDb, clientesDb] = await Promise.all([
       new Promise((resolve) => {
         db.all(
           `SELECT id, codigo, contrato, titulo_contrato, origem_tela, tipo, atendente, criado_por, cliente_nome, contato_nome,
@@ -49021,8 +49021,25 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       }),
       new Promise((resolve) => {
         db.all('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, status, foto_base64, foto_path FROM colaboradores', [], (e, r) => resolve(Array.isArray(r) ? r : []));
+      }),
+      new Promise((resolve) => {
+        db.all('SELECT nome_razao_social, nome_fantasia, grupo_clientes FROM clientes', [], (e, r) => resolve(Array.isArray(r) ? r : []));
       })
     ]);
+
+    const mapGrupoPorNomeCli = new Map();
+    clientesDb.forEach(cl => {
+      const grp = String(cl.grupo_clientes || '').trim();
+      if (!grp) return;
+      const nRaz = normNomeExato(String(cl.nome_razao_social || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+      const nFan = normNomeExato(String(cl.nome_fantasia || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+      if (nRaz && !mapGrupoPorNomeCli.has(nRaz)) mapGrupoPorNomeCli.set(nRaz, grp);
+      if (nFan && !mapGrupoPorNomeCli.has(nFan)) mapGrupoPorNomeCli.set(nFan, grp);
+    });
+    const resolverGrupoCliente = (nomeCliRaw) => {
+      const k = normNomeExato(String(nomeCliRaw || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+      return (k && mapGrupoPorNomeCli.get(k)) || '';
+    };
 
     const cacheRespPorChave = new Map();
     const resolverResponsavelPendencia = (p) => {
@@ -49197,6 +49214,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
           titulo_contrato: p.titulo_contrato || '',
           tipo: p.tipo || '',
           cliente_nome: p.cliente_nome || '',
+          cliente_grupo: resolverGrupoCliente(p.cliente_nome),
           contato_nome: p.contato_nome || '',
           atendente: infoResp.responsavel_nome || p.atendente || p.criado_por || '—',
           responsavel_nome: infoResp.responsavel_nome,
@@ -49330,6 +49348,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         tipo: p.tipo || '',
         aditivo_operacao: p.aditivo_operacao || '',
         cliente_nome: p.cliente_nome || '',
+        cliente_grupo: resolverGrupoCliente(p.cliente_nome),
         contato_nome: p.contato_nome || '',
         atendente: infoResp.responsavel_nome || p.atendente || p.criado_por || '—',
         responsavel_nome: infoResp.responsavel_nome,

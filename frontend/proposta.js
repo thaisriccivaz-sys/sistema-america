@@ -44695,7 +44695,7 @@ window.abrirModalDetalhesPendenciaComercial = function(propId) {
     const esc = _escHtmlProp;
     const ehExpirada = item.tipo_pendencia === 'assinatura_expirada';
     const cliExib = typeof window.formatarNomeClienteComIcone === 'function'
-        ? window.formatarNomeClienteComIcone(item.cliente_nome || '')
+        ? window.formatarNomeClienteComIcone(item.cliente_nome || '', item.cliente_grupo || '')
         : (item.cliente_nome || '—');
     const rotuloDoc = item.categoria === 'aditivo'
         ? `Aditivo Nº ${item.codigo_proposta} · Contrato Base Nº ${String(item.contrato || '').padStart(2, '0')}`
@@ -45168,7 +45168,7 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
     const cardsHtml = listaCombinada.map(item => {
         const ehExpCard = item.tipo_pendencia === 'assinatura_expirada';
         const cliExib = typeof window.formatarNomeClienteComIcone === 'function'
-            ? window.formatarNomeClienteComIcone(item.cliente_nome || '')
+            ? window.formatarNomeClienteComIcone(item.cliente_nome || '', item.cliente_grupo || '')
             : (item.cliente_nome || '—');
         const rotuloDoc = item.categoria === 'aditivo'
             ? `Aditivo Nº ${item.codigo_proposta} · Contrato Base Nº ${String(item.contrato || '').padStart(2, '0')} (OS Base Nº ${String(item.os_original_numero || '').padStart(2, '0')})`
@@ -45188,9 +45188,6 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
         } else if (ehAmanhaCard) {
             badgeUrgenciaInicio = `<span style="background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:3px 10px; border-radius:999px; font-size:0.74rem; font-weight:800;">⚠️ INÍCIO AMANHÃ (${esc(dtIniFmt)})</span>`;
         }
-        const badgeDiaAnterior = (!ehExpCard && item.assinado_dia_anterior)
-            ? `<span style="background:#fef2f2; color:#991b1b; border:1px solid #fca5a5; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">⏰ Assinado em dia anterior</span>`
-            : '';
 
         let badgeMotivo = '';
         if (ehExpCard) {
@@ -45219,7 +45216,6 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                         <div style="font-size:0.98rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             <span>${esc(rotuloDoc)}</span>
                             ${badgeUrgenciaInicio}
-                            ${badgeDiaAnterior}
                         </div>
                         <div style="display:flex; align-items:center;">
                             <span onclick="window.abrirModalDetalhesPendenciaComercial(${Number(item.id)})" title="Clique para ver detalhes completos da pendência"
