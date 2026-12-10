@@ -2271,6 +2271,9 @@
                 #view-comercial-os input#cos-cliente {
                     background: #ffffff !important;
                 }
+                #view-comercial-os input#cos-cliente {
+                    text-transform: uppercase !important;
+                }
                 #view-comercial-os input:not([type="checkbox"]):not([type="radio"]):focus,
                 #view-comercial-os select:focus {
                     border-color: #3b82f6 !important;
@@ -3358,9 +3361,9 @@
         };
 
         const osEnriquecidas = listaOs.map(p => {
-            const nomeLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
+            const nomeLimpo = (typeof window.limparPrefixoGrupoCliente === 'function'
                 ? window.limparPrefixoGrupoCliente(p.cliente_nome || '')
-                : limparPrefixoGrupoSeguroOs(p.cliente_nome || '');
+                : limparPrefixoGrupoSeguroOs(p.cliente_nome || '')).toUpperCase();
             const key = nomeLimpo.toLowerCase().trim();
             const cfgTipo = obterConfigTipoOs(resolverTipoOsComercial(p));
             return {

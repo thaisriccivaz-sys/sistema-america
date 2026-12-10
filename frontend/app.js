@@ -27292,6 +27292,36 @@ setInterval(() => {
             return;
         }
 
+        if (item.acao_tipo === 'abrir_prontuario_colaborador') {
+            const cid = Number(pay.id || 0);
+            if (cid && typeof window.editColaborador === 'function') {
+                window.editColaborador(cid);
+            } else if (typeof window.navigateTo === 'function') {
+                window.navigateTo('colaboradores');
+            }
+            return;
+        }
+
+        if (item.acao_tipo === 'abrir_cliente_contrato_sem_endereco') {
+            const propId = Number(pay.proposta_id || 0);
+            const cliId = Number(pay.cliente_id || 0);
+            if (propId && typeof window.abrirItemPendenteBloqueioOs === 'function') {
+                window.abrirItemPendenteBloqueioOs(propId, 'contrato', false);
+                if (cliId) {
+                    setTimeout(() => {
+                        if (typeof window.abrirModalCadastroCliente === 'function') {
+                            window.abrirModalCadastroCliente(cliId, '');
+                        }
+                    }, 550);
+                }
+            } else if (cliId && typeof window.abrirModalCadastroCliente === 'function') {
+                window.abrirModalCadastroCliente(cliId, '');
+            } else if (typeof window.navigateTo === 'function') {
+                window.navigateTo('comercial-contratos');
+            }
+            return;
+        }
+
         if (pay.target && typeof window.navigateTo === 'function') {
             window.navigateTo(pay.target);
         }

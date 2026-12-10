@@ -128,6 +128,12 @@ const GRUPOS_NOTIFICACAO_POR_MENU = [
                 descricao: 'Exibe barra de pendências quando houver colaborador ativo a 2 meses (60 dias) ou menos de vencer o prazo limite de concessão sem férias agendadas.'
             },
             {
+                id: 'atualizacao_cadastral',
+                nome: 'Atualização cadastral',
+                icone: 'ph-file-signature',
+                descricao: 'Exibe barra de pendências para os responsáveis selecionados quando um colaborador ativo estiver com celular ou computador atribuído sem o respectivo Termo de Responsabilidade assinado no prontuário (documento não enviado ou pendente de assinatura).'
+            },
+            {
                 id: 'rota_sucesso_formulario',
                 nome: 'Notificações Rota para o Sucesso',
                 icone: 'ph-rocket',

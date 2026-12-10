@@ -48279,6 +48279,19 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
       });
     }
 
+    if (modoRaw === 'fisico_assinado' || modoRaw === 'assinafy_pdf') {
+      if (typeof global.verificarClienteContratoTemEnderecoDb === 'function') {
+        const stEndFis = await new Promise((resolve) => {
+          global.verificarClienteContratoTemEnderecoDb(propRow.cliente_nome, (errE, resE) => resolve(errE ? null : resE));
+        });
+        if (stEndFis && stEndFis.encontrado && !stEndFis.tem_endereco) {
+          return res.status(400).json({
+            error: 'O campo Endereço no cadastro do cliente é obrigatório para enviar para assinatura ou anexar o PDF assinado do contrato. Complete o cadastro do cliente primeiro.'
+          });
+        }
+      }
+    }
+
     if (modoRaw === 'fisico_assinado') {
       const sitCtrNormUp = String(propRow.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const sitPermitidasFisico = [
@@ -48324,6 +48337,19 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
       const localFile = path.join(localDir, `${Date.now()}_${hash}_${safeFile}`);
       fs.writeFileSync(localFile, f.buffer);
       savedLocalPath = localFile;
+    }
+
+    if (modoRaw === 'fisico_assinado' || modoRaw === 'assinafy_pdf') {
+      if (typeof global.verificarClienteContratoTemEnderecoDb === 'function') {
+        const stEndFis = await new Promise((resolve) => {
+          global.verificarClienteContratoTemEnderecoDb(propRow.cliente_nome, (errE, resE) => resolve(errE ? null : resE));
+        });
+        if (stEndFis && stEndFis.encontrado && !stEndFis.tem_endereco) {
+          return res.status(400).json({
+            error: 'O campo Endereço no cadastro do cliente é obrigatório para enviar para assinatura ou anexar o PDF assinado do contrato. Complete o cadastro do cliente primeiro.'
+          });
+        }
+      }
     }
 
     if (modoRaw === 'fisico_assinado') {
@@ -49244,7 +49270,7 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
         ? String(b.atendente).trim()
         : (prop.atendente || '');
       const novoTipoModalidade = (ehAvulsaSemCtr && b.tipo !== undefined) ? String(b.tipo || prop.tipo || '').trim() : (prop.tipo || '');
-      const novoClienteNome = (ehAvulsaSemCtr && b.cliente_nome !== undefined) ? String(b.cliente_nome || '').trim() : (prop.cliente_nome || '');
+      const novoClienteNome = ((ehAvulsaSemCtr && b.cliente_nome !== undefined) ? String(b.cliente_nome || '') : String(prop.cliente_nome || '')).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase();
       const novoContatoNome = b.contato_nome !== undefined ? String(b.contato_nome || '').trim() : (prop.contato_nome || '');
       const novoNomeEvento = (ehAvulsaSemCtr && b.nome_evento !== undefined) ? String(b.nome_evento || '').trim() : (prop.nome_evento || '');
       const novosItensJson = (ehAvulsaSemCtr && b.itens !== undefined)
@@ -50010,13 +50036,15 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       computadoresRows,
       justifBarraRows,
       sacVerTodosUsersDb,
+      docsTermosRespRows,
+      admissaoTermosRespRows,
       estoqueDados
     ] = await Promise.all([
       dbAllSafe('SELECT id, username, nome, email, departamento, role, ativo, grupo_permissao_id FROM usuarios'),
       dbAllSafe('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, status, data_admissao, ferias_programadas_inicio, ferias_programadas_fim, celular_participa, foto_base64, foto_path FROM colaboradores'),
       dbAllSafe('SELECT id, nome, tipo, responsavel_id, responsavel_nome FROM departamentos'),
       dbAllSafe('SELECT * FROM config_notificacoes'),
-      dbAllSafe('SELECT nome_razao_social, nome_fantasia, grupo_clientes FROM clientes'),
+      dbAllSafe('SELECT id, codigo, cpf_cnpj, nome_razao_social, nome_fantasia, grupo_clientes, endereco FROM clientes'),
       dbAllSafe(
         `SELECT id, codigo, numero_propostas_tela, contrato, titulo_contrato, origem_tela, tipo, atendente, criado_por,
                 cliente_nome, contato_nome, fase_negociacao, situacao_contrato, condicao_pagamento, periodo_inicio, periodo_fim,
@@ -50061,6 +50089,8 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       dbAllSafe('SELECT id, tipo, modelo, patrimonio, numero_serie, colaborador_id, status FROM computadores WHERE colaborador_id IS NOT NULL'),
       dbAllSafe('SELECT id, id_unico, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em FROM pendencias_barra_justificativas ORDER BY id DESC'),
       dbAllSafe("SELECT DISTINCT u.id AS usuario_id FROM usuarios u JOIN permissoes_grupo pg ON pg.grupo_id = u.grupo_permissao_id WHERE pg.pagina_id = 'sac' AND pg.visualizar = 1 AND COALESCE(u.ativo, 1) = 1"),
+      dbAllSafe("SELECT id, colaborador_id, tab_name, document_type, file_name, assinafy_status, assinafy_sent_at, assinafy_signed_at, signed_r2_key FROM documentos WHERE UPPER(COALESCE(tab_name, '')) IN ('CONTRATOS_AVULSOS', 'CONTRATOS') OR LOWER(COALESCE(document_type, '')) LIKE '%responsabilidade%' OR LOWER(COALESCE(document_type, '')) LIKE '%celular%' OR LOWER(COALESCE(document_type, '')) LIKE '%equipamento%' OR LOWER(COALESCE(document_type, '')) LIKE '%computador%'"),
+      dbAllSafe("SELECT id, colaborador_id, nome_documento, status, signed_at FROM admissao_assinaturas WHERE LOWER(COALESCE(nome_documento, '')) LIKE '%responsabilidade%' OR LOWER(COALESCE(nome_documento, '')) LIKE '%celular%' OR LOWER(COALESCE(nome_documento, '')) LIKE '%equipamento%' OR LOWER(COALESCE(nome_documento, '')) LIKE '%computador%'"),
       new Promise((resolve) => {
         if (typeof coletarListasEstoqueMinimo !== 'function') return resolve({ itensCompras: [], itensReposicao: [] });
         coletarListasEstoqueMinimo((err, d) => resolve(err || !d ? { itensCompras: [], itensReposicao: [] } : d));
@@ -50199,17 +50229,24 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     };
 
     const mapGrupoPorNomeCli = new Map();
+    const mapClienteRowPorNome = new Map();
     clientesDb.forEach(cl => {
-      const grp = String(cl.grupo_clientes || '').trim();
-      if (!grp) return;
       const nRaz = normExato(String(cl.nome_razao_social || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
       const nFan = normExato(String(cl.nome_fantasia || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+      if (nRaz && !mapClienteRowPorNome.has(nRaz)) mapClienteRowPorNome.set(nRaz, cl);
+      if (nFan && !mapClienteRowPorNome.has(nFan)) mapClienteRowPorNome.set(nFan, cl);
+      const grp = String(cl.grupo_clientes || '').trim();
+      if (!grp) return;
       if (nRaz && !mapGrupoPorNomeCli.has(nRaz)) mapGrupoPorNomeCli.set(nRaz, grp);
       if (nFan && !mapGrupoPorNomeCli.has(nFan)) mapGrupoPorNomeCli.set(nFan, grp);
     });
     const resolverGrupoCli = (nomeRaw) => {
       const k = normExato(String(nomeRaw || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
       return (k && mapGrupoPorNomeCli.get(k)) || '';
+    };
+    const resolverClienteRowPorNome = (nomeRaw) => {
+      const k = normExato(String(nomeRaw || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+      return (k && mapClienteRowPorNome.get(k)) || null;
     };
 
     // Identificadores do usuário logado para cruzamentos (atendente, SAC, e-mails de licenças, gestor depto)
@@ -50493,6 +50530,40 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           acao_payload: { id: Number(p.id), categoria: 'contrato', temOsJaCriada: false }
         }, ehGestorComercial || souDono, true);
         continue;
+      }
+
+      // Pendência automática quando a proposta é aprovada (gerando contrato) e o cliente não possui Endereço cadastrado
+      if (
+        Boolean(String(p.contrato || '').trim()) &&
+        tUp !== 'ADITIVO' &&
+        !contratoJaEstaAssinadoServer(p) &&
+        !['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'ADITIVO ADICIONADO', 'NAO ASSINA CONTRATO - ENTREGA LIBERADA'].includes(sitNorm)
+      ) {
+        const cliVincCtr = resolverClienteRowPorNome(p.cliente_nome);
+        const cliSemEndereco = Boolean(cliVincCtr && !String(cliVincCtr.endereco || '').trim());
+        if (cliSemEndereco) {
+          const numCtrEndFmt = String(p.contrato || '').padStart(2, '0');
+          pushItem({
+            id_unico: `com_end_cli_${p.id}`,
+            setor: 'comercial',
+            setor_label: 'Comercial',
+            subtipo: 'comercial_contrato_sem_endereco',
+            tela_origem: 'Comercial → Contratos',
+            responsavel_nome: infoResp.nome,
+            responsavel_foto_url: infoResp.foto_url,
+            cliente_nome: p.cliente_nome || '',
+            cliente_grupo: resolverGrupoCli(p.cliente_nome),
+            titulo: `Contrato Nº ${numCtrEndFmt}${p.tipo ? ' - ' + p.tipo : ''}`,
+            urgencia_badge: '🚨 CLIENTE SEM ENDEREÇO CADASTRADO',
+            urgencia_cor: 'vermelho',
+            subtitulo: `Preencha o Endereço no cadastro do cliente para liberar envio para assinatura ou anexo de PDF assinado`,
+            detalhe_direita: 'Cadastro incompleto — falta Endereço do Cliente',
+            justificada_ativa: false,
+            acao_label: 'Completar Cadastro do Cliente',
+            acao_tipo: 'abrir_cliente_contrato_sem_endereco',
+            acao_payload: { proposta_id: Number(p.id), cliente_id: Number(cliVincCtr.id) }
+          }, ehGestorComercial || souDono, true);
+        }
       }
 
       let categoriaItem = '';
@@ -51592,6 +51663,146 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       }
     }
 
+    // ════════════════════════════════════════════════════════════════════════
+    // 14) RH — ATUALIZAÇÃO CADASTRAL (Falta de Termo de Celular e de Computador assinado no prontuário)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoAtualizCad = euEstouNoQuadro('atualizacao_cadastral');
+    const respAtualizCad = obterPrimeiroResponsavelQuadro('atualizacao_cadastral', 'RH — Atualização cadastral', ['rh', 'recursos humanos']);
+    const mapDocsTermoPorColab = new Map();
+    (docsTermosRespRows || []).forEach(dr => {
+      const cid = Number(dr.colaborador_id || 0);
+      if (!cid) return;
+      if (!mapDocsTermoPorColab.has(cid)) mapDocsTermoPorColab.set(cid, []);
+      mapDocsTermoPorColab.get(cid).push(dr);
+    });
+    const mapAdmTermoPorColab = new Map();
+    (admissaoTermosRespRows || []).forEach(ar => {
+      const cid = Number(ar.colaborador_id || 0);
+      if (!cid) return;
+      if (!mapAdmTermoPorColab.has(cid)) mapAdmTermoPorColab.set(cid, []);
+      mapAdmTermoPorColab.get(cid).push(ar);
+    });
+
+    const avaliarStatusTermoProntuario = (cid, tipoAlvo) => {
+      const docs = mapDocsTermoPorColab.get(cid) || [];
+      const adms = mapAdmTermoPorColab.get(cid) || [];
+      const matchNomeTermo = (str) => {
+        const n = normExato(str);
+        if (!n) return false;
+        if (tipoAlvo === 'celular') {
+          return n.includes('responsabilidade celular') || (n.includes('celular') && (n.includes('responsabilidade') || n.includes('termo')));
+        }
+        return n.includes('responsabilidade equipamento') || n.includes('responsabilidade computador') || n.includes('responsabilidade notebook')
+          || ((n.includes('equipamento') || n.includes('computador') || n.includes('notebook')) && (n.includes('responsabilidade') || n.includes('termo')));
+      };
+
+      const docsMatch = docs.filter(d => matchNomeTermo(d.document_type) || matchNomeTermo(d.file_name));
+      const admsMatch = adms.filter(a => matchNomeTermo(a.nome_documento));
+
+      const docAssinado = docsMatch.some(d =>
+        normTxt(d.assinafy_status) === 'assinado'
+        || Boolean(d.assinafy_signed_at && String(d.assinafy_signed_at).trim())
+        || Boolean(d.signed_r2_key && String(d.signed_r2_key).trim())
+      );
+      const admAssinado = admsMatch.some(a =>
+        normTxt(a.status) === 'assinado'
+        || Boolean(a.signed_at && String(a.signed_at).trim())
+      );
+      if (docAssinado || admAssinado) {
+        return { assinado: true, estado: 'assinado' };
+      }
+      const pendenteAssinatura = docsMatch.some(d =>
+        normTxt(d.assinafy_status) === 'pendente'
+        || Boolean(d.assinafy_sent_at && String(d.assinafy_sent_at).trim())
+      ) || admsMatch.length > 0;
+
+      if (pendenteAssinatura) {
+        return { assinado: false, estado: 'pendente_assinatura' };
+      }
+      if (docsMatch.length > 0) {
+        return { assinado: false, estado: 'gerado_nao_enviado' };
+      }
+      return { assinado: false, estado: 'nao_gerado' };
+    };
+
+    for (const c of colabsDb) {
+      const cid = Number(c.id);
+      const ehDesligado = /desligad|demitid/i.test(String(c.status || ''));
+      if (ehDesligado) continue;
+      const nomeColabExato = normExato(c.nome_completo);
+      // Exceções solicitadas: retirar Nicolle Mezuraro e Joaquim Santana Neri dessa pendência
+      if (
+        nomeColabExato === 'joaquim santana neri' ||
+        nomeColabExato.includes('nicolle mezuraro') ||
+        nomeColabExato.includes('nicole mezuraro')
+      ) {
+        continue;
+      }
+
+      const atribsCel = mapCelAtivoPorColab.get(cid) || [];
+      if (atribsCel.length > 0) {
+        const stTermoCel = avaliarStatusTermoProntuario(cid, 'celular');
+        if (!stTermoCel.assinado) {
+          const ehPendAssin = stTermoCel.estado === 'pendente_assinatura';
+          pushItem({
+            id_unico: `termo_cel_${cid}`,
+            setor: 'rh',
+            setor_label: 'RH',
+            subtipo: 'atualizacao_cadastral_termo_celular',
+            tela_origem: 'RH → Colaboradores (Prontuário)',
+            responsavel_nome: respAtualizCad.nome,
+            responsavel_foto_url: respAtualizCad.foto_url,
+            responsaveis_lista: respAtualizCad.lista,
+            titulo: `${c.nome_completo} — Termo de Responsabilidade de Celular`,
+            urgencia_badge: ehPendAssin
+              ? '✍️ TERMO DE CELULAR PENDENTE DE ASSINATURA'
+              : '📄 TERMO DE CELULAR NÃO ENVIADO',
+            urgencia_cor: 'vermelho',
+            subtitulo: `Celular corporativo atribuído (${c.departamento || '—'} · ${c.cargo || '—'})`,
+            detalhe_direita: ehPendAssin
+              ? 'Enviado para assinatura — aguardando colaborador assinar no prontuário'
+              : 'Gerar e enviar Termo de Responsabilidade Celular para assinatura no prontuário',
+            justificada_ativa: false,
+            acao_label: 'Abrir Prontuário',
+            acao_tipo: 'abrir_prontuario_colaborador',
+            acao_payload: { id: cid }
+          }, euVejoAtualizCad, true);
+        }
+      }
+
+      const compsAtrib = mapCompPorColab.get(cid) || [];
+      if (compsAtrib.length > 0) {
+        const stTermoComp = avaliarStatusTermoProntuario(cid, 'computador');
+        if (!stTermoComp.assinado) {
+          const ehPendAssinComp = stTermoComp.estado === 'pendente_assinatura';
+          const descEq = compsAtrib.map(cp => `${cp.tipo || 'Computador'} ${cp.modelo || ''}${cp.patrimonio ? ' (Patr. ' + cp.patrimonio + ')' : ''}`.trim()).join(', ');
+          pushItem({
+            id_unico: `termo_comp_${cid}`,
+            setor: 'rh',
+            setor_label: 'RH',
+            subtipo: 'atualizacao_cadastral_termo_computador',
+            tela_origem: 'RH → Colaboradores (Prontuário)',
+            responsavel_nome: respAtualizCad.nome,
+            responsavel_foto_url: respAtualizCad.foto_url,
+            responsaveis_lista: respAtualizCad.lista,
+            titulo: `${c.nome_completo} — Termo de Responsabilidade de Computador`,
+            urgencia_badge: ehPendAssinComp
+              ? '✍️ TERMO DE COMPUTADOR PENDENTE DE ASSINATURA'
+              : '📄 TERMO DE COMPUTADOR NÃO ENVIADO',
+            urgencia_cor: 'vermelho',
+            subtitulo: `Computador atribuído: ${descEq}`,
+            detalhe_direita: ehPendAssinComp
+              ? 'Enviado para assinatura — aguardando colaborador assinar no prontuário'
+              : 'Gerar e enviar Termo de Responsabilidade Equipamento para assinatura no prontuário',
+            justificada_ativa: false,
+            acao_label: 'Abrir Prontuário',
+            acao_tipo: 'abrir_prontuario_colaborador',
+            acao_payload: { id: cid }
+          }, euVejoAtualizCad, true);
+        }
+      }
+    }
+
     const montarResumo = (lista) => {
       const total = lista.length;
       const todasJustificadas = total > 0 && lista.every(it => Boolean(it && it.justificada_ativa));
@@ -51955,7 +52166,7 @@ app.post('/api/comercial/os-avulsa', authenticateToken, async (req, res) => {
       const dataCriada = String(b.os_criada_em || dataHojeIso).trim();
       const tipoModalidade = String(b.tipo || 'PACOTE OBRA').trim();
       const titulo = String(b.titulo_contrato || '').trim().toUpperCase();
-      const clienteNome = String(b.cliente_nome || '').trim();
+      const clienteNome = String(b.cliente_nome || '').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase();
       const contatoNome = String(b.contato_nome || '').trim();
       const enderecoInst = String(b.endereco_instalacao || '').trim();
       const nomeEvento = String(b.nome_evento || '').trim();
@@ -53670,6 +53881,12 @@ function sincronizarContratoDaProposta(propostaId) {
 }
 app.post('/api/propostas', authenticateToken, (req, res) => {
   const d = req.body;
+  if (d && d.cliente_nome !== undefined && d.cliente_nome !== null) {
+    d.cliente_nome = String(d.cliente_nome).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase();
+  }
+  if (d && d.interveniente_nome !== undefined && d.interveniente_nome !== null && String(d.interveniente_nome).trim()) {
+    d.interveniente_nome = String(d.interveniente_nome).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase();
+  }
   const ehOrigemPropostasPluralPost = String(d.origem_tela || '').trim().toLowerCase() === 'propostas';
   const origemTelaPostFinal = ehOrigemPropostasPluralPost ? 'propostas' : 'proposta';
   const obterCodigosCriacao = (done) => {
@@ -53848,6 +54065,12 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
 // PUT /api/propostas/:id - Atualizar proposta com log comparativo
 app.put('/api/propostas/:id', authenticateToken, (req, res) => {
   const d = req.body;
+  if (d && d.cliente_nome !== undefined && d.cliente_nome !== null) {
+    d.cliente_nome = String(d.cliente_nome).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase();
+  }
+  if (d && d.interveniente_nome !== undefined && d.interveniente_nome !== null && String(d.interveniente_nome).trim()) {
+    d.interveniente_nome = String(d.interveniente_nome).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase();
+  }
   const proposalId = req.params.id;
   const usuarioLog = req.user?.username || req.user?.nome || d.criado_por || 'unknown';
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
@@ -55597,13 +55820,23 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
           });
         }
       }
+      if (ehContratoAssinafy && typeof global.verificarClienteContratoTemEnderecoDb === 'function') {
+        const stEndAssin = await new Promise((resolve) => {
+          global.verificarClienteContratoTemEnderecoDb(p.cliente_nome, (errE, resE) => resolve(errE ? null : resE));
+        });
+        if (stEndAssin && stEndAssin.encontrado && !stEndAssin.tem_endereco) {
+          return res.status(400).json({
+            error: 'O campo Endereço no cadastro do cliente é obrigatório para enviar o contrato para assinatura. Complete o cadastro do cliente primeiro.'
+          });
+        }
+      }
       if (typeof global.avaliarDocumentosPfClienteDb === 'function') {
         const stPfAssin = await new Promise((resolve) => {
           global.avaliarDocumentosPfClienteDb({ clienteNome: p.cliente_nome }, (errPf, resPf) => resolve(errPf ? null : resPf));
         });
         if (stPfAssin && stPfAssin.eh_pf && !stPfAssin.ok_para_contrato) {
           return res.status(400).json({
-            error: stPfAssin.motivo_pendencia || 'Para cliente Pessoa Física (CPF), é obrigatório anexar o RG e um Comprovante de Endereço válido (até 6 meses) antes de gerar/enviar o contrato.'
+            error: stPfAssin.motivo_pendencia || 'Para cliente Pessoa Física (CPF), é obrigatório anexar o RG/CPF e um Comprovante de Endereço válido (até 6 meses) antes de gerar/enviar o contrato.'
           });
         }
       }
@@ -56816,14 +57049,35 @@ global.enriquecerAnexoClienteMetadadosPf = function (a) {
   }
   return {
     ...a,
-    categoria_doc: cat,
+    categoria_doc: cat === 'rg_cpf' ? 'rg' : cat,
     data_anexo_iso: isoAnexo,
     data_anexo_br: fmtBr(isoAnexo),
+    criado_em_br: fmtBr(isoAnexo) || String(a.criado_em || '').slice(0, 10).split('-').reverse().join('/'),
     validade_fim_iso: validadeFimIso,
     validade_fim_br: fmtBr(validadeFimIso),
+    validade_ate_br: fmtBr(validadeFimIso),
     vencido_6_meses: vencido6Meses,
+    comprovante_vencido: vencido6Meses,
     url: `/api/clientes/anexo-arquivo/${a.id}`
   };
+};
+
+// Verifica no banco se o cliente vinculado ao contrato possui o campo endereco preenchido (obrigatório para envio/assinatura/download de contrato)
+global.verificarClienteContratoTemEnderecoDb = function (clienteNomeRaw, cb) {
+  const nomeLimpo = String(clienteNomeRaw || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+  if (!nomeLimpo) return cb(null, { encontrado: false, tem_endereco: false, cliente_id: null });
+  const normN = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const alvo = normN(nomeLimpo);
+  db.all('SELECT id, codigo, nome_razao_social, nome_fantasia, endereco FROM clientes', [], (err, rows) => {
+    if (err) return cb(err);
+    const achado = (rows || []).find(c => normN(c.nome_razao_social) === alvo || normN(c.nome_fantasia) === alvo) || null;
+    if (!achado) return cb(null, { encontrado: false, tem_endereco: false, cliente_id: null });
+    cb(null, {
+      encontrado: true,
+      cliente_id: Number(achado.id),
+      tem_endereco: Boolean(String(achado.endereco || '').trim())
+    });
+  });
 };
 
 global.avaliarDocumentosPfClienteDb = function (filtro, cb) {
@@ -56843,11 +57097,16 @@ global.avaliarDocumentosPfClienteDb = function (filtro, cb) {
         cliente_nome: nomeLimpo,
         cpf_cnpj: docDigits,
         tem_rg: false,
+        rg_atual: null,
         tem_comprovante_valido: false,
         tem_comprovante_vencido: false,
+        comprovante_valido_atual: null,
+        ultimo_comprovante: null,
         ok_para_contrato: !ehPfAvulso,
-        motivo_pendencia: ehPfAvulso ? 'Salve o cadastro do cliente Pessoa Física (CPF) e anexe o RG e o Comprovante de Endereço (validade máxima de 6 meses) para gerar o contrato.' : '',
+        pendencias: ehPfAvulso ? ['RG/CPF do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)'] : [],
+        motivo_pendencia: ehPfAvulso ? 'Salve o cadastro do cliente Pessoa Física (CPF) e anexe o RG/CPF e o Comprovante de Endereço (validade máxima de 6 meses) para gerar o contrato.' : '',
         rgs: [],
+        historico_comprovantes: [],
         historico_comprovantes_endereco: []
       });
     }
@@ -56860,7 +57119,7 @@ global.avaliarDocumentosPfClienteDb = function (filtro, cb) {
       (errAnx, rowsAnx) => {
         if (errAnx) return cb(errAnx);
         const todos = (rowsAnx || []).map(a => global.enriquecerAnexoClienteMetadadosPf(a));
-        const rgs = todos.filter(a => a.categoria_doc === 'rg' || (a.categoria_doc === 'geral' && /\b(rg|cnh|identidade)\b/i.test(String(a.nome_original || ''))));
+        const rgs = todos.filter(a => a.categoria_doc === 'rg' || a.categoria_doc === 'rg_cpf' || (a.categoria_doc === 'geral' && /\b(rg|cpf|cnh|identidade)\b/i.test(String(a.nome_original || ''))));
         const histComp = todos.filter(a => a.categoria_doc === 'comprovante_endereco' || (a.categoria_doc === 'geral' && /comprovante.*endere/i.test(normN(a.nome_original || ''))));
         histComp.forEach(h => {
           if (!h.validade_fim_iso && h.data_anexo_iso) {
@@ -56868,8 +57127,10 @@ global.avaliarDocumentosPfClienteDb = function (filtro, cb) {
             const dtVal = new Date(Date.UTC(yy, mm - 1 + 6, dd));
             h.validade_fim_iso = dtVal.toISOString().slice(0, 10);
             h.validade_fim_br = h.validade_fim_iso.split('-').reverse().join('/');
+            h.validade_ate_br = h.validade_fim_br;
             const hojeBrIso = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
             h.vencido_6_meses = Boolean(hojeBrIso > h.validade_fim_iso);
+            h.comprovante_vencido = h.vencido_6_meses;
           }
         });
 
@@ -56880,9 +57141,9 @@ global.avaliarDocumentosPfClienteDb = function (filtro, cb) {
         const okContrato = !ehPf || (temRg && temCompValido);
 
         let motivo = '';
+        const faltas = [];
         if (ehPf && !okContrato) {
-          const faltas = [];
-          if (!temRg) faltas.push('RG');
+          if (!temRg) faltas.push('RG/CPF');
           if (!temCompValido) {
             faltas.push(temCompVencido
               ? `novo Comprovante de Endereço (o último anexado em ${histComp[0].data_anexo_br || 'data anterior'} venceu os 6 meses em ${histComp[0].validade_fim_br || '—'})`
@@ -56899,12 +57160,16 @@ global.avaliarDocumentosPfClienteDb = function (filtro, cb) {
           cliente_nome: cliRow.nome_razao_social || cliRow.nome_fantasia || nomeLimpo,
           cpf_cnpj: cliRow.cpf_cnpj || '',
           tem_rg: temRg,
+          rg_atual: rgs[0] || null,
           tem_comprovante_valido: temCompValido,
           tem_comprovante_vencido: temCompVencido,
           comprovante_valido_atual: compValido,
+          ultimo_comprovante: histComp[0] || null,
           ok_para_contrato: okContrato,
+          pendencias: faltas,
           motivo_pendencia: motivo,
           rgs,
+          historico_comprovantes: histComp,
           historico_comprovantes_endereco: histComp
         });
       }
@@ -57013,9 +57278,9 @@ app.post('/api/propostas/:id/anexos-pf-cliente', authenticateToken, uploadClient
         );
       });
 
-      // 2) Se enviado a partir de um Contrato salvo, espelha também nos anexos daquele Contrato apontando para a mesma chave R2
+      // 2) Se enviado a partir de uma Proposta/Contrato salvo, espelha também nos anexos daquele registro apontando para a mesma chave R2
       if (propId > 0) {
-        const tituloCtr = catRaw === 'rg' ? 'Documento RG / Identidade (PF)' : 'Comprovante de Endereço (PF)';
+        const tituloCtr = catRaw === 'rg' ? 'Documento RG/CPF (PF)' : 'Comprovante de Endereço (PF)';
         await new Promise((resolve) => {
           db.run(
             `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, categoria_anexo, nome_arquivo, mime_type, tamanho, r2_key, file_path, enviado_por, criado_em, atualizado_em)
@@ -58647,6 +58912,40 @@ function telefoneCompletoValidoServer(val) {
   return d.length === 10 || d.length === 11;
 }
 
+global.normalizarNomeClienteMaiusculoServer = function (val) {
+  return String(val == null ? '' : val).replace(/^(?:💎|🥇|🥈|🥉|[\uD800-\uDFFF]|\uFFFD|\s)+/gu, '').trim().toUpperCase();
+};
+
+// Migration idempotente: padroniza todos os nomes de clientes já cadastrados em CAIXA ALTA (usando JS .toUpperCase() para preservar acentos PT-BR como Ç, Ã, É, Ó)
+setTimeout(() => {
+  db.all('SELECT id, nome_razao_social, nome_fantasia FROM clientes', [], (errCliUp, rowsCliUp) => {
+    if (!errCliUp && Array.isArray(rowsCliUp)) {
+      rowsCliUp.forEach(r => {
+        const razOrig = String(r.nome_razao_social || '');
+        const fanOrig = String(r.nome_fantasia || '');
+        const razUp = global.normalizarNomeClienteMaiusculoServer(razOrig);
+        const fanUp = global.normalizarNomeClienteMaiusculoServer(fanOrig);
+        if ((razOrig && razOrig !== razUp) || (fanOrig && fanOrig !== fanUp)) {
+          db.run('UPDATE clientes SET nome_razao_social = ?, nome_fantasia = ? WHERE id = ?', [razUp, fanUp, r.id], () => {});
+        }
+      });
+    }
+  });
+  db.all('SELECT id, cliente_nome, interveniente_nome FROM propostas WHERE cliente_nome IS NOT NULL', [], (errPrUp, rowsPrUp) => {
+    if (!errPrUp && Array.isArray(rowsPrUp)) {
+      rowsPrUp.forEach(p => {
+        const cOrig = String(p.cliente_nome || '');
+        const iOrig = String(p.interveniente_nome || '');
+        const cUp = global.normalizarNomeClienteMaiusculoServer(cOrig);
+        const iUp = iOrig ? global.normalizarNomeClienteMaiusculoServer(iOrig) : p.interveniente_nome;
+        if ((cOrig && cOrig !== cUp) || (iOrig && iOrig !== iUp)) {
+          db.run('UPDATE propostas SET cliente_nome = ?, interveniente_nome = ? WHERE id = ?', [cUp, iUp, p.id], () => {});
+        }
+      });
+    }
+  });
+}, 2200);
+
 // POST /api/clientes - Criar novo cliente
 app.post('/api/clientes', authenticateToken, (req, res) => {
   const d = req.body;
@@ -58660,8 +58959,8 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Preencha o Telefone 2 completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
-  d.nome_razao_social = String(d.nome_razao_social == null ? '' : d.nome_razao_social).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
-  d.nome_fantasia = String(d.nome_fantasia == null ? '' : d.nome_fantasia).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+  d.nome_razao_social = global.normalizarNomeClienteMaiusculoServer(d.nome_razao_social);
+  d.nome_fantasia = global.normalizarNomeClienteMaiusculoServer(d.nome_fantasia);
   const dupCtCreate = validarListaContatosJsonSemDuplicados(d.contatos);
   if (dupCtCreate.duplicado) {
     return res.status(400).json({ error: dupCtCreate.mensagem });
@@ -58807,7 +59106,7 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
                       success: true,
                       id: dupRow.id,
                       codigo: dupRow.codigo,
-                      nome_razao_social: dupRow.nome_razao_social || d.nome_razao_social,
+                      nome_razao_social: global.normalizarNomeClienteMaiusculoServer(dupRow.nome_razao_social || d.nome_razao_social),
                       grupo_clientes: dupRow.grupo_clientes || d.grupo_clientes || '',
                       vinculado_existente: true
                     });
@@ -59140,8 +59439,8 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Preencha o Telefone 2 completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
-  d.nome_razao_social = String(d.nome_razao_social == null ? '' : d.nome_razao_social).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
-  d.nome_fantasia = String(d.nome_fantasia == null ? '' : d.nome_fantasia).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+  d.nome_razao_social = global.normalizarNomeClienteMaiusculoServer(d.nome_razao_social);
+  d.nome_fantasia = global.normalizarNomeClienteMaiusculoServer(d.nome_fantasia);
   const dupCtCreate = validarListaContatosJsonSemDuplicados(d.contatos);
   if (dupCtCreate.duplicado) {
     return res.status(400).json({ error: dupCtCreate.mensagem });
@@ -59349,6 +59648,112 @@ async function consultarSituacaoCnpjReceita(cnpj) {
   } catch (e) { /* sem consulta */ }
   return null;
 }
+
+// Validação matemática oficial dos dígitos verificadores de CPF (11 dígitos)
+function _validarDigitosCpfServer(cpfRaw) {
+  const cpf = String(cpfRaw || '').replace(/\D/g, '');
+  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+  let soma = 0;
+  for (let i = 0; i < 9; i++) soma += parseInt(cpf.charAt(i), 10) * (10 - i);
+  let resto = (soma * 10) % 11;
+  if (resto === 10 || resto === 11) resto = 0;
+  if (resto !== parseInt(cpf.charAt(9), 10)) return false;
+  soma = 0;
+  for (let i = 0; i < 10; i++) soma += parseInt(cpf.charAt(i), 10) * (11 - i);
+  resto = (soma * 10) % 11;
+  if (resto === 10 || resto === 11) resto = 0;
+  return resto === parseInt(cpf.charAt(10), 10);
+}
+
+// GET /api/consulta-cpf/:cpf - Valida matematicamente o CPF e busca gratuitamente o Nome Completo (bases internas/caches sem custo + API freemium opcional se configurada)
+app.get('/api/consulta-cpf/:cpf', authenticateToken, async (req, res) => {
+  const cpf = String(req.params.cpf || '').replace(/\D/g, '');
+  if (cpf.length !== 11) {
+    return res.status(400).json({ valido: false, encontrado: false, error: 'CPF deve conter 11 dígitos.' });
+  }
+  if (!_validarDigitosCpfServer(cpf)) {
+    return res.json({ valido: false, encontrado: false, error: 'CPF inválido (dígitos verificadores incorretos).' });
+  }
+
+  const dbGetSafe = (sql, params = []) => new Promise((resolve) => {
+    db.get(sql, params, (err, row) => resolve(err ? null : (row || null)));
+  });
+
+  try {
+    // 1) Base geral de clientes (útil inclusive quando consultado a partir da tela Propostas isolada)
+    const cliBase = await dbGetSafe(
+      `SELECT nome_razao_social, nome_fantasia, cep, endereco, numero, complemento, bairro, uf, municipio, telefone, celular, email
+       FROM clientes
+       WHERE REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(cpf_cnpj, ''), '.', ''), '-', ''), '/', ''), ' ', '') = ?
+       ORDER BY id DESC LIMIT 1`,
+      [cpf]
+    );
+    if (cliBase && String(cliBase.nome_razao_social || '').trim()) {
+      const nm = global.normalizarNomeClienteMaiusculoServer(cliBase.nome_razao_social);
+      return res.json({
+        valido: true,
+        encontrado: true,
+        origem: 'base_interna_clientes',
+        nome_completo: nm,
+        cep: cliBase.cep || '',
+        endereco: cliBase.endereco || '',
+        complemento: cliBase.complemento || '',
+        bairro: cliBase.bairro || '',
+        uf: cliBase.uf || '',
+        municipio: cliBase.municipio || '',
+        telefone: cliBase.telefone || '',
+        celular: cliBase.celular || '',
+        email: cliBase.email || ''
+      });
+    }
+
+    // 2) Cache local de consultas CreditHub já realizadas anteriormente (custo zero)
+    const chRow = await dbGetSafe(
+      `SELECT razao_social, nome_fantasia, dados_json FROM credithub_consultas WHERE documento = ? ORDER BY id DESC LIMIT 1`,
+      [cpf]
+    );
+    if (chRow && String(chRow.razao_social || chRow.nome_fantasia || '').trim()) {
+      const nm = global.normalizarNomeClienteMaiusculoServer(chRow.razao_social || chRow.nome_fantasia);
+      return res.json({ valido: true, encontrado: true, origem: 'cache_credithub', nome_completo: nm });
+    }
+
+    // 3) Outras tabelas internas do sistema (colaboradores) sem custo
+    const colabRow = await dbGetSafe(
+      `SELECT nome_completo FROM colaboradores WHERE REPLACE(REPLACE(REPLACE(IFNULL(cpf, ''), '.', ''), '-', ''), ' ', '') = ? LIMIT 1`,
+      [cpf]
+    );
+    if (colabRow && String(colabRow.nome_completo || '').trim()) {
+      const nm = global.normalizarNomeClienteMaiusculoServer(colabRow.nome_completo);
+      return res.json({ valido: true, encontrado: true, origem: 'base_interna', nome_completo: nm });
+    }
+
+    // 4) API externa gratuita/freemium opcional caso configurada no ambiente (ex.: CPF_API_URL / HUBDEV_CPF_TOKEN)
+    if (process.env.CPF_FREE_API_URL) {
+      const urlCpf = String(process.env.CPF_FREE_API_URL).replace('{cpf}', cpf).replace(':cpf', cpf);
+      const rExt = await fetch(urlCpf, {
+        headers: process.env.CPF_FREE_API_TOKEN ? { 'Authorization': `Bearer ${process.env.CPF_FREE_API_TOKEN}` } : {},
+        signal: AbortSignal.timeout(6000)
+      }).catch(() => null);
+      if (rExt && rExt.ok) {
+        const jExt = await rExt.json().catch(() => null);
+        const rawNomeExt = jExt && (jExt.nome || jExt.nome_completo || jExt.name || (jExt.data && (jExt.data.nome || jExt.data.name)) || (jExt.result && jExt.result.nome_da_pf));
+        if (rawNomeExt && String(rawNomeExt).trim()) {
+          return res.json({
+            valido: true,
+            encontrado: true,
+            origem: 'api_cpf',
+            nome_completo: global.normalizarNomeClienteMaiusculoServer(rawNomeExt)
+          });
+        }
+      }
+    }
+
+    return res.json({ valido: true, encontrado: false, nome_completo: '' });
+  } catch (err) {
+    console.warn('[CONSULTA-CPF] Aviso:', err.message);
+    return res.json({ valido: true, encontrado: false, nome_completo: '' });
+  }
+});
 
 // GET /api/consulta-cnpj/:cnpj - Proxy para consulta de CNPJ com IE (cnpj.ws e fallback BrasilAPI)
 app.get('/api/consulta-cnpj/:cnpj', authenticateToken, async (req, res) => {

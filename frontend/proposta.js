@@ -2088,6 +2088,26 @@ window.obterCamposObrigatoriosPendentesProposta = function(propOverride = null, 
     return { ok: pendentes.length === 0, pendentes, primeiroFocusId };
 };
 
+window.obterEstadoEnderecoClienteContratoSync = function(propOverride = null) {
+    const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
+    const nomeCli = typeof window.limparPrefixoGrupoCliente === 'function'
+        ? window.limparPrefixoGrupoCliente(document.getElementById('prop-cliente')?.value || (prop && prop.cliente_nome) || '')
+        : String(document.getElementById('prop-cliente')?.value || (prop && prop.cliente_nome) || '').trim();
+    if (!nomeCli || !Array.isArray(_clientesCache) || _clientesCache.length === 0) {
+        return { encontrado: false, tem_endereco: true, cliente_id: null };
+    }
+    const normN = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const alvo = normN(nomeCli);
+    const cli = _clientesCache.find(c => normN(c.nome_razao_social) === alvo || normN(c.nome_fantasia) === alvo) || null;
+    if (!cli) return { encontrado: false, tem_endereco: true, cliente_id: null };
+    return {
+        encontrado: true,
+        cliente_id: cli.id,
+        cliente_nome: cli.nome_razao_social || nomeCli,
+        tem_endereco: Boolean(String(cli.endereco || '').trim())
+    };
+};
+
 window.validarTodosCamposObrigatoriosContratoParaAcao = function(propOverride = null, nomeAcao = 'continuar', exigirEnviado = false) {
     if (window._modoTelaComercial !== 'contrato') return true;
     const propSalva = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
@@ -2144,6 +2164,25 @@ window.validarTodosCamposObrigatoriosContratoParaAcao = function(propOverride = 
             html: `Apenas é possível anexar o contrato assinado depois que a situação do contrato estiver como <strong>CONTRATO ENVIADO PARA ASSINATURA</strong>.<br><br>Baixe o PDF ou envie o contrato por WhatsApp ou E-mail primeiro.`
         });
         return false;
+    }
+    if (!jaAssinadoCtr && typeof window.obterEstadoEnderecoClienteContratoSync === 'function') {
+        const stEndCli = window.obterEstadoEnderecoClienteContratoSync(propSalva);
+        if (stEndCli && stEndCli.encontrado && !stEndCli.tem_endereco) {
+            Swal.fire({
+                icon: 'warning',
+                title: 'Endereço do Cliente Obrigatório no Contrato',
+                html: `Para <strong>${_escHtmlProp(nomeAcao)}</strong>, o campo <strong>Endereço</strong> precisa estar preenchido no cadastro do cliente (<strong>${_escHtmlProp(stEndCli.cliente_nome || '')}</strong>), pois essa informação é obrigatória no contrato.<br><br>Complete o endereço no cadastro do cliente e tente novamente.`,
+                showCancelButton: Boolean(stEndCli.cliente_id),
+                confirmButtonText: stEndCli.cliente_id ? 'Completar Endereço do Cliente' : 'OK',
+                cancelButtonText: 'Fechar',
+                confirmButtonColor: '#2563eb'
+            }).then((resSwal) => {
+                if (resSwal && resSwal.isConfirmed && stEndCli.cliente_id && typeof window.abrirModalCadastroCliente === 'function') {
+                    window.abrirModalCadastroCliente(stEndCli.cliente_id, '');
+                }
+            });
+            return false;
+        }
     }
     if (!jaAssinadoCtr && typeof window.obterEstadoDocumentosPfAtualSync === 'function') {
         const stPfCtr = window.obterEstadoDocumentosPfAtualSync(propSalva);
@@ -2227,12 +2266,21 @@ window.propostaOuContratoProntoParaEnviarAssinaturaQuadro = function(propOverrid
                 motivo: `Preencha e salve todos os campos obrigatórios do contrato antes de enviar para assinatura (${verifCtr.pendentes.join(', ')}).`
             };
         }
+        if (typeof window.obterEstadoEnderecoClienteContratoSync === 'function') {
+            const stEndQuadro = window.obterEstadoEnderecoClienteContratoSync(propRef);
+            if (stEndQuadro && stEndQuadro.encontrado && !stEndQuadro.tem_endereco) {
+                return {
+                    ok: false,
+                    motivo: 'O cliente deste contrato está sem Endereço cadastrado. Complete o campo Endereço no cadastro do cliente antes de enviar para assinatura ou baixar o contrato.'
+                };
+            }
+        }
         if (typeof window.obterEstadoDocumentosPfAtualSync === 'function') {
             const stPfAssin = window.obterEstadoDocumentosPfAtualSync(propRef);
             if (stPfAssin && stPfAssin.eh_pf && !stPfAssin.ok_para_contrato) {
                 return {
                     ok: false,
-                    motivo: `Cliente Pessoa Física (CPF): anexe ${(stPfAssin.pendencias || ['RG e Comprovante de Endereço (validade máx. 6 meses)']).join(' e ')} no quadro Anexos antes de enviar o contrato.`
+                    motivo: `Cliente Pessoa Física (CPF): anexe ${(stPfAssin.pendencias || ['RG/CPF e Comprovante de Endereço (validade máx. 6 meses)']).join(' e ')} no quadro Anexos antes de enviar o contrato.`
                 };
             }
         }
@@ -7786,11 +7834,11 @@ function _renderFormPropostaInt() {
                                 </label>
                                 <div style="display:flex; gap:0.4rem; align-items:center;">
                                     <div id="prop-cliente-input-wrap" style="position:relative; flex:1; display:flex; align-items:center;">
-                                        <input type="text" id="prop-cliente" value="${v('cliente_nome')}"
+                                        <input type="text" id="prop-cliente" value="${_escHtmlProp(String(v('cliente_nome') || '').toUpperCase())}"
                                             onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); pesquisarClienteProposta(document.getElementById('btn-pesq-cliente-prop'));}"
                                             oninput="if(typeof window.onChangeClientePropostaInput === 'function') window.onChangeClientePropostaInput(this.value);"
                                             onchange="if(typeof window.onChangeClientePropostaInput === 'function') window.onChangeClientePropostaInput(this.value);"
-                                            style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;" placeholder="Nome, razão social ou CPF/CNPJ">
+                                            style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;text-transform:uppercase;" placeholder="Nome, razão social ou CPF/CNPJ">
                                         <span id="prop-cliente-grupo-icone" style="display:none; position:absolute; left:8px; top:50%; transform:translateY(-50%); font-size:1.08rem; line-height:1; pointer-events:none; z-index:20; user-select:none;"></span>
                                     </div>
                                     <button type="button" id="btn-pesq-cliente-prop" onclick="pesquisarClienteProposta(this)" title="Pesquisar Cliente" style="background:#2563eb; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background 0.15s; outline:none;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
@@ -9681,7 +9729,7 @@ window.formatarNomeClienteComIcone = function(nomeOuObj, grupoOpcional, listaOpc
     const rawNome = typeof nomeOuObj === 'object'
         ? (nomeOuObj.nome_razao_social || nomeOuObj.nome_fantasia || nomeOuObj.cliente_nome || '')
         : String(nomeOuObj || '');
-    const nomeLimpo = window.limparPrefixoGrupoCliente(rawNome);
+    const nomeLimpo = window.limparPrefixoGrupoCliente(rawNome).toUpperCase();
     if (!nomeLimpo) return '';
     const ico = (grupoOpcional ? window.obterIconeApenasGrupoCliente(grupoOpcional) : '')
         || window.obterIconeGrupoPorNomeCliente(nomeOuObj, listaOpcional);
@@ -10737,11 +10785,11 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                         <div style="display:grid; grid-template-columns:1.3fr 1.1fr 0.9fr; gap:0.75rem;">
                             <div class="mcli-field">
                                 <label>Nome / Razão Social *</label>
-                                <input type="text" id="modal-cli-razao-social" value="${client ? (client.nome_razao_social || '') : prefilledName}" class="mcli-input${bloqInputClass}">
+                                <input type="text" id="modal-cli-razao-social" value="${_escHtmlProp(String(client ? (client.nome_razao_social || '') : prefilledName).toUpperCase())}" style="text-transform:uppercase;" class="mcli-input${bloqInputClass}">
                             </div>
                             <div class="mcli-field">
                                 <label>Nome Fantasia *</label>
-                                <input type="text" id="modal-cli-nome-fantasia" value="${client ? (client.nome_fantasia || client.nome_razao_social || '') : ''}" class="mcli-input${bloqInputClass}">
+                                <input type="text" id="modal-cli-nome-fantasia" value="${_escHtmlProp(String(client ? (client.nome_fantasia || client.nome_razao_social || '') : '').toUpperCase())}" style="text-transform:uppercase;" class="mcli-input${bloqInputClass}">
                             </div>
                             <div class="mcli-field">
                                 <label>Atendente</label>
@@ -10774,8 +10822,8 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                             </div>
                         </div>
                         <div class="mcli-field">
-                            <label>Endereço *</label>
-                            <input type="text" id="modal-cli-endereco" value="${client ? ((client.endereco || '') + (client.numero && !(client.endereco || '').includes(client.numero) ? ', ' + client.numero : '')) : ''}" placeholder="Rua / Avenida, Número" class="mcli-input">
+                            <label>Endereço</label>
+                            <input type="text" id="modal-cli-endereco" value="${client ? ((client.endereco || '') + (client.numero && !(client.endereco || '').includes(client.numero) ? ', ' + client.numero : '')) : ''}" placeholder="Rua / Avenida, Número (obrigatório para gerar Contrato)" class="mcli-input">
                         </div>
                         <div class="mcli-field" style="display:none;">
                             <label>Número</label>
@@ -11494,7 +11542,60 @@ window.modalBuscarCNPJ = async function() {
     }
 
     const cnpj = cnpjRaw.replace(/\D/g, '');
-    if (cnpj.length !== 14 || cnpj.length !== cnpjRaw.replace(/[.\-\/\s]/g, '').length) {
+    const ehApenasDocumentoNumericoModal = /^[\d.\-\/\s]+$/.test(cnpjRaw);
+
+    if (ehApenasDocumentoNumericoModal && cnpj.length === 11) {
+        try {
+            const cnpjNoZero = cnpj.replace(/^0+/, '');
+            const lista = window._filtrarClientesVisiveisNaTelaPropostaAtual(await window.obterClientesCache(), { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
+            const matchesCpf = lista.filter(c => {
+                const cDoc = String(c.cpf_cnpj || '').replace(/\D/g, '');
+                return cDoc && (cDoc === cnpj || cDoc.replace(/^0+/, '') === cnpjNoZero);
+            });
+            if (matchesCpf.length >= 1) {
+                window.abrirModalCadastroCliente(matchesCpf[0].id, '');
+                if (typeof mostrarToastSucesso === 'function') {
+                    mostrarToastSucesso('Cliente localizado no banco de dados!');
+                }
+                return;
+            }
+            const cpfFmt = cnpj.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+            const infoCpf = await apiGet(`/consulta-cpf/${cnpj}`).catch(() => null);
+            if (infoCpf && infoCpf.valido === false) {
+                window.mostrarAvisoSemFecharModal('CPF Inválido', `O CPF informado (${cpfFmt}) está com dígitos verificadores inválidos. Confira o número digitado.`, 'warning');
+                return;
+            }
+            if (document.getElementById('modal-cli-cpf-cnpj')) document.getElementById('modal-cli-cpf-cnpj').value = cpfFmt;
+            if (document.getElementById('modal-cli-ie')) document.getElementById('modal-cli-ie').value = 'ISENTO';
+            if (typeof window.renderPainelDocumentosPfCliente === 'function') window.renderPainelDocumentosPfCliente('modal');
+            if (infoCpf && infoCpf.encontrado && infoCpf.nome_completo) {
+                const nmUp = String(infoCpf.nome_completo).trim().toUpperCase();
+                if (document.getElementById('modal-cli-razao-social')) document.getElementById('modal-cli-razao-social').value = nmUp;
+                if (document.getElementById('modal-cli-nome-fantasia')) document.getElementById('modal-cli-nome-fantasia').value = nmUp;
+                if (infoCpf.cep && document.getElementById('modal-cli-cep') && !document.getElementById('modal-cli-cep').value) document.getElementById('modal-cli-cep').value = infoCpf.cep;
+                if (infoCpf.endereco && document.getElementById('modal-cli-endereco') && !document.getElementById('modal-cli-endereco').value) document.getElementById('modal-cli-endereco').value = infoCpf.endereco;
+                if (infoCpf.bairro && document.getElementById('modal-cli-bairro') && !document.getElementById('modal-cli-bairro').value) document.getElementById('modal-cli-bairro').value = infoCpf.bairro;
+                if (infoCpf.uf && document.getElementById('modal-cli-uf') && !document.getElementById('modal-cli-uf').value) document.getElementById('modal-cli-uf').value = infoCpf.uf;
+                if (infoCpf.municipio && document.getElementById('modal-cli-municipio') && !document.getElementById('modal-cli-municipio').value) document.getElementById('modal-cli-municipio').value = infoCpf.municipio;
+                window.mostrarAvisoSemFecharModal('CPF não cadastrado nesta tela', `Não foi localizado cadastro ativo com o CPF ${cpfFmt} nesta lista. O nome completo (${nmUp}) foi preenchido automaticamente para concluir o novo cadastro.`, 'info');
+                return;
+            }
+            window.mostrarAvisoSemFecharModal('CPF não localizado', `Não foi localizado nenhum cadastro com o CPF informado (${cpfFmt}). Preencha o Nome Completo para cadastrar o novo cliente.`, 'info');
+            document.getElementById('modal-cli-razao-social')?.focus();
+            return;
+        } catch (e) {
+            console.error(e);
+            window.mostrarAvisoSemFecharModal('CPF não localizado', 'Não foi localizado nenhum cadastro com o CPF informado.', 'info');
+            return;
+        } finally {
+            if (btn) {
+                btn.innerHTML = origText;
+                btn.disabled = false;
+            }
+        }
+    }
+
+    if (cnpj.length !== 14 || !ehApenasDocumentoNumericoModal) {
         try {
             const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
             const qNorm = normStr(cnpjRaw);
@@ -11502,13 +11603,13 @@ window.modalBuscarCNPJ = async function() {
             const lista = window._filtrarClientesVisiveisNaTelaPropostaAtual(await window.obterClientesCache(), { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas });
             const matches = lista.filter(c => {
                 const cod = String(c.codigo || '').toLowerCase();
+                if (ehApenasDocumentoNumericoModal) {
+                    return cod === qNorm;
+                }
                 const razao = normStr(c.nome_razao_social);
                 const fant = normStr(c.nome_fantasia);
                 const doc = String(c.cpf_cnpj || '').toLowerCase();
                 const cDoc = doc.replace(/\D/g, '');
-                if (cnpj.length === 11 && cnpj.length === cnpjRaw.replace(/[.\-\/\s]/g, '').length) {
-                    return cDoc && (cDoc === cnpj || cDoc.replace(/^0+/, '') === cnpjNoZero);
-                }
                 return cod === qNorm ||
                     (razao && razao.includes(qNorm)) ||
                     (fant && fant.includes(qNorm)) ||
@@ -11523,6 +11624,10 @@ window.modalBuscarCNPJ = async function() {
                 }
                 return;
             }
+            if (ehApenasDocumentoNumericoModal) {
+                window.mostrarAvisoSemFecharModal('Cadastro não localizado', `Não foi localizado nenhum cadastro com o número informado (${cnpjRaw}). Para CPF digite 11 números ou para CNPJ digite 14 números.`, 'warning');
+                return;
+            }
         } catch (e) {
             console.error(e);
         } finally {
@@ -11535,6 +11640,7 @@ window.modalBuscarCNPJ = async function() {
         return;
     }
 
+    let modalFoundCliInterno = false;
     try {
         // Se já existir cadastro visível nesta tela com este CNPJ, carrega os dados internos e contatos primeiro
         try {
@@ -11550,6 +11656,7 @@ window.modalBuscarCNPJ = async function() {
             }
             const foundCli = matchesCli[0];
             if (foundCli) {
+                modalFoundCliInterno = true;
                 const fullCli = await apiGet(`/clientes/${foundCli.id}`);
                 if (fullCli) {
                     if (document.getElementById('modal-cli-codigo')) document.getElementById('modal-cli-codigo').value = fullCli.codigo || '';
@@ -11598,8 +11705,8 @@ window.modalBuscarCNPJ = async function() {
         const source = result.source;
 
         if (source === 'cnpjws') {
-            const razao = data.razao_social || '';
-            const fantasia = (data.estabelecimento?.nome_fantasia || '').trim() || razao;
+            const razao = String(data.razao_social || '').trim().toUpperCase();
+            const fantasia = (String(data.estabelecimento?.nome_fantasia || '').trim() || razao).toUpperCase();
             document.getElementById('modal-cli-razao-social').value = razao;
             document.getElementById('modal-cli-nome-fantasia').value = fantasia;
             document.getElementById('modal-cli-cep').value = data.estabelecimento?.cep || '';
@@ -11639,8 +11746,8 @@ window.modalBuscarCNPJ = async function() {
 
         } else {
             // Source: brasilapi (+ fallback cnpja quando disponível)
-            const razao = data.razao_social || '';
-            const fantasia = (data.nome_fantasia || '').trim() || razao;
+            const razao = String(data.razao_social || '').trim().toUpperCase();
+            const fantasia = (String(data.nome_fantasia || '').trim() || razao).toUpperCase();
             document.getElementById('modal-cli-razao-social').value = razao;
             document.getElementById('modal-cli-nome-fantasia').value = fantasia;
             document.getElementById('modal-cli-cep').value = data.cep || '';
@@ -11684,13 +11791,17 @@ window.modalBuscarCNPJ = async function() {
             console.error(e);
         }
 
-        if (typeof mostrarToastSucesso === 'function') {
+        if (!modalFoundCliInterno) {
+            const cnpjFmtModal = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+            window.mostrarAvisoSemFecharModal('CNPJ não cadastrado no sistema', `Não foi localizado nenhum cadastro no sistema com o CNPJ ${cnpjFmtModal}. Os dados da Receita Federal foram preenchidos para realizar o novo cadastro.`, 'info');
+        } else if (typeof mostrarToastSucesso === 'function') {
             const extra = source === 'cnpjws' ? '' : ' (Inscrição Estadual indisponível no fallback)';
             mostrarToastSucesso('Dados do CNPJ importados com sucesso!' + extra);
         }
     } catch(e) {
         console.error(e);
-        Swal.fire('Erro', 'Erro ao buscar CNPJ: ' + (e.message || 'Erro desconhecido.'), 'error');
+        const cnpjFmtModalErr = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+        window.mostrarAvisoSemFecharModal('CNPJ não localizado', `Não foi localizado nenhum cadastro no sistema nem na Receita Federal com o CNPJ informado (${cnpjFmtModalErr}).`, 'warning');
     } finally {
         btn.innerHTML = origText;
         btn.disabled = false;
@@ -11746,8 +11857,8 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
     const cpfCnpj = (document.getElementById('modal-cli-cpf-cnpj')?.value || '').trim();
     const rawRazaoModal = (document.getElementById('modal-cli-razao-social')?.value || '').trim();
     const rawFantModal = (document.getElementById('modal-cli-nome-fantasia')?.value || '').trim();
-    const razaoSocial = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawRazaoModal) : rawRazaoModal;
-    const nomeFantasia = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawFantModal) : rawFantModal;
+    const razaoSocial = (typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawRazaoModal) : rawRazaoModal).toUpperCase();
+    const nomeFantasia = (typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawFantModal) : rawFantModal).toUpperCase();
     const endereco = (document.getElementById('modal-cli-endereco')?.value || '').trim();
     const telefone = (document.getElementById('modal-cli-telefone')?.value || '').trim();
     const celular = (document.getElementById('modal-cli-celular')?.value || '').trim();
@@ -11756,7 +11867,6 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
     if (!cpfCnpj) faltantes.push('CPF / CNPJ');
     if (!razaoSocial) faltantes.push('Nome / Razão Social');
     if (!nomeFantasia) faltantes.push('Nome Fantasia');
-    if (!endereco) faltantes.push('Endereço');
     if (!telefone) faltantes.push('Telefone');
 
     if (faltantes.length > 0) {
@@ -11984,6 +12094,16 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
                 }
             }
             
+            await window.obterClientesCache(true).catch(() => {});
+            if (typeof window.carregarStatusDocumentosPfContrato === 'function') {
+                window.carregarStatusDocumentosPfContrato();
+            }
+            if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
+                window.atualizarEstadoBotaoEnviarAssinaturaQuadro();
+            }
+            if (typeof window.agendarRecalculoBarraPendenciasUnificada === 'function') {
+                window.agendarRecalculoBarraPendenciasUnificada(250);
+            }
             Swal.close();
         } else {
             window.mostrarAvisoSemFecharModal('Erro', 'Erro ao salvar cliente: ' + (res?.error || 'Erro desconhecido.'), 'error');
@@ -17384,11 +17504,11 @@ function _renderCadastroClienteInt() {
                         <div style="display:grid; grid-template-columns:1.3fr 1.1fr 0.9fr; gap:0.75rem;">
                             <div>
                                 <label class="prop-lbl">Nome / Razão Social *</label>
-                                <input type="text" id="cli-razao-social" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
+                                <input type="text" id="cli-razao-social" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;text-transform:uppercase;">
                             </div>
                             <div>
                                 <label class="prop-lbl">Nome Fantasia *</label>
-                                <input type="text" id="cli-nome-fantasia" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
+                                <input type="text" id="cli-nome-fantasia" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;text-transform:uppercase;">
                             </div>
                             <div>
                                 <label class="prop-lbl">Atendente</label>
@@ -17418,8 +17538,8 @@ function _renderCadastroClienteInt() {
                             </div>
                         </div>
                         <div>
-                            <label class="prop-lbl">Endereço *</label>
-                            <input type="text" id="cli-endereco" placeholder="Rua / Avenida, Número" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
+                            <label class="prop-lbl">Endereço</label>
+                            <input type="text" id="cli-endereco" placeholder="Rua / Avenida, Número (obrigatório para gerar Contrato)" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
                         </div>
                         <div style="display:none;">
                             <label class="prop-lbl">Número</label>
@@ -18224,30 +18344,57 @@ window.buscarCNPJ = async function() {
         const listaCompleta = await window.obterClientesCache();
         const lista = window._filtrarClientesParaModoTela(listaCompleta);
 
-        if (cnpj.length === 11 && cnpj.length === cnpjRaw.replace(/[.\-\/\s]/g, '').length) {
+        const ehApenasDocumentoNumericoMain = /^[\d.\-\/\s]+$/.test(cnpjRaw);
+
+        if (ehApenasDocumentoNumericoMain && cnpj.length === 11) {
             const cnpjNoZero = cnpj.replace(/^0+/, '');
             const matchesCpf = lista.filter(c => {
                 const cDoc = (c.cpf_cnpj || '').replace(/\D/g, '');
                 return cDoc && (cDoc === cnpj || cDoc.replace(/^0+/, '') === cnpjNoZero);
             });
-            if (matchesCpf.length === 1) {
+            if (matchesCpf.length >= 1) {
                 await window.carregarClienteParaEdicao(matchesCpf[0].id);
                 return;
             }
+            const cpfFmt = cnpj.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
             if (_clienteEditandoId) {
                 window.limparFormCliente();
-                const docEl = document.getElementById('cli-cpf-cnpj');
-                if (docEl) docEl.value = cnpjRaw;
             }
-            await window.abrirModalPesquisaCliente(cnpjRaw);
+            const docEl = document.getElementById('cli-cpf-cnpj');
+            if (docEl) docEl.value = cpfFmt;
+            if (document.getElementById('cli-ie')) document.getElementById('cli-ie').value = 'ISENTO';
+            if (typeof window.renderPainelDocumentosPfCliente === 'function') window.renderPainelDocumentosPfCliente('main');
+
+            const infoCpf = await apiGet(`/consulta-cpf/${cnpj}`).catch(() => null);
+            if (infoCpf && infoCpf.valido === false) {
+                window.mostrarAvisoSemFecharModal('CPF Inválido', `O CPF informado (${cpfFmt}) está com dígitos verificadores inválidos. Confira o número digitado.`, 'warning');
+                return;
+            }
+            if (infoCpf && infoCpf.encontrado && infoCpf.nome_completo) {
+                const nmUp = String(infoCpf.nome_completo).trim().toUpperCase();
+                if (document.getElementById('cli-razao-social')) document.getElementById('cli-razao-social').value = nmUp;
+                if (document.getElementById('cli-nome-fantasia')) document.getElementById('cli-nome-fantasia').value = nmUp;
+                if (infoCpf.cep && document.getElementById('cli-cep') && !document.getElementById('cli-cep').value) document.getElementById('cli-cep').value = infoCpf.cep;
+                if (infoCpf.endereco && document.getElementById('cli-endereco') && !document.getElementById('cli-endereco').value) document.getElementById('cli-endereco').value = infoCpf.endereco;
+                if (infoCpf.bairro && document.getElementById('cli-bairro') && !document.getElementById('cli-bairro').value) document.getElementById('cli-bairro').value = infoCpf.bairro;
+                if (infoCpf.uf && document.getElementById('cli-uf') && !document.getElementById('cli-uf').value) document.getElementById('cli-uf').value = infoCpf.uf;
+                if (infoCpf.municipio && document.getElementById('cli-municipio') && !document.getElementById('cli-municipio').value) document.getElementById('cli-municipio').value = infoCpf.municipio;
+                window.mostrarAvisoSemFecharModal('CPF não cadastrado no sistema', `Não foi localizado nenhum cliente cadastrado com o CPF ${cpfFmt}. O nome completo (${nmUp}) foi preenchido automaticamente para novo cadastro.`, 'info');
+                return;
+            }
+            window.mostrarAvisoSemFecharModal('CPF não localizado', `Não foi localizado nenhum cadastro com o CPF informado (${cpfFmt}). Preencha o Nome Completo para cadastrar o novo cliente.`, 'info');
+            document.getElementById('cli-razao-social')?.focus();
             return;
         }
 
-        if (cnpj.length !== 14 || cnpj.length !== cnpjRaw.replace(/[.\-\/\s]/g, '').length) {
+        if (cnpj.length !== 14 || !ehApenasDocumentoNumericoMain) {
             const qNorm = normStr(cnpjRaw);
             const cnpjNoZero = cnpj.replace(/^0+/, '');
             const matches = lista.filter(c => {
                 const cod = String(c.codigo || '').toLowerCase();
+                if (ehApenasDocumentoNumericoMain) {
+                    return cod === qNorm;
+                }
                 const razao = normStr(c.nome_razao_social);
                 const fant = normStr(c.nome_fantasia);
                 const doc = String(c.cpf_cnpj || '').toLowerCase();
@@ -18261,6 +18408,10 @@ window.buscarCNPJ = async function() {
             });
             if (matches.length === 1) {
                 await window.carregarClienteParaEdicao(matches[0].id);
+                return;
+            }
+            if (ehApenasDocumentoNumericoMain) {
+                window.mostrarAvisoSemFecharModal('Cadastro não localizado', `Não foi localizado nenhum cadastro com o número informado (${cnpjRaw}). Para CPF digite 11 números ou para CNPJ digite 14 números.`, 'warning');
                 return;
             }
             if (_clienteEditandoId) {
@@ -18290,18 +18441,25 @@ window.buscarCNPJ = async function() {
         const foundCli = matchesCli[0];
         if (foundCli) {
             await window.carregarClienteParaEdicao(foundCli.id, true);
-        } else if (window._ehModoProspeccaoCliente()) {
-            const jaExisteForaProsp = (listaCompleta || []).find(c => {
-                const cDoc = (c.cpf_cnpj || '').replace(/\D/g, '');
-                return cDoc && (cDoc === cnpj || cDoc.replace(/^0+/, '') === cnpjNoZero);
-            });
-            if (jaExisteForaProsp) {
-                window.mostrarAvisoSemFecharModal(
-                    'Cliente já cadastrado na base geral',
-                    'Este CPF/CNPJ já está cadastrado na tela geral de Clientes. Na tela de Prospecção apenas é possível pesquisar clientes cadastrados por esta tela.',
-                    'warning'
-                );
-                return;
+        } else {
+            if (_clienteEditandoId) {
+                window.limparFormCliente();
+                const docEl = document.getElementById('cli-cpf-cnpj');
+                if (docEl) docEl.value = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+            }
+            if (window._ehModoProspeccaoCliente()) {
+                const jaExisteForaProsp = (listaCompleta || []).find(c => {
+                    const cDoc = (c.cpf_cnpj || '').replace(/\D/g, '');
+                    return cDoc && (cDoc === cnpj || cDoc.replace(/^0+/, '') === cnpjNoZero);
+                });
+                if (jaExisteForaProsp) {
+                    window.mostrarAvisoSemFecharModal(
+                        'Cliente já cadastrado na base geral',
+                        'Este CPF/CNPJ já está cadastrado na tela geral de Clientes. Na tela de Prospecção apenas é possível pesquisar clientes cadastrados por esta tela.',
+                        'warning'
+                    );
+                    return;
+                }
             }
         }
 
@@ -18315,8 +18473,8 @@ window.buscarCNPJ = async function() {
         const source = result.source;
 
         if (source === 'cnpjws') {
-            const razao = data.razao_social || '';
-            const fantasia = (data.estabelecimento?.nome_fantasia || '').trim() || razao;
+            const razao = String(data.razao_social || '').trim().toUpperCase();
+            const fantasia = (String(data.estabelecimento?.nome_fantasia || '').trim() || razao).toUpperCase();
             document.getElementById('cli-razao-social').value = razao;
             document.getElementById('cli-nome-fantasia').value = fantasia;
             document.getElementById('cli-cep').value = data.estabelecimento?.cep || '';
@@ -18356,8 +18514,8 @@ window.buscarCNPJ = async function() {
 
         } else {
             // Source: brasilapi (+ fallback cnpja quando disponível)
-            const razao = data.razao_social || '';
-            const fantasia = (data.nome_fantasia || '').trim() || razao;
+            const razao = String(data.razao_social || '').trim().toUpperCase();
+            const fantasia = (String(data.nome_fantasia || '').trim() || razao).toUpperCase();
             document.getElementById('cli-razao-social').value = razao;
             document.getElementById('cli-nome-fantasia').value = fantasia;
             document.getElementById('cli-cep').value = data.cep || '';
@@ -18385,12 +18543,16 @@ window.buscarCNPJ = async function() {
             if (existingCli) document.getElementById('cli-im').value = existingCli.inscricao_municipal;
         }
 
-        if (typeof mostrarToastSucesso === 'function') {
+        if (!foundCli) {
+            const cnpjFmtMain = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+            window.mostrarAvisoSemFecharModal('CNPJ não cadastrado no sistema', `Não foi localizado nenhum cadastro no sistema com o CNPJ ${cnpjFmtMain}. Os dados da Receita Federal foram preenchidos para realizar o novo cadastro.`, 'info');
+        } else if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso('Dados do CNPJ importados com sucesso!');
         }
     } catch(e) {
         console.error(e);
-        alert('Erro ao buscar CNPJ: ' + (e.message || 'Erro desconhecido.'));
+        const cnpjFmtMainErr = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+        window.mostrarAvisoSemFecharModal('CNPJ não localizado', `Não foi localizado nenhum cadastro no sistema nem na Receita Federal com o CNPJ informado (${cnpjFmtMainErr}).`, 'warning');
     } finally {
         btn.innerHTML = origText;
         btn.disabled = false;
@@ -20382,8 +20544,8 @@ window.salvarCliente = async function(btnEl = null) {
     const cpfCnpj = (document.getElementById('cli-cpf-cnpj')?.value || '').trim();
     const rawRazaoMain = (document.getElementById('cli-razao-social')?.value || '').trim();
     const rawFantMain = (document.getElementById('cli-nome-fantasia')?.value || '').trim();
-    const razaoSocial = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawRazaoMain) : rawRazaoMain;
-    const nomeFantasia = typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawFantMain) : rawFantMain;
+    const razaoSocial = (typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawRazaoMain) : rawRazaoMain).toUpperCase();
+    const nomeFantasia = (typeof window.limparPrefixoGrupoCliente === 'function' ? window.limparPrefixoGrupoCliente(rawFantMain) : rawFantMain).toUpperCase();
     const endereco = (document.getElementById('cli-endereco')?.value || '').trim();
     const telefone = (document.getElementById('cli-telefone')?.value || '').trim();
     const celular = (document.getElementById('cli-celular')?.value || '').trim();
@@ -20392,7 +20554,6 @@ window.salvarCliente = async function(btnEl = null) {
     if (!cpfCnpj) faltantes.push('CPF / CNPJ');
     if (!razaoSocial) faltantes.push('Nome / Razão Social');
     if (!nomeFantasia) faltantes.push('Nome Fantasia');
-    if (!endereco) faltantes.push('Endereço');
     if (!telefone) faltantes.push('Telefone');
 
     if (faltantes.length > 0) {
@@ -20566,6 +20727,15 @@ window.salvarCliente = async function(btnEl = null) {
                 window.switchPropostaTab('form');
             } else {
                 window.verificarBloqueioFaturamentoProposta(razaoSocial);
+            }
+            if (typeof window.carregarStatusDocumentosPfContrato === 'function') {
+                window.carregarStatusDocumentosPfContrato();
+            }
+            if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
+                window.atualizarEstadoBotaoEnviarAssinaturaQuadro();
+            }
+            if (typeof window.agendarRecalculoBarraPendenciasUnificada === 'function') {
+                window.agendarRecalculoBarraPendenciasUnificada(250);
             }
         } else {
             alert('Erro ao salvar cliente: ' + (res?.error || 'Erro desconhecido.'));
@@ -27635,7 +27805,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
                         <td style="padding:10px 12px; font-weight:bold; text-align:center; white-space:nowrap;" ondblclick="event.stopPropagation();">${btnPropAzulHtml}</td>
                         ${ehModalPropostasNova ? '' : `<td style="padding:10px 12px; font-weight:700; color:#0f172a; text-align:center; white-space:nowrap;" ondblclick="event.stopPropagation();">${btnContratoAmareloHtml}</td>`}
                         ${isModoContratoModal ? `<td style="padding:10px 12px; font-weight:600; color:#334155;">${_escHtmlProp(tituloContratoExib)}</td>` : ''}
-                        <td style="padding:10px 12px; font-weight:600; color:#1e293b;">${p.cliente_icone ? p.cliente_icone + ' ' : ''}${p.cliente_nome || '—'}</td>
+                        <td style="padding:10px 12px; font-weight:600; color:#1e293b;">${p.cliente_icone ? p.cliente_icone + ' ' : ''}${_escHtmlProp(String(p.cliente_nome || '—').toUpperCase())}</td>
                         <td style="padding:10px 12px; color:#475569; white-space:nowrap;">${p.cliente_cnpj || '—'}</td>
                         <td style="padding:10px 12px; font-weight:600; color:#334155; text-align:center; white-space:nowrap;">${tipoExib}</td>
                         <td style="padding:10px 12px; color:#475569; text-align:center; white-space:nowrap;">${dataFmt}</td>
@@ -43594,7 +43764,7 @@ window.obterEstadoDocumentosPfAtualSync = function(propOverride = null) {
         return window._statusDocsPfContratoAtual || {
             eh_pf: true,
             ok_para_contrato: false,
-            pendencias: ['RG do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)']
+            pendencias: ['RG/CPF do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)']
         };
     }
     const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
@@ -43611,7 +43781,7 @@ window.obterEstadoDocumentosPfAtualSync = function(propOverride = null) {
                 cliente_id: cli.id,
                 cpf: doc,
                 ok_para_contrato: false,
-                pendencias: ['RG do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)']
+                pendencias: ['RG/CPF do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)']
             };
         }
     }
@@ -43645,7 +43815,7 @@ window.carregarStatusDocumentosPfContrato = async function(cliObjOpcional = null
         if (seq !== window._pfDocsSeq) return st;
         window._statusDocsPfContratoAtual = (st && typeof st === 'object')
             ? st
-            : { eh_pf: true, cliente_id: cli.id, cpf: doc, ok_para_contrato: false, pendencias: ['RG do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)'] };
+            : { eh_pf: true, cliente_id: cli.id, cpf: doc, ok_para_contrato: false, pendencias: ['RG/CPF do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)'] };
         if (typeof window.renderizarBlocoDocumentosPfNoQuadroAnexos === 'function') {
             window.renderizarBlocoDocumentosPfNoQuadroAnexos();
         }
@@ -43694,11 +43864,7 @@ window._montarCardMiniaturaDocPfHtml = function(anexo, rotuloTopo = '') {
 window.renderizarBlocoDocumentosPfNoQuadroAnexos = function() {
     const box = document.getElementById('prop-anexos-pf-obrigatorios-box');
     const hdrBadge = document.getElementById('prop-anexos-pf-header-badge');
-    if (window._modoTelaComercial !== 'contrato') {
-        if (hdrBadge) hdrBadge.innerHTML = '';
-        if (box) box.innerHTML = '';
-        return;
-    }
+    const ehContratoTela = window._modoTelaComercial === 'contrato';
     const st = window.obterEstadoDocumentosPfAtualSync();
     if (!st || !st.eh_pf) {
         if (hdrBadge) hdrBadge.innerHTML = '';
@@ -43708,15 +43874,20 @@ window.renderizarBlocoDocumentosPfNoQuadroAnexos = function() {
 
     if (hdrBadge) {
         hdrBadge.innerHTML = st.ok_para_contrato
-            ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">✓ Docs PF OK (RG + Comp. Endereço)</span>`
-            : `<span style="background:#fee2e2; color:#dc2626; border:1px solid #fca5a5; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">⚠ Docs PF Obrigatórios Pendentes</span>`;
+            ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">✓ Docs PF OK (RG/CPF + Comp. Endereço)</span>`
+            : `<span style="background:${ehContratoTela ? '#fee2e2' : '#fef3c7'}; color:${ehContratoTela ? '#dc2626' : '#b45309'}; border:1px solid ${ehContratoTela ? '#fca5a5' : '#fcd34d'}; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">⚠ Docs PF ${ehContratoTela ? 'Obrigatórios Pendentes' : 'Pendentes p/ Contrato'}</span>`;
     }
     if (!box) return;
 
-    const rgOk = Boolean(st.tem_rg && st.rg_atual);
-    const compOk = Boolean(st.tem_comprovante_valido && st.comprovante_valido_atual);
-    const compVencido = Boolean(!compOk && st.tem_comprovante_vencido && st.ultimo_comprovante);
-    const histComps = Array.isArray(st.historico_comprovantes) ? st.historico_comprovantes : [];
+    const rgItem = st.rg_atual || (Array.isArray(st.rgs) && st.rgs[0]) || null;
+    const rgOk = Boolean(st.tem_rg && rgItem);
+    const compItem = st.comprovante_valido_atual || null;
+    const compOk = Boolean(st.tem_comprovante_valido && compItem);
+    const histComps = Array.isArray(st.historico_comprovantes)
+        ? st.historico_comprovantes
+        : (Array.isArray(st.historico_comprovantes_endereco) ? st.historico_comprovantes_endereco : []);
+    const ultComp = st.ultimo_comprovante || histComps[0] || null;
+    const compVencido = Boolean(!compOk && st.tem_comprovante_vencido && ultComp);
 
     const histHtml = histComps.length > 0 ? `
         <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
@@ -43726,9 +43897,11 @@ window.renderizarBlocoDocumentosPfNoQuadroAnexos = function() {
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:8px;">
                 ${histComps.map(c => {
-                    const selo = c.comprovante_vencido
-                        ? `<span style="color:#dc2626;">⚠ Vencido em ${_escHtmlProp(c.validade_ate_br || '')}</span>`
-                        : `<span style="color:#15803d;">✓ Válido até ${_escHtmlProp(c.validade_ate_br || '')}</span>`;
+                    const venc = Boolean(c.comprovante_vencido || c.vencido_6_meses);
+                    const dtValBr = c.validade_ate_br || c.validade_fim_br || '';
+                    const selo = venc
+                        ? `<span style="color:#dc2626;">⚠ Vencido em ${_escHtmlProp(dtValBr)}</span>`
+                        : `<span style="color:#15803d;">✓ Válido até ${_escHtmlProp(dtValBr)}</span>`;
                     return window._montarCardMiniaturaDocPfHtml(c, selo);
                 }).join('')}
             </div>
@@ -43741,27 +43914,27 @@ window.renderizarBlocoDocumentosPfNoQuadroAnexos = function() {
                 <div style="flex:1 1 300px;">
                     <div style="font-size:0.81rem; font-weight:800; color:${st.ok_para_contrato ? '#15803d' : '#b91c1c'}; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                         <i class="ph ${st.ok_para_contrato ? 'ph-identification-card' : 'ph-warning-circle'}" style="font-size:1.05rem;"></i>
-                        Documentos Obrigatórios — Pessoa Física (CPF): RG e Comprovante de Endereço
+                        Documentos Pessoa Física (CPF): RG/CPF e Comprovante de Endereço
                     </div>
                     <div style="font-size:0.74rem; color:#475569; margin-top:3px; line-height:1.4;">
-                        Ao anexar abaixo no contrato, o documento é salvo automaticamente também no cadastro do cliente para reaproveitamento nos próximos contratos (comprovante de endereço tem validade máxima de 6 meses).
+                        Compartilhados automaticamente entre <strong>Proposta</strong>, <strong>Propostas</strong>, <strong>Contrato</strong> e <strong>Cadastro do Cliente</strong> (comprovante de endereço com validade máxima de 6 meses; obrigatórios para gerar/enviar contrato).
                     </div>
                     <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:8px; align-items:flex-start;">
                         <div>
                             <div style="font-size:0.72rem; font-weight:800; color:${rgOk ? '#15803d' : '#dc2626'}; margin-bottom:4px;">
-                                ${rgOk ? '✓ RG anexado no cadastro do cliente' : '⚠ RG pendente (obrigatório)'}
+                                ${rgOk ? '✓ RG/CPF anexado no cadastro do cliente' : '⚠ RG/CPF pendente (obrigatório p/ contrato)'}
                             </div>
-                            ${rgOk ? window._montarCardMiniaturaDocPfHtml(st.rg_atual, '<span style="color:#1d4ed8;">RG do Cliente</span>') : ''}
+                            ${rgOk ? window._montarCardMiniaturaDocPfHtml(rgItem, '<span style="color:#1d4ed8;">RG/CPF do Cliente</span>') : ''}
                         </div>
                         <div>
                             <div style="font-size:0.72rem; font-weight:800; color:${compOk ? '#15803d' : '#dc2626'}; margin-bottom:4px;">
                                 ${compOk
-                                    ? `✓ Comprovante de Endereço válido até ${_escHtmlProp(st.comprovante_valido_atual.validade_ate_br || '')}`
+                                    ? `✓ Comprovante de Endereço válido até ${_escHtmlProp(compItem.validade_ate_br || compItem.validade_fim_br || '')}`
                                     : (compVencido
-                                        ? `⚠ Comprovante de Endereço vencido (> 6 meses · venceu em ${_escHtmlProp(st.ultimo_comprovante.validade_ate_br || '')}) — anexe um novo`
-                                        : '⚠ Comprovante de Endereço pendente (obrigatório · validade 6 meses)')}
+                                        ? `⚠ Comprovante de Endereço vencido (> 6 meses · venceu em ${_escHtmlProp(ultComp.validade_ate_br || ultComp.validade_fim_br || '')}) — anexe um novo`
+                                        : '⚠ Comprovante de Endereço pendente (obrigatório p/ contrato · validade 6 meses)')}
                             </div>
-                            ${compOk ? window._montarCardMiniaturaDocPfHtml(st.comprovante_valido_atual, '<span style="color:#15803d;">Comprovante Vigente</span>') : ''}
+                            ${compOk ? window._montarCardMiniaturaDocPfHtml(compItem, '<span style="color:#15803d;">Comprovante Vigente</span>') : ''}
                         </div>
                     </div>
                 </div>
@@ -43770,7 +43943,7 @@ window.renderizarBlocoDocumentosPfNoQuadroAnexos = function() {
                     <button type="button" id="btn-pf-contrato-rg" onclick="document.getElementById('inp-pf-contrato-rg')?.click()"
                         style="background:${rgOk ? '#16a34a' : '#1d4ed8'}; color:#ffffff; border:none; height:34px; padding:0 12px; border-radius:6px; font-weight:700; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;">
                         <i class="ph ${rgOk ? 'ph-check-circle' : 'ph-identification-card'}" style="font-size:0.95rem;"></i>
-                        ${rgOk ? 'Substituir / Novo RG' : 'Anexar RG (Contrato + Cliente)'}
+                        ${rgOk ? 'Substituir / Novo RG/CPF' : 'Anexar RG/CPF'}
                     </button>
                     <input type="file" id="inp-pf-contrato-comp-end" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.anexarDocumentoPfPeloContrato('comprovante_endereco', this.files, 'btn-pf-contrato-comp-end')">
                     <button type="button" id="btn-pf-contrato-comp-end" onclick="document.getElementById('inp-pf-contrato-comp-end')?.click()"
@@ -43792,38 +43965,64 @@ window.anexarDocumentoPfPeloContrato = async function(categoriaDoc, fileList, bt
     if (files.length === 0) return;
 
     let propId = _propostasEditandoId;
-    if (!propId) {
+    let cliIdAttr = document.getElementById('prop-cond-pag')?.getAttribute('data-cliente-pf-id')
+        || (window._statusDocsPfContratoAtual && window._statusDocsPfContratoAtual.cliente_id)
+        || '';
+    if (!cliIdAttr && typeof window._resolverClienteObjetoContratoCreditHub === 'function') {
+        const cliRes = await window._resolverClienteObjetoContratoCreditHub();
+        if (cliRes && cliRes.id) cliIdAttr = String(cliRes.id);
+    }
+
+    if (!propId && !cliIdAttr) {
         if (inpEl) inpEl.value = '';
-        Swal.fire('Salve o Contrato Primeiro', 'Clique em Salvar no topo do contrato antes de anexar o documento do cliente.', 'warning');
+        Swal.fire('Selecione ou Salve o Cliente Primeiro', 'Selecione um cliente Pessoa Física (CPF) cadastrado antes de anexar o documento.', 'warning');
         return;
     }
 
     const btnEl = btnId ? document.getElementById(btnId) : null;
     const executarUpload = async () => {
-        const fd = new FormData();
-        fd.append('categoria_doc', categoriaDoc);
-        const cliIdAttr = document.getElementById('prop-cond-pag')?.getAttribute('data-cliente-pf-id') || (window._statusDocsPfContratoAtual && window._statusDocsPfContratoAtual.cliente_id) || '';
-        if (cliIdAttr) fd.append('cliente_id', String(cliIdAttr));
-        files.forEach(f => fd.append('arquivos', f, f.name));
-
         const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('rh_token') || localStorage.getItem('token') || '';
-        const resp = await fetch(`/api/propostas/${propId}/anexos-pf-cliente`, {
-            method: 'POST',
-            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
-            body: fd
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok || !data.success) {
-            throw new Error(data.error || 'Falha ao anexar documento PF.');
-        }
-        if (data.status_pf) {
-            window._statusDocsPfContratoAtual = data.status_pf;
-        }
-        if (Array.isArray(data.anexos_contrato)) {
-            window._anexosContratoCache = data.anexos_contrato;
-            if (typeof window.renderizarListaAnexosContrato === 'function') {
-                window.renderizarListaAnexosContrato(data.anexos_contrato);
+        if (propId) {
+            const fd = new FormData();
+            fd.append('categoria_doc', categoriaDoc);
+            if (cliIdAttr) fd.append('cliente_id', String(cliIdAttr));
+            files.forEach(f => fd.append('arquivos', f, f.name));
+
+            const resp = await fetch(`/api/propostas/${propId}/anexos-pf-cliente`, {
+                method: 'POST',
+                headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+                body: fd
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success) {
+                throw new Error(data.error || 'Falha ao anexar documento PF.');
             }
+            if (data.status_pf) {
+                window._statusDocsPfContratoAtual = data.status_pf;
+            } else {
+                await window.carregarStatusDocumentosPfContrato();
+            }
+            if (Array.isArray(data.anexos_contrato)) {
+                window._anexosContratoCache = data.anexos_contrato;
+                if (typeof window.renderizarListaAnexosContrato === 'function') {
+                    window.renderizarListaAnexosContrato(data.anexos_contrato);
+                }
+            }
+        } else {
+            // Proposta/Propostas ainda em rascunho sem ID salvo: salva direto no cadastro do Cliente no R2 (compartilhado entre as 4 telas)
+            const fd = new FormData();
+            files.forEach(f => fd.append('arquivos', f, f.name));
+            fd.append('categorias_json', JSON.stringify(files.map(() => categoriaDoc)));
+            const resp = await fetch(`/api/clientes/${cliIdAttr}/anexos`, {
+                method: 'POST',
+                headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+                body: fd
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success) {
+                throw new Error(data.error || 'Falha ao anexar documento PF no cliente.');
+            }
+            await window.carregarStatusDocumentosPfContrato();
         }
         window.renderizarBlocoDocumentosPfNoQuadroAnexos();
         if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
@@ -43831,10 +44030,9 @@ window.anexarDocumentoPfPeloContrato = async function(categoriaDoc, fileList, bt
         }
         if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso(categoriaDoc === 'rg'
-                ? 'RG salvo com sucesso no Contrato e no Cadastro do Cliente!'
-                : 'Comprovante de Endereço salvo com sucesso no Contrato e no Histórico do Cliente (válido por 6 meses)!');
+                ? 'RG/CPF salvo e compartilhado automaticamente com o Cadastro do Cliente, Propostas e Contratos!'
+                : 'Comprovante de Endereço salvo e compartilhado automaticamente no Histórico do Cliente (válido por 6 meses)!');
         }
-        return data;
     };
 
     try {
@@ -43865,20 +44063,20 @@ window.garantirDocumentosPfAntesDeGerarContrato = async function(propId) {
             return `
                 <div id="swal-pf-docs-wrap" style="text-align:left; font-family:'Inter',sans-serif; font-size:0.84rem; color:#1e293b; text-transform:none;">
                     <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 12px; color:#991b1b; margin-bottom:12px; line-height:1.45;">
-                        Para gerar contrato de cliente <strong>Pessoa Física (CPF)</strong>, é obrigatório ter o <strong>RG</strong> e um <strong>Comprovante de Endereço</strong> com validade máxima de <strong>6 meses</strong> anexados no cadastro do cliente.
+                        Para gerar contrato de cliente <strong>Pessoa Física (CPF)</strong>, é obrigatório ter o <strong>RG/CPF</strong> e um <strong>Comprovante de Endereço</strong> com validade máxima de <strong>6 meses</strong> anexados no cadastro do cliente.
                     </div>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
                         <div style="border:1px solid ${rgOk ? '#86efac' : '#fca5a5'}; background:${rgOk ? '#f0fdf4' : '#fff'}; border-radius:8px; padding:10px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
                             <div>
                                 <div style="font-weight:800; color:${rgOk ? '#15803d' : '#dc2626'}; margin-bottom:6px;">
-                                    ${rgOk ? '✓ 1. RG Anexado' : '⚠ 1. RG Obrigatório Pendente'}
+                                    ${rgOk ? '✓ 1. RG/CPF Anexado' : '⚠ 1. RG/CPF Obrigatório Pendente'}
                                 </div>
-                                ${rgOk ? window._montarCardMiniaturaDocPfHtml(cur.rg_atual) : '<div style="font-size:0.76rem; color:#64748b;">Anexe foto ou PDF do RG/CNH do cliente.</div>'}
+                                ${rgOk ? window._montarCardMiniaturaDocPfHtml(cur.rg_atual || (cur.rgs && cur.rgs[0])) : '<div style="font-size:0.76rem; color:#64748b;">Anexe foto ou PDF do RG/CPF ou CNH do cliente.</div>'}
                             </div>
                             <div>
                                 <input type="file" id="swal-inp-pf-rg" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;">
                                 <button type="button" id="swal-btn-pf-rg" onclick="document.getElementById('swal-inp-pf-rg')?.click()" style="width:100%; background:${rgOk ? '#16a34a' : '#1d4ed8'}; color:#fff; border:none; height:34px; border-radius:6px; font-weight:700; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px;">
-                                    <i class="ph ph-upload-simple"></i> ${rgOk ? 'Substituir RG' : 'Anexar RG no Cliente'}
+                                    <i class="ph ph-upload-simple"></i> ${rgOk ? 'Substituir RG/CPF' : 'Anexar RG/CPF no Cliente'}
                                 </button>
                             </div>
                         </div>
@@ -43937,7 +44135,7 @@ window.garantirDocumentosPfAntesDeGerarContrato = async function(propId) {
             preConfirm: () => {
                 const cur = window._statusDocsPfContratoAtual;
                 if (!cur || !cur.ok_para_contrato) {
-                    Swal.showValidationMessage('Anexe o RG e um Comprovante de Endereço válido (máx. 6 meses) para gerar o contrato.');
+                    Swal.showValidationMessage('Anexe o RG/CPF e um Comprovante de Endereço válido (máx. 6 meses) para gerar o contrato.');
                     return false;
                 }
                 return true;
@@ -43995,19 +44193,25 @@ window.renderPainelDocumentosPfCliente = function(escopo = 'main', cliIdParam = 
                 <div style="flex:1 1 280px;">
                     <div style="font-size:0.81rem; font-weight:800; color:${(rgOk && compOk) ? '#15803d' : '#b91c1c'}; display:flex; align-items:center; gap:6px;">
                         <i class="ph ph-identification-card" style="font-size:1.05rem;"></i>
-                        Documentos Obrigatórios para Contrato — Pessoa Física (CPF)
+                        Documentos Pessoa Física (CPF) — Compartilhados com Proposta, Propostas e Contrato
                     </div>
                     <div style="font-size:0.74rem; color:#475569; margin-top:2px;">
-                        RG: <strong style="color:${rgOk ? '#15803d' : '#dc2626'};">${rgOk ? (rgPendente ? 'Na fila para salvar ✓' : 'Anexado ✓') : 'Pendente'}</strong>
+                        RG/CPF: <strong style="color:${rgOk ? '#15803d' : '#dc2626'};">${rgOk ? (rgPendente ? 'Na fila para salvar ✓' : 'Anexado ✓') : 'Pendente'}</strong>
                         &nbsp;·&nbsp;
-                        Comprovante de Endereço (6 meses): <strong style="color:${compOk ? '#15803d' : '#dc2626'};">${compValido ? `Válido até ${_escHtmlProp(compValido.validade_ate_br || '')} ✓` : (compPendente ? 'Na fila para salvar ✓' : (compsSalvos.length > 0 ? 'Vencido (> 6 meses) — anexe novo' : 'Pendente'))}</strong>
+                        Comprovante de Endereço (6 meses): <strong style="color:${compOk ? '#15803d' : '#dc2626'};">${compValido ? `Válido até ${_escHtmlProp(compValido.validade_ate_br || compValido.validade_fim_br || '')} ✓` : (compPendente ? 'Na fila para salvar ✓' : (compsSalvos.length > 0 ? 'Vencido (> 6 meses) — anexe novo' : 'Pendente'))}</strong>
                     </div>
+                    ${(rgsSalvos.length > 0 || compValido) ? `
+                        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">
+                            ${rgsSalvos[0] ? window._montarCardMiniaturaDocPfHtml(rgsSalvos[0], '<span style="color:#1d4ed8;">RG/CPF Anexado</span>') : ''}
+                            ${compValido ? window._montarCardMiniaturaDocPfHtml(compValido, '<span style="color:#15803d;">Comprovante Vigente</span>') : ''}
+                        </div>
+                    ` : ''}
                 </div>
                 <div style="display:flex; flex-wrap:wrap; gap:8px;">
                     <input type="file" id="${inpRgId}" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.adicionarArquivosPendentesCliente(this.files, '${escopo}', 'rg'); this.value='';">
                     <button type="button" onclick="document.getElementById('${inpRgId}')?.click()"
                         style="background:${rgOk ? '#16a34a' : '#1d4ed8'}; color:#fff; border:none; height:33px; padding:0 12px; border-radius:6px; font-weight:700; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
-                        <i class="ph ph-identification-card"></i> ${rgOk ? 'Novo RG' : 'Anexar RG *'}
+                        <i class="ph ph-identification-card"></i> ${rgOk ? 'Novo RG/CPF' : 'Anexar RG/CPF *'}
                     </button>
                     <input type="file" id="${inpCompId}" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.adicionarArquivosPendentesCliente(this.files, '${escopo}', 'comprovante_endereco'); this.value='';">
                     <button type="button" onclick="document.getElementById('${inpCompId}')?.click()"
