@@ -44330,7 +44330,7 @@ db.run(`CREATE TABLE IF NOT EXISTS propostas (
     db.run("UPDATE propostas SET contrato = NULL WHERE UPPER(TRIM(COALESCE(tipo, ''))) IN ('ADITIVO', 'PROPOSTA ADITIVO')", () => {});
     db.run("DELETE FROM contratos WHERE proposta_id IN (SELECT id FROM propostas WHERE UPPER(TRIM(COALESCE(tipo, ''))) IN ('ADITIVO', 'PROPOSTA ADITIVO'))", () => {});
 
-    // Migração: remover propostas fictícias do seed legado e garantir numeração sequencial 01, 02...
+    // Migração: remover propostas fictícias do seed legado, corrigir OS Avulsa (codigo NULL) e restaurar prefixo P-XX da tela Propostas
     db.run(
       `DELETE FROM propostas WHERE codigo LIKE 'PR2026/%' AND cliente_nome IN (
         'Auto Peças Ltda.', 'Mão Certa Locações', 'TechGng Solocians', 'Anolva Preal',
@@ -44339,56 +44339,120 @@ db.run(`CREATE TABLE IF NOT EXISTS propostas (
       )`,
       [],
       () => {
-        db.all("SELECT id, codigo FROM propostas WHERE UPPER(TRIM(COALESCE(situacao_contrato, ''))) != 'OS AVULSA' AND UPPER(TRIM(COALESCE(fase_negociacao, ''))) != 'OS AVULSA' ORDER BY id ASC", [], (errAll, rowsAll) => {
-          if (errAll || !Array.isArray(rowsAll)) return;
-          // Limpa qualquer codigo de proposta gerado acidentalmente em uma OS avulsa
-          db.run("UPDATE propostas SET codigo = '' WHERE UPPER(TRIM(COALESCE(situacao_contrato, ''))) = 'OS AVULSA' OR UPPER(TRIM(COALESCE(fase_negociacao, ''))) = 'OS AVULSA'", [], () => {});
-          const precisaRenumerar = rowsAll.some(r => !/^\d+$/.test(String(r.codigo || '').trim()));
-          if (!precisaRenumerar) return;
-          rowsAll.forEach((r, idx) => {
-            const seqCode = String(idx + 1).padStart(2, '0');
-            if (String(r.codigo || '').trim() !== seqCode) {
-              db.run("UPDATE propostas SET codigo = ? WHERE id = ?", [seqCode, r.id]);
-            }
-          });
-        });
-
-        // Garantir numeração própria de contratos (01 em diante) e situação inicial 'EM ELABORAÇÃO' (exceto Aditivos)
+        // 1) OS Avulsa deve ter codigo = NULL (nunca string vazia '', pois codigo é UNIQUE no SQLite)
         db.run(
-          "UPDATE propostas SET fase_negociacao = 'Aprovada', situacao_contrato = 'CONTRATO ASSINADO' WHERE contrato IS NOT NULL AND TRIM(contrato) != '' AND UPPER(TRIM(COALESCE(tipo, ''))) NOT IN ('ADITIVO', 'PROPOSTA ADITIVO') AND UPPER(TRIM(COALESCE(situacao_contrato, ''))) NOT IN ('CONTRATO ESTORNADO', 'ESTORNADO', 'REPROVADO | CANCELADO') AND (LOWER(TRIM(COALESCE(assinafy_status, ''))) = 'assinado' OR assinafy_signed_at IS NOT NULL OR assinafy_signed_r2_key IS NOT NULL)",
+          "UPDATE propostas SET codigo = NULL WHERE TRIM(COALESCE(codigo, '')) = '' OR UPPER(TRIM(COALESCE(situacao_contrato, ''))) = 'OS AVULSA' OR UPPER(TRIM(COALESCE(fase_negociacao, ''))) = 'OS AVULSA'",
           [],
           () => {
-            db.all(
-              "SELECT id, codigo, contrato, tipo, fase_negociacao, situacao_contrato, assinafy_id, assinafy_status, assinafy_signed_at, assinafy_signed_r2_key FROM propostas WHERE (UPPER(TRIM(COALESCE(fase_negociacao, ''))) = 'APROVADA' OR (contrato IS NOT NULL AND TRIM(contrato) != '')) AND UPPER(TRIM(COALESCE(tipo, ''))) NOT IN ('ADITIVO', 'PROPOSTA ADITIVO') ORDER BY COALESCE(aprovado_em, atualizado_em, criado_em) ASC, id ASC",
+            // 2) Garantir que registros da tela Propostas (origem_tela = 'propostas') nunca recebam contrato e usem codigo 'P-XX'
+            db.run(
+              "UPDATE propostas SET contrato = NULL, situacao_contrato = NULL WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) = 'propostas'",
               [],
-              (errAp, rowsAp) => {
-                if (errAp || !Array.isArray(rowsAp)) return;
-                db.run("DELETE FROM contratos WHERE proposta_id IS NOT NULL AND proposta_id NOT IN (SELECT id FROM propostas WHERE UPPER(TRIM(COALESCE(fase_negociacao, ''))) = 'APROVADA' OR (contrato IS NOT NULL AND TRIM(contrato) != ''))", [], () => {});
-                rowsAp.forEach((r, idx) => {
-                  const ctrExist = String(r.contrato || '').trim();
-                  const seqContrato = /^\d+$/.test(ctrExist) ? ctrExist.padStart(2, '0') : String(idx + 1).padStart(2, '0');
-                  const sitAtual = String(r.situacao_contrato || '').trim();
-                  const sitUp = sitAtual.toUpperCase();
-                  const isEstornado = (sitUp === 'CONTRATO ESTORNADO' || sitUp === 'ESTORNADO');
-                  const foiAssinadoCtr = !isEstornado && (String(r.assinafy_status || '').trim().toLowerCase() === 'assinado' || Boolean(r.assinafy_signed_at) || Boolean(r.assinafy_signed_r2_key));
-                  const foiEnviadoAssinafyCtr = !isEstornado && Boolean(r.assinafy_id && String(r.assinafy_id).trim());
-                  const novaSit = isEstornado
-                    ? 'CONTRATO ESTORNADO'
-                    : (foiAssinadoCtr
-                        ? 'CONTRATO ASSINADO'
-                        : (foiEnviadoAssinafyCtr && (!sitAtual || sitUp === 'AGUARDANDO ASSINATURA' || sitUp === 'EM ELABORAÇÃO' || sitUp === 'EM ELABORACAO' || sitUp === 'ENVIADO PARA ASSINATURA')
-                            ? 'ENVIADO PARA ASSINATURA DIGITAL'
-                            : ((!sitAtual || sitUp === 'AGUARDANDO ASSINATURA' || sitUp === 'EM ELABORAÇÃO' || sitUp === 'EM ELABORACAO' || sitUp === 'APROVADA' || sitUp === 'APROVADO')
-                                ? 'EM ELABORAÇÃO'
-                                : sitAtual)));
-                  if (ctrExist !== seqContrato || sitAtual !== novaSit) {
-                    db.run("UPDATE propostas SET contrato = ?, situacao_contrato = ? WHERE id = ?", [seqContrato, novaSit, r.id], () => {
-                      sincronizarContratoDaProposta(r.id);
-                    });
-                  } else {
-                    sincronizarContratoDaProposta(r.id);
+              () => {
+                db.run("DELETE FROM contratos WHERE proposta_id IN (SELECT id FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) = 'propostas')", [], () => {});
+                db.all(
+                  "SELECT id, codigo, numero_propostas_tela FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) = 'propostas' ORDER BY id ASC",
+                  [],
+                  (errPl, rowsPl) => {
+                    const finalizarMigracoesProposta = () => {
+                      // 3) Migração legada PR2026/% restrita exclusivamente à tela Proposta (origem_tela != 'propostas')
+                      db.all(
+                        "SELECT id, codigo FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) != 'propostas' AND UPPER(TRIM(COALESCE(situacao_contrato, ''))) != 'OS AVULSA' AND UPPER(TRIM(COALESCE(fase_negociacao, ''))) != 'OS AVULSA' ORDER BY id ASC",
+                        [],
+                        (errAll, rowsAll) => {
+                          if (!errAll && Array.isArray(rowsAll)) {
+                            const precisaRenumerarLegado = rowsAll.some(r => /^PR\d/i.test(String(r.codigo || '').trim()));
+                            if (precisaRenumerarLegado) {
+                              rowsAll.forEach((r, idx) => {
+                                const seqCode = String(idx + 1).padStart(2, '0');
+                                if (String(r.codigo || '').trim() !== seqCode) {
+                                  db.run("UPDATE propostas SET codigo = ? WHERE id = ?", [seqCode, r.id], () => {});
+                                }
+                              });
+                            }
+                          }
+                        }
+                      );
+
+                      // 4) Garantir numeração própria de contratos (01 em diante) apenas para tela Proposta (origem_tela != 'propostas', exceto Aditivos)
+                      db.run(
+                        "UPDATE propostas SET fase_negociacao = 'Aprovada', situacao_contrato = 'CONTRATO ASSINADO' WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) != 'propostas' AND contrato IS NOT NULL AND TRIM(contrato) != '' AND UPPER(TRIM(COALESCE(tipo, ''))) NOT IN ('ADITIVO', 'PROPOSTA ADITIVO') AND UPPER(TRIM(COALESCE(situacao_contrato, ''))) NOT IN ('CONTRATO ESTORNADO', 'ESTORNADO', 'REPROVADO | CANCELADO') AND (LOWER(TRIM(COALESCE(assinafy_status, ''))) = 'assinado' OR assinafy_signed_at IS NOT NULL OR assinafy_signed_r2_key IS NOT NULL)",
+                        [],
+                        () => {
+                          db.all(
+                            "SELECT id, codigo, contrato, tipo, fase_negociacao, situacao_contrato, assinafy_id, assinafy_status, assinafy_signed_at, assinafy_signed_r2_key FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) != 'propostas' AND (UPPER(TRIM(COALESCE(fase_negociacao, ''))) = 'APROVADA' OR (contrato IS NOT NULL AND TRIM(contrato) != '')) AND UPPER(TRIM(COALESCE(tipo, ''))) NOT IN ('ADITIVO', 'PROPOSTA ADITIVO') ORDER BY COALESCE(aprovado_em, atualizado_em, criado_em) ASC, id ASC",
+                            [],
+                            (errAp, rowsAp) => {
+                              if (errAp || !Array.isArray(rowsAp)) return;
+                              db.run("DELETE FROM contratos WHERE proposta_id IS NOT NULL AND proposta_id NOT IN (SELECT id FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) != 'propostas' AND (UPPER(TRIM(COALESCE(fase_negociacao, ''))) = 'APROVADA' OR (contrato IS NOT NULL AND TRIM(contrato) != '')))", [], () => {});
+                              rowsAp.forEach((r, idx) => {
+                                const ctrExist = String(r.contrato || '').trim();
+                                const seqContrato = /^\d+$/.test(ctrExist) ? ctrExist.padStart(2, '0') : String(idx + 1).padStart(2, '0');
+                                const sitAtual = String(r.situacao_contrato || '').trim();
+                                const sitUp = sitAtual.toUpperCase();
+                                const isEstornado = (sitUp === 'CONTRATO ESTORNADO' || sitUp === 'ESTORNADO');
+                                const foiAssinadoCtr = !isEstornado && (String(r.assinafy_status || '').trim().toLowerCase() === 'assinado' || Boolean(r.assinafy_signed_at) || Boolean(r.assinafy_signed_r2_key));
+                                const foiEnviadoAssinafyCtr = !isEstornado && Boolean(r.assinafy_id && String(r.assinafy_id).trim());
+                                const novaSit = isEstornado
+                                  ? 'CONTRATO ESTORNADO'
+                                  : (foiAssinadoCtr
+                                      ? 'CONTRATO ASSINADO'
+                                      : (foiEnviadoAssinafyCtr && (!sitAtual || sitUp === 'AGUARDANDO ASSINATURA' || sitUp === 'EM ELABORAÇÃO' || sitUp === 'EM ELABORACAO' || sitUp === 'ENVIADO PARA ASSINATURA')
+                                          ? 'ENVIADO PARA ASSINATURA DIGITAL'
+                                          : ((!sitAtual || sitUp === 'AGUARDANDO ASSINATURA' || sitUp === 'EM ELABORAÇÃO' || sitUp === 'EM ELABORACAO' || sitUp === 'APROVADA' || sitUp === 'APROVADO')
+                                              ? 'EM ELABORAÇÃO'
+                                              : sitAtual)));
+                                if (ctrExist !== seqContrato || sitAtual !== novaSit) {
+                                  db.run("UPDATE propostas SET contrato = ?, situacao_contrato = ? WHERE id = ?", [seqContrato, novaSit, r.id], () => {
+                                    sincronizarContratoDaProposta(r.id);
+                                  });
+                                } else {
+                                  sincronizarContratoDaProposta(r.id);
+                                }
+                              });
+                            }
+                          );
+                        }
+                      );
+                    };
+
+                    if (errPl || !Array.isArray(rowsPl) || rowsPl.length === 0) {
+                      return finalizarMigracoesProposta();
+                    }
+                    const precisaRepararPl = rowsPl.some(r => !/^P-\d+$/i.test(String(r.codigo || '').trim()));
+                    if (!precisaRepararPl) {
+                      return finalizarMigracoesProposta();
+                    }
+                    db.run(
+                      "UPDATE propostas SET codigo = 'TMP-P-' || id WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) = 'propostas'",
+                      [],
+                      () => {
+                        const usadosPl = new Set();
+                        let concluidos = 0;
+                        rowsPl.forEach((r, idx) => {
+                          const rawNum = String(r.numero_propostas_tela || '').trim();
+                          let seqNum = /^\d+$/.test(rawNum) ? parseInt(rawNum, 10) : (idx + 1);
+                          if (!seqNum || seqNum < 1) seqNum = idx + 1;
+                          let numFmt = String(seqNum).padStart(2, '0');
+                          while (usadosPl.has(numFmt)) {
+                            seqNum++;
+                            numFmt = String(seqNum).padStart(2, '0');
+                          }
+                          usadosPl.add(numFmt);
+                          const codPl = `P-${numFmt}`;
+                          db.run(
+                            "UPDATE propostas SET codigo = ?, numero_propostas_tela = ? WHERE id = ?",
+                            [codPl, numFmt, r.id],
+                            () => {
+                              concluidos++;
+                              if (concluidos === rowsPl.length) finalizarMigracoesProposta();
+                            }
+                          );
+                        });
+                      }
+                    );
                   }
-                });
+                );
               }
             );
           }
@@ -44408,35 +44472,56 @@ function obterCodigoExibicaoPropostaRow(p) {
   return String(p.codigo || '').trim();
 }
 
-// Gerar código sequencial único para proposta da tela Proposta (01, 02, 03...)
+// Gerar código sequencial único para proposta da tela Proposta (01, 02, 03...) garantindo ausência total de colisão em propostas.codigo
 function gerarCodigoProposta(cb) {
-  db.all("SELECT codigo FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) != 'propostas'", [], (err, rows) => {
+  db.all("SELECT codigo, origem_tela FROM propostas", [], (err, rows) => {
     let maxSeq = 0;
+    const todosCodigos = new Set();
     (rows || []).forEach(r => {
       const c = String(r.codigo || '').trim();
-      if (/^\d+$/.test(c)) {
+      if (c) todosCodigos.add(c.toUpperCase());
+      const ehPlural = String(r.origem_tela || '').trim().toLowerCase() === 'propostas';
+      if (!ehPlural && /^\d+$/.test(c)) {
         const n = parseInt(c, 10);
         if (n > maxSeq) maxSeq = n;
       }
     });
-    const seq = maxSeq + 1;
-    cb(String(seq).padStart(2, '0'));
+    let seq = maxSeq + 1;
+    let cand = String(seq).padStart(2, '0');
+    while (todosCodigos.has(cand.toUpperCase())) {
+      seq++;
+      cand = String(seq).padStart(2, '0');
+    }
+    cb(cand);
   });
 }
 
-// Gerar código sequencial próprio para a nova tela Propostas (01, 02, 03...)
+// Gerar código sequencial próprio para a nova tela Propostas (01, 02, 03...) com codigo de banco P-01, P-02... sem colisão
 function gerarCodigoPropostasPlural(cb) {
-  db.all("SELECT numero_propostas_tela, codigo FROM propostas WHERE LOWER(TRIM(COALESCE(origem_tela, 'proposta'))) = 'propostas'", [], (err, rows) => {
+  db.all("SELECT numero_propostas_tela, codigo, origem_tela FROM propostas", [], (err, rows) => {
     let maxSeq = 0;
+    const todosCodigos = new Set();
     (rows || []).forEach(r => {
-      const raw = String(r.numero_propostas_tela || String(r.codigo || '').replace(/^P-/i, '') || '').trim();
-      if (/^\d+$/.test(raw)) {
-        const n = parseInt(raw, 10);
-        if (n > maxSeq) maxSeq = n;
+      const c = String(r.codigo || '').trim();
+      if (c) todosCodigos.add(c.toUpperCase());
+      const ehPlural = String(r.origem_tela || '').trim().toLowerCase() === 'propostas';
+      if (ehPlural) {
+        const raw = String(r.numero_propostas_tela || c.replace(/^P-/i, '') || '').trim();
+        if (/^\d+$/.test(raw)) {
+          const n = parseInt(raw, 10);
+          if (n > maxSeq) maxSeq = n;
+        }
       }
     });
-    const seqStr = String(maxSeq + 1).padStart(2, '0');
-    cb({ numeroExibicao: seqStr, codigoBanco: `P-${seqStr}` });
+    let seq = maxSeq + 1;
+    let seqStr = String(seq).padStart(2, '0');
+    let codigoBanco = `P-${seqStr}`;
+    while (todosCodigos.has(codigoBanco.toUpperCase())) {
+      seq++;
+      seqStr = String(seq).padStart(2, '0');
+      codigoBanco = `P-${seqStr}`;
+    }
+    cb({ numeroExibicao: seqStr, codigoBanco });
   });
 }
 
@@ -49616,7 +49701,7 @@ app.post('/api/comercial/os-avulsa', authenticateToken, async (req, res) => {
            criado_em, atualizado_em
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          '', '', tipoModalidade, atendente, dataCriada, 'OS Avulsa', 'OS AVULSA',
+          null, null, tipoModalidade, atendente, dataCriada, 'OS Avulsa', 'OS AVULSA',
           titulo, clienteNome, contatoNome, enderecoInst, nomeEvento,
           obs, novoNumOs, statusOs, osEnviadaEmAvulsa, dataCriada, tipoOpOs, dadosJson,
           itensJson, itensServicosJson, servFreteFob, tipoFrete, valorTotal,
@@ -51300,6 +51385,7 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
       gerarCodigoProposta((cod) => done(cod, null));
     }
   };
+  const tentarInsertProposta = (tentativa = 1) => {
   obterCodigosCriacao((codigoBanco, numeroPropostasTela) => {
     const codigoExibicao = ehOrigemPropostasPluralPost ? numeroPropostasTela : codigoBanco;
     const ehAditivoPost = String(d.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') === 'ADITIVO';
@@ -51358,7 +51444,12 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
         agora, agora,
         origemTelaPostFinal, numeroPropostasTela
       ], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
+        if (err) {
+          if (tentativa < 5 && String(err.message || '').includes('UNIQUE constraint failed: propostas.codigo')) {
+            return tentarInsertProposta(tentativa + 1);
+          }
+          return res.status(500).json({ error: err.message });
+        }
         const lastIdCreated = this.lastID;
         const usuarioLog = req.user?.username || req.user?.nome || d.criado_por || 'unknown';
         const snapCriacao = JSON.stringify({
@@ -51454,6 +51545,8 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
     if (isNovaAprovadaGeraContrato) gerarCodigoContrato(prosseguirInsert);
     else prosseguirInsert(null);
   });
+  };
+  tentarInsertProposta(1);
 });
 
 // PUT /api/propostas/:id - Atualizar proposta com log comparativo

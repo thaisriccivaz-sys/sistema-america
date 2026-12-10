@@ -32658,8 +32658,23 @@ window.carregarValoresReposicaoComercial = async function(force = false) {
     if (!force && window._valoresReposicaoCarregado && Array.isArray(window._valoresReposicaoList)) {
         return window._valoresReposicaoList;
     }
+    const fnApiGet = (typeof apiGet === 'function')
+        ? apiGet
+        : (typeof window.apiGet === 'function' ? window.apiGet : null);
+    if (!fnApiGet) {
+        setTimeout(() => {
+            if (typeof window.carregarValoresReposicaoComercial === 'function' && !window._valoresReposicaoCarregado) {
+                window.carregarValoresReposicaoComercial(force).catch(() => {});
+            }
+        }, 800);
+        return window._valoresReposicaoList || [];
+    }
+    const tok = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+    if (!tok) {
+        return window._valoresReposicaoList || [];
+    }
     try {
-        const rows = await apiGet('/comercial/valores-reposicao');
+        const rows = await fnApiGet('/comercial/valores-reposicao');
         if (Array.isArray(rows)) {
             window._valoresReposicaoList = rows;
             window._valoresReposicaoCarregado = true;
