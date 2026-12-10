@@ -8091,7 +8091,7 @@ function _renderFormPropostaInt() {
                                 </button>
                             </div>
                             <div id="prop-wrapper-endereco-instalacao" style="display:${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? 'none' : 'flex'}; gap:0.4rem; align-items:center; flex:2 1 360px; flex-wrap:wrap;">
-                                <span style="font-size:0.82rem; font-weight:700; color:#475569; white-space:nowrap;">Instalação:</span>
+                                <span style="font-size:0.82rem; font-weight:700; color:#475569; white-space:nowrap;">Instalação <span style="color:#dc2626;">*</span>:</span>
                                 <div id="prop-endereco-combo-wrap" style="position:relative; flex:1; min-width:220px;">
                                     <input type="text" id="prop-endereco" name="prop_endereco_custom_nofill" value="${_escHtmlProp(window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? '' : v('endereco_instalacao'))}"
                                         autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" readonly
@@ -10694,6 +10694,9 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                             <button type="button" onclick="window.modalRecarregarCliente(${_modalClienteEditandoId || 'null'})" title="Atualizar" style="background:#e2e8f0; color:#475569; border:none; width:32px; height:32px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s; outline:none; box-sizing:border-box;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#e2e8f0'">
                                 <i class="ph ph-arrows-clockwise" style="font-size:1.1rem;"></i>
                             </button>
+                            <button type="button" id="btn-modal-novo-cliente" onclick="window.modalLimparFormCliente()" style="background:#2563eb; color:white; border:none; padding:0.4rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.8rem; display:inline-flex; align-items:center; gap:5px; height:32px; transition:background 0.15s;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
+                                <i class="ph ph-plus-circle" style="font-size:0.95rem;"></i> Novo Cliente
+                            </button>
                             <button type="button" id="btn-modal-salvar-cliente" onclick="window.modalSalvarCliente(${_modalClienteEditandoId || 'null'}, this)" style="background:#16a34a; color:white; border:none; padding:0.4rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.8rem; display:inline-flex; align-items:center; gap:5px; height:32px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
                                 <i class="ph ph-check" style="font-size:0.95rem;"></i> Salvar
                             </button>
@@ -10737,13 +10740,12 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                     <div style="margin-bottom:0.85rem; display:grid; gap:0.85rem;">
                         <input type="hidden" id="modal-cli-data-cadastro" value="${dataCadastro}">
                         <!-- Linha 1: Código, CPF/CNPJ, IE, IM, Grupo, Centralizador -->
-                        <div style="display:grid; grid-template-columns:105px 1.25fr 0.95fr 0.95fr 1.1fr 1.5fr; gap:0.6rem;">
+                        <div style="display:grid; grid-template-columns:135px 1.2fr 0.95fr 0.95fr 1.1fr 1.45fr; gap:0.6rem;">
                             <div class="mcli-field">
                                 <label>Código</label>
-                                <div style="display:flex; gap:3px;">
-                                    <input type="text" id="modal-cli-codigo" readonly value="${client ? (client.codigo || '') : ''}" placeholder="Auto" class="mcli-input" style="max-width:68px;">
-                                    <button type="button" onclick="window.modalAbrirPesquisaCliente()" title="Buscar Cliente" class="mcli-btn-addon" style="display:none; background:#2563eb;"><i class="ph ph-magnifying-glass"></i></button>
-                                    <button type="button" onclick="window.modalLimparFormCliente()" title="Limpar/Novo" class="mcli-btn-addon" style="background:#475569;"><i class="ph ph-arrows-counter-clockwise"></i></button>
+                                <div class="mcli-input-group">
+                                    <input type="text" id="modal-cli-codigo" data-codigo-real="${client ? _escHtmlProp(client.codigo || '') : ''}" value="${client ? _escHtmlProp(client.codigo || '') : ''}" placeholder="Auto ou buscar..." title="Digite nome, código, CPF/CNPJ ou pressione Enter com o campo vazio para pesquisar cliente" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.pesquisarClientePeloCampoCodigo('modal');}" class="mcli-input">
+                                    <button type="button" id="modal-btn-busca-codigo-cli" onclick="window.pesquisarClientePeloCampoCodigo('modal')" title="Pesquisar cliente por nome, CPF, CNPJ ou código" class="mcli-btn-addon" style="background:#2563eb;"><i class="ph ph-magnifying-glass"></i></button>
                                 </div>
                             </div>
                             <div class="mcli-field">
@@ -11484,7 +11486,7 @@ window.modalAbrirPesquisaCliente = async function(initialQuery = '') {
             width: '780px',
             html: `
                 <div style="margin-bottom:0.65rem; text-align:left;">
-                    <input type="text" id="modal-pesq-cli-input" oninput="window.renderLinhasPesquisaClienteModal(this.value)" placeholder="Digite código, razão social, nome fantasia ou CPF/CNPJ..." style="width:100%; padding:0.55rem 0.75rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; box-sizing:border-box; outline:none;">
+                    <input type="text" id="modal-pesq-cli-input" oninput="window.renderLinhasPesquisaClienteModal(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); const r=document.querySelector('#modal-pesq-cli-tbody tr[onclick]'); if(r) r.click();}" placeholder="Pesquisar por nome, razão social, CPF, CNPJ ou código..." style="width:100%; padding:0.55rem 0.75rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; box-sizing:border-box; outline:none; text-transform:none;">
                     <div id="modal-pesq-cli-info" style="font-size:0.75rem; color:#64748b; margin-top:4px;"></div>
                 </div>
                 <div style="max-height:380px; overflow-y:auto; width:100%; border:1px solid #e2e8f0; border-radius:6px;">
@@ -11937,7 +11939,7 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
     window._tipoVinculoGrupoNovoCliente = '';
 
     const payload = {
-        codigo: document.getElementById('modal-cli-codigo')?.value || null,
+        codigo: clientId ? (document.getElementById('modal-cli-codigo')?.getAttribute('data-codigo-real') || null) : null,
         data_cadastro: document.getElementById('modal-cli-data-cadastro')?.value || '',
         inativo: document.getElementById('modal-cli-inativo')?.checked ? 1 : 0,
         cpf_cnpj: cpfCnpj,
@@ -17351,8 +17353,14 @@ function _renderCadastroClienteInt() {
                 align-items: center !important;
                 justify-content: center !important;
             }
-            #form-cadastro-cliente button[title="Buscar Cliente"] {
-                display: none !important;
+            #form-cadastro-cliente button[id="btn-busca-codigo-cli"] {
+                background-color: #2563eb !important;
+                width: 28px !important;
+                padding: 0 !important;
+                flex-shrink: 0 !important;
+            }
+            #form-cadastro-cliente button[id="btn-busca-codigo-cli"]:hover {
+                background-color: #1d4ed8 !important;
             }
             #form-cadastro-cliente button[id="btn-busca-cnpj"],
             #form-cadastro-cliente button[id="btn-busca-centralizador"],
@@ -17399,6 +17407,9 @@ function _renderCadastroClienteInt() {
                     </label>
                     <button type="button" onclick="recarregarCliente()" title="Atualizar" style="background:#e2e8f0; color:#475569; border:none; width:34px; height:34px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s; outline:none;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#e2e8f0'">
                         <i class="ph ph-arrows-clockwise" style="font-size:1.15rem;"></i>
+                    </button>
+                    <button type="button" id="btn-novo-cliente-main" onclick="window.novoClienteTelaPrincipal()" style="background:#2563eb; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" onfocus="this.blur()">
+                        <i class="ph ph-plus-circle" style="font-size:1rem;"></i> Novo Cliente
                     </button>
                     <button type="button" id="btn-enviar-prospeccao-comercial" onclick="window.abrirModalEnviarProspeccaoParaComercial(this)" style="display:${window._ehModoProspeccaoCliente() ? 'inline-flex' : 'none'}; background:#0891b2; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#0e7490'" onmouseout="this.style.background='#0891b2'" onfocus="this.blur()">
                         <i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> Enviar para Comercial
@@ -17456,14 +17467,13 @@ function _renderCadastroClienteInt() {
                     <input type="hidden" id="cli-data-cadastro" value="${hoje}">
                     <!-- Grid Principal: Campos -->
                     <div style="margin-bottom:1.5rem; display:grid; gap:0.85rem;">
-                        <!-- Linha 1: Código (6 dígitos), CPF/CNPJ, IE, IM, Grupo, Centralizador -->
-                        <div id="cli-grid-linha-1" style="display:grid; grid-template-columns:105px 1.25fr 0.95fr 0.95fr 1.1fr 1.5fr; gap:0.6rem;">
+                        <!-- Linha 1: Código / Busca de Cliente, CPF/CNPJ, IE, IM, Grupo, Centralizador -->
+                        <div id="cli-grid-linha-1" style="display:grid; grid-template-columns:145px 1.2fr 0.95fr 0.95fr 1.1fr 1.45fr; gap:0.6rem;">
                             <div>
                                 <label class="prop-lbl">Código</label>
                                 <div style="display:flex; gap:3px;">
-                                    <input type="text" id="cli-codigo" readonly placeholder="Auto" maxlength="6" style="width:100%;max-width:68px;padding:0.45rem 0.35rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;background:#f1f5f9;color:#64748b;box-sizing:border-box;text-align:center;">
-                                    <button type="button" onclick="abrirModalPesquisaCliente()" title="Buscar Cliente" style="display:none;background:#2563eb;color:white;border:none;padding:0.45rem;border-radius:4px;cursor:pointer;align-items:center;justify-content:center;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'"><i class="ph ph-magnifying-glass"></i></button>
-                                    <button type="button" onclick="limparFormCliente()" title="Limpar/Novo" style="background:#495057;color:white;border:none;padding:0.45rem;border-radius:4px;cursor:pointer;display:flex;align-items:center;justify-content:center;"><i class="ph ph-arrows-counter-clockwise"></i></button>
+                                    <input type="text" id="cli-codigo" data-codigo-real="" placeholder="Auto ou buscar..." title="Digite nome, código, CPF/CNPJ ou pressione Enter com o campo vazio para pesquisar cliente" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.pesquisarClientePeloCampoCodigo('main');}" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;background:#fff;color:#1e293b;box-sizing:border-box;">
+                                    <button type="button" id="btn-busca-codigo-cli" onclick="window.pesquisarClientePeloCampoCodigo('main')" title="Pesquisar cliente por nome, CPF, CNPJ ou código" style="background:#2563eb;color:white;border:none;padding:0.45rem 0.6rem;border-radius:4px;cursor:pointer;display:flex;align-items:center;justify-content:center;"><i class="ph ph-magnifying-glass"></i></button>
                                 </div>
                             </div>
                             <div>
@@ -18649,7 +18659,7 @@ window.abrirModalPesquisaCliente = async function(initialQuery = '') {
             width: '780px',
             html: `
                 <div style="margin-bottom:0.65rem; text-align:left;">
-                    <input type="text" id="pesq-cli-input" oninput="window.renderLinhasPesquisaCliente(this.value)" placeholder="Digite código, razão social, nome fantasia ou CPF/CNPJ..." style="width:100%; padding:0.55rem 0.75rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; box-sizing:border-box; outline:none;">
+                    <input type="text" id="pesq-cli-input" oninput="window.renderLinhasPesquisaCliente(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault(); const r=document.querySelector('#pesq-cli-tbody tr[onclick]'); if(r) r.click();}" placeholder="Pesquisar por nome, razão social, CPF, CNPJ ou código..." style="width:100%; padding:0.55rem 0.75rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; box-sizing:border-box; outline:none; text-transform:none;">
                     <div id="pesq-cli-info" style="font-size:0.75rem; color:#64748b; margin-top:4px;"></div>
                 </div>
                 <div style="max-height:380px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px;">
@@ -18691,7 +18701,11 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
         }
 
         _clienteEditandoId = c.id;
-        document.getElementById('cli-codigo').value = c.codigo || '';
+        const cliCodInput = document.getElementById('cli-codigo');
+        if (cliCodInput) {
+            cliCodInput.value = c.codigo || '';
+            cliCodInput.setAttribute('data-codigo-real', c.codigo || '');
+        }
         document.getElementById('cli-data-cadastro').value = c.data_cadastro || '';
         document.getElementById('cli-inativo').checked = c.inativo === 1;
         document.getElementById('cli-cpf-cnpj').value = c.cpf_cnpj || '';
@@ -18833,6 +18847,93 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
     }
 };
 
+window.novoClienteTelaPrincipal = function() {
+    if (typeof window.switchAbaCliente === 'function') {
+        window.switchAbaCliente('cadastro');
+    }
+    if (typeof window.limparFormCliente === 'function') {
+        window.limparFormCliente();
+    }
+    setTimeout(() => document.getElementById('cli-cpf-cnpj')?.focus(), 40);
+};
+
+window.pesquisarClientePeloCampoCodigo = async function(escopo = 'main') {
+    const isModal = escopo === 'modal';
+    const inp = document.getElementById(isModal ? 'modal-cli-codigo' : 'cli-codigo');
+    const btn = document.getElementById(isModal ? 'modal-btn-busca-codigo-cli' : 'btn-busca-codigo-cli');
+    const rawVal = String(inp?.value || '').trim();
+    const codRealAtual = String(inp?.getAttribute('data-codigo-real') || '').trim();
+
+    // Se o campo estiver vazio, igual a AUTO, ou se o usuário clicou na lupa sem alterar o código já carregado, abre o popup de pesquisa de clientes (nome, CPF ou CNPJ)
+    if (!rawVal || rawVal.toUpperCase() === 'AUTO' || (codRealAtual && rawVal === codRealAtual)) {
+        if (isModal) {
+            await window.modalAbrirPesquisaCliente('');
+        } else {
+            await window.abrirModalPesquisaCliente('');
+        }
+        return;
+    }
+
+    const origHtml = btn ? btn.innerHTML : '<i class="ph ph-magnifying-glass"></i>';
+    if (btn) {
+        btn.innerHTML = '<i class="ph ph-spinner ph-spin"></i>';
+        btn.disabled = true;
+    }
+    try {
+        const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        const qNorm = normStr(rawVal);
+        const qDigits = rawVal.replace(/\D/g, '');
+        const todos = await window.obterClientesCache(true);
+        const lista = isModal
+            ? window._filtrarClientesVisiveisNaTelaPropostaAtual(todos, { forcarTelaPropostasPlural: window._modalCadastroClienteAbertoPelaTelaPropostas })
+            : window._filtrarClientesParaModoTela(todos);
+
+        // 1) Verifica match exato de código (ex.: "15" ou "000015")
+        const ehSoDigitos = /^\d+$/.test(rawVal);
+        if (ehSoDigitos && rawVal.length <= 6) {
+            const qNum = parseInt(rawVal, 10);
+            const exactCod = (lista || []).filter(c => {
+                const cCod = String(c.codigo || '').trim();
+                return cCod === rawVal || (/^\d+$/.test(cCod) && parseInt(cCod, 10) === qNum);
+            });
+            if (exactCod.length === 1) {
+                if (isModal) window.abrirModalCadastroCliente(exactCod[0].id, '');
+                else await window.carregarClienteParaEdicao(exactCod[0].id);
+                return;
+            }
+        }
+
+        // 2) Filtra por nome / razão social / nome fantasia / CPF / CNPJ / código
+        const filtrados = (lista || []).filter(c => {
+            const cod = normStr(c.codigo);
+            const razao = normStr(c.nome_razao_social);
+            const fant = normStr(c.nome_fantasia);
+            const doc = normStr(c.cpf_cnpj);
+            const docDigits = String(c.cpf_cnpj || '').replace(/\D/g, '');
+            return cod.includes(qNorm) || razao.includes(qNorm) || fant.includes(qNorm) || doc.includes(qNorm) || (qDigits.length >= 3 && docDigits.includes(qDigits));
+        });
+
+        if (filtrados.length === 1) {
+            if (isModal) window.abrirModalCadastroCliente(filtrados[0].id, '');
+            else await window.carregarClienteParaEdicao(filtrados[0].id);
+            return;
+        }
+
+        // Restaura o código real no campo (para não ficar texto solto no Código) e abre o popup Pesquisar Cliente já filtrado pelo termo
+        if (inp) inp.value = codRealAtual || '';
+        if (isModal) {
+            await window.modalAbrirPesquisaCliente(rawVal);
+        } else {
+            await window.abrirModalPesquisaCliente(rawVal);
+        }
+    } finally {
+        if (btn) {
+            btn.innerHTML = origHtml;
+            btn.disabled = false;
+        }
+    }
+};
+
 window.limparFormCliente = function() {
     _clienteEditandoId = null;
     _clienteContatos = [];
@@ -18849,7 +18950,11 @@ window.limparFormCliente = function() {
     const form = document.getElementById('form-cadastro-cliente');
     if (form) form.reset();
     
-    document.getElementById('cli-codigo').value = '';
+    const cliCodLimpar = document.getElementById('cli-codigo');
+    if (cliCodLimpar) {
+        cliCodLimpar.value = '';
+        cliCodLimpar.removeAttribute('data-codigo-real');
+    }
     document.getElementById('cli-inativo').checked = false;
     if (document.getElementById('cli-atendente')) {
         const ehProspNovo = typeof window._ehModoProspeccaoCliente === 'function' && window._ehModoProspeccaoCliente();
@@ -20631,7 +20736,7 @@ window.salvarCliente = async function(btnEl = null) {
         || (ehModoProspSalvar ? ((typeof window.resolverNomeExibicaoAtendenteComercial === 'function' ? window.resolverNomeExibicaoAtendenteComercial('', true) : '') || window.obterNomeUsuarioLogado() || '') : '');
 
     const payload = {
-        codigo: document.getElementById('cli-codigo')?.value || null,
+        codigo: _clienteEditandoId ? (document.getElementById('cli-codigo')?.getAttribute('data-codigo-real') || null) : null,
         data_cadastro: document.getElementById('cli-data-cadastro')?.value || '',
         inativo: document.getElementById('cli-inativo')?.checked ? 1 : 0,
         cpf_cnpj: cpfCnpj,
@@ -20699,7 +20804,11 @@ window.salvarCliente = async function(btnEl = null) {
             if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             if (!_clienteEditandoId && res.id) {
                 _clienteEditandoId = res.id;
-                document.getElementById('cli-codigo').value = res.codigo || '';
+                const cliCodSaved = document.getElementById('cli-codigo');
+                if (cliCodSaved) {
+                    cliCodSaved.value = res.codigo || '';
+                    cliCodSaved.setAttribute('data-codigo-real', res.codigo || '');
+                }
             }
             if (window._cliEnderecosPendentes && window._cliEnderecosPendentes.length > 0 && _clienteEditandoId && typeof window.salvarEnderecosPendentesCliente === 'function') {
                 await window.salvarEnderecosPendentesCliente('main', _clienteEditandoId);
@@ -29570,6 +29679,106 @@ window._atualizarTituloProdutosProposta = function(tipoRaw) {
     }
 };
 
+window.propostaExigeEnderecoInstalacaoParaProdutosEServicos = function() {
+    if (window._modoTelaComercial === 'contrato') return false;
+    const tipoVal = String(document.getElementById('prop-tipo')?.value || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    if (!tipoVal) return false;
+    if (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda(tipoVal)) return false;
+    return true;
+};
+
+window.temEnderecoInstalacaoAdicionadoProposta = function() {
+    if (!window.propostaExigeEnderecoInstalacaoParaProdutosEServicos()) return true;
+    const lista = typeof window.obterListaEnderecosInstalacao === 'function'
+        ? window.obterListaEnderecosInstalacao()
+        : [];
+    return Array.isArray(lista) && lista.length >= 1;
+};
+
+window.exigirEnderecoInstalacaoAntesDeProdutoOuServico = function(event = null, rotuloItem = 'produto ou serviço') {
+    if (window.temEnderecoInstalacaoAdicionadoProposta()) return true;
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const endInp = document.getElementById('prop-endereco');
+    if (endInp) {
+        endInp.removeAttribute('readonly');
+        endInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => endInp.focus(), 80);
+        endInp.style.borderColor = '#dc2626';
+        endInp.style.boxShadow = '0 0 0 3px rgba(220, 38, 38, 0.22)';
+        setTimeout(() => {
+            if (endInp) {
+                endInp.style.borderColor = '#cbd5e1';
+                endInp.style.boxShadow = '';
+            }
+        }, 2200);
+    }
+    if (typeof Swal !== 'undefined') {
+        Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'warning',
+            title: `Adicione pelo menos 1 Endereço de Instalação (*) antes de selecionar ${rotuloItem}.`,
+            showConfirmButton: false,
+            timer: 3200
+        });
+    } else {
+        alert(`Adicione pelo menos 1 Endereço de Instalação antes de selecionar ${rotuloItem}.`);
+    }
+    return false;
+};
+
+window.atualizarBloqueioProdutosServicosPorEnderecoInstalacao = function() {
+    if (window._modoTelaComercial === 'contrato') return;
+    const tipoEl = document.getElementById('prop-tipo');
+    const secaoProd = document.getElementById('prop-secao-produtos');
+    const secaoServ = document.getElementById('prop-wrapper-servicos');
+    if (!tipoEl || !secaoProd) return;
+    const tipoVal = String(tipoEl.value || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    if (!tipoVal) return;
+
+    const exigeContratoBase = Boolean(window.tipoPropostaUsaContratoBase && window.tipoPropostaUsaContratoBase(tipoVal));
+    const inpContrato = document.getElementById('prop-contrato-aditivo');
+    const contratoPreenchido = Boolean(String(inpContrato?.value || '').trim());
+    if (exigeContratoBase && !contratoPreenchido) return;
+
+    const endLiberado = window.temEnderecoInstalacaoAdicionadoProposta();
+    const msgBloqEnd = 'Adicione pelo menos 1 Endereço de Instalação (*) acima para liberar a seleção de Produtos e Serviços';
+
+    [secaoProd, secaoServ].filter(Boolean).forEach(secao => {
+        secao.style.opacity = endLiberado ? '1' : '0.58';
+        secao.style.cursor = endLiberado ? '' : 'not-allowed';
+        secao.title = endLiberado ? '' : msgBloqEnd;
+        secao.querySelectorAll('input, select, textarea, button').forEach(el => {
+            const oc = String(el.getAttribute('onclick') || '');
+            if (oc.includes('removerProdutoProposta') || oc.includes('removerServicoProposta')) {
+                el.disabled = false;
+                el.style.pointerEvents = '';
+                return;
+            }
+            el.disabled = !endLiberado;
+            el.style.pointerEvents = endLiberado ? '' : 'none';
+        });
+    });
+
+    if (endLiberado) {
+        if (typeof window.atualizarEstadoCampoDiasEventoPorProdutoSelecionado === 'function') {
+            window.atualizarEstadoCampoDiasEventoPorProdutoSelecionado();
+        }
+        if (typeof window.atualizarBloqueioEdicaoValoresProdutoProposta === 'function') {
+            window.atualizarBloqueioEdicaoValoresProdutoProposta();
+        }
+        if (typeof window.atualizarBloqueioEdicaoValoresServicoProposta === 'function') {
+            window.atualizarBloqueioEdicaoValoresServicoProposta();
+        }
+        if (typeof window.atualizarEstadoBotaoCompararValoresProposta === 'function') {
+            window.atualizarEstadoBotaoCompararValoresProposta();
+        }
+    }
+};
+
 window.atualizarBloqueioProdutoPorContratoBase = function() {
     const tipoEl = document.getElementById('prop-tipo');
     const secaoProd = document.getElementById('prop-secao-produtos');
@@ -29610,6 +29819,9 @@ window.atualizarBloqueioProdutoPorContratoBase = function() {
         if (typeof window.atualizarBloqueioEdicaoValoresServicoProposta === 'function') {
             window.atualizarBloqueioEdicaoValoresServicoProposta();
         }
+        if (typeof window.atualizarBloqueioProdutosServicosPorEnderecoInstalacao === 'function') {
+            window.atualizarBloqueioProdutosServicosPorEnderecoInstalacao();
+        }
     }
     if (typeof window.atualizarEstadoBotaoCompararValoresProposta === 'function') {
         window.atualizarEstadoBotaoCompararValoresProposta();
@@ -29626,9 +29838,17 @@ window.onClickProdutoBloqueadoPorContratoBase = function(event) {
     const tipoEl = document.getElementById('prop-tipo');
     if (!tipoEl) return;
     const tipoVal = String(tipoEl.value || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
-    if (!(window.tipoPropostaUsaContratoBase && window.tipoPropostaUsaContratoBase(tipoVal))) return;
+    const exigeContrato = Boolean(window.tipoPropostaUsaContratoBase && window.tipoPropostaUsaContratoBase(tipoVal));
     const inpContrato = document.getElementById('prop-contrato-aditivo');
-    if (String(inpContrato?.value || '').trim()) return;
+    if (!exigeContrato || String(inpContrato?.value || '').trim()) {
+        if (typeof window.temEnderecoInstalacaoAdicionadoProposta === 'function' && !window.temEnderecoInstalacaoAdicionadoProposta()) {
+            const clicouRemover = event && event.target && event.target.closest && event.target.closest('button[onclick*="remover"]');
+            if (!clicouRemover) {
+                window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(event, 'o produto ou serviço');
+            }
+        }
+        return;
+    }
     if (event) {
         event.preventDefault();
         event.stopPropagation();
@@ -31448,6 +31668,9 @@ window.sincronizarChipsEnderecosInstalacaoProposta = function() {
     if (lista.length === 0) {
         chipsEl.innerHTML = '';
         chipsEl.style.display = 'none';
+        if (typeof window.atualizarBloqueioProdutosServicosPorEnderecoInstalacao === 'function') {
+            window.atualizarBloqueioProdutosServicosPorEnderecoInstalacao();
+        }
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
     }
@@ -31473,6 +31696,9 @@ window.sincronizarChipsEnderecosInstalacaoProposta = function() {
             <i class="ph ph-plus-circle" style="font-size:0.85rem;"></i> Adicionar outro endereço
         </button>
     ` : '');
+    if (typeof window.atualizarBloqueioProdutosServicosPorEnderecoInstalacao === 'function') {
+        window.atualizarBloqueioProdutosServicosPorEnderecoInstalacao();
+    }
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
 };
 
@@ -31980,6 +32206,9 @@ window.filtrarListaEquipamentosProposta = function(produtos, { termo = '', grupo
 };
 
 window.pesquisarOuAbrirBuscaProdutoProposta = async function() {
+    if (typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o produto')) {
+        return;
+    }
     const inputProd = document.getElementById('prop-prod-codigo');
     const termo = (inputProd?.value || '').trim();
     const btn = document.getElementById('btn-pesq-produto-prop');
@@ -32022,6 +32251,9 @@ window.pesquisarOuAbrirBuscaProdutoProposta = async function() {
 };
 
 window.abrirModalBuscaProdutos = async function(termoInicial = '', produtosPreCarregados = null) {
+    if (typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o produto')) {
+        return;
+    }
     let produtos = produtosPreCarregados;
     if (!produtos) {
         Swal.fire({
@@ -32358,6 +32590,9 @@ window.onInputProdutoPropostaTexto = async function() {
     const inputCodigo = document.getElementById('prop-prod-codigo');
     const inputValor = document.getElementById('prop-prod-valor');
     if (!inputCodigo) return;
+    if (inputCodigo.value.trim() && typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o produto')) {
+        inputCodigo.value = '';
+    }
     const txt = inputCodigo.value.trim();
     if (!txt) {
         inputCodigo.removeAttribute('data-codigo');
@@ -32563,6 +32798,9 @@ window.validarListaProdutosEquipamentosDiasContrato = function(tipoOverride = nu
 };
 
 window.selecionarProdutoBusca = async function(cod, nome, valorSugerido = null) {
+    if (typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o produto')) {
+        return;
+    }
     const nomeLimpo = String(nome || '').replace(/^\d+\s*-\s*/, '').trim();
     if (typeof window.validarProprioAvulsoEquipamentosDiasContrato === 'function') {
         if (!window.validarProprioAvulsoEquipamentosDiasContrato({ codigo: cod, nome: nomeLimpo || nome, produto: nomeLimpo || nome })) {
@@ -32608,6 +32846,9 @@ window.selecionarProdutoBusca = async function(cod, nome, valorSugerido = null) 
 };
 
 window.adicionarProdutoProposta = async function() {
+    if (typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o produto')) {
+        return;
+    }
     const inputCodigo = document.getElementById('prop-prod-codigo');
     const inputObservacao = document.getElementById('prop-prod-descricao');
     const inputQuantidade = document.getElementById('prop-prod-quantidade');

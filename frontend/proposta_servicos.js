@@ -378,6 +378,9 @@
         const inp = document.getElementById('prop-serv-codigo');
         const valEl = document.getElementById('prop-serv-valor');
         if (!inp) return;
+        if (inp.value.trim() && typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o serviço')) {
+            inp.value = '';
+        }
         const txt = inp.value.trim();
         if (!txt) {
             inp.removeAttribute('data-codigo');
@@ -516,6 +519,9 @@
     };
 
     window.pesquisarOuAbrirBuscaServicoProposta = async function () {
+        if (typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o serviço')) {
+            return;
+        }
         const inp = document.getElementById('prop-serv-codigo');
         const termo = (inp?.value || '').trim();
         const btn = document.getElementById('btn-pesq-servico-prop');
@@ -543,6 +549,9 @@
     };
 
     window.abrirModalBuscaServicos = function (termoInicial, servicos) {
+        if (typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o serviço')) {
+            return;
+        }
         const tipoRef = tipoLimpo();
         const rows = (lista) => {
             if (!lista.length) return '<tr><td colspan="4" style="text-align:center; color:#94a3b8; padding:1.5rem; font-size:0.85rem;">Nenhum serviço encontrado.</td></tr>';
@@ -610,6 +619,9 @@
     };
 
     window.selecionarServicoBusca = function (cod, nome, valor) {
+        if (typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o serviço')) {
+            return;
+        }
         const inp = document.getElementById('prop-serv-codigo');
         const valEl = document.getElementById('prop-serv-valor');
         const nomeLimpo = String(nome || '').replace(/^\d+\s*-\s*/, '').trim();
@@ -644,6 +656,9 @@
     };
 
     window.adicionarServicoProposta = async function () {
+        if (typeof window.exigirEnderecoInstalacaoAntesDeProdutoOuServico === 'function' && !window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(null, 'o serviço')) {
+            return;
+        }
         const inp = document.getElementById('prop-serv-codigo');
         const rawServ = (inp?.value || '').trim();
         if (!rawServ) { alert('Por favor, informe ou selecione o serviço.'); return; }
