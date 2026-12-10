@@ -465,7 +465,8 @@ window._eqAbrirHabilidades = function(e, colabId) {
 
     // Checkbox da Thais
     const erpUser = JSON.parse(localStorage.getItem('erp_user') || '{}');
-    const isThais = (erpUser.username === 'Thais.Ricci' || erpUser.nome === 'Thais.Ricci');
+    const isThais = !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+        && (erpUser.username === 'Thais.Ricci' || erpUser.nome === 'Thais.Ricci');
     
     const thaisArea = document.getElementById('eq-hab-thais-area');
     const thaisCheck = document.getElementById('eq-hab-destaque-check');
@@ -488,7 +489,8 @@ window._eqSalvarHabilidades = async function() {
     const selecionadas = Array.from(inputs).filter(i => i.checked).map(i => i.value);
 
     const erpUser = JSON.parse(localStorage.getItem('erp_user') || '{}');
-    const isThais = (erpUser.username === 'Thais.Ricci' || erpUser.nome === 'Thais.Ricci');
+    const isThais = !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+        && (erpUser.username === 'Thais.Ricci' || erpUser.nome === 'Thais.Ricci');
     const querDestaque = isThais ? document.getElementById('eq-hab-destaque-check').checked : null;
 
     try {
@@ -794,7 +796,8 @@ function _renderCard(m) {
   }
   
   const erpUserEq = JSON.parse(localStorage.getItem('erp_user') || '{}');
-  const isThaisEq = (erpUserEq.username === 'Thais.Ricci' || erpUserEq.nome === 'Thais.Ricci');
+  const isThaisEq = !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+      && (erpUserEq.username === 'Thais.Ricci' || erpUserEq.nome === 'Thais.Ricci');
   if (m.destaque_equipe === 1 && isThaisEq) {
       borderStyle += 'border-color:#ef4444;border-width:2px;border-style:solid;';
   }

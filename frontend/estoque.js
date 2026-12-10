@@ -1580,6 +1580,9 @@ window._movimentarTamanhoNoModal = async function(tam, tipo) {
 };
 
 window.usuarioPodeEditarMinMaxEstoque = function() {
+    if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
+        return false;
+    }
     if (typeof window.usuarioLogadoEhThais === 'function' && window.usuarioLogadoEhThais()) {
         return true;
     }

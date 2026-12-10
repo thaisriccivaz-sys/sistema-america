@@ -30,7 +30,7 @@
     tipo_teste:          { name: 'TIPO TESTE',             sla: (2/60), icon: '🧪' }
   };
 
-  const POPUP_CLOSERS = ['Thais.Ricci', 'renata.comercial'];
+  const POPUP_CLOSERS = { some(fn) { const arr = (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) ? ['renata.comercial'] : ['Thais.Ricci', 'renata.comercial']; return arr.some(fn); } };
   let _sacSlaNotificadosIds = [];
 
   let OCCURRENCES_BY_TYPE = {
@@ -2326,7 +2326,7 @@
             })()}
 
             ${(() => {
-                const SAC_CONFERIDO_USERS = ['Thais.Ricci', 'renata.comercial'];
+                const SAC_CONFERIDO_USERS = (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) ? ['renata.comercial'] : ['Thais.Ricci', 'renata.comercial'];
                 const _cu = currentUsername();
                 if (!SAC_CONFERIDO_USERS.includes(_cu) || t.stage !== 'concluido') return '';
                 const _checked = t.conferido ? 'checked' : '';

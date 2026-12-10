@@ -3654,7 +3654,7 @@ app.delete('/api/assinaturas/:id', authenticateToken, async (req, res) => {
     const { id } = req.params;
     const { source } = req.query; // 'admissao' ou 'documento'
     const usr = String(req.user?.username || '').trim().toLowerCase();
-    if (usr !== 'thais.ricci') {
+    if (req.user?._simulando_usuario_normal || usr !== 'thais.ricci') {
         return res.status(403).json({ error: 'Apenas o usuário thais.ricci tem permissão para excluir assinaturas.' });
     }
     if (!id || !source) {
@@ -4585,7 +4585,25 @@ function authenticateToken(req, res, next) {
 
     jwt.verify(token, SECRET_KEY, (err, user) => {
         if (err) return res.status(403).json({ error: 'Token inválido' });
-        req.user = user;
+        const realUsernameLow = String((user && user.username) || '').trim().toLowerCase();
+        const modoVisHeader = String(req.headers['x-modo-visualizacao-thais'] || req.query.modo_vis_thais || '').trim().toLowerCase();
+        if (realUsernameLow === 'thais.ricci' && (modoVisHeader === 'usuario_operacional' || modoVisHeader === 'usuario_leitura')) {
+            req.user = Object.assign({}, user, {
+                _real_username: user.username,
+                _real_role: user.role,
+                _real_grupo_permissao_id: user.grupo_permissao_id,
+                _real_departamento: user.departamento,
+                _real_grupo_nome: user.grupo_nome,
+                _simulando_usuario_normal: true,
+                _modo_visualizacao_teste: modoVisHeader,
+                role: 'Colaborador',
+                nivel_acesso: 'comum',
+                departamento: 'Comercial',
+                grupo_nome: modoVisHeader === 'usuario_leitura' ? 'Somente Leitura' : 'Operacional'
+            });
+        } else {
+            req.user = user;
+        }
         next();
     });
 }
@@ -10087,10 +10105,10 @@ function decryptPassword(text) {
 // Só pode ser executada UMA VEZ por usuários da Diretoria
 // ==========================================
 app.post('/api/maintenance/migrar-cofre', authenticateToken, (req, res) => {
-    const isDiretoria = req.user?.role === 'Diretoria' ||
+    const isDiretoria = !req.user?._simulando_usuario_normal && (req.user?.role === 'Diretoria' ||
         req.user?.username === 'admin' ||
         req.user?.username === 'Thais.Ricci' ||
-        req.user?.grupo_permissao_id === 1;
+        req.user?.grupo_permissao_id === 1);
     if (!isDiretoria) return res.status(403).json({ error: 'Acesso negado.' });
 
     if (!process.env.COFRE_ENCRYPTION_KEY) {
@@ -20196,10 +20214,10 @@ app.post('/api/maintenance/upload-db', authenticateToken, uploadDB.single('datab
  * ROTA TEMPORÁRIA: Reset de Sistema
  */
 app.post('/api/maintenance/reset', authenticateToken, (req, res) => {
-    const isDiretoria = req.user?.role === 'Diretoria' ||
+    const isDiretoria = !req.user?._simulando_usuario_normal && (req.user?.role === 'Diretoria' ||
         req.user?.username === 'admin' ||
         req.user?.username === 'Thais.Ricci' ||
-        req.user?.grupo_permissao_id === 1;
+        req.user?.grupo_permissao_id === 1);
     if (!isDiretoria) {
         return res.status(403).json({ error: 'Acesso negado. Apenas Diretoria pode executar esta operação.' });
     }
@@ -36296,12 +36314,13 @@ function _ehIdentificadorThaisEstoque(c) {
 }
 
 function usuarioReqEhThaisEstoque(reqUser) {
-    if (!reqUser) return false;
+    if (!reqUser || reqUser._simulando_usuario_normal) return false;
     const candidatos = [reqUser.username, reqUser.login, reqUser.nome, reqUser.email];
     return candidatos.some(_ehIdentificadorThaisEstoque);
 }
 
 async function usuarioReqEhThaisEstoqueAsync(reqUser) {
+    if (!reqUser || reqUser._simulando_usuario_normal) return false;
     if (usuarioReqEhThaisEstoque(reqUser)) return true;
     if (!reqUser || !reqUser.id) return false;
     try {
@@ -40315,7 +40334,7 @@ app.post('/api/integracao/iniciar/:colaboradorId', authenticateToken, async (req
 // ── API: Listar processos ─────────────────────────────────────────────────────
 app.get('/api/integracao/processos', authenticateToken, (req, res) => {
     const userId = req.user && req.user.id;
-    const isAdmin = req.user && (req.user.role === 'admin' || req.user.nivel_acesso === 'admin' || (req.user.username && req.user.username.toLowerCase() === 'thais.ricci'));
+    const isAdmin = req.user && !req.user._simulando_usuario_normal && (req.user.role === 'admin' || req.user.nivel_acesso === 'admin' || (req.user.username && req.user.username.toLowerCase() === 'thais.ricci'));
     let sql, params;
     if (isAdmin) {
         sql = `SELECT p.*, c.nome_completo, c.cargo, c.foto_base64, c.foto_path, c.departamento, c.meio_transporte,
@@ -40351,7 +40370,7 @@ app.get('/api/integracao/processos', authenticateToken, (req, res) => {
 app.get('/api/integracao/processos/:id', authenticateToken, (req, res) => {
     const processoId = req.params.id;
     const userId = req.user && req.user.id;
-    const isAdmin = req.user && (req.user.role === 'admin' || req.user.nivel_acesso === 'admin' || (req.user.username && req.user.username.toLowerCase() === 'thais.ricci'));
+    const isAdmin = req.user && !req.user._simulando_usuario_normal && (req.user.role === 'admin' || req.user.nivel_acesso === 'admin' || (req.user.username && req.user.username.toLowerCase() === 'thais.ricci'));
     db.get(`SELECT p.*, c.nome_completo, c.cargo, c.departamento, c.foto_base64, c.foto_path, c.meio_transporte,
                    d.tipo as tipo_departamento
             FROM integracao_processos p
@@ -40423,7 +40442,7 @@ app.put('/api/integracao/passos-status/:id', authenticateToken, (req, res) => {
 // ── API: Badge — pendências do usuário logado ─────────────────────────────────
 app.get('/api/integracao/notificacoes/count', authenticateToken, (req, res) => {
     const userId = req.user && req.user.id;
-    const isAdmin = req.user && (req.user.role === 'admin' || req.user.nivel_acesso === 'admin' || (req.user.username && req.user.username.toLowerCase() === 'thais.ricci'));
+    const isAdmin = req.user && !req.user._simulando_usuario_normal && (req.user.role === 'admin' || req.user.nivel_acesso === 'admin' || (req.user.username && req.user.username.toLowerCase() === 'thais.ricci'));
     const sql = isAdmin
         ? `SELECT COUNT(*) as cnt FROM integracao_passos_status ps
            JOIN integracao_processos p ON p.id = ps.processo_id
@@ -44812,8 +44831,9 @@ function resolverContextoUsuarioComercial(userJwt) {
           const uNorm = normStr(rawUsername || dbUser.username || '');
           const nNorm = normStr(nomeColaborador);
           const myUserId = dbUser.id || u.id || null;
-          const isThais = uNorm === 'thais.ricci' || uNorm.includes('thais.ricci') || (nNorm.includes('thais') && nNorm.includes('ricci'));
-          const isGestorDeptoComercial = listDeptos.some(d => {
+          const simulandoNormal = Boolean(u && u._simulando_usuario_normal);
+          const isThais = !simulandoNormal && (uNorm === 'thais.ricci' || uNorm.includes('thais.ricci') || (nNorm.includes('thais') && nNorm.includes('ricci')));
+          const isGestorDeptoComercial = !simulandoNormal && listDeptos.some(d => {
             const nomeDeptoNorm = normStr(d.nome || '');
             if (!nomeDeptoNorm.includes('comercial')) return false;
             if (myUserId && d.responsavel_usuario_id && Number(d.responsavel_usuario_id) === Number(myUserId)) return true;
@@ -44828,13 +44848,14 @@ function resolverContextoUsuarioComercial(userJwt) {
             username: rawUsername || dbUser.username || '',
             nome_colaborador: nomeColaborador || rawUsername || 'Colaborador',
             colaborador_id: colab ? colab.id : null,
-            departamento: colab ? String(colab.departamento || '').trim() : '',
+            departamento: simulandoNormal ? 'Comercial' : (colab ? String(colab.departamento || '').trim() : ''),
             cargo: colab ? String(colab.cargo || '').trim() : '',
             foto_url: (colab && colab.id && temFotoColab) ? `/api/colaboradores/foto/${colab.id}` : '',
             is_thais: Boolean(isThais),
             is_gestor_comercial: Boolean(isThais || isGestorDeptoComercial),
             is_gestor_departamento: Boolean(isThais || isGestorDeptoComercial),
-            pode_excluir_proposta: Boolean(isThais)
+            pode_excluir_proposta: Boolean(isThais),
+            simulando_usuario_normal: simulandoNormal
           });
         });
       });
@@ -50781,7 +50802,7 @@ app.delete('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) 
   if (!id) return res.status(400).json({ error: 'ID inválido.' });
   const uname = String(req.user?.username || req.user?.email || '').toLowerCase().trim();
   const unome = String(req.user?.nome || req.user?.nome_completo || '').toLowerCase().trim();
-  const isThaisRicci = uname === 'thais.ricci' || uname.startsWith('thais.ricci@') || (unome.includes('thais') && unome.includes('ricci'));
+  const isThaisRicci = !req.user?._simulando_usuario_normal && (uname === 'thais.ricci' || uname.startsWith('thais.ricci@') || (unome.includes('thais') && unome.includes('ricci')));
   if (!isThaisRicci) {
     return res.status(403).json({ error: 'Apenas o usuário thais.ricci tem permissão para excluir uma aprovação.' });
   }
@@ -64145,7 +64166,8 @@ const CHAMADOS_ADMIN = 'Thais.Ricci';
 // GET /api/chamados - listar chamados
 app.get('/api/chamados', authenticateToken, (req, res) => {
     const usuario = req.user ? (req.user.nome || req.user.username || '') : '';
-    const isAdmin = usuario === CHAMADOS_ADMIN || (req.user && req.user.role === 'Diretoria');
+    const simNormal = Boolean(req.user && req.user._simulando_usuario_normal);
+    const isAdmin = !simNormal && (usuario === CHAMADOS_ADMIN || (req.user && req.user.role === 'Diretoria'));
     const sql = isAdmin
         ? `SELECT * FROM chamados ORDER BY id DESC`
         : `SELECT * FROM chamados WHERE usuario_nome = ? OR atribuido_a = ? ORDER BY id DESC`;
@@ -64159,7 +64181,7 @@ app.get('/api/chamados', authenticateToken, (req, res) => {
 // POST /api/chamados - criar novo chamado
 app.post('/api/chamados', authenticateToken, (req, res) => {
     const usuario = req.user ? (req.user.nome || req.user.username || '') : '';
-    const isStrictAdmin = usuario === CHAMADOS_ADMIN;
+    const isStrictAdmin = !req.user?._simulando_usuario_normal && (usuario === CHAMADOS_ADMIN);
     const { titulo, descricao, tipo, atribuido_a } = req.body;
     if (!titulo) return res.status(400).json({ error: 'Título obrigatório' });
     
@@ -64190,7 +64212,8 @@ app.post('/api/chamados', authenticateToken, (req, res) => {
 // GET /api/chamados/:id - detalhes do chamado + comentários
 app.get('/api/chamados/:id', authenticateToken, (req, res) => {
     const usuario = req.user ? (req.user.nome || req.user.username || '') : '';
-    const isAdmin = usuario === CHAMADOS_ADMIN || (req.user && req.user.role === 'Diretoria');
+    const simNormal = Boolean(req.user && req.user._simulando_usuario_normal);
+    const isAdmin = !simNormal && (usuario === CHAMADOS_ADMIN || (req.user && req.user.role === 'Diretoria'));
     db.get(`SELECT * FROM chamados WHERE id = ?`, [req.params.id], (err, chamado) => {
         if (err) return res.status(500).json({ error: err.message });
         if (!chamado) return res.status(404).json({ error: 'Chamado nao encontrado' });
@@ -64205,7 +64228,7 @@ app.get('/api/chamados/:id', authenticateToken, (req, res) => {
 // PUT /api/chamados/:id/status - atualizar status
 app.put('/api/chamados/:id/status', authenticateToken, (req, res) => {
     const usuario = req.user ? (req.user.nome || req.user.username || '') : '';
-    const isStrictAdmin = usuario === CHAMADOS_ADMIN;
+    const isStrictAdmin = !req.user?._simulando_usuario_normal && (usuario === CHAMADOS_ADMIN);
     const { status } = req.body;
     const statusValidos = ['Novo', 'Aguardando Informações', 'Respondido', 'Finalizado'];
     if (!statusValidos.includes(status)) return res.status(400).json({ error: 'Status inválido' });
@@ -64238,7 +64261,7 @@ app.put('/api/chamados/:id/status', authenticateToken, (req, res) => {
 // PUT /api/chamados/:id/atribuir - atribuir a um usuário
 app.put('/api/chamados/:id/atribuir', authenticateToken, (req, res) => {
     const usuario = req.user ? (req.user.nome || req.user.username || '') : '';
-    const isStrictAdmin = usuario === CHAMADOS_ADMIN;
+    const isStrictAdmin = !req.user?._simulando_usuario_normal && (usuario === CHAMADOS_ADMIN);
     if (!isStrictAdmin) return res.status(403).json({ error: 'Acesso negado. Apenas o administrador de chamados pode atribuir.' });
     
     const { atribuido_a } = req.body;
@@ -64266,7 +64289,7 @@ app.put('/api/chamados/:id/atribuir', authenticateToken, (req, res) => {
 // DELETE /api/chamados/:id - excluir chamado
 app.delete('/api/chamados/:id', authenticateToken, (req, res) => {
     const usuario = req.user ? (req.user.nome || req.user.username || '') : '';
-    const isStrictAdmin = usuario === CHAMADOS_ADMIN;
+    const isStrictAdmin = !req.user?._simulando_usuario_normal && (usuario === CHAMADOS_ADMIN);
     if (!isStrictAdmin) return res.status(403).json({ error: 'Acesso negado. Apenas o administrador pode excluir chamados.' });
 
     db.get(`SELECT * FROM chamados WHERE id = ?`, [req.params.id], (err, chamado) => {
@@ -64288,7 +64311,8 @@ app.delete('/api/chamados/:id', authenticateToken, (req, res) => {
 // POST /api/chamados/:id/comentarios - adicionar comentário
 app.post('/api/chamados/:id/comentarios', authenticateToken, async (req, res) => {
     const usuario = req.user ? (req.user.nome || req.user.username || '') : '';
-    const isAdmin = usuario === CHAMADOS_ADMIN || (req.user && req.user.role === 'Diretoria');
+    const simNormal = Boolean(req.user && req.user._simulando_usuario_normal);
+    const isAdmin = !simNormal && (usuario === CHAMADOS_ADMIN || (req.user && req.user.role === 'Diretoria'));
     const { conteudo, imagem_base64 } = req.body;
     if (!conteudo && !imagem_base64) return res.status(400).json({ error: 'Comentário vazio' });
     
@@ -64860,7 +64884,7 @@ app.post('/api/sac/tickets', authenticateToken, (req, res) => {
 app.patch('/api/sac/tickets/:id/conferido', authenticateToken, (req, res) => {
     const ALLOWED = ['Thais.Ricci', 'renata.comercial'];
     const user = req.user?.username || req.user?.nome || '';
-    if (!ALLOWED.includes(user)) {
+    if (req.user?._simulando_usuario_normal || !ALLOWED.includes(user)) {
         return res.status(403).json({ error: 'Sem permissão para conferir chamados.' });
     }
     const { conferido } = req.body;
@@ -66727,7 +66751,9 @@ function _parseIsoDateFerias(s) {
 
 app.get('/api/rh/ferias-retorno-pendentes', authenticateToken, (req, res) => {
     const uid = req.user && req.user.id;
-    if (!uid) return res.json({ exibir: false, pode_fechar: true, pendentes: [] });
+    if (!uid || (req.user && req.user._simulando_usuario_normal)) {
+        return res.json({ exibir: false, pode_fechar: true, pendentes: [] });
+    }
 
     db.get('SELECT id, username, nome, role, departamento, grupo_permissao_id FROM usuarios WHERE id = ?', [uid], (errU, userRow) => {
         if (errU || !userRow) return res.json({ exibir: false, pode_fechar: true, pendentes: [] });
@@ -67199,7 +67225,7 @@ app.get('/api/public/sorteio/estado', (req, res) => {
 
 app.put('/api/gestao/sorteio/config', authenticateToken, (req, res) => {
     const usr = String((req.user && req.user.username) || '').trim().toLowerCase();
-    if (usr !== 'thais.ricci') {
+    if (req.user?._simulando_usuario_normal || usr !== 'thais.ricci') {
         return res.status(403).json({ error: 'Apenas o usuário thais.ricci possui acesso à configuração do sorteio.' });
     }
 

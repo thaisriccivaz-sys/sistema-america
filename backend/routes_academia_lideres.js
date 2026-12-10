@@ -150,10 +150,14 @@ module.exports = function registerAcademiaLideres(app, db, authenticateToken, r2
 
     // ── Permissões ─────────────────────────────────────────────────────────────
     function isTopAdmin(u) {
+        if (u && u._simulando_usuario_normal) return false;
         return !!u && (u.role === 'Diretoria' || u.role === 'Administrador' || u.departamento === 'Diretoria'
             || (u.grupo_nome && String(u.grupo_nome).toLowerCase() === 'diretoria'));
     }
     async function temPagina(u, pagina) {
+        if (u && u._simulando_usuario_normal) {
+            return pagina === PAGE_MINHA;
+        }
         if (isTopAdmin(u)) return true;
         const gid = u && u.grupo_permissao_id;
         if (!gid) return false;

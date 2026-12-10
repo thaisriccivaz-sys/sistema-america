@@ -2680,6 +2680,8 @@
                             <div id="cos-secao-periodo-body" style="display:${state.secoesAbertas.periodo ? 'block' : 'none'}; margin-top:0.45rem;">
                                 <!-- Linha Entrega (e Retirada apenas nos contratos/OS do tipo Evento e Equipamentos) -->
                                 ${(() => {
+                                    const mostrarBlocoRetirada = osPermiteRetirada(prop, d);
+                                    const manutNaLinhaEntregaLimpaFossa = Boolean(ehLimpaFossaOs && !ehEvento && !ehComprasOs && !regrasPS.ehAlteracaoManutencao && !mostrarBlocoRetirada);
                                     if (regrasPS.ehAlteracaoManutencao) {
                                         const dtFreqVal = d.data_inicio_nova_frequencia || d.data_entrega || '';
                                         return `
@@ -2726,12 +2728,11 @@
                                             </div>
                                         `;
                                     }
-                                    const mostrarBlocoRetirada = osPermiteRetirada(prop, d);
                                     return `
                                         <div style="display:grid; grid-template-columns:${mostrarBlocoRetirada ? '1fr 1fr' : '1fr'}; gap:0.6rem; margin-bottom:0.45rem;">
                                             <!-- Bloco Entrega -->
                                             <div style="background:rgba(255,255,255,0.75); border:1px solid #bbf7d0; border-radius:6px; padding:0.45rem 0.6rem;">
-                                                <div style="display:grid; grid-template-columns:${ehEvento ? '1fr 1fr' : '1fr 1fr auto'}; gap:0.45rem; align-items:end;">
+                                                <div style="display:grid; grid-template-columns:${ehEvento ? '1fr 1fr' : (manutNaLinhaEntregaLimpaFossa ? 'minmax(135px,0.9fr) minmax(150px,1fr) auto minmax(165px,1.05fr) auto' : '1fr 1fr auto')}; gap:0.45rem; align-items:end;">
                                                     <div>
                                                         <label class="prop-lbl">Data de Entrega <span style="color:#dc2626;">*</span></label>
                                                         <input type="date" id="cos-data-entrega" value="${esc(d.data_entrega || '')}" ${!tipoOsPreenchido ? 'disabled' : ''}
@@ -2751,6 +2752,24 @@
                                                             <label class="prop-chk-inline-lbl" title="Selecionar Horário Comercial (08:00 às 18:00) para a entrega">
                                                                 <input type="checkbox" id="cos-chk-entrega-comercial" ${d.entrega_horario_comercial ? 'checked' : ''} ${!tipoOsPreenchido ? 'disabled' : ''}
                                                                     onchange="window._comercialOS.onToggleHorarioComercial('entrega', this.checked)">
+                                                                <span>Horário comercial</span>
+                                                            </label>
+                                                        </div>
+                                                    ` : ''}
+                                                    ${manutNaLinhaEntregaLimpaFossa ? `
+                                                        <div style="padding-left:0.55rem; border-left:1px solid #cbd5e1;">
+                                                            <label class="prop-lbl">Horário da Manutenção <span style="color:#dc2626;">*</span></label>
+                                                            <input type="text" id="cos-horario-manutencao" inputmode="numeric" maxlength="14"
+                                                                data-prev-hora="${esc(d.manutencao_horario_comercial ? '' : (d.horario_manutencao || ''))}"
+                                                                value="${esc(d.manutencao_horario_comercial ? '08:00 às 18:00' : (d.horario_manutencao || ''))}"
+                                                                placeholder="HH:MM às HH:MM"
+                                                                ${(!tipoOsPreenchido || d.manutencao_horario_comercial) ? 'disabled' : ''}
+                                                                oninput="window._comercialOS.onInputHorarioIntervaloOs(this, 'horario_manutencao')" style="width:100%;">
+                                                        </div>
+                                                        <div>
+                                                            <label class="prop-chk-inline-lbl" title="Selecionar Horário Comercial (08:00 às 18:00) para a manutenção">
+                                                                <input type="checkbox" id="cos-chk-manut-comercial" ${d.manutencao_horario_comercial ? 'checked' : ''} ${!tipoOsPreenchido ? 'disabled' : ''}
+                                                                    onchange="window._comercialOS.onToggleHorarioComercial('manutencao', this.checked)">
                                                                 <span>Horário comercial</span>
                                                             </label>
                                                         </div>
@@ -2844,8 +2863,8 @@
                                     <div id="cos-enderecos-chips" style="display:none; flex-direction:column; gap:6px; align-items:stretch;"></div>
                                 </div>
 
-                                <!-- Bloco Manutenções (abaixo de Instalação — oculto em Evento e em OS de Compras) -->
-                                ${(!ehEvento && !ehComprasOs) ? `
+                                <!-- Bloco Manutenções (abaixo de Instalação — oculto em Evento, Compras e Limpa Fossa, onde já fica ao lado do Horário da Entrega) -->
+                                ${(!ehEvento && !ehComprasOs && !(ehLimpaFossaOs && !regrasPS.ehAlteracaoManutencao && !osPermiteRetirada(prop, d))) ? `
                                     <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:end; background:rgba(255,255,255,0.75); border:1px solid #bbf7d0; border-radius:6px; padding:0.45rem 0.6rem;">
                                         <div style="flex:1.3 1 210px;">
                                             <label class="prop-lbl">Horário da Manutenção <span style="color:#dc2626;">*</span></label>

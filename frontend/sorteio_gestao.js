@@ -35,6 +35,9 @@
     ];
 
     function _gsEhThaisRicci() {
+        if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
+            return false;
+        }
         let usr = '';
         if (window.currentUser && window.currentUser.username) {
             usr = String(window.currentUser.username).trim().toLowerCase();

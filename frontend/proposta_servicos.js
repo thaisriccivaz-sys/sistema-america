@@ -303,26 +303,40 @@
         const unitEl = document.getElementById('prop-serv-valor');
         const inp = document.getElementById('prop-serv-codigo');
 
-        const podeDesc = typeof window.usuarioPodeIncluirDescontoProposta === 'function'
+        const jaLibServ = Boolean(
+            (unitEl && unitEl.getAttribute('data-liberado-senha-gestor') === '1') ||
+            (pctEl && pctEl.getAttribute('data-liberado-senha-gestor') === '1') ||
+            (rsEl && rsEl.getAttribute('data-liberado-senha-gestor') === '1')
+        );
+        const podeDesc = (typeof window.usuarioPodeIncluirDescontoProposta === 'function'
             ? window.usuarioPodeIncluirDescontoProposta()
-            : false;
-        const msgSemPermissao = 'Apenas gestores de departamento possuem permissão para incluir desconto.';
+            : false) || jaLibServ;
+        const ehLivreTabServ = (typeof window.usuarioPodeEditarValorTabelaSemSenhaProposta === 'function'
+            && window.usuarioPodeEditarValorTabelaSemSenhaProposta()) || jaLibServ;
+        const wrapDep = document.getElementById('prop-campos-dependentes-tipo');
+        const bloqueadoPorSecao = wrapDep && wrapDep.style.opacity === '0.55';
+        const msgSemPermissao = 'Clique para informar a Senha do Gestor Comercial e liberar o desconto deste serviço.';
 
         [pctEl, rsEl].forEach(el => {
             if (!el) return;
             if (!podeDesc) {
                 el.readOnly = true;
-                el.disabled = true;
+                el.disabled = Boolean(bloqueadoPorSecao);
                 el.style.background = '#f1f5f9';
-                el.style.cursor = 'not-allowed';
+                el.style.cursor = bloqueadoPorSecao ? 'not-allowed' : 'pointer';
                 el.style.color = '#94a3b8';
                 el.title = msgSemPermissao;
                 if (el.id === 'prop-serv-desc-pct' && parseFloat(el.value) > 0) el.value = '0';
                 if (el.id === 'prop-serv-desc-rs' && window.parseMoedaProposta && window.parseMoedaProposta(el.value) > 0) el.value = '0,00';
+                el._pedirSenhaDescServHandler = el._pedirSenhaDescServHandler || (() => {
+                    if (typeof window.solicitarSenhaLiberarEdicaoFormProposta === 'function' && el.getAttribute('data-liberado-senha-gestor') !== '1') {
+                        window.solicitarSenhaLiberarEdicaoFormProposta('servico', el.id);
+                    }
+                });
+                el.removeEventListener('click', el._pedirSenhaDescServHandler);
+                el.addEventListener('click', el._pedirSenhaDescServHandler);
             } else {
                 el.readOnly = false;
-                const wrapDep = document.getElementById('prop-campos-dependentes-tipo');
-                const bloqueadoPorSecao = wrapDep && wrapDep.style.opacity === '0.55';
                 if (!bloqueadoPorSecao) {
                     el.disabled = false;
                     el.style.pointerEvents = '';
@@ -341,12 +355,20 @@
             const temPorAttr = !isNaN(attrValTab) && attrValTab > 0;
             const temPorBusca = Boolean((cod || nome) && typeof window.itemTemValorNaTabelaPrecos === 'function' && window.itemTemValorNaTabelaPrecos({ codigo: cod, nome: nome, servico: nome }));
             const temValorTabela = Boolean((cod || nome) && (temPorAttr || temPorBusca));
-            if (temValorTabela) {
+            const deveBloqServ = Boolean(temValorTabela && !ehLivreTabServ);
+            if (deveBloqServ) {
                 unitEl.readOnly = true;
                 unitEl.setAttribute('data-bloqueado-tabela', '1');
                 unitEl.style.background = '#f1f5f9';
-                unitEl.style.cursor = 'not-allowed';
-                unitEl.title = 'Este serviço possui valor cadastrado na Tabela de Valores. Para alterar o valor, utilize os campos de Desconto (%) ou Desconto (R$).';
+                unitEl.style.cursor = 'pointer';
+                unitEl.title = 'Este serviço possui valor cadastrado na Tabela de Valores. Clique para liberar a edição com a Senha do Gestor Comercial.';
+                unitEl._pedirSenhaTabServHandler = unitEl._pedirSenhaTabServHandler || (() => {
+                    if (unitEl.getAttribute('data-bloqueado-tabela') === '1' && typeof window.solicitarSenhaLiberarEdicaoFormProposta === 'function') {
+                        window.solicitarSenhaLiberarEdicaoFormProposta('servico', unitEl.id);
+                    }
+                });
+                unitEl.removeEventListener('click', unitEl._pedirSenhaTabServHandler);
+                unitEl.addEventListener('click', unitEl._pedirSenhaTabServHandler);
             } else {
                 unitEl.readOnly = false;
                 unitEl.setAttribute('data-bloqueado-tabela', '0');
@@ -370,7 +392,11 @@
                 valEl.setAttribute('data-valor-tabela', '0');
                 valEl.value = '0,00';
             }
-            window.atualizarBloqueioEdicaoValoresServicoProposta();
+            ['prop-serv-valor', 'prop-serv-desc-pct', 'prop-serv-desc-rs'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.removeAttribute('data-liberado-senha-gestor');
+        });
+        window.atualizarBloqueioEdicaoValoresServicoProposta();
             window.recalcularPreviewServicoProposta('equip');
         } else {
             if (window._garantirTabelasPrecoCarregadas) await window._garantirTabelasPrecoCarregadas(false);
@@ -387,7 +413,11 @@
                     window.recalcularPreviewServicoProposta('equip');
                 }
             }
-            window.atualizarBloqueioEdicaoValoresServicoProposta();
+            ['prop-serv-valor', 'prop-serv-desc-pct', 'prop-serv-desc-rs'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.removeAttribute('data-liberado-senha-gestor');
+        });
+        window.atualizarBloqueioEdicaoValoresServicoProposta();
         }
         window.atualizarVisibilidadeFobServicoInput();
     };
@@ -413,9 +443,14 @@
             ? window.formatarMoedaCentavosProposta
             : (v => (Number(v) || 0).toFixed(2).replace('.', ','));
 
-        const podeDescServ = typeof window.usuarioPodeIncluirDescontoProposta === 'function'
+        const jaLibServPrev = Boolean(
+            (unitEl && unitEl.getAttribute('data-liberado-senha-gestor') === '1') ||
+            (pctEl && pctEl.getAttribute('data-liberado-senha-gestor') === '1') ||
+            (rsEl && rsEl.getAttribute('data-liberado-senha-gestor') === '1')
+        );
+        const podeDescServ = (typeof window.usuarioPodeIncluirDescontoProposta === 'function'
             ? window.usuarioPodeIncluirDescontoProposta()
-            : false;
+            : false) || jaLibServPrev;
         if (!podeDescServ) {
             if (pctEl && parseFloat(pctEl.value) > 0) pctEl.value = '0';
             if (rsEl && parseM(rsEl.value) > 0) rsEl.value = '0,00';
@@ -600,6 +635,10 @@
             if (!fobAtivo) valEl.value = fmtM(base);
             valEl.setAttribute('data-desc-mode', '');
         }
+        ['prop-serv-valor', 'prop-serv-desc-pct', 'prop-serv-desc-rs'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.removeAttribute('data-liberado-senha-gestor');
+        });
         window.atualizarBloqueioEdicaoValoresServicoProposta();
         if (!fobAtivo) {
             const pctEl = document.getElementById('prop-serv-desc-pct'); if (pctEl) pctEl.value = '0';
@@ -697,7 +736,13 @@
             desconto_rs: descontoTipo === 'valor' ? rs : (descontoTipo === 'pct' ? (valorBase * pct / 100) : 0),
             valor: fob ? 0 : unit,
             valor_unitario: fob ? 0 : unit,
-            valor_total: fob ? 0 : total
+            valor_total: fob ? 0 : total,
+            _liberado_senha_gestor: Boolean(unitEl && unitEl.getAttribute('data-liberado-senha-gestor') === '1')
+        });
+
+        ['prop-serv-valor', 'prop-serv-desc-pct', 'prop-serv-desc-rs'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.removeAttribute('data-liberado-senha-gestor');
         });
 
         inp.value = '';
@@ -718,7 +763,7 @@
     window.atualizarDescontoItemServicoProposta = function (idx, tipoNovo, valorNovo, reRender = true) {
         const item = (window._propServicosAdicionados || [])[idx];
         if (!item || item.frete_fob) return;
-        if (typeof window.usuarioPodeIncluirDescontoProposta === 'function' && !window.usuarioPodeIncluirDescontoProposta()) {
+        if (typeof window.usuarioPodeIncluirDescontoProposta === 'function' && !window.usuarioPodeIncluirDescontoProposta() && !item._liberado_senha_gestor) {
             if (reRender) window.renderizarServicosPropostaGrid();
             return;
         }
@@ -792,7 +837,8 @@
             if (item.frete_fob) return;
             const temValTab = typeof window.itemTemValorNaTabelaPrecos === 'function'
                 && window.itemTemValorNaTabelaPrecos({ codigo: item.codigo, nome: item.servico || item.descricao, tem_valor_tabela: item.tem_valor_tabela });
-            if (temValTab) {
+            const ehLivreServVal = (typeof window.usuarioPodeEditarValorTabelaSemSenhaProposta === 'function' && window.usuarioPodeEditarValorTabelaSemSenhaProposta()) || Boolean(item._liberado_senha_gestor);
+            if (temValTab && !ehLivreServVal) {
                 if (reRender) window.renderizarServicosPropostaGrid();
                 return;
             }
@@ -889,8 +935,8 @@
             if (isFob) {
                 descHtml = '<span style="background:#fffbeb; color:#b45309; border:1px solid #fde68a; padding:2px 8px; border-radius:999px; font-weight:800; font-size:0.75rem;">FOB</span>';
             } else {
-                const podeDescServGrid = typeof window.usuarioPodeIncluirDescontoProposta === 'function' ? window.usuarioPodeIncluirDescontoProposta() : false;
-                const titleSemPermDescServ = 'Apenas gestores de departamento possuem permissão para incluir desconto.';
+                const podeDescServGrid = (typeof window.usuarioPodeIncluirDescontoProposta === 'function' ? window.usuarioPodeIncluirDescontoProposta() : false) || Boolean(s._liberado_senha_gestor);
+                const titleSemPermDescServ = 'Clique para informar a Senha do Gestor Comercial e liberar o desconto deste serviço.';
                 const descTipoAtual = s.desconto_tipo === 'pct' ? 'pct' : 'valor';
                 const descValAtual = descTipoAtual === 'pct'
                     ? (parseFloat(s.desconto_pct) || 0)
@@ -900,19 +946,18 @@
                 const descBorder = !temDescAtivo ? '#cbd5e1' : (descTipoAtual === 'pct' ? '#fde68a' : '#bbf7d0');
                 const descColor = !podeDescServGrid ? '#94a3b8' : (!temDescAtivo ? '#334155' : (descTipoAtual === 'pct' ? '#b45309' : '#15803d'));
                 const inputDescServHtml = descTipoAtual === 'pct'
-                    ? `<input type="number" step="0.01" min="0" max="100" value="${temDescAtivo ? Number(descValAtual.toFixed(2)) : ''}" placeholder="0"
-                            ${!podeDescServGrid ? 'disabled readonly' : `oninput="window.atualizarDescontoItemServicoProposta(${idx}, 'pct', this.value, false)" onchange="window.atualizarDescontoItemServicoProposta(${idx}, 'pct', this.value)"`}
+                    ? `<input type="number" data-serv-desc-input="${idx}" step="0.01" min="0" max="100" value="${temDescAtivo ? Number(descValAtual.toFixed(2)) : ''}" placeholder="0"
+                            ${!podeDescServGrid ? `readonly onclick="window.solicitarSenhaLiberarItemGridProposta('servico', ${idx}, 'desconto')"` : `oninput="window.atualizarDescontoItemServicoProposta(${idx}, 'pct', this.value, false)" onchange="window.atualizarDescontoItemServicoProposta(${idx}, 'pct', this.value)"`}
                             title="${!podeDescServGrid ? titleSemPermDescServ : 'Editar desconto (%)'}"
-                            style="width:72px; border:none; border-left:1px solid ${descBorder}; background:rgba(255,255,255,0.65); color:${descColor}; font-weight:700; font-size:0.78rem; padding:2px 6px; height:100%; text-align:right; outline:none; box-sizing:border-box; ${!podeDescServGrid ? 'cursor:not-allowed;' : ''} ${styleRiscadoServ}">`
-                    : `<input type="text" inputmode="numeric" value="${fmtM(descValAtual)}" placeholder="0,00"
-                            ${!podeDescServGrid ? 'disabled readonly' : `onfocus="if(typeof window.posicionarCursorFimMoeda==='function') window.posicionarCursorFimMoeda(this);" onclick="if(typeof window.posicionarCursorFimMoeda==='function') window.posicionarCursorFimMoeda(this);" oninput="window.onInputDescontoRsItemServicoProposta(${idx}, this)" onchange="window.atualizarDescontoItemServicoProposta(${idx}, 'valor', this.value)"`}
+                            style="width:72px; border:none; border-left:1px solid ${descBorder}; background:rgba(255,255,255,0.65); color:${descColor}; font-weight:700; font-size:0.78rem; padding:2px 6px; height:100%; text-align:right; outline:none; box-sizing:border-box; ${!podeDescServGrid ? 'cursor:pointer;' : ''} ${styleRiscadoServ}">`
+                    : `<input type="text" data-serv-desc-input="${idx}" inputmode="numeric" value="${fmtM(descValAtual)}" placeholder="0,00"
+                            ${!podeDescServGrid ? `readonly onclick="window.solicitarSenhaLiberarItemGridProposta('servico', ${idx}, 'desconto')"` : `onfocus="if(typeof window.posicionarCursorFimMoeda==='function') window.posicionarCursorFimMoeda(this);" onclick="if(typeof window.posicionarCursorFimMoeda==='function') window.posicionarCursorFimMoeda(this);" oninput="window.onInputDescontoRsItemServicoProposta(${idx}, this)" onchange="window.atualizarDescontoItemServicoProposta(${idx}, 'valor', this.value)"`}
                             title="${!podeDescServGrid ? titleSemPermDescServ : 'Editar desconto (R$)'}"
-                            style="width:76px; border:none; border-left:1px solid ${descBorder}; background:rgba(255,255,255,0.65); color:${descColor}; font-weight:700; font-size:0.78rem; padding:2px 6px; height:100%; text-align:right; outline:none; box-sizing:border-box; ${!podeDescServGrid ? 'cursor:not-allowed;' : ''} ${styleRiscadoServ}">`;
+                            style="width:76px; border:none; border-left:1px solid ${descBorder}; background:rgba(255,255,255,0.65); color:${descColor}; font-weight:700; font-size:0.78rem; padding:2px 6px; height:100%; text-align:right; outline:none; box-sizing:border-box; ${!podeDescServGrid ? 'cursor:pointer;' : ''} ${styleRiscadoServ}">`;
                 descHtml = `
-                    <div title="${!podeDescServGrid ? titleSemPermDescServ : ''}" style="display:inline-flex; align-items:center; border:1px solid ${descBorder}; background:${descBg}; border-radius:6px; overflow:hidden; height:28px; ${!podeDescServGrid ? 'opacity:0.75; cursor:not-allowed;' : ''}">
-                        <select ${!podeDescServGrid ? 'disabled' : `onchange="window.atualizarDescontoItemServicoProposta(${idx}, this.value, this.value === 'pct' ? '0' : '0,00')"`}
-                            title="${!podeDescServGrid ? titleSemPermDescServ : 'Tipo de desconto (R$ ou %)'}"
-                            style="border:none; background:transparent; color:${descColor}; font-weight:800; font-size:0.72rem; padding:0 4px 0 6px; height:100%; cursor:${!podeDescServGrid ? 'not-allowed' : 'pointer'}; outline:none;">
+                    <div ${!podeDescServGrid ? `onclick="window.solicitarSenhaLiberarItemGridProposta('servico', ${idx}, 'desconto')"` : ''} title="${!podeDescServGrid ? titleSemPermDescServ : ''}" style="display:inline-flex; align-items:center; border:1px solid ${descBorder}; background:${descBg}; border-radius:6px; overflow:hidden; height:28px; ${!podeDescServGrid ? 'opacity:0.85; cursor:pointer;' : ''}">
+                        <select ${!podeDescServGrid ? 'disabled style="pointer-events:none; border:none; background:transparent; color:' + descColor + '; font-weight:800; font-size:0.72rem; padding:0 4px 0 6px; height:100%; outline:none;"' : `onchange="window.atualizarDescontoItemServicoProposta(${idx}, this.value, this.value === 'pct' ? '0' : '0,00')" style="border:none; background:transparent; color:${descColor}; font-weight:800; font-size:0.72rem; padding:0 4px 0 6px; height:100%; cursor:pointer; outline:none;"`}
+                            title="${!podeDescServGrid ? titleSemPermDescServ : 'Tipo de desconto (R$ ou %)'}">
                             <option value="valor" ${descTipoAtual === 'valor' ? 'selected' : ''}>R$</option>
                             <option value="pct" ${descTipoAtual === 'pct' ? 'selected' : ''}>%</option>
                         </select>
@@ -922,7 +967,9 @@
             }
             const temValorTabelaServItem = Boolean(typeof window.itemTemValorNaTabelaPrecos === 'function' && window.itemTemValorNaTabelaPrecos({ codigo: s.codigo, nome: nome, servico: nome, tem_valor_tabela: s.tem_valor_tabela }));
             s.tem_valor_tabela = temValorTabelaServItem;
-            const titleBloqTabelaServ = 'Valor cadastrado na Tabela de Valores. Para alterar o valor, utilize o campo de Desconto.';
+            const ehLivreTabServGrid = (typeof window.usuarioPodeEditarValorTabelaSemSenhaProposta === 'function' && window.usuarioPodeEditarValorTabelaSemSenhaProposta()) || Boolean(s._liberado_senha_gestor);
+            const bloqTabServGrid = Boolean(temValorTabelaServItem && !ehLivreTabServGrid);
+            const titleBloqTabelaServ = 'Valor cadastrado na Tabela de Valores — clique para liberar a edição com a Senha do Gestor Comercial.';
             return `
             <tr style="border-bottom:1px solid #e2e8f0; ${s?._from_aditivo_dinamico ? 'background:#fefce8;' : ''}">
                 <td style="padding:8px 10px; font-weight:600; color:#1e293b;">
@@ -941,10 +988,10 @@
                     ${isFob
                         ? `<input type="text" value="FOB" disabled style="width:115px; padding:4px 6px; border:1px solid #fde68a; background:#fffbeb; border-radius:5px; font-size:0.8rem; text-align:right; font-weight:800; color:#b45309; cursor:not-allowed; ${styleRiscadoServ}">`
                         : `<input type="text" inputmode="numeric" data-serv-unit-input="${idx}" value="${fmtM(vUnit)}"
-                            ${temValorTabelaServItem
-                                ? `readonly data-bloqueado-tabela="1" title="${titleBloqTabelaServ}"`
+                            ${bloqTabServGrid
+                                ? `readonly data-bloqueado-tabela="1" title="${titleBloqTabelaServ}" onclick="window.solicitarSenhaLiberarItemGridProposta('servico', ${idx}, 'valor')"`
                                 : `onfocus="if(typeof window.posicionarCursorFimMoeda==='function') window.posicionarCursorFimMoeda(this);" onclick="if(typeof window.posicionarCursorFimMoeda==='function') window.posicionarCursorFimMoeda(this);" oninput="window.onInputValorItemServicoProposta(${idx}, this)" onchange="window.atualizarItemServicoProposta(${idx}, 'valor', this.value)"`}
-                            style="width:115px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.8rem; text-align:right; font-weight:700; color:${temValorTabelaServItem ? '#475569' : '#0f172a'}; background:${temValorTabelaServItem ? '#f1f5f9' : '#fff'}; ${temValorTabelaServItem ? 'cursor:not-allowed;' : ''} ${styleRiscadoServ}">`
+                            style="width:115px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.8rem; text-align:right; font-weight:700; color:${bloqTabServGrid ? '#475569' : '#0f172a'}; background:${bloqTabServGrid ? '#f1f5f9' : '#fff'}; ${bloqTabServGrid ? 'cursor:pointer;' : ''} ${styleRiscadoServ}">`
                     }
                 </td>
                 <td style="padding:8px 10px; text-align:center;">

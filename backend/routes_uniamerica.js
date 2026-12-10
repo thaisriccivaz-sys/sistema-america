@@ -253,6 +253,7 @@ module.exports = function registerUniAmerica(app, db, authenticateToken, r2, sen
 
     // ── Permissões e Resolução Usuário → Colaborador ───────────────────────────
     function isTopAdmin(u) {
+        if (u && u._simulando_usuario_normal) return false;
         return !!u && (
             u.role === 'Diretoria' ||
             u.role === 'Administrador' ||
@@ -262,6 +263,9 @@ module.exports = function registerUniAmerica(app, db, authenticateToken, r2, sen
     }
 
     async function temPagina(u, pagina) {
+        if (u && u._simulando_usuario_normal) {
+            return pagina === PAGE_MISSOES;
+        }
         if (isTopAdmin(u)) return true;
         const gid = u && u.grupo_permissao_id;
         if (!gid) return false;

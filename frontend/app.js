@@ -34,6 +34,189 @@ let currentUser = null;
 let currentToken = null;
 let currentDocs = [];
 
+window._obterPayloadJwtRealThais = function () {
+    try {
+        const tok = currentToken || window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+        const parts = String(tok).split('.');
+        if (parts.length === 3) {
+            const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+            return JSON.parse(decodeURIComponent(escape(atob(pad))));
+        }
+    } catch (_) {}
+    return null;
+};
+
+window.sincronizarUsuarioConformeModoVisThais = function (baseUserOpcional = null) {
+    const ehRealThais = typeof window.ehContaRealThaisRicci === 'function' && window.ehContaRealThaisRicci();
+    if (!ehRealThais) {
+        const wrap = document.getElementById('topbar-modo-vis-thais-wrap');
+        if (wrap) wrap.style.display = 'none';
+        return currentUser;
+    }
+
+    let realUser = null;
+    try {
+        realUser = JSON.parse(localStorage.getItem('erp_real_user_thais') || 'null');
+    } catch (_) {}
+
+    const candBase = baseUserOpcional || currentUser || window.currentUser;
+    if (candBase && (candBase.role === 'Diretoria' || candBase.role === 'Administrador')) {
+        realUser = Object.assign({}, candBase);
+        localStorage.setItem('erp_real_user_thais', JSON.stringify(realUser));
+    } else if (!realUser) {
+        const jwtPay = window._obterPayloadJwtRealThais() || {};
+        realUser = Object.assign({}, candBase || {}, {
+            id: (candBase && candBase.id) || jwtPay.id || 1,
+            username: (candBase && candBase.username) || jwtPay.username || 'Thais.Ricci',
+            role: jwtPay.role || 'Diretoria',
+            grupo_permissao_id: jwtPay.grupo_permissao_id || (candBase && candBase.grupo_permissao_id) || 19,
+            departamento: jwtPay.departamento || 'Diretoria',
+            grupo_nome: jwtPay.grupo_nome || 'Diretoria'
+        });
+        localStorage.setItem('erp_real_user_thais', JSON.stringify(realUser));
+    }
+
+    const modo = typeof window.obterModoVisualizacaoThais === 'function' ? window.obterModoVisualizacaoThais() : 'admin';
+    if (modo === 'usuario_operacional' || modo === 'usuario_leitura') {
+        const soLeitura = (modo === 'usuario_leitura');
+        currentUser = Object.assign({}, realUser, {
+            role: 'Colaborador',
+            nivel_acesso: 'comum',
+            departamento: 'Comercial',
+            grupo_nome: soLeitura ? 'Somente Leitura' : 'Operacional',
+            _simulando_usuario_normal: true,
+            _modo_visualizacao_teste: modo
+        });
+    } else {
+        currentUser = Object.assign({}, realUser);
+        delete currentUser._simulando_usuario_normal;
+        delete currentUser._modo_visualizacao_teste;
+    }
+    window.currentUser = currentUser;
+    localStorage.setItem('erp_user', JSON.stringify(currentUser));
+    window.atualizarUiModoVisualizacaoThais();
+    return currentUser;
+};
+
+window.atualizarUiModoVisualizacaoThais = function () {
+    const wrap = document.getElementById('topbar-modo-vis-thais-wrap');
+    const btnAdm = document.getElementById('btn-modo-vis-thais-admin');
+    const btnUsr = document.getElementById('btn-modo-vis-thais-user');
+    const selSub = document.getElementById('sel-submodo-vis-thais');
+    const ehRealThais = typeof window.ehContaRealThaisRicci === 'function' && window.ehContaRealThaisRicci();
+    if (!wrap) return;
+    if (!ehRealThais) {
+        wrap.style.display = 'none';
+        const fl = document.getElementById('badge-flutuante-voltar-admin-thais');
+        if (fl) fl.remove();
+        return;
+    }
+    wrap.style.display = 'inline-flex';
+    const modo = typeof window.obterModoVisualizacaoThais === 'function' ? window.obterModoVisualizacaoThais() : 'admin';
+    const ehNormal = (modo !== 'admin');
+    wrap.style.background = ehNormal ? '#fffbeb' : '#f1f5f9';
+    wrap.style.borderColor = ehNormal ? '#f59e0b' : '#cbd5e1';
+
+    if (btnAdm) {
+        btnAdm.style.background = !ehNormal ? '#1e293b' : 'transparent';
+        btnAdm.style.color = !ehNormal ? '#fbbf24' : '#64748b';
+        btnAdm.style.boxShadow = !ehNormal ? '0 1px 4px rgba(15,23,42,0.25)' : 'none';
+    }
+    if (btnUsr) {
+        btnUsr.style.background = ehNormal ? '#d97706' : 'transparent';
+        btnUsr.style.color = ehNormal ? '#ffffff' : '#64748b';
+        btnUsr.style.boxShadow = ehNormal ? '0 1px 4px rgba(217,119,6,0.3)' : 'none';
+    }
+    if (selSub) {
+        selSub.style.display = ehNormal ? 'inline-block' : 'none';
+        if (ehNormal) selSub.value = modo;
+    }
+
+    let fl = document.getElementById('badge-flutuante-voltar-admin-thais');
+    if (ehNormal) {
+        if (!fl) {
+            fl = document.createElement('div');
+            fl.id = 'badge-flutuante-voltar-admin-thais';
+            fl.style.cssText = 'position:fixed; bottom:38px; right:16px; z-index:2147483645; background:#fffbeb; color:#92400e; border:1.5px solid #f59e0b; border-radius:999px; padding:5px 12px; font-size:0.74rem; font-weight:800; box-shadow:0 6px 18px rgba(0,0,0,0.22); display:inline-flex; align-items:center; gap:8px; font-family:Inter,sans-serif;';
+            document.body.appendChild(fl);
+        }
+        const rotSub = modo === 'usuario_leitura' ? 'Só Visualização' : 'Operacional';
+        fl.innerHTML = `
+            <span><i class="ph ph-user"></i> Modo Teste: Usuário Normal (${rotSub})</span>
+            <button type="button" onclick="window.definirModoVisualizacaoThais('admin')"
+                style="background:#1e293b; color:#fbbf24; border:none; border-radius:999px; padding:3px 10px; font-size:0.72rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px; text-transform:none;">
+                <i class="ph ph-crown"></i> Voltar p/ Admin
+            </button>
+        `;
+    } else if (fl) {
+        fl.remove();
+    }
+};
+
+window.definirModoVisualizacaoThais = async function (novoModo) {
+    if (typeof window.ehContaRealThaisRicci !== 'function' || !window.ehContaRealThaisRicci()) return;
+    let modoFinal = String(novoModo || 'admin').trim().toLowerCase();
+    if (!['admin', 'usuario_operacional', 'usuario_leitura'].includes(modoFinal)) {
+        modoFinal = 'admin';
+    }
+    const modoAnterior = window.obterModoVisualizacaoThais();
+    if (modoAnterior === modoFinal) {
+        window.atualizarUiModoVisualizacaoThais();
+        return;
+    }
+    localStorage.setItem('erp_modo_vis_thais', modoFinal);
+    window.sincronizarUsuarioConformeModoVisThais();
+
+    // Limpar estados de popups/banners anteriores para refletir o novo modo imediatamente
+    const stackGestor = document.getElementById('stack-banners-gestor-comercial');
+    if (stackGestor) stackGestor.remove();
+    const modalFerias = document.getElementById('modal-retorno-ferias-escala');
+    if (modalFerias) modalFerias.remove();
+    const popupSenhasThais = document.getElementById('popup-senhas-exclusao-thais');
+    if (popupSenhasThais) popupSenhasThais.remove();
+    if (window._bloqueioOsComercialState) {
+        window._bloqueioOsComercialState.popupAbertoGestor = false;
+        window._bloqueioOsComercialState.fechadoPeloGestorChaves = new Set();
+    }
+    const modalBloqOs = document.getElementById('modal-bloqueio-os-100pct');
+    if (modalBloqOs) modalBloqOs.style.display = 'none';
+
+    window._contextoUsuarioComercial = null;
+    if (typeof window.carregarPermissoesOnline === 'function') {
+        await window.carregarPermissoesOnline();
+    }
+    if (typeof window.carregarContextoUsuarioComercial === 'function') {
+        try { await window.carregarContextoUsuarioComercial(true); } catch (_) {}
+    }
+    if (typeof window.aplicarBloqueioAtendentePropostaContratoDOM === 'function') {
+        try { window.aplicarBloqueioAtendentePropostaContratoDOM(); } catch (_) {}
+    }
+    if (typeof window.aplicarPermissaoDescontoPropostaDOM === 'function') {
+        try { window.aplicarPermissaoDescontoPropostaDOM(); } catch (_) {}
+    }
+    if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
+        try { window.verificarPendenciasBloqueioOsComercial(true); } catch (_) {}
+    }
+
+    // Re-renderizar a aba ativa para aplicar imediatamente travas/botões da tela aberta
+    try {
+        const activeTab = (typeof appOpenTabs !== 'undefined' && Array.isArray(appOpenTabs))
+            ? appOpenTabs.find(t => t.active)
+            : null;
+        if (activeTab && typeof navigateToTab === 'function') {
+            navigateToTab(activeTab.tabId);
+        }
+    } catch (_) {}
+
+    const msgToast = modoFinal === 'admin'
+        ? 'Visualização de Administrador ativada.'
+        : (modoFinal === 'usuario_leitura'
+            ? 'Visualização de Usuário Normal (Só Visualização) ativada.'
+            : 'Visualização de Usuário Normal (Operacional) ativada.');
+    showToast(msgToast, 'success');
+};
+
 // --- FUNÇÃO GLOBAL: GERAR FEEDBACK IA ---
 window.gerarFeedbackIA = async function(formElement) {
     const btn = document.getElementById('btn-gerar-ia');
@@ -269,6 +452,9 @@ document.addEventListener('DOMContentLoaded', () => {
         window.currentToken = currentToken;
         currentUser = JSON.parse(savedUser);
         window.currentUser = currentUser;
+        if (typeof window.sincronizarUsuarioConformeModoVisThais === 'function') {
+            window.sincronizarUsuarioConformeModoVisThais(currentUser);
+        }
 
         const nameEl = document.getElementById('logged-user-name');
         if (nameEl) nameEl.textContent = currentUser.username;
@@ -363,6 +549,9 @@ if (formLogin) {
             localStorage.setItem('erp_token', currentToken);
             localStorage.setItem('erp_user', JSON.stringify(currentUser));
             localStorage.setItem('erp_login_time', Date.now().toString());
+            if (typeof window.sincronizarUsuarioConformeModoVisThais === 'function') {
+                window.sincronizarUsuarioConformeModoVisThais(currentUser);
+            }
             
             // Sync bookmarks with DB
             if (currentUser.page_bookmarks && currentUser.page_bookmarks !== '[]') {
@@ -419,6 +608,8 @@ if (btnLogout) {
         localStorage.removeItem('erp_token');
         localStorage.removeItem('erp_user');
         localStorage.removeItem('erp_login_time');
+        localStorage.removeItem('erp_modo_vis_thais');
+        localStorage.removeItem('erp_real_user_thais');
         window.location.reload();
     });
 }
@@ -492,6 +683,8 @@ if (btnLogout) {
             localStorage.removeItem('erp_token');
             localStorage.removeItem('erp_user');
             localStorage.removeItem('erp_login_time');
+            localStorage.removeItem('erp_modo_vis_thais');
+            localStorage.removeItem('erp_real_user_thais');
             window.location.reload();
         });
     }
@@ -938,24 +1131,73 @@ window.aplicarPermissoesProntuario = function () {
 window.carregarPermissoesOnline = async function () {
     if (!currentUser || !currentToken) return;
 
+    const simulandoUsuarioNormalThais = typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais();
+    const simulandoSoLeituraThais = typeof window.estaSimulandoSomenteLeituraThais === 'function' && window.estaSimulandoSomenteLeituraThais();
+
     // Define quem é super admin e pode ver tudo por padrão (Apenas Diretoria!)
     // Verifica: role do banco, departamento OU nome do grupo de permissão
-    const isTopAdmin = currentUser.role === 'Diretoria'
+    const isTopAdmin = !simulandoUsuarioNormalThais && (
+        currentUser.role === 'Diretoria'
         || currentUser.role === 'Administrador'
         || currentUser.departamento === 'Diretoria'
-        || (currentUser.grupo_nome && currentUser.grupo_nome.toLowerCase() === 'diretoria');
+        || (currentUser.grupo_nome && currentUser.grupo_nome.toLowerCase() === 'diretoria')
+    );
     window.isTopAdmin = isTopAdmin;
 
-    const isThaisRicciUser = Boolean(currentUser && String(currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
+    const isThaisRicciUser = !simulandoUsuarioNormalThais && Boolean(currentUser && String(currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
+
+    if (typeof window.atualizarUiModoVisualizacaoThais === 'function') {
+        window.atualizarUiModoVisualizacaoThais();
+    }
 
     // Remove qualquer display-none forçado das categorias primeiro (exceto Gestão, que depende de ser gestor ou Diretoria)
     document.querySelectorAll('.dept-item').forEach(el => {
         if (el.id === 'dept-item-gestao') {
-            el.style.setProperty('display', (isTopAdmin || isThaisRicciUser) ? 'flex' : 'none', 'important');
+            el.style.setProperty('display', (isTopAdmin || isThaisRicciUser || simulandoUsuarioNormalThais) ? 'flex' : 'none', 'important');
         } else {
             el.style.display = '';
         }
     });
+
+    if (simulandoUsuarioNormalThais) {
+        // Mantém todos os menus visíveis para testes rápidos (Opção A), mas aplica 100% das travas internas de Usuário Comum
+        window._myManagedDeptsGlob = [];
+        window.isColaboradoresParcial = simulandoSoLeituraThais;
+        window.frotaPerms = { gestao: true, manutencao: !simulandoSoLeituraThais };
+        window.estoquePerms = { itens: true, equipamentos: true };
+        window.licencasPerms = { 'america-rental': true, 'attend-ambiental': true, 'brk': true, 'outras-licencas': true };
+        window.isAcademiaLideresAdminFull = false;
+        window.academiaLideresPerms = { isAdmin: false, isNormal: false };
+        window.isUniAmericaAdmin = false;
+        window.uniAmericaPerms = { isAdmin: false, isUsuario: false };
+        window.comercialPadraoPerms = { podeEditar: !simulandoSoLeituraThais, podeVisualizar: true };
+        window.activeUserPerms = {
+            'sac': true,
+            'sac-atribuidos': simulandoSoLeituraThais,
+            'colaboradores': true,
+            'colaboradores-total': !simulandoSoLeituraThais,
+            'colaboradores-parcial': simulandoSoLeituraThais,
+            'comercial-padrao': true,
+            'comercial-padrao-edicao': !simulandoSoLeituraThais,
+            'comercial-padrao-visualizacao': true,
+            'logistica-frota': true,
+            'logistica-frota-manutencao': !simulandoSoLeituraThais,
+            'estoque': true,
+            'estoque-equipamentos': true
+        };
+        document.querySelectorAll('.nav-item').forEach(el => {
+            const tgt = el.getAttribute('data-target');
+            if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs', 'gestao-sorteio'].includes(tgt) || (tgt && tgt.includes('em-breve'))) {
+                el.style.cssText = 'display: none !important;';
+            } else {
+                el.style.display = '';
+            }
+        });
+        if (typeof window.aplicarPermissoesAbasEstoque === 'function') window.aplicarPermissoesAbasEstoque();
+        if (typeof window.aplicarPermissoesAbasLicencas === 'function') window.aplicarPermissoesAbasLicencas();
+        if (typeof window.aplicarPermissoesProntuario === 'function') window.aplicarPermissoesProntuario();
+        return;
+    }
 
     if (isTopAdmin) {
         // Regra fixa solicitada: Ocultar módulos nunca se aplica a liderança da Diretoria.
@@ -1244,13 +1486,17 @@ window.carregarPermissoesOnline = async function () {
                            (gestorNome && meuNome && meuNome.length > 3 && gestorNome === meuNome);
                 });
 
-                if (myManagedDepts.length > 0) isManager = true;
+                if (myManagedDepts.length > 0 && !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) {
+                    isManager = true;
+                }
                 // Salvar para o feedback_gestor.js usar
-                window._myManagedDeptsGlob = myManagedDepts.map(d => d.nome);
+                window._myManagedDeptsGlob = (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+                    ? []
+                    : myManagedDepts.map(d => d.nome);
 
                 const gestaoMenu = document.getElementById('dept-item-gestao');
                 if (gestaoMenu) {
-                    if (isManager || window.isTopAdmin || isThaisRicciUser) {
+                    if (isManager || window.isTopAdmin || isThaisRicciUser || (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) {
                         // Mostra o menu Gestão explicitamente (sobrescreve o display:none do HTML)
                         gestaoMenu.style.setProperty('display', 'flex', 'important');
                     } else {
@@ -1840,7 +2086,7 @@ function navigateTo(target) {
     if (target === 'comercial-enderecos') target = 'comercial-clientes';
     if (target === 'gestao-sorteio') {
         const _usrAtual = String((window.currentUser && window.currentUser.username) || '').trim().toLowerCase();
-        if (_usrAtual !== 'thais.ricci') return;
+        if (_usrAtual !== 'thais.ricci' || (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) return;
     }
     let _abaEhNova = false;
     if (target !== 'login') {
@@ -1970,14 +2216,15 @@ function navigateTo(target) {
         }
         renderAppTabs();
     }
-    const isTopAdmin = currentUser && (
+    const simulandoNormalNav = typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais();
+    const isTopAdmin = !simulandoNormalNav && currentUser && (
         currentUser.role === 'Diretoria'
         || currentUser.role === 'Administrador'
         || currentUser.departamento === 'Diretoria'
         || (currentUser.grupo_nome && currentUser.grupo_nome.toLowerCase() === 'diretoria')
     );
 
-    if (currentUser && !isTopAdmin) {
+    if (currentUser && !isTopAdmin && !simulandoNormalNav) {
         const targetNav = document.querySelector(`.nav-item[data-target="${target}"]`);
         if (targetNav && targetNav.style.display === 'none') {
             alert('Você não tem permissão para acessar esta tela.');
@@ -19831,7 +20078,8 @@ function getNormalizedPageSearchData() {
     for (const [key, obj] of Object.entries(BREADCRUMB_MAP)) {
         if (EXCLUDED_SEARCH_KEYS.has(key)) continue;
         if (key === 'gestao-sorteio') {
-            const _ehThais = Boolean(window.currentUser && String(window.currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
+            const _ehThais = !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+                && Boolean(window.currentUser && String(window.currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
             if (!_ehThais) continue;
         }
         const parts = obj.path.split('→').map(p => p.trim());
@@ -20623,12 +20871,12 @@ window.loadAssinaturasDigitais = async function () {
     if (!container) return;
     
     // Restrição de botões avançados apenas para Thais.Ricci
-    if (window.currentUser && window.currentUser.username === 'Thais.Ricci') {
-        const btnRec = document.getElementById('btn-recuperar-pdfs');
-        const btnCor = document.getElementById('btn-corrigir-falsos');
-        if (btnRec) btnRec.style.display = 'flex';
-        if (btnCor) btnCor.style.display = 'flex';
-    }
+    const ehThaisAssinAdmin = !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+        && Boolean(window.currentUser && String(window.currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
+    const btnRec = document.getElementById('btn-recuperar-pdfs');
+    const btnCor = document.getElementById('btn-corrigir-falsos');
+    if (btnRec) btnRec.style.display = ehThaisAssinAdmin ? 'flex' : 'none';
+    if (btnCor) btnCor.style.display = ehThaisAssinAdmin ? 'flex' : 'none';
     
     container.innerHTML = '<div style="text-align:center;padding:3rem;"><i class="ph ph-circle-notch ph-spin" style="font-size:2.5rem;color:#f503c5;"></i><p style="margin-top:1rem;color:#64748b;">Carregando...</p></div>';
 
@@ -20780,7 +21028,8 @@ window.filtrarAssinaturas = function () {
         return;
     }
 
-    const isThaisRicci = Boolean(window.currentUser && String(window.currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
+    const isThaisRicci = !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+        && Boolean(window.currentUser && String(window.currentUser.username || '').trim().toLowerCase() === 'thais.ricci');
 
     tbody.innerHTML = filtered.map(d => {
         const isSigned = d.assinafy_status === 'Assinado';

@@ -7,6 +7,90 @@
 (function () {
     'use strict';
 
+    /* ── Controle global de Modo de Visualização (exclusivo conta real thais.ricci) ── */
+    function decodificarUsernameJwtReal() {
+        try {
+            const tok = window.currentToken
+                || localStorage.getItem('erp_token')
+                || localStorage.getItem('token')
+                || '';
+            const parts = String(tok).split('.');
+            if (parts.length === 3) {
+                const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+                const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+                const payload = JSON.parse(decodeURIComponent(escape(atob(pad))));
+                if (payload && payload.username) {
+                    return String(payload.username).trim().toLowerCase();
+                }
+            }
+        } catch (_) {}
+        return '';
+    }
+
+    window.ehContaRealThaisRicci = function () {
+        const jwtUser = decodificarUsernameJwtReal();
+        if (jwtUser) return jwtUser === 'thais.ricci';
+        try {
+            const realSaved = JSON.parse(localStorage.getItem('erp_real_user_thais') || 'null');
+            if (realSaved && String(realSaved.username || '').trim().toLowerCase() === 'thais.ricci') {
+                return true;
+            }
+            const u = window.currentUser || JSON.parse(localStorage.getItem('erp_user') || 'null');
+            return Boolean(u && String(u.username || '').trim().toLowerCase() === 'thais.ricci');
+        } catch (_) {
+            return false;
+        }
+    };
+
+    window.obterModoVisualizacaoThais = function () {
+        if (!window.ehContaRealThaisRicci()) return 'admin';
+        try {
+            const m = String(localStorage.getItem('erp_modo_vis_thais') || 'admin').trim().toLowerCase();
+            if (m === 'usuario_operacional' || m === 'usuario_leitura') return m;
+        } catch (_) {}
+        return 'admin';
+    };
+
+    window.estaSimulandoUsuarioNormalThais = function () {
+        return window.ehContaRealThaisRicci() && window.obterModoVisualizacaoThais() !== 'admin';
+    };
+
+    window.estaSimulandoSomenteLeituraThais = function () {
+        return window.ehContaRealThaisRicci() && window.obterModoVisualizacaoThais() === 'usuario_leitura';
+    };
+
+    if (typeof window.fetch === 'function' && !window._fetchModoVisThaisInstalado) {
+        window._fetchModoVisThaisInstalado = true;
+        const _nativeFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+            try {
+                if (window.estaSimulandoUsuarioNormalThais()) {
+                    const urlStr = typeof input === 'string'
+                        ? input
+                        : (input && typeof input.url === 'string' ? input.url : String(input || ''));
+                    const ehApiInterna = urlStr.startsWith('/api/')
+                        || urlStr.startsWith('api/')
+                        || urlStr.includes(window.location.origin + '/api/');
+                    if (ehApiInterna) {
+                        const modoVis = window.obterModoVisualizacaoThais();
+                        const nextInit = Object.assign({}, init || {});
+                        if (typeof Headers !== 'undefined' && nextInit.headers instanceof Headers) {
+                            const hClone = new Headers(nextInit.headers);
+                            hClone.set('X-Modo-Visualizacao-Thais', modoVis);
+                            nextInit.headers = hClone;
+                        } else {
+                            nextInit.headers = Object.assign({}, nextInit.headers || {}, {
+                                'X-Modo-Visualizacao-Thais': modoVis
+                            });
+                        }
+                        return _nativeFetch(input, nextInit);
+                    }
+                }
+            } catch (_) {}
+            return _nativeFetch(input, init);
+        };
+    }
+
     function escHtml(s) {
         return String(s ?? '')
             .replace(/&/g, '&amp;')
@@ -288,6 +372,9 @@
     }
 
     function ehUsuarioThaisRicci() {
+        if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
+            return false;
+        }
         try {
             let uObj = window.currentUser || (typeof currentUser !== 'undefined' ? currentUser : null);
             if (!uObj) {

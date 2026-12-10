@@ -25,7 +25,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-    <script src="senha_mascara_x.js?v=20261204v1"></script>
+    <script src="senha_mascara_x.js?v=20261210v1"></script>
     <script src="filenames_utf8.js?v=20261202v2"></script>
     <script src="btn_salvar_loading.js?v=20261202v1"></script>
     <script src="miniatura_anexos.js?v=20261207v1"></script>
@@ -38,13 +38,13 @@
     <meta name="apple-mobile-web-app-title" content="Liderança AR">
     <script src="experiencia.js?v=20261117v1" defer></script>
     <script src="entregas.js" defer></script>
-    <script src="resumo_rota.js?v=20261117v3" defer></script>
+    <script src="resumo_rota.js?v=20261210v1" defer></script>
     <script src="mtr.js" defer></script>
     <script src="rh_agenda.js?v=1778869020176" defer></script>
     <script src="notificacoes.js?v=20261208v1" defer></script>
     <script src="rota_sucesso.js?v=20260825v9" defer></script>
-    <script src="estoque.js?v=20261209v1" defer></script>
-    <script src="chamados.js?v=20260730v1" defer></script>
+    <script src="estoque.js?v=20261210v1" defer></script>
+    <script src="chamados.js?v=20261210v1" defer></script>
     <script src="controlid.js" defer></script>
     <script src="recibos.js?v=20261204v1" defer></script>
     <script src="fechamento.js?v=20261201v1" defer></script>
@@ -694,6 +694,25 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                     </div>
                 </div>
                 <div class="topbar-user">
+                    <!-- Alternador de Visualização (Exclusivo Thais.Ricci) -->
+                    <div id="topbar-modo-vis-thais-wrap" style="display:none; align-items:center; gap:4px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:999px; padding:3px 5px; margin-right:8px;">
+                        <button type="button" id="btn-modo-vis-thais-admin" onclick="window.definirModoVisualizacaoThais('admin')"
+                            title="Visualização de Administrador (vê tudo e sem travas)"
+                            style="border:none; border-radius:999px; padding:4px 10px; font-size:0.74rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:all 0.15s; text-transform:none;">
+                            <i class="ph ph-crown"></i> <span>Administrador</span>
+                        </button>
+                        <button type="button" id="btn-modo-vis-thais-user" onclick="window.definirModoVisualizacaoThais('usuario_operacional')"
+                            title="Visualização de Usuário Normal (aplica todos os bloqueios e senhas de usuário comum)"
+                            style="border:none; border-radius:999px; padding:4px 10px; font-size:0.74rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:all 0.15s; text-transform:none;">
+                            <i class="ph ph-user"></i> <span>Usuário Normal</span>
+                        </button>
+                        <select id="sel-submodo-vis-thais" onchange="window.definirModoVisualizacaoThais(this.value)"
+                            title="Nível do Usuário Normal nas telas com 2 perfis (Colaboradores, Padrão e SAC)"
+                            style="display:none; border:1px solid #f59e0b; background:#fffbeb; color:#92400e; border-radius:999px; padding:2px 8px; font-size:0.71rem; font-weight:700; cursor:pointer; outline:none; text-transform:none;">
+                            <option value="usuario_operacional">Operacional</option>
+                            <option value="usuario_leitura">Só Visualização</option>
+                        </select>
+                    </div>
                     <div class="user-info">
                         <span id="logged-user-name">Usuário</span>
                     </div>
@@ -7063,25 +7082,25 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="clientes_itinerantes.js?v=1778869020176"></script>
     <script src="multas_logistica.js?v=20261114v1"></script>
     <script src="multas_monaco.js?v=1778869020176"></script>
-    <script src="equipes.js?v=1787064033000"></script>
+    <script src="equipes.js?v=20261210v1"></script>
     <script src="frota.js?v=20261202v1"></script>
-    <script src="sac.js?v=20261202v1"></script>
+    <script src="sac.js?v=20261210v1"></script>
     <script src="logistica_senhas.js?v=20260801v1"></script>
     <script src="administrativo_senhas.js?v=20260731v10"></script>
     <script src="protocolos.js?v=2"></script>
     <script src="credenciamento.js?v=20261202v1"></script>
     <script src="comercial_credenciamento.js?v=20261126v2"></script>
-    <script src="proposta.js?v=20261210v2"></script>
+    <script src="proposta.js?v=20261210v3"></script>
     <script src="proposta_dias_produto.js?v=20261209v1"></script>
     <script src="proposta_zonas.js?v=20261208v1"></script>
     <script src="comercial_eventos.js?v=20261102v1"></script>
-    <script src="proposta_servicos.js?v=20261208v1"></script>
+    <script src="proposta_servicos.js?v=20261210v1"></script>
     <script src="comercial_boxes.js?v=20261209v1"></script>
-    <script src="comercial_comissao.js?v=12"></script>
+    <script src="comercial_comissao.js?v=20261210v1"></script>
     <script src="comercial_dashboard.js?v=20261204v1"></script>
     <script src="comercial_relatorios.js?v=20261208v1"></script>
-    <script src="comercial_os.js?v=20261209v1"></script>
-    <script src="comercial_aprovacao.js?v=20261126v7"></script>
+    <script src="comercial_os.js?v=20261210v1"></script>
+    <script src="comercial_aprovacao.js?v=20261210v1"></script>
     <script src="comercial_padrao.js?v=20261207v4"></script>
     <script src="logistica_dashboard.js?v=1778869020176"></script>
     <script src="logistica_sinistros.js?v=20261202v1"></script>
@@ -7095,11 +7114,11 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="rota_redonda.js?v=20261208v2"></script>
-    <script src="sorteio_gestao.js?v=20261201v1"></script>
+    <script src="sorteio_gestao.js?v=20261210v1"></script>
     <script src="senhas_exclusao.js?v=20261202v3"></script>
-    <script src="app.js?v=20261209v4"></script>
+    <script src="app.js?v=20261210v1"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
-    <script src="testes_candidatos.js?v=1787088722966"></script>
+    <script src="testes_candidatos.js?v=20261210v1"></script>
     <!-- Global Scroll-to-Top Button -->
     <button id="global-scroll-top" onclick="window.scrollTo({top:0, behavior:'smooth'})"
         style="position:fixed; bottom:30px; right:30px; width:45px; height:45px; border-radius:50%; background:var(--primary-color, #0f172a); color:#fff; border:none; box-shadow:0 4px 10px rgba(0,0,0,0.3); justify-content:center; align-items:center; transition: opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1); z-index:9000; display:none; opacity:0; cursor:pointer;"

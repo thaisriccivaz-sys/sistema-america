@@ -350,7 +350,8 @@ ${c.resultado_teste ? `<div style="background:${c.resultado_teste === 'Aprovado'
         const uStr = localStorage.getItem('erp_user');
         if (uStr) {
             const u = JSON.parse(uStr);
-            if (u.departamento === 'RH' || u.username === 'Thais.Ricci') _podeExcluir = true;
+            const simNormalTc = typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais();
+            if (!simNormalTc && (u.departamento === 'RH' || u.username === 'Thais.Ricci')) _podeExcluir = true;
         }
     } catch(e) {}
     const ct = (c.tipo||"").includes("Motorista")?"#2563eb":"#d97706";

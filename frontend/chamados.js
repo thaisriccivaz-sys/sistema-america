@@ -18,6 +18,9 @@ function _token() {
 }
 
 function _isAdmin() {
+    if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
+        return false;
+    }
     const userStr = localStorage.getItem('erp_user') || localStorage.getItem('user');
     if (!userStr) return false;
     try {

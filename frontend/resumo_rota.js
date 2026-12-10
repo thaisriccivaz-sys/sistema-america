@@ -592,6 +592,9 @@ function _rrAuthHeaders() {
 // ══════════════════════════════════════════════════════════════
 window._rrIsThaisRicci = function() {
     try {
+        if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
+            return false;
+        }
         const u = window.currentUser || JSON.parse(localStorage.getItem('erp_user') || '{}');
         const un = String(u.username || u.login || '').toLowerCase().trim();
         const nm = String(u.nome || '').toLowerCase().trim();

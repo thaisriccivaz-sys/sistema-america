@@ -114,6 +114,10 @@ module.exports = function registerComercialPadraoRoutes(app, db, authenticateTok
     async function obterPermissoesPadraoUsuario(req) {
         if (!req || !req.user) return { podeVisualizar: false, podeEditar: false };
         const u = req.user;
+        if (u._simulando_usuario_normal) {
+            const soLeitura = u._modo_visualizacao_teste === 'usuario_leitura';
+            return { podeVisualizar: true, podeEditar: !soLeitura };
+        }
         let userRow = null;
         if (u.id) {
             try {

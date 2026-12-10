@@ -115,6 +115,9 @@
             if (topNameEl && topNameEl.textContent) {
                 candidatos.push(topNameEl.textContent);
             }
+            if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
+                return false;
+            }
             return candidatos.some(c => {
                 const n = normStr(c);
                 if (!n) return false;

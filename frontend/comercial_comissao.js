@@ -1113,7 +1113,8 @@
         const depto = (u.departamento || '').toLowerCase();
         const perms = window.activeUserPerms || {};
         const temPermComissao = !!perms['comercial-comissao'];
-        const ehThais = username === 'thais.ricci';
+        const ehThais = !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+            && username === 'thais.ricci';
         const ehProcessos = depto.includes('processo') || depto === 'processos';
         if (ehThais || (temPermComissao && ehProcessos)) {
             btn.style.display = '';
