@@ -45453,7 +45453,7 @@ db.run(`CREATE TABLE IF NOT EXISTS comercial_contratos_anexos (
        )
        WHERE TRIM(COALESCE(numero_os, '')) != ''
          AND TRIM(COALESCE(os_enviada_logistica_em, '')) = ''
-         AND UPPER(TRIM(COALESCE(status_os, ''))) NOT IN ('', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'OS ESTORNADA', 'ESTORNADA', 'CANCELADA')`,
+         AND UPPER(TRIM(COALESCE(status_os, ''))) NOT IN ('', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'ADIANTAMENTO DE OS', 'AGUARDANDO PAGAMENTO', 'OS ESTORNADA', 'ESTORNADA', 'CANCELADA')`,
       () => {}
     );
   });
@@ -45461,6 +45461,11 @@ db.run(`CREATE TABLE IF NOT EXISTS comercial_contratos_anexos (
   db.run("ALTER TABLE propostas ADD COLUMN contrato_expirado_em TEXT", () => {});
   db.run("ALTER TABLE propostas ADD COLUMN contrato_expirado_periodo_anterior TEXT", () => {});
   db.run("ALTER TABLE propostas ADD COLUMN assinafy_id_cancelado_expiracao TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN data_pagamento_pix_1 TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN data_pagamento_pix_2 TEXT", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN contrato_assinado_liberado_ts INTEGER DEFAULT 0", () => {});
+  db.run("ALTER TABLE propostas ADD COLUMN contrato_assinado_liberado_em TEXT", () => {});
+  db.run("ALTER TABLE comercial_contratos_anexos ADD COLUMN confirmado_nao_agendamento INTEGER DEFAULT 0", () => {});
   db.run(`CREATE TABLE IF NOT EXISTS comercial_os_bloqueio_justificativas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     proposta_id INTEGER NOT NULL,
@@ -45829,8 +45834,15 @@ async function reverterStatusAditivoAdicionadoQuandoConcluido(aditivoRow, autorL
   }
 }
 
-function avaliarComprovantePagamentoObrigatorioServer(prop, anexosRows = []) {
-  if (!prop) return { exige: false, eh5050: false, qtdExigida: 0, qtdAnexada: 0, ok: true, emAlerta3Dias: false, diasAteInicio: null };
+function avaliarComprovantePagamentoObrigatorioServer(prop, anexosRows = [], hojeIsoOverride = '') {
+  if (!prop) {
+    return {
+      exige: false, eh100: false, eh5050: false, qtdExigida: 0, qtdAnexada: 0,
+      temSlot1: true, temSlot2: true, ok: true,
+      dtVenc1: '', dtVenc2: '', slot1Vencido: false, slot2Vencido: false, temAlgumVencido: false,
+      emAlerta3Dias: false, diasAteInicio: null
+    };
+  }
   const condNorm = String(prop.condicao_pagamento || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toUpperCase().replace(/\s+/g, ' ').trim();
@@ -45840,29 +45852,90 @@ function avaliarComprovantePagamentoObrigatorioServer(prop, anexosRows = []) {
   const qtdExigida = eh5050 ? 2 : (eh100 ? 1 : 0);
 
   const lista = Array.isArray(anexosRows) ? anexosRows : [];
+  // Conta exclusivamente anexos enviados pelo botão específico de Comprovante de Pagamento
   const comprovantes = lista.filter(a => {
     if (!a || a.automatico) return false;
     const cat = String(a.categoria_anexo || '').trim().toLowerCase();
-    const tit = String(a.titulo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    return cat.startsWith('comprovante_pagamento') || tit.includes('comprovante');
+    return cat === 'comprovante_pagamento' || cat === 'comprovante_pagamento_1' || cat === 'comprovante_pagamento_2';
   });
-  const temSlot1 = comprovantes.some(a => String(a.categoria_anexo || '').trim() === 'comprovante_pagamento_1' || /50%\s*reserva/i.test(String(a.titulo || '')));
-  const temSlot2 = comprovantes.some(a => String(a.categoria_anexo || '').trim() === 'comprovante_pagamento_2' || /antes\s+da\s+entrega/i.test(String(a.titulo || '')));
-  const qtdAnexada = comprovantes.length;
-  const ok = !exige ? true : (eh5050 ? ((temSlot1 && temSlot2) || qtdAnexada >= 2) : qtdAnexada >= 1);
+  const compSlot1 = comprovantes.filter(a => String(a.categoria_anexo || '').trim().toLowerCase() === 'comprovante_pagamento_1');
+  const compSlot2 = comprovantes.filter(a => String(a.categoria_anexo || '').trim().toLowerCase() === 'comprovante_pagamento_2');
+  const compUnicos = comprovantes.filter(a => String(a.categoria_anexo || '').trim().toLowerCase() === 'comprovante_pagamento');
+
+  const temSlot1 = !exige ? true : (eh5050 ? (compSlot1.length > 0 || compUnicos.length >= 1) : comprovantes.length >= 1);
+  const temSlot2 = !exige ? true : (eh5050 ? (compSlot2.length > 0 || compUnicos.length >= 2) : true);
+  const qtdAnexada = !exige ? comprovantes.length : (eh5050 ? ((temSlot1 ? 1 : 0) + (temSlot2 ? 1 : 0)) : (temSlot1 ? 1 : 0));
+  const ok = !exige ? true : (eh5050 ? (temSlot1 && temSlot2) : temSlot1);
+
+  const hojeIso = (hojeIsoOverride && /^\d{4}-\d{2}-\d{2}$/.test(hojeIsoOverride))
+    ? hojeIsoOverride
+    : new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
   let diasAteInicio = null;
-  const perIni = String(prop.periodo_inicio || '').trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(perIni)) {
-    const hojeIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const dtIni = new Date(perIni.slice(0, 10) + 'T00:00:00Z');
+  const perIni = String(prop.periodo_inicio || '').trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(perIni)) {
+    const dtIni = new Date(perIni + 'T00:00:00Z');
     const dtHj = new Date(hojeIso + 'T00:00:00Z');
     if (!isNaN(dtIni.getTime()) && !isNaN(dtHj.getTime())) {
       diasAteInicio = Math.round((dtIni.getTime() - dtHj.getTime()) / 86400000);
     }
   }
-  const emAlerta3Dias = Boolean(exige && !ok && diasAteInicio !== null && diasAteInicio <= 3);
-  return { exige, eh5050, qtdExigida, qtdAnexada, temSlot1, temSlot2, ok, diasAteInicio, emAlerta3Dias };
+
+  const dtPag1Raw = String(prop.data_pagamento_pix_1 || '').trim().slice(0, 10);
+  const dtPag2Raw = String(prop.data_pagamento_pix_2 || '').trim().slice(0, 10);
+  const dtVenc1 = /^\d{4}-\d{2}-\d{2}$/.test(dtPag1Raw) ? dtPag1Raw : (/^\d{4}-\d{2}-\d{2}$/.test(perIni) ? perIni : '');
+  const dtVenc2 = eh5050 ? (/^\d{4}-\d{2}-\d{2}$/.test(dtPag2Raw) ? dtPag2Raw : dtVenc1) : '';
+
+  const slot1Vencido = Boolean(exige && !temSlot1 && dtVenc1 && dtVenc1 <= hojeIso);
+  const slot2Vencido = Boolean(eh5050 && !temSlot2 && dtVenc2 && dtVenc2 <= hojeIso);
+  const temAlgumVencido = Boolean(slot1Vencido || slot2Vencido);
+
+  const emAlerta3Dias = Boolean(exige && !ok && (temAlgumVencido || (diasAteInicio !== null && diasAteInicio <= 3)));
+  return {
+    exige, eh100, eh5050, qtdExigida, qtdAnexada, temSlot1, temSlot2, ok,
+    dtVenc1, dtVenc2, slot1Vencido, slot2Vencido, temAlgumVencido,
+    diasAteInicio, emAlerta3Dias
+  };
+}
+
+async function sincronizarStatusOsComComprovantePixServer(propId, autorOpcional = 'Sistema') {
+  const idNum = Number(propId);
+  if (!idNum) return null;
+  const [propRow, anexosRows] = await Promise.all([
+    new Promise((resolve) => db.get('SELECT * FROM propostas WHERE id = ?', [idNum], (e, r) => resolve(r || null))),
+    new Promise((resolve) => db.all('SELECT id, proposta_id, titulo, categoria_anexo, r2_key, file_path FROM comercial_contratos_anexos WHERE proposta_id = ?', [idNum], (e, r) => resolve(Array.isArray(r) ? r : [])))
+  ]);
+  if (!propRow || !propostaPossuiOsAtivaServer(propRow)) return null;
+
+  const checkPix = avaliarComprovantePagamentoObrigatorioServer(propRow, anexosRows);
+  const stAtualRaw = String(propRow.status_os || '').trim();
+  const stAtualNorm = stAtualRaw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  const jaEnviadaLog = osComercialEfetivamenteEnviadaLogisticaServer(propRow);
+
+  let novoStatus = '';
+  if (checkPix.exige && !checkPix.ok) {
+    if (stAtualNorm !== 'ADIANTAMENTO DE OS') {
+      novoStatus = 'ADIANTAMENTO DE OS';
+    }
+  } else if (checkPix.ok && (stAtualNorm === 'ADIANTAMENTO DE OS' || stAtualNorm === 'AGUARDANDO PAGAMENTO')) {
+    novoStatus = jaEnviadaLog ? 'ENVIADO PARA LOGÍSTICA' : 'EM ELABORAÇÃO';
+  }
+
+  if (!novoStatus) {
+    return { status_os: stAtualRaw, mudou: false, ja_enviada_logistica: jaEnviadaLog };
+  }
+
+  const agoraBrStr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+  await new Promise((resolve) => {
+    db.run('UPDATE propostas SET status_os = ?, atualizado_em = ? WHERE id = ?', [novoStatus, agoraBrStr, idNum], () => resolve());
+  });
+  db.run(
+    `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+     VALUES (?, 'Proposta', ?, 'Situação da OS (Comprovante PIX)', ?, ?, '{"_origem_log":"os_comercial"}')`,
+    [autorOpcional || 'Sistema', idNum, stAtualRaw || '—', novoStatus],
+    () => {}
+  );
+  return { status_os: novoStatus, mudou: true, ja_enviada_logistica: jaEnviadaLog };
 }
 
 const uploadAnexosContratoMem = multer({
@@ -46041,10 +46114,16 @@ app.post('/api/propostas/:id/anexos-contrato', authenticateToken, uploadAnexosCo
     const propId = Number(req.params.id);
     if (!propId) return res.status(400).json({ error: 'ID do contrato inválido.' });
 
+    const categoriaAnexoReq = req.body && typeof req.body.categoria_anexo === 'string' ? req.body.categoria_anexo.trim() : '';
+    const ehUploadComprovantePix = ['comprovante_pagamento', 'comprovante_pagamento_1', 'comprovante_pagamento_2'].includes(categoriaAnexoReq.toLowerCase());
+    if (ehUploadComprovantePix && String(req.body?.confirmado_nao_agendamento || '') !== '1') {
+      return res.status(400).json({ error: 'Marque a confirmação "Confirmo que o comprovante não é agendamento e corresponde ao valor acordado" antes de anexar o comprovante de pagamento.' });
+    }
+
     const propCheckOs = await new Promise((resolve) => {
       db.get('SELECT id, numero_os, status_os FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
     });
-    if (propostaPossuiOsAtivaServer(propCheckOs)) {
+    if (!ehUploadComprovantePix && propostaPossuiOsAtivaServer(propCheckOs)) {
       return res.status(400).json({ error: `Este contrato possui a OS Nº ${propCheckOs.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro.` });
     }
 
@@ -46065,7 +46144,6 @@ app.post('/api/propostas/:id/anexos-contrato', authenticateToken, uploadAnexosCo
       } catch (_) {}
     }
     const tituloUnico = req.body && typeof req.body.titulo === 'string' ? req.body.titulo.trim() : '';
-    const categoriaAnexoReq = req.body && typeof req.body.categoria_anexo === 'string' ? req.body.categoria_anexo.trim() : '';
 
     const agoraBr = new Date(new Date().getTime() - 3 * 60 * 60 * 1000);
     const yyyy = agoraBr.getUTCFullYear();
@@ -46115,16 +46193,16 @@ app.post('/api/propostas/:id/anexos-contrato', authenticateToken, uploadAnexosCo
 
       const newId = await new Promise((resolve, reject) => {
         db.run(
-          `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, criado_por, criado_em, atualizado_em)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [propId, tituloAnexo, nomeOriginal, mimeType, tamanho, savedR2Key, savedLocalPath, categoriaAnexoReq, autor, agoraSql, agoraSql],
+          `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, confirmado_nao_agendamento, criado_por, criado_em, atualizado_em)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [propId, tituloAnexo, nomeOriginal, mimeType, tamanho, savedR2Key, savedLocalPath, categoriaAnexoReq, ehUploadComprovantePix ? 1 : 0, autor, agoraSql, agoraSql],
           function(errIns) {
             if (errIns) return reject(errIns);
             resolve(this.lastID);
           }
         );
       });
-      inseridos.push({ id: newId, titulo: tituloAnexo, nome_arquivo: nomeOriginal, mime_type: mimeType, tamanho, categoria_anexo: categoriaAnexoReq });
+      inseridos.push({ id: newId, titulo: tituloAnexo, nome_arquivo: nomeOriginal, mime_type: mimeType, tamanho, categoria_anexo: categoriaAnexoReq, confirmado_nao_agendamento: ehUploadComprovantePix ? 1 : 0 });
     }
 
     if (inseridos.length > 0) {
@@ -46137,14 +46215,19 @@ app.post('/api/propostas/:id/anexos-contrato', authenticateToken, uploadAnexosCo
       );
     }
 
+    let syncOsPix = null;
+    if (ehUploadComprovantePix && inseridos.length > 0) {
+      syncOsPix = await sincronizarStatusOsComComprovantePixServer(propId, autor).catch(() => null);
+    }
+
     const todosAnexos = await new Promise((resolve) => {
       db.all(
-        'SELECT id, proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, criado_por, criado_em, atualizado_em FROM comercial_contratos_anexos WHERE proposta_id = ? ORDER BY id ASC',
+        'SELECT id, proposta_id, titulo, nome_arquivo, mime_type, tamanho, r2_key, file_path, categoria_anexo, confirmado_nao_agendamento, criado_por, criado_em, atualizado_em FROM comercial_contratos_anexos WHERE proposta_id = ? ORDER BY id ASC',
         [propId],
         (e, r) => resolve(Array.isArray(r) ? r : [])
       );
     });
-    res.json({ success: true, anexos: todosAnexos, inseridos });
+    res.json({ success: true, anexos: todosAnexos, inseridos, sync_os_pix: syncOsPix });
   } catch (e) {
     console.error('[CONTRATOS_ANEXOS] Erro no upload de anexos:', e);
     res.status(500).json({ error: e.message || 'Erro ao anexar documento(s) ao contrato.' });
@@ -46315,28 +46398,30 @@ app.delete('/api/propostas/:id/anexos-contrato/:anexoId', authenticateToken, asy
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
     const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
 
-    const propCheckDel = await new Promise((resolve) => {
-      db.get('SELECT id, numero_os, status_os FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
-    });
-    if (propostaPossuiOsAtivaServer(propCheckDel)) {
+    const [propCheckDel, row] = await Promise.all([
+      new Promise((resolve) => db.get('SELECT id, numero_os, status_os FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null))),
+      new Promise((resolve) => db.get('SELECT * FROM comercial_contratos_anexos WHERE id = ? AND proposta_id = ?', [anexoId, propId], (e, r) => resolve(r || null)))
+    ]);
+    if (!row) return res.status(404).json({ error: 'Anexo não encontrado.' });
+    const ehCompDel = ['comprovante_pagamento', 'comprovante_pagamento_1', 'comprovante_pagamento_2'].includes(String(row.categoria_anexo || '').trim().toLowerCase());
+    if (!ehCompDel && propostaPossuiOsAtivaServer(propCheckDel)) {
       return res.status(400).json({ error: `Este contrato possui a OS Nº ${propCheckDel.numero_os} ativa e nenhuma informação pode ser editada. Estorne a OS primeiro.` });
     }
 
-    db.get('SELECT * FROM comercial_contratos_anexos WHERE id = ? AND proposta_id = ?', [anexoId, propId], (errG, row) => {
-      if (errG) return res.status(500).json({ error: errG.message });
-      if (!row) return res.status(404).json({ error: 'Anexo não encontrado.' });
-
-      // REGRA OBRIGATÓRIA GEMINI.md: NUNCA apagar o arquivo do Cloudflare R2 (mantém row.r2_key intacto no R2)
-      db.run('DELETE FROM comercial_contratos_anexos WHERE id = ? AND proposta_id = ?', [anexoId, propId], function(errDel) {
-        if (errDel) return res.status(500).json({ error: errDel.message });
-        const descLog = row.titulo ? `${row.titulo} (${row.nome_arquivo})` : row.nome_arquivo;
-        db.run(
-          `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
-           VALUES (?, 'Proposta', ?, 'Anexo do Contrato (Removido)', ?, 'Removido da lista', '{"_origem_log":"contrato"}')`,
-          [autor, propId, descLog]
-        );
-        res.json({ success: true });
-      });
+    // REGRA OBRIGATÓRIA GEMINI.md: NUNCA apagar o arquivo do Cloudflare R2 (mantém row.r2_key intacto no R2)
+    db.run('DELETE FROM comercial_contratos_anexos WHERE id = ? AND proposta_id = ?', [anexoId, propId], async function(errDel) {
+      if (errDel) return res.status(500).json({ error: errDel.message });
+      const descLog = row.titulo ? `${row.titulo} (${row.nome_arquivo})` : row.nome_arquivo;
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
+         VALUES (?, 'Proposta', ?, 'Anexo do Contrato (Removido)', ?, 'Removido da lista', '{"_origem_log":"contrato"}')`,
+        [autor, propId, descLog]
+      );
+      let syncOsPix = null;
+      if (ehCompDel) {
+        syncOsPix = await sincronizarStatusOsComComprovantePixServer(propId, autor).catch(() => null);
+      }
+      res.json({ success: true, sync_os_pix: syncOsPix });
     });
   } catch (e) {
     res.status(500).json({ error: e.message || 'Erro ao excluir anexo.' });
@@ -48088,6 +48173,7 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
         }
       }
 
+      const agoraTsFis = Date.now();
       await new Promise((resolve, reject) => {
         db.run(
           `UPDATE propostas
@@ -48097,10 +48183,12 @@ app.post('/api/propostas/:id/upload-pdf-assinatura-contrato', authenticateToken,
                contrato_fisico_assinado_em = ?,
                situacao_contrato = 'CONTRATO ASSINADO',
                contrato_expirado_sem_assinatura = 0,
+               contrato_assinado_liberado_ts = CASE WHEN COALESCE(contrato_assinado_liberado_ts, 0) > 0 THEN contrato_assinado_liberado_ts ELSE ? END,
+               contrato_assinado_liberado_em = COALESCE(NULLIF(TRIM(contrato_assinado_liberado_em), ''), ?),
                aprovado_em = COALESCE(aprovado_em, ?),
                atualizado_em = ?
            WHERE id = ?`,
-          [savedR2Key, nomeOriginal, agoraSql, agoraSql, agoraSql, propId],
+          [savedR2Key, nomeOriginal, agoraSql, agoraTsFis, agoraSql, agoraSql, agoraSql, propId],
           (errUp) => errUp ? reject(errUp) : resolve()
         );
       });
@@ -48373,7 +48461,7 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
         });
       }
 
-      // Validação obrigatória do(s) comprovante(s) de pagamento PIX no quadro Anexos
+      // Avaliação de comprovante(s) PIX: permite gerar OS sem comprovante, nascendo como ADIANTAMENTO DE OS quando pendente
       const anexosRows = await new Promise((resolveAnx) => {
         db.all(
           'SELECT id, titulo, categoria_anexo, r2_key, file_path FROM comercial_contratos_anexos WHERE proposta_id = ?',
@@ -48382,12 +48470,7 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
         );
       });
       const checkPix = avaliarComprovantePagamentoObrigatorioServer(prop, anexosRows);
-      if (checkPix.exige && !checkPix.ok) {
-        const msgPix = checkPix.eh5050
-          ? `Para a condição "${prop.condicao_pagamento}", é obrigatório anexar os 2 comprovantes (50% Reserva e 50% Antes da Entrega) no quadro Anexos antes de gerar a OS (${checkPix.qtdAnexada}/2 anexado(s)).`
-          : `Para a condição "${prop.condicao_pagamento}", é obrigatório anexar o Comprovante de Pagamento PIX no quadro Anexos antes de gerar a OS.`;
-        return res.status(400).json({ error: msgPix, codigo_bloqueio: 'FALTA_COMPROVANTE_PIX' });
-      }
+      const statusInicialPorPix = (checkPix.exige && !checkPix.ok) ? 'ADIANTAMENTO DE OS' : 'EM ELABORAÇÃO';
 
       const agora = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
       const dataHojeIso = agora.substring(0, 10);
@@ -48437,7 +48520,7 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
 
         const analiseAd = analisarNaturezaAditivoServer(prop, baseCt);
         const tipoOpAditivo = analiseAd.tipoOsAditivo;
-        const statusInicial = 'EM ELABORAÇÃO';
+        const statusInicial = statusInicialPorPix;
         let parsedDadosAd = {};
         try { parsedDadosAd = JSON.parse(prop.os_comercial_dados_json || '{}') || {}; } catch (_) { parsedDadosAd = {}; }
         parsedDadosAd.enviada_logistica = false;
@@ -48545,7 +48628,7 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
 
       resolverNumeroOsFixoDoContrato((numFixoExistente) => {
         const prosseguirGravacaoOs = (numOsParaGravar) => {
-          const statusInicial = 'EM ELABORAÇÃO';
+          const statusInicial = statusInicialPorPix;
           const resolverTipoOsComercialDoContrato = (propRow) => {
             const tipoCtr = String(propRow?.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
             if (tipoCtr === 'LIMPA FOSSA' || tipoCtr.startsWith('LIMPA FOSSA')) return 'Limpa fossa';
@@ -48883,22 +48966,82 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
     const b = req.body || {};
     const agora = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
 
-    db.get('SELECT * FROM propostas WHERE id = ?', [propId], (errP, prop) => {
+    db.get('SELECT * FROM propostas WHERE id = ?', [propId], async (errP, prop) => {
       if (errP) return res.status(500).json({ error: errP.message });
       if (!prop) return res.status(404).json({ error: 'OS não encontrada.' });
 
-      const novoStatusOs = b.status_os !== undefined ? String(b.status_os || 'EM ELABORAÇÃO').trim() : (prop.status_os || 'EM ELABORAÇÃO');
-      const stNovNormEnv = String(novoStatusOs || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const anexosRowsOsPatch = await new Promise((resAnx) => {
+        db.all('SELECT id, proposta_id, titulo, categoria_anexo, r2_key, file_path FROM comercial_contratos_anexos WHERE proposta_id = ?', [propId], (eA, rA) => resAnx(Array.isArray(rA) ? rA : []));
+      });
+      const checkPixOsPatch = avaliarComprovantePagamentoObrigatorioServer(prop, anexosRowsOsPatch);
+
+      let novoStatusOs = b.status_os !== undefined ? String(b.status_os || 'EM ELABORAÇÃO').trim() : (prop.status_os || 'EM ELABORAÇÃO');
+      let stNovNormEnv = String(novoStatusOs || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const envAntStr = String(prop.os_enviada_logistica_em || '').trim();
+      const solicitouEnvioLogisticaAgora = Boolean(b.acao_enviar_logistica) || (!envAntStr && stNovNormEnv === 'ENVIADO PARA LOGISTICA');
+      const novoTipoOpOs = b.os_tipo_operacao !== undefined ? String(b.os_tipo_operacao || prop.os_tipo_operacao || 'Envio').trim() : (prop.os_tipo_operacao || 'Envio');
+
+      let novosDadosOsComercialJson = b.os_comercial_dados_json !== undefined
+        ? (typeof b.os_comercial_dados_json === 'string' ? b.os_comercial_dados_json : JSON.stringify(b.os_comercial_dados_json || {}))
+        : (prop.os_comercial_dados_json || '');
+
+      if (solicitouEnvioLogisticaAgora) {
+        const hojeIsoEnvCheck = agora.substring(0, 10);
+        let dadosCheckDt = {};
+        try { dadosCheckDt = JSON.parse(novosDadosOsComercialJson || '{}') || {}; } catch (_) { dadosCheckDt = {}; }
+        const tipoOpNormDt = String(novoTipoOpOs || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+        const datasInvalidas = [];
+        const fmtBrDt = (iso) => String(iso).slice(0, 10).split('-').reverse().join('/');
+        if (tipoOpNormDt === 'ALTERACAO DE MANUTENCAO') {
+          const dtFreqChk = String(dadosCheckDt.data_inicio_nova_frequencia || dadosCheckDt.data_entrega || '').trim().slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(dtFreqChk) && dtFreqChk < hojeIsoEnvCheck) {
+            datasInvalidas.push(`Data de Início da Nova Frequência (${fmtBrDt(dtFreqChk)})`);
+          }
+        } else {
+          const dtEntChk = String(dadosCheckDt.data_entrega || '').trim().slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(dtEntChk) && dtEntChk < hojeIsoEnvCheck) {
+            datasInvalidas.push(`Data de Entrega (${fmtBrDt(dtEntChk)})`);
+          }
+        }
+        const dtRetChk = String(dadosCheckDt.data_retirada || '').trim().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dtRetChk) && dtRetChk < hojeIsoEnvCheck) {
+          datasInvalidas.push(`Data de Retirada (${fmtBrDt(dtRetChk)})`);
+        }
+        const dtFobEntChk = String(dadosCheckDt.fob_data_entrega || '').trim().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dtFobEntChk) && dtFobEntChk < hojeIsoEnvCheck) {
+          datasInvalidas.push(`FOB Data da Entrega (${fmtBrDt(dtFobEntChk)})`);
+        }
+        const dtFobRetChk = String(dadosCheckDt.fob_data_retirada || '').trim().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dtFobRetChk) && dtFobRetChk < hojeIsoEnvCheck) {
+          datasInvalidas.push(`FOB Data da Retirada (${fmtBrDt(dtFobRetChk)})`);
+        }
+        if (datasInvalidas.length > 0) {
+          return res.status(400).json({
+            error: `Não é permitido enviar a OS para a Logística com data anterior a hoje (${fmtBrDt(hojeIsoEnvCheck)}): ${datasInvalidas.join(', ')}. Atualize para hoje ou uma data futura antes de enviar.`
+          });
+        }
+      }
+
       let novoOsEnviadaEm = null;
       if (['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stNovNormEnv)) {
         novoOsEnviadaEm = null;
       } else if (envAntStr) {
         novoOsEnviadaEm = envAntStr;
-      } else if (Boolean(b.acao_enviar_logistica) || stNovNormEnv === 'ENVIADO PARA LOGISTICA') {
+      } else if (solicitouEnvioLogisticaAgora) {
         novoOsEnviadaEm = agora;
       }
-      const novoTipoOpOs = b.os_tipo_operacao !== undefined ? String(b.os_tipo_operacao || prop.os_tipo_operacao || 'Envio').trim() : (prop.os_tipo_operacao || 'Envio');
+
+      if (!['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stNovNormEnv)) {
+        const sitAvulsaPatch = String(prop.situacao_contrato || '').trim().toUpperCase() === 'OS AVULSA' || String(prop.fase_negociacao || '').trim().toUpperCase() === 'OS AVULSA';
+        if (!sitAvulsaPatch && checkPixOsPatch.exige && !checkPixOsPatch.ok) {
+          novoStatusOs = 'ADIANTAMENTO DE OS';
+          stNovNormEnv = 'ADIANTAMENTO DE OS';
+        } else if (checkPixOsPatch.ok && (stNovNormEnv === 'ADIANTAMENTO DE OS' || stNovNormEnv === 'AGUARDANDO PAGAMENTO')) {
+          novoStatusOs = novoOsEnviadaEm ? 'ENVIADO PARA LOGÍSTICA' : 'EM ELABORAÇÃO';
+          stNovNormEnv = novoOsEnviadaEm ? 'ENVIADO PARA LOGISTICA' : 'EM ELABORACAO';
+        }
+      }
+
       const novaDataOs = b.os_criada_em !== undefined ? String(b.os_criada_em || '').trim() : (prop.os_criada_em || agora.substring(0, 10));
       const novoTitulo = b.titulo_contrato !== undefined ? String(b.titulo_contrato || '').trim().toUpperCase() : String(prop.titulo_contrato || '').toUpperCase();
       const novasObs = b.observacoes !== undefined ? String(b.observacoes || '') : (prop.observacoes || '');
@@ -48909,9 +49052,6 @@ app.patch('/api/propostas/:id/os-comercial', authenticateToken, async (req, res)
       const novoContatoInst = b.contato_instalacao_contrato !== undefined ? String(b.contato_instalacao_contrato || '') : (prop.contato_instalacao_contrato || '');
       const novasDatasEntrega = b.datas_entrega_equipamentos !== undefined ? String(b.datas_entrega_equipamentos || '') : (prop.datas_entrega_equipamentos || '');
       const novasDatasRetirada = b.datas_retirada_equipamentos !== undefined ? String(b.datas_retirada_equipamentos || '') : (prop.datas_retirada_equipamentos || '');
-      let novosDadosOsComercialJson = b.os_comercial_dados_json !== undefined
-        ? (typeof b.os_comercial_dados_json === 'string' ? b.os_comercial_dados_json : JSON.stringify(b.os_comercial_dados_json || {}))
-        : (prop.os_comercial_dados_json || '');
       try {
         const parsedDadosEnv = JSON.parse(novosDadosOsComercialJson || '{}') || {};
         parsedDadosEnv.enviada_logistica = Boolean(novoOsEnviadaEm);
@@ -49109,6 +49249,8 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         db.all(
           `SELECT id, codigo, contrato, titulo_contrato, origem_tela, tipo, atendente, criado_por, cliente_nome, contato_nome,
                   fase_negociacao, situacao_contrato, condicao_pagamento, periodo_inicio, periodo_fim, valor_total,
+                  data_pagamento_pix_1, data_pagamento_pix_2,
+                  contrato_assinado_liberado_ts, contrato_assinado_liberado_em,
                   numero_os, numero_os_fixo, status_os, os_enviada_logistica_em, os_tipo_operacao, os_comercial_dados_json,
                   contrato_vinculado, contrato_vinculado_id, aditivo_operacao,
                   assinafy_status, assinafy_signed_at, assinafy_signed_r2_key,
@@ -49215,11 +49357,18 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       );
     });
     const mapUltimaJustif = new Map();
+    const mapQtdAdiamentosTotal = new Map();
+    const mapQtdAdiamentosHoje = new Map();
     justifRows.forEach(j => {
       const pid = Number(j.proposta_id);
       if (!mapUltimaJustif.has(pid)) mapUltimaJustif.set(pid, j);
+      mapQtdAdiamentosTotal.set(pid, (mapQtdAdiamentosTotal.get(pid) || 0) + 1);
+      if (String(j.data_ref || '').slice(0, 10) === hojeIso) {
+        mapQtdAdiamentosHoje.set(pid, (mapQtdAdiamentosHoje.get(pid) || 0) + 1);
+      }
     });
     const agoraEpochMs = Date.now();
+    const diaSemanaBr = agoraBr.getUTCDay(); // 5 = Sexta-feira, 6 = Sábado
 
     const mapContratosPorId = new Map();
     const mapContratosPorNum = new Map();
@@ -49345,7 +49494,9 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
           justificado_por: justifAtual ? String(justifAtual.usuario_nome || '') : '',
           justificado_em: justifAtual ? String(justifAtual.criado_em || '') : '',
           liberado_ate_ts: libAteTs,
-          liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : ''
+          liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : '',
+          qtd_adiamentos: mapQtdAdiamentosTotal.get(Number(p.id)) || 0,
+          qtd_adiamentos_hoje: mapQtdAdiamentosHoje.get(Number(p.id)) || 0
         };
         if (ehGestorComercial) {
           pendenciasExpiradasGestorTodas.push(objExp);
@@ -49370,12 +49521,10 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         const stOsBase = String(contratoBaseRef.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
         const baseTemOsAtiva = Boolean(numOsBase) && !['', 'OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsBase);
         if (!baseTemOsAtiva) continue; // Se o contrato base ainda não tem OS, a pendência recai sobre o contrato base
-        if (osFoiEnviadaParaLogistica(p)) continue;
         categoriaItem = 'aditivo';
       } else if (tUp === 'VENDA' || tUp === 'VENDAS') {
         const vendaAssinada = assinafyOk || faseNorm === 'PROPOSTA ASSINADA' || sitNorm === 'CONTRATO ASSINADO';
         if (!vendaAssinada) continue;
-        if (osFoiEnviadaParaLogistica(p)) continue;
         categoriaItem = p.contrato ? 'contrato' : 'proposta';
       } else if (tUp === 'AVARIA' || tUp === 'AVARIAS') {
         continue; // Avaria é cobrança financeira, não gera OS de entrega
@@ -49387,14 +49536,20 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
           'NAO ASSINA CONTRATO - ENTREGA LIBERADA'
         ].includes(sitNorm);
         if (!ctrAssinado) continue;
-        if (osFoiEnviadaParaLogistica(p)) continue;
         categoriaItem = 'contrato';
       }
 
+      const jaEnviadaLogistica = osFoiEnviadaParaLogistica(p);
       const anexosItem = mapAnexos.get(Number(p.id)) || [];
-      const infoPix = avaliarComprovantePagamentoObrigatorioServer(p, anexosItem);
-      const faltaComprovantePix = Boolean(infoPix.exige && !infoPix.ok);
+      const infoPix = avaliarComprovantePagamentoObrigatorioServer(p, anexosItem, hojeIso);
+      const faltaComprovantePix = Boolean(infoPix.exige && !infoPix.ok && infoPix.temAlgumVencido);
+      const faltaEnviarOs = !jaEnviadaLogistica;
+
+      // Só permanece pendente se faltar comprovante PIX vencido (mesmo com OS já enviada à Logística) OU se a OS ainda não foi enviada à Logística
+      if (!faltaComprovantePix && !faltaEnviarOs) continue;
+
       const rawDataAssin = String(
+        p.contrato_assinado_liberado_em ||
         p.contrato_fisico_assinado_em ||
         p.assinafy_signed_at ||
         p.aprovado_em ||
@@ -49404,31 +49559,62 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       ).trim().slice(0, 10);
       const assinadoDiaAnterior = /^\d{4}-\d{2}-\d{2}$/.test(rawDataAssin) && rawDataAssin < hojeIso;
       const inicioHojeAmanhaOuAtrasado = infoPix.diasAteInicio !== null && infoPix.diasAteInicio <= 1;
+      const inicioFimSemanaOuSegunda = Boolean(
+        (diaSemanaBr === 5 && infoPix.diasAteInicio !== null && infoPix.diasAteInicio >= 1 && infoPix.diasAteInicio <= 3) ||
+        (diaSemanaBr === 6 && infoPix.diasAteInicio !== null && infoPix.diasAteInicio >= 1 && infoPix.diasAteInicio <= 2)
+      );
 
-      if (faltaComprovantePix) {
-        // PIX Antecipado / 50%+50% sem comprovante só bloqueia a partir de 3 dias antes do Período Início
-        if (infoPix.diasAteInicio === null || infoPix.diasAteInicio > 3) {
-          continue;
-        }
-      } else {
-        // Boleto, PIX Faturado, Remessa sem cobrança (ou PIX já com comprovante anexado): bloqueia desde o mesmo dia da assinatura
+      if (!faltaComprovantePix) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(rawDataAssin) && rawDataAssin > hojeIso) {
           continue;
         }
       }
 
+      // Tolerância de 20 minutos após o contrato entrar na situação assinada/liberada para não bloquear a tela do atendente no mesmo segundo
+      const tsAssinLib = Number(p.contrato_assinado_liberado_ts || 0);
+      const emToleranciaAssinatura20Min = Boolean(
+        !forcarTeste &&
+        tsAssinLib > 0 &&
+        (agoraEpochMs - tsAssinLib) >= 0 &&
+        (agoraEpochMs - tsAssinLib) < (20 * 60 * 1000)
+      );
+
       // Regra de horário:
-      // - Se Período Início <= Amanhã (atrasado, hoje ou amanhã) OU se foi assinado em dia anterior (< hoje), cobra desde as 08h continuamente até enviar a OS.
-      // - Caso contrário (assinado hoje com início daqui a 2+ dias), cobra nas janelas de fechamento 16h, 17h e 18h.
-      const bloqueioDesdeManha = Boolean(inicioHojeAmanhaOuAtrasado || assinadoDiaAnterior);
+      // - Comprovante PIX vencido (data_pagamento <= hoje): cobra desde as 08h do próprio dia do vencimento (mesmo que a OS já tenha sido enviada à Logística).
+      // - OS pendente de envio: se Período Início <= Amanhã, ou na Sexta-feira com início no Sábado/Domingo/Segunda, ou assinado em dia anterior, cobra desde as 08h; caso contrário, às 16h/17h/18h.
+      const bloqueioDesdeManha = faltaComprovantePix
+        ? true
+        : Boolean(inicioHojeAmanhaOuAtrasado || inicioFimSemanaOuSegunda || assinadoDiaAnterior);
       const ativoNesteHorario = emJanelaFechamentoPadrao || (bloqueioDesdeManha && emExpedienteCobrancaAntecipada);
 
+      const motivoCompativelPadrao = faltaComprovantePix
+        ? 'Aguardando comprovante PIX do cliente'
+        : 'Aguardando informações da OS';
+      const motivoJustifRaw = justifAtual ? String(justifAtual.motivo || '').trim() : '';
       const motivoJustif = justifAtual
-        ? (String(justifAtual.motivo || '').trim() || (faltaComprovantePix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS'))
+        ? ((!infoPix.exige && /pix|comprovante/i.test(motivoJustifRaw)) ? 'Aguardando informações da OS' : (motivoJustifRaw || motivoCompativelPadrao))
         : '';
+
       const numOsAtual = String(p.numero_os || '').trim();
       const stOsAtualNorm = String(p.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-      const osEmElaboracaoNaoEnviada = Boolean(numOsAtual) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsAtualNorm) && !osFoiEnviadaParaLogistica(p);
+      const osAtivaExiste = Boolean(numOsAtual) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsAtualNorm);
+      const osEmElaboracaoNaoEnviada = osAtivaExiste && !jaEnviadaLogistica;
+
+      const fmtDtIsoBr = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '')) ? String(iso).split('-').reverse().join('/') : '—');
+      let resumoVencimentoPix = '';
+      if (faltaComprovantePix) {
+        if (infoPix.eh5050) {
+          if (infoPix.slot1Vencido && infoPix.slot2Vencido) {
+            resumoVencimentoPix = `1º e 2º comprovantes PIX vencidos (${fmtDtIsoBr(infoPix.dtVenc1)} e ${fmtDtIsoBr(infoPix.dtVenc2)})`;
+          } else if (infoPix.slot1Vencido) {
+            resumoVencimentoPix = `1º Comprovante PIX (50% Reserva) vencido em ${fmtDtIsoBr(infoPix.dtVenc1)}`;
+          } else {
+            resumoVencimentoPix = `2º Comprovante PIX (50% Entrega) vencido em ${fmtDtIsoBr(infoPix.dtVenc2)}`;
+          }
+        } else {
+          resumoVencimentoPix = `Comprovante PIX vencido em ${fmtDtIsoBr(infoPix.dtVenc1)}`;
+        }
+      }
 
       const telaOrigemOp = faltaComprovantePix
         ? (categoriaItem === 'contrato' ? 'Comercial → Contratos (Quadro Anexos)' : 'Comercial → Proposta (Quadro Anexos)')
@@ -49436,9 +49622,9 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
             ? 'Comercial → OS'
             : (categoriaItem === 'contrato' ? 'Comercial → Contratos' : 'Comercial → Proposta'));
       const descPendOp = faltaComprovantePix
-        ? `Falta anexar o comprovante de pagamento PIX (${infoPix.qtdAnexada}/${infoPix.qtdExigida}) no quadro Anexos para liberar a geração e o envio da OS para a Logística.`
+        ? `${resumoVencimentoPix} (${infoPix.qtdAnexada}/${infoPix.qtdExigida} anexado). Anexe o comprovante no botão específico do quadro Anexos${jaEnviadaLogistica ? ` (a OS Nº ${numOsAtual} já foi enviada como ADIANTAMENTO DE OS)` : ''}.`
         : (osEmElaboracaoNaoEnviada
-            ? `A OS Nº ${numOsAtual} já foi gerada, mas ainda está com status EM ELABORAÇÃO e não foi clicado em "Enviar OS para a Logística".`
+            ? `A OS Nº ${numOsAtual} já foi gerada (status: ${p.status_os || 'EM ELABORAÇÃO'}), mas ainda não foi clicado em "Enviar OS para a Logística".`
             : 'O documento já está assinado/liberado, mas ainda não teve a OS gerada e enviada para a Logística.');
 
       const objPend = {
@@ -49464,18 +49650,24 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         responsavel_foto_url: infoResp.responsavel_foto_url,
         responsavel_desligado: infoResp.responsavel_desligado,
         condicao_pagamento: p.condicao_pagamento || '—',
+        data_pagamento_pix_1: infoPix.dtVenc1 || p.data_pagamento_pix_1 || '',
+        data_pagamento_pix_2: infoPix.dtVenc2 || p.data_pagamento_pix_2 || '',
+        resumo_vencimento_pix: resumoVencimentoPix,
         valor_total: Number(p.valor_total || 0),
         periodo_inicio: p.periodo_inicio || '',
         periodo_fim: p.periodo_fim || '',
-        situacao_atual_label: osEmElaboracaoNaoEnviada ? `OS Nº ${numOsAtual} — EM ELABORAÇÃO` : (p.situacao_contrato || p.fase_negociacao || '—'),
+        situacao_atual_label: osEmElaboracaoNaoEnviada ? `OS Nº ${numOsAtual} — ${p.status_os || 'EM ELABORAÇÃO'}` : (p.situacao_contrato || p.fase_negociacao || '—'),
         descricao_pendencia_detalhada: descPendOp,
         dias_ate_inicio: infoPix.diasAteInicio,
+        inicio_fim_semana_segunda: inicioFimSemanaOuSegunda,
         assinado_dia_anterior: assinadoDiaAnterior,
         bloqueio_desde_manha: bloqueioDesdeManha,
+        em_tolerancia_assinatura_20min: emToleranciaAssinatura20Min,
         data_assinatura_ref: rawDataAssin,
         numero_os: numOsAtual,
         status_os: p.status_os || '',
         os_enviada_logistica_em: p.os_enviada_logistica_em || '',
+        os_ja_enviada_logistica: jaEnviadaLogistica,
         os_em_elaboracao_nao_enviada: osEmElaboracaoNaoEnviada,
         falta_comprovante_pix: faltaComprovantePix,
         qtd_comprovantes_exigida: infoPix.qtdExigida,
@@ -49487,7 +49679,9 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
         justificado_por: justifAtual ? String(justifAtual.usuario_nome || '') : '',
         justificado_em: justifAtual ? String(justifAtual.criado_em || '') : '',
         liberado_ate_ts: libAteTs,
-        liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : ''
+        liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : '',
+        qtd_adiamentos: mapQtdAdiamentosTotal.get(Number(p.id)) || 0,
+        qtd_adiamentos_hoje: mapQtdAdiamentosHoje.get(Number(p.id)) || 0
       };
 
       if (ehGestorComercial) {
@@ -49501,6 +49695,7 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
       if (!ehGestorComercial) {
         if (infoResp.responsavel_desligado) continue;
         if (!usuarioEhDonoDoItem(p)) continue;
+        if (emToleranciaAssinatura20Min) continue; // Tolerância de 20 minutos após assinar/liberar
         if (liberadoPor1HoraAtivo) continue; // Liberado por 1 hora após salvar justificativa; volta a bloquear após 1 hora
       }
 
@@ -49567,29 +49762,28 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
       motivoValido = 'Contrato expirado sem assinatura';
     } else if (propRow) {
       const infoPixJust = avaliarComprovantePagamentoObrigatorioServer(propRow, anexosRows);
-      const faltaPixJust = Boolean(infoPixJust.exige && !infoPixJust.ok);
+      const faltaPixVencJust = Boolean(infoPixJust.exige && !infoPixJust.ok && infoPixJust.temAlgumVencido);
       const numOsJust = String(propRow.numero_os || '').trim();
       const stOsJustNorm = String(propRow.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       const osEmElabJust = Boolean(numOsJust) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsJustNorm) && !osComercialEfetivamenteEnviadaLogisticaServer(propRow);
-      if (faltaPixJust) {
-        motivoValido = 'Falta comprovante PIX';
+      // Motivo 100% compatível com a condição de pagamento e estado real do contrato/OS
+      if (faltaPixVencJust) {
+        motivoValido = 'Aguardando comprovante PIX do cliente';
       } else if (osEmElabJust) {
         motivoValido = `OS Nº ${numOsJust} gerada mas não enviada à Logística`;
       } else {
         motivoValido = 'Falta gerar e enviar OS à Logística';
       }
-    } else if (mNorm.includes('comprovante') || mNorm.includes('pix')) {
-      motivoValido = 'Falta comprovante PIX';
     } else {
-      motivoValido = motivoRaw || 'Falta gerar e enviar OS à Logística';
+      motivoValido = 'Falta gerar e enviar OS à Logística';
     }
 
     let textoJustif = String(req.body?.justificativa || '').trim();
     if (ehAdiamentoExpiracao && !textoJustif) {
       textoJustif = 'Adiado por 1 hora para cobrar definição de nova data de início ou cancelamento junto ao cliente.';
     }
-    if (!ehAdiamentoExpiracao && textoJustif.length < 5) {
-      return res.status(400).json({ error: 'Preencha a explicação obrigatória (mínimo de 5 caracteres).' });
+    if (!ehAdiamentoExpiracao && !textoJustif) {
+      return res.status(400).json({ error: 'Preencha a explicação obrigatória.' });
     }
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
     const autorNome = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
@@ -49697,6 +49891,24 @@ app.post('/api/comercial/os-avulsa', authenticateToken, async (req, res) => {
     const b = req.body || {};
     const agora = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
     const dataHojeIso = agora.substring(0, 10);
+
+    const statusOsPre = String(b.status_os || 'EM ELABORAÇÃO').trim();
+    const stAvNormPre = statusOsPre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+    if (Boolean(b.acao_enviar_logistica) || stAvNormPre === 'ENVIADO PARA LOGISTICA') {
+      let dadosChkAv = {};
+      try {
+        dadosChkAv = typeof b.os_comercial_dados_json === 'string' ? (JSON.parse(b.os_comercial_dados_json || '{}') || {}) : (b.os_comercial_dados_json || {});
+      } catch (_) { dadosChkAv = {}; }
+      const fmtBrAv = (iso) => String(iso).slice(0, 10).split('-').reverse().join('/');
+      const datasInvAv = [];
+      const dtEntAv = String(dadosChkAv.data_entrega || '').trim().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dtEntAv) && dtEntAv < dataHojeIso) datasInvAv.push(`Data de Entrega (${fmtBrAv(dtEntAv)})`);
+      const dtRetAv = String(dadosChkAv.data_retirada || '').trim().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dtRetAv) && dtRetAv < dataHojeIso) datasInvAv.push(`Data de Retirada (${fmtBrAv(dtRetAv)})`);
+      if (datasInvAv.length > 0) {
+        return res.status(400).json({ error: `Não é permitido enviar a OS para a Logística com data anterior a hoje (${fmtBrAv(dataHojeIso)}): ${datasInvAv.join(', ')}. Atualize para >= hoje antes de enviar.` });
+      }
+    }
 
     gerarCodigoOsComercial((novoNumOs) => {
       const statusOs = String(b.status_os || 'EM ELABORAÇÃO').trim();
@@ -51450,8 +51662,8 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
         itens_servicos, proposta_comparativa, produtos_aprovados, interveniente_nome, contrato_interveniente, interveniente_contato_nome,
         periodo_cobranca_inicio, periodo_cobranca_fim, datas_entrega_equipamentos, datas_retirada_equipamentos, contatos_responsaveis_contrato_json, contato_instalacao_contrato,
         aditivo_operacao, aditivo_itens_substituidos_json, assinafy_signatarios_json, criado_em, atualizado_em,
-        origem_tela, numero_propostas_tela
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        origem_tela, numero_propostas_tela, data_pagamento_pix_1, data_pagamento_pix_2
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         codigoBanco, contrato, d.local, d.tipo, d.atendente, d.data_cadastro, d.validade_proposta || null, d.previsao_fechamento,
         d.fase_negociacao, d.modelo_impressao, d.cliente_nome, d.contato_nome,
@@ -51487,7 +51699,9 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
         d.aditivo_itens_substituidos_json ? (typeof d.aditivo_itens_substituidos_json === 'string' ? d.aditivo_itens_substituidos_json : JSON.stringify(d.aditivo_itens_substituidos_json)) : null,
         d.assinafy_signatarios_json ? (typeof d.assinafy_signatarios_json === 'string' ? d.assinafy_signatarios_json : JSON.stringify(d.assinafy_signatarios_json)) : null,
         agora, agora,
-        origemTelaPostFinal, numeroPropostasTela
+        origemTelaPostFinal, numeroPropostasTela,
+        d.data_pagamento_pix_1 ? String(d.data_pagamento_pix_1).trim().slice(0, 10) : null,
+        d.data_pagamento_pix_2 ? String(d.data_pagamento_pix_2).trim().slice(0, 10) : null
       ], function(err) {
         if (err) {
           if (tentativa < 5 && String(err.message || '').includes('UNIQUE constraint failed: propostas.codigo')) {
@@ -51822,6 +52036,27 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           });
         }
       }
+
+      const condPagFinalNormPut = String(d.condicao_pagamento !== undefined ? d.condicao_pagamento : (oldRow.condicao_pagamento || ''))
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase().replace(/\s+/g, ' ').trim();
+      const ehPix100Put = condPagFinalNormPut === 'PIX 100% ANTECIPADO' || condPagFinalNormPut === 'PIX 100% ADIANTADO';
+      const ehPix5050Put = condPagFinalNormPut === 'PIX 50% RESERVA + 50% ANTES DA ENTREGA';
+      const dataPagPix1Final = (ehPix100Put || ehPix5050Put)
+        ? (d.data_pagamento_pix_1 !== undefined ? (String(d.data_pagamento_pix_1 || '').trim().slice(0, 10) || null) : (oldRow.data_pagamento_pix_1 || null))
+        : null;
+      const dataPagPix2Final = ehPix5050Put
+        ? (d.data_pagamento_pix_2 !== undefined ? (String(d.data_pagamento_pix_2 || '').trim().slice(0, 10) || null) : (oldRow.data_pagamento_pix_2 || null))
+        : null;
+      const ehSitCancelOuEstornPut = sitContratoFinalNorm.includes('REPROVAD') || sitContratoFinalNorm.includes('CANCELAD') || sitContratoFinalNorm.includes('ESTORNAD');
+      if (d.modo_contrato && !ehOrigemPropostasPlural && !d.acao_estornar && !contratoOldJaAssinadoPut && !ehSitCancelOuEstornPut) {
+        if (ehPix100Put && !dataPagPix1Final) {
+          return res.status(400).json({ error: 'Preencha o campo obrigatório "Data de Pagamento PIX *" na tela de Contrato.' });
+        }
+        if (ehPix5050Put && (!dataPagPix1Final || !dataPagPix2Final)) {
+          return res.status(400).json({ error: 'Preencha as duas datas obrigatórias de pagamento PIX (50% Reserva e 50% Antes da Entrega) na tela de Contrato.' });
+        }
+      }
       const limparFlagExpiradoPut = (
         d.acao_estornar ||
         ['CONTRATO ENVIADO PARA ASSINATURA', 'ENVIADO PARA ASSINATURA DIGITAL', 'ENVIADO PARA ASSINATURA', 'CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'NAO ASSINA CONTRATO - ENTREGA LIBERADA', 'CONTRATO ESTORNADO', 'ESTORNADO'].includes(sitContratoFinalNorm) ||
@@ -51883,6 +52118,31 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
             : (oldRow.produtos_aprovados || '[]'));
 
       const limparCamposAssinafyAtivos = (limparAssinafyPorEstorno || limparAssinafyContratoEditado) ? 1 : 0;
+      const fasePutFinalNormLib = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const eraAssinadoOuLibAntesPut = Boolean(
+        contratoOldJaAssinadoPut ||
+        ['PROPOSTA ASSINADA', 'ADITIVO DIGITAL ASSINADO', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper) ||
+        (ehAditivoPut && oldFaseUpper === 'APROVADA')
+      );
+      const ehAssinadoOuLibAgoraPut = Boolean(
+        !d.acao_estornar &&
+        !limparAssinafyContratoEditado &&
+        (
+          ['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'ADITIVO ADICIONADO', 'NAO ASSINA CONTRATO - ENTREGA LIBERADA'].includes(sitContratoFinalNorm) ||
+          ['PROPOSTA ASSINADA', 'ADITIVO DIGITAL ASSINADO', 'APROVADO - ADITIVO ASSINADO'].includes(fasePutFinalNormLib) ||
+          (ehAditivoPut && fasePutFinalNormLib === 'APROVADA')
+        )
+      );
+      let assinadoLibTsFinal = Number(oldRow.contrato_assinado_liberado_ts || 0);
+      let assinadoLibEmFinal = oldRow.contrato_assinado_liberado_em || null;
+      if (d.acao_estornar || limparAssinafyContratoEditado) {
+        assinadoLibTsFinal = 0;
+        assinadoLibEmFinal = null;
+      } else if (ehAssinadoOuLibAgoraPut && (!eraAssinadoOuLibAntesPut || !assinadoLibTsFinal)) {
+        assinadoLibTsFinal = Date.now();
+        assinadoLibEmFinal = agora;
+      }
+
       const observacoesPropostaFinal = d.modo_contrato
         ? (oldRow.observacoes !== undefined ? oldRow.observacoes : (d.observacoes ?? null))
         : d.observacoes;
@@ -51909,7 +52169,9 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       percentual_zona=?, valor_km=?, distancia_km=?, valor_zona_calculado=?, valor_distancia_calculado=?,
       itens_servicos=?, proposta_comparativa=?, produtos_aprovados=?, interveniente_nome=?, contrato_interveniente=?, interveniente_contato_nome=?,
       periodo_cobranca_inicio=?, periodo_cobranca_fim=?, datas_entrega_equipamentos=?, datas_retirada_equipamentos=?, contatos_responsaveis_contrato_json=?, contato_instalacao_contrato=?,
-      aditivo_operacao=?, aditivo_itens_substituidos_json=?, atualizado_em=?
+      aditivo_operacao=?, aditivo_itens_substituidos_json=?,
+      data_pagamento_pix_1=?, data_pagamento_pix_2=?, contrato_assinado_liberado_ts=?, contrato_assinado_liberado_em=?,
+      atualizado_em=?
       WHERE id=?`,
     [
       contratoFinal, sitContratoFinal, limparFlagExpiradoPut, tituloContratoFinal, assinaturaR2Final, assinaturaMimeFinal, aceiteEmFinal, aprovadoPorFinal, aprovadoEmFinal,
@@ -51952,6 +52214,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       d.contato_instalacao_contrato !== undefined ? (d.contato_instalacao_contrato || null) : (oldRow.contato_instalacao_contrato || null),
       d.aditivo_operacao !== undefined ? (d.aditivo_operacao || null) : (oldRow.aditivo_operacao || null),
       d.aditivo_itens_substituidos_json !== undefined ? (typeof d.aditivo_itens_substituidos_json === 'string' ? d.aditivo_itens_substituidos_json : JSON.stringify(d.aditivo_itens_substituidos_json || {})) : (oldRow.aditivo_itens_substituidos_json || null),
+      dataPagPix1Final, dataPagPix2Final, assinadoLibTsFinal, assinadoLibEmFinal,
       agora, proposalId
     ], function(errUpdate) {
       if (errUpdate) return res.status(500).json({ error: errUpdate.message });
@@ -53004,6 +53267,7 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
           }
         }
 
+        const agoraTsPoll = Date.now();
         await new Promise((resolve, reject) => {
           db.run(
             `UPDATE propostas
@@ -53014,10 +53278,12 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
                  assinafy_signed_at = ?,
                  assinafy_signed_r2_key = COALESCE(?, assinafy_signed_r2_key),
                  assinafy_signatarios_json = COALESCE(?, assinafy_signatarios_json),
+                 contrato_assinado_liberado_ts = CASE WHEN COALESCE(contrato_assinado_liberado_ts, 0) > 0 THEN contrato_assinado_liberado_ts ELSE ? END,
+                 contrato_assinado_liberado_em = COALESCE(NULLIF(TRIM(contrato_assinado_liberado_em), ''), ?),
                  aprovado_em = ?,
                  atualizado_em = ?
              WHERE id = ?`,
-            [faseAlvoAssinada, contratoAssinadoFinal, sitContratoAssinadoFinal, signedAtVal, signedR2Key, signatariosJsonAssinadoFinal, aprovadoEmAssinafy, agoraIsoBr, prop.id],
+            [faseAlvoAssinada, contratoAssinadoFinal, sitContratoAssinadoFinal, signedAtVal, signedR2Key, signatariosJsonAssinadoFinal, agoraTsPoll, agoraIsoBr, aprovadoEmAssinafy, agoraIsoBr, prop.id],
             (errUp) => errUp ? reject(errUp) : resolve()
           );
         });

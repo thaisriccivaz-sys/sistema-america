@@ -1818,6 +1818,21 @@ window._restaurarScrollDaAba = function (tabObj, targetFallback) {
 window.navigateToTab = function (tabId) {
     const tab = appOpenTabs.find(t => t.tabId === tabId);
     if (!tab) return;
+    if (typeof window._tentarBloquearSaidaModoResolucaoBloqueioOs === 'function' && window._tentarBloquearSaidaModoResolucaoBloqueioOs({ target: tab.target })) {
+        return;
+    }
+    if (window._bloqueioOsComercialState && window._bloqueioOsComercialState.resolucaoAtivaPropostaId && !window._bloqueioOsComercialState.ehGestor) {
+        setTimeout(() => {
+            const stRes = window._bloqueioOsComercialState;
+            if (stRes && stRes.resolucaoAtivaPropostaId && !stRes.ehGestor && typeof window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs === 'function') {
+                if (!window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs(stRes.pendenciasAtuais || [])) {
+                    stRes.resolucaoAtivaPropostaId = null;
+                    if (typeof window._removerBarraModoResolucaoBloqueioOs === 'function') window._removerBarraModoResolucaoBloqueioOs();
+                    if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') window.verificarPendenciasBloqueioOsComercial(true);
+                }
+            }
+        }, 160);
+    }
     const prevActiveTab = appOpenTabs.find(t => t.active && t.tabId !== tabId);
     // Salva a posição exata da barra de rolagem da aba/tela anterior antes de sair dela
     if (prevActiveTab) {
@@ -2084,6 +2099,21 @@ window.closeAppTab = async function (tabId, forceClose = false) {
 function navigateTo(target) {
     if (target === 'comercial-propostas') target = 'comercial-proposta';
     if (target === 'comercial-enderecos') target = 'comercial-clientes';
+    if (target !== 'login' && typeof window._tentarBloquearSaidaModoResolucaoBloqueioOs === 'function' && window._tentarBloquearSaidaModoResolucaoBloqueioOs({ target })) {
+        return;
+    }
+    if (target !== 'login' && window._bloqueioOsComercialState && window._bloqueioOsComercialState.resolucaoAtivaPropostaId && !window._bloqueioOsComercialState.ehGestor) {
+        setTimeout(() => {
+            const stRes = window._bloqueioOsComercialState;
+            if (stRes && stRes.resolucaoAtivaPropostaId && !stRes.ehGestor && typeof window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs === 'function') {
+                if (!window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs(stRes.pendenciasAtuais || [])) {
+                    stRes.resolucaoAtivaPropostaId = null;
+                    if (typeof window._removerBarraModoResolucaoBloqueioOs === 'function') window._removerBarraModoResolucaoBloqueioOs();
+                    if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') window.verificarPendenciasBloqueioOsComercial(true);
+                }
+            }
+        }, 220);
+    }
     if (target === 'gestao-sorteio') {
         const _usrAtual = String((window.currentUser && window.currentUser.username) || '').trim().toLowerCase();
         if (_usrAtual !== 'thais.ricci' || (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) return;

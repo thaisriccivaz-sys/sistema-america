@@ -57,6 +57,7 @@
 
     const OS_COMERCIAL_STATUS_CONFIG = [
         { nome: 'EM ELABORAÇÃO',                bg: '#fef3c7', text: '#b45309', border: '#fcd34d', icon: 'ph-pencil-simple-line' },
+        { nome: 'ADIANTAMENTO DE OS',           bg: '#ffedd5', text: '#c2410c', border: '#fdba74', icon: 'ph-clock-countdown', naoClicavelManual: true },
         { nome: 'ENVIADO PARA LOGÍSTICA',       bg: '#e0e7ff', text: '#3730a3', border: '#a5b4fc', icon: 'ph-paper-plane-tilt', naoClicavelManual: true },
         { nome: 'ADITIVO ADICIONADO',           bg: '#fef3c7', text: '#b45309', border: '#fcd34d', icon: 'ph-file-plus', naoClicavelManual: true, ocultoMenuManual: true },
         { nome: 'OS ESTORNADA',                  bg: '#f1f5f9', text: '#475569', border: '#cbd5e1', icon: 'ph-arrow-counter-clockwise', naoClicavelManual: true, ocultoMenuManual: true }
@@ -285,6 +286,9 @@
 
     function obterConfigStatusOs(statusRaw) {
         const sNorm = normStr(statusRaw).toUpperCase();
+        if (sNorm === 'AGUARDANDO PAGAMENTO' || sNorm === 'ADIANTAMENTO DE OS') {
+            return OS_COMERCIAL_STATUS_CONFIG.find(c => normStr(c.nome).toUpperCase() === 'ADIANTAMENTO DE OS') || OS_COMERCIAL_STATUS_CONFIG[0];
+        }
         if (STATUS_LEGADOS_POS_ENVIO_OS.has(sNorm)) {
             return OS_COMERCIAL_STATUS_CONFIG.find(c => normStr(c.nome).toUpperCase() === 'ENVIADO PARA LOGISTICA') || OS_COMERCIAL_STATUS_CONFIG[1];
         }
@@ -1148,12 +1152,23 @@
                 : 'Selecionar pelo menos 1 Serviço ou marcar Frete FOB (obrigatório para OS de Obra)');
         }
 
+        const hojeIsoEnv = hojeIso();
+        const fmtDtBrPend = (iso) => String(iso || '').slice(0, 10).split('-').reverse().join('/');
+
         if (regrasPS.ehAlteracaoManutencao) {
             const dtNovaFreq = String(document.getElementById('cos-data-inicio-frequencia')?.value ?? d.data_inicio_nova_frequencia ?? d.data_entrega ?? '').trim();
-            if (!dtNovaFreq) pendencias.push('Data de Início da Nova Frequência *');
+            if (!dtNovaFreq) {
+                pendencias.push('Data de Início da Nova Frequência *');
+            } else if (/^\d{4}-\d{2}-\d{2}$/.test(dtNovaFreq.slice(0, 10)) && dtNovaFreq.slice(0, 10) < hojeIsoEnv) {
+                pendencias.push(`Data de Início da Nova Frequência (${fmtDtBrPend(dtNovaFreq)}) é anterior a hoje — atualize para >= hoje *`);
+            }
         } else {
             const dataEntregaVal = String(document.getElementById('cos-data-entrega')?.value ?? d.data_entrega ?? '').trim();
-            if (!dataEntregaVal) pendencias.push('Data de Entrega *');
+            if (!dataEntregaVal) {
+                pendencias.push('Data de Entrega *');
+            } else if (/^\d{4}-\d{2}-\d{2}$/.test(dataEntregaVal.slice(0, 10)) && dataEntregaVal.slice(0, 10) < hojeIsoEnv) {
+                pendencias.push(`Data de Entrega (${fmtDtBrPend(dataEntregaVal)}) é anterior a hoje — atualize para >= hoje *`);
+            }
 
             const chkEntCom = document.getElementById('cos-chk-entrega-comercial');
             const entregaComercial = chkEntCom ? Boolean(chkEntCom.checked) : Boolean(d.entrega_horario_comercial);
@@ -1167,12 +1182,21 @@
 
         if (permiteRetiradaCheck) {
             const dataRetVal = String(document.getElementById('cos-data-retirada')?.value ?? d.data_retirada ?? '').trim();
-            if (!dataRetVal) pendencias.push('Data de Retirada *');
+            if (!dataRetVal) {
+                pendencias.push('Data de Retirada *');
+            } else if (/^\d{4}-\d{2}-\d{2}$/.test(dataRetVal.slice(0, 10)) && dataRetVal.slice(0, 10) < hojeIsoEnv) {
+                pendencias.push(`Data de Retirada (${fmtDtBrPend(dataRetVal)}) é anterior a hoje — atualize para >= hoje *`);
+            }
             const chkRetCom = document.getElementById('cos-chk-retirada-comercial');
             const retComercial = chkRetCom ? Boolean(chkRetCom.checked) : Boolean(d.retirada_horario_comercial);
             const horaRetVal = String(document.getElementById('cos-hora-retirada')?.value ?? d.hora_retirada ?? '').trim();
             if (!retComercial && !horarioIntervaloValidoOs(horaRetVal)) {
                 pendencias.push('Horário da Retirada * (formato HH:MM às HH:MM ou Horário comercial)');
+            }
+        } else {
+            const dataRetPreenchida = String(document.getElementById('cos-data-retirada')?.value ?? d.data_retirada ?? '').trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(dataRetPreenchida.slice(0, 10)) && dataRetPreenchida.slice(0, 10) < hojeIsoEnv) {
+                pendencias.push(`Data de Retirada (${fmtDtBrPend(dataRetPreenchida)}) é anterior a hoje — atualize para >= hoje *`);
             }
         }
 
@@ -1229,8 +1253,16 @@
         }
 
         if (temFob) {
-            if (!String(d.fob_data_entrega || '').trim()) pendencias.push('FOB: Data da Entrega *');
-            if (!String(d.fob_data_retirada || '').trim()) pendencias.push('FOB: Data da Retirada *');
+            const fobEnt = String(d.fob_data_entrega || '').trim();
+            const fobRet = String(d.fob_data_retirada || '').trim();
+            if (!fobEnt) pendencias.push('FOB: Data da Entrega *');
+            else if (/^\d{4}-\d{2}-\d{2}$/.test(fobEnt.slice(0, 10)) && fobEnt.slice(0, 10) < hojeIsoEnv) {
+                pendencias.push(`FOB: Data da Entrega (${fmtDtBrPend(fobEnt)}) é anterior a hoje — atualize para >= hoje *`);
+            }
+            if (!fobRet) pendencias.push('FOB: Data da Retirada *');
+            else if (/^\d{4}-\d{2}-\d{2}$/.test(fobRet.slice(0, 10)) && fobRet.slice(0, 10) < hojeIsoEnv) {
+                pendencias.push(`FOB: Data da Retirada (${fmtDtBrPend(fobRet)}) é anterior a hoje — atualize para >= hoje *`);
+            }
             if (!String(d.fob_modelo_veiculo || '').trim()) pendencias.push('FOB: Modelo do Veículo *');
             if (!String(d.fob_placa_veiculo || '').trim()) pendencias.push('FOB: Placa do Veículo *');
             if (!String(d.fob_nome_motorista || '').trim()) pendencias.push('FOB: Nome do Motorista *');
@@ -3808,6 +3840,9 @@
         },
 
         novaOSNaMesmaAba() {
+            if (typeof window._tentarBloquearSaidaModoResolucaoBloqueioOs === 'function' && window._tentarBloquearSaidaModoResolucaoBloqueioOs({ propostaId: 0 })) {
+                return;
+            }
             this.resetarParaNovaAba();
             const tabKey = obterTabIdAtivaOsComercial();
             if (window._snapshotsOsComercial && tabKey) {
@@ -3820,6 +3855,9 @@
         async carregarOsPorPropostaId(propId) {
             const idNum = Number(propId);
             if (!idNum) return;
+            if (typeof window._tentarBloquearSaidaModoResolucaoBloqueioOs === 'function' && window._tentarBloquearSaidaModoResolucaoBloqueioOs({ propostaId: idNum })) {
+                return;
+            }
             try {
                 let p = await window.apiGet(`/propostas/${idNum}`);
                 if (!p || !p.id) return;
@@ -6143,10 +6181,16 @@
                 });
                 const res = await r.json();
                 if (!r.ok || !res.success) {
-                    if (!silencioso) Swal.fire('Erro', (res && res.error) || 'Não foi possível salvar a OS.', 'error');
+                    if (!silencioso || (opcoes && opcoes.acaoEnviarLogistica)) {
+                        Swal.fire('Erro', (res && res.error) || 'Não foi possível salvar a OS.', 'error');
+                    }
                     return false;
                 }
                 Object.assign(state.osAtual, payload);
+                if (res.status_os) {
+                    state.osAtual.status_os = res.status_os;
+                    state.statusNovoDraft = res.status_os;
+                }
                 if (res.os_enviada_logistica_em !== undefined) {
                     state.osAtual.os_enviada_logistica_em = res.os_enviada_logistica_em || '';
                     if (state.dadosOs) {
@@ -6211,13 +6255,14 @@
                 const ok = await this.salvarAlteracoesOS(true, { acaoEnviarLogistica: true });
                 if (ok) {
                     const numExib = (state.osAtual && state.osAtual.numero_os) || '';
+                    const sitFinalEnv = (state.osAtual && state.osAtual.status_os) || 'ENVIADO PARA LOGÍSTICA';
                     if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
                         window.verificarPendenciasBloqueioOsComercial(true);
                     }
                     if (typeof mostrarToastSucesso === 'function') {
-                        mostrarToastSucesso(`OS Nº ${numExib} enviada para a Logística (Situação: ENVIADO PARA LOGÍSTICA)!`);
+                        mostrarToastSucesso(`OS Nº ${numExib} enviada para a Logística (Situação: ${sitFinalEnv})!`);
                     } else {
-                        Swal.fire('Enviada!', `OS Nº ${numExib} enviada para a Logística com situação ENVIADO PARA LOGÍSTICA.`, 'success');
+                        Swal.fire('Enviada!', `OS Nº ${numExib} enviada para a Logística com situação ${sitFinalEnv}.`, 'success');
                     }
                 }
             } finally {
