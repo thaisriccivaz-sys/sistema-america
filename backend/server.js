@@ -47341,9 +47341,9 @@ async function dispararAlertaAntifraudeContratoAssinado(propRow, comparacao, ori
       .join(' | ');
 
     db.run(
-      `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
-       VALUES (?, NULL, 'Auditoria IA (Alerta Anti-Fraude)', 'ia.auditoria', ?, ?, ?)`,
-      [propRow.id, `🚨 ALERTA DE DIVERGÊNCIA NO CONTRATO ASSINADO (${origemEvento}): O PDF assinado possui diferença(s) em relação à minuta aprovada! ${alertaPayload.resumo}${resumoDivTxt ? ' — ' + resumoDivTxt : ''}`, agoraSql, agoraSql]
+      `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, autor_nome, usuario_username, comentario, criado_em)
+       VALUES (?, NULL, 'Auditoria IA (Alerta Anti-Fraude)', 'ia.auditoria', ?, ?)`,
+      [propRow.id, `🚨 ALERTA DE DIVERGÊNCIA NO CONTRATO ASSINADO (${origemEvento}): O PDF assinado possui diferença(s) em relação à minuta aprovada! ${alertaPayload.resumo}${resumoDivTxt ? ' — ' + resumoDivTxt : ''}`, agoraSql]
     );
     db.run(
       `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
@@ -47844,9 +47844,9 @@ app.post('/api/propostas/:id/liberar-analise-ia-senha', authenticateToken, async
 
       const txtComent = `🔓 [Liberação com Senha do Comercial — Aditivo Assinado]: Autorizado por ${autor}.${observacaoLiberacao ? ` Observação: ${observacaoLiberacao}.` : ''} Divergências apontadas pela IA: ${divsResumo || '—'}`;
       db.run(
-        `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
-         VALUES (?, NULL, ?, ?, ?, ?, ?)`,
-        [propId, autor, autorUsername, txtComent, agoraSql, agoraSql]
+        `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, autor_nome, usuario_username, comentario, criado_em)
+         VALUES (?, NULL, ?, ?, ?, ?)`,
+        [propId, autor, autorUsername, txtComent, agoraSql]
       );
       db.run(
         `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
@@ -47919,9 +47919,9 @@ app.post('/api/propostas/:id/liberar-analise-ia-senha', authenticateToken, async
 
     const txtComentCtr = `🔓 [Liberação com Senha do Comercial — Contrato Personalizado]: Autorizado por ${autor}.${observacaoLiberacao ? ` Observação: ${observacaoLiberacao}.` : ''} Cláusulas divergentes autorizadas: ${divsResumoCtr || '—'}`;
     db.run(
-      `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
-       VALUES (?, NULL, ?, ?, ?, ?, ?)`,
-      [propId, autor, autorUsername, txtComentCtr, agoraSql, agoraSql]
+      `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, autor_nome, usuario_username, comentario, criado_em)
+       VALUES (?, NULL, ?, ?, ?, ?)`,
+      [propId, autor, autorUsername, txtComentCtr, agoraSql]
     );
     db.run(
       `INSERT INTO auditoria (usuario, programa, registro_id, campo, conteudo_anterior, conteudo_atual, snapshot_json)
@@ -48610,9 +48610,9 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
                 const txtComAjuste = `[Confirmação de Nova Data ao Gerar OS Nº ${numOsParaGravar}]: O Período Início original do contrato (${perIniOrigBr}) já havia passado. Nova data de início/entrega confirmada: ${novaDataBr}${motivoAjusteDataReq ? ` — Observação: ${motivoAjusteDataReq}` : ''}.`;
                 const autorUser = String(req.user?.username || ctxUser?.username || '').trim();
                 db.run(
-                  `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
-                   VALUES (?, NULL, ?, ?, ?, ?, ?)`,
-                  [propId, autor, autorUser, txtComAjuste, agora, agora],
+                  `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, autor_nome, usuario_username, comentario, criado_em)
+                   VALUES (?, NULL, ?, ?, ?, ?)`,
+                  [propId, autor, autorUser, txtComAjuste, agora],
                   () => {}
                 );
               }
@@ -49551,31 +49551,53 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
   try {
     const propId = Number(req.params.id);
     if (!propId) return res.status(400).json({ error: 'ID inválido.' });
+
+    const [propRow, anexosRows] = await Promise.all([
+      new Promise((resolve) => db.get('SELECT * FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null))),
+      new Promise((resolve) => db.all('SELECT id, proposta_id, titulo, categoria_anexo, r2_key, file_path FROM comercial_contratos_anexos WHERE proposta_id = ?', [propId], (e, r) => resolve(Array.isArray(r) ? r : [])))
+    ]);
+
     const motivoRaw = String(req.body?.motivo || '').trim();
     const mNorm = motivoRaw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const ehExpBanco = Boolean(propRow && Number(propRow.contrato_expirado_sem_assinatura) === 1 && !contratoJaEstaAssinadoServer(propRow));
+    let ehAdiamentoExpiracao = ehExpBanco || mNorm.includes('expir') || mNorm.includes('assinatura') || mNorm.includes('nova data');
     let motivoValido = '';
-    let ehAdiamentoExpiracao = false;
-    if (mNorm.includes('adiar') || mNorm.includes('expir') || mNorm.includes('assinatura') || mNorm.includes('nova data')) {
-      motivoValido = 'Adiado por 1h — Cobrando nova data ou cancelamento do cliente';
-      ehAdiamentoExpiracao = true;
+
+    if (ehAdiamentoExpiracao) {
+      motivoValido = 'Contrato expirado sem assinatura';
+    } else if (propRow) {
+      const infoPixJust = avaliarComprovantePagamentoObrigatorioServer(propRow, anexosRows);
+      const faltaPixJust = Boolean(infoPixJust.exige && !infoPixJust.ok);
+      const numOsJust = String(propRow.numero_os || '').trim();
+      const stOsJustNorm = String(propRow.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const osEmElabJust = Boolean(numOsJust) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsJustNorm) && !osComercialEfetivamenteEnviadaLogisticaServer(propRow);
+      if (faltaPixJust) {
+        motivoValido = 'Falta comprovante PIX';
+      } else if (osEmElabJust) {
+        motivoValido = `OS Nº ${numOsJust} gerada mas não enviada à Logística`;
+      } else {
+        motivoValido = 'Falta gerar e enviar OS à Logística';
+      }
     } else if (mNorm.includes('comprovante') || mNorm.includes('pix')) {
-      motivoValido = 'Aguardando comprovante PIX do cliente';
-    } else if (mNorm.includes('informac') || mNorm.includes('os')) {
-      motivoValido = 'Aguardando informações da OS';
+      motivoValido = 'Falta comprovante PIX';
+    } else {
+      motivoValido = motivoRaw || 'Falta gerar e enviar OS à Logística';
     }
-    if (!motivoValido) {
-      return res.status(400).json({ error: 'Selecione um motivo válido para registrar a justificativa.' });
-    }
+
     let textoJustif = String(req.body?.justificativa || '').trim();
     if (ehAdiamentoExpiracao && !textoJustif) {
       textoJustif = 'Adiado por 1 hora para cobrar definição de nova data de início ou cancelamento junto ao cliente.';
     }
     if (!ehAdiamentoExpiracao && textoJustif.length < 5) {
-      return res.status(400).json({ error: 'Preencha um texto obrigatório explicando a situação (mínimo de 5 caracteres).' });
+      return res.status(400).json({ error: 'Preencha a explicação obrigatória (mínimo de 5 caracteres).' });
     }
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
     const autorNome = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
     const autorUsername = String(req.user?.username || ctxUser?.username || '').trim();
+    const autorUsuarioId = (ctxUser && ctxUser.usuario_id) || req.user?.id || null;
+    const autorColabId = (ctxUser && ctxUser.colaborador_id) || null;
+    const autorDepto = (ctxUser && ctxUser.departamento) || 'Comercial';
+    const autorFoto = (ctxUser && ctxUser.foto_url) || '';
 
     const agoraMs = Date.now();
     const liberadoAteTs = agoraMs + (60 * 60 * 1000); // Liberação por 1 hora
@@ -49588,13 +49610,15 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
 
     const prefixoComent = ehAdiamentoExpiracao
       ? `[Adiamento 1h — Contrato Expirado sem Assinatura]`
-      : `[Justificativa de Bloqueio — ${motivoValido}]`;
+      : `[Adiamento 1h — ${motivoValido}]`;
     const textoComentario = `${prefixoComent}: ${textoJustif}`;
     const comentarioId = await new Promise((resolve, reject) => {
       db.run(
-        `INSERT INTO comercial_contratos_comentarios (proposta_id, parent_id, usuario_nome, usuario_username, texto, criado_em, atualizado_em)
-         VALUES (?, NULL, ?, ?, ?, ?, ?)`,
-        [propId, autorNome, autorUsername, textoComentario, agoraSql, agoraSql],
+        `INSERT INTO comercial_contratos_comentarios (
+           proposta_id, parent_id, usuario_id, usuario_username, colaborador_id,
+           autor_nome, autor_departamento, autor_foto_url, comentario, anexos_json, criado_em
+         ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, '[]', ?)`,
+        [propId, autorUsuarioId, autorUsername, autorColabId, autorNome, autorDepto, autorFoto, textoComentario, agoraSql],
         function(errIns) {
           if (errIns) return reject(errIns);
           resolve(this.lastID);

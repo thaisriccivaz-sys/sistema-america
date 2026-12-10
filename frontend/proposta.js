@@ -45021,7 +45021,7 @@ window._usuarioEstaEmModoResolucaoPermitidaBloqueioOs = function(pendencias) {
         window._removerBarraModoResolucaoBloqueioOs();
         return false;
     }
-    const viewProp = document.getElementById('view-comercial-propostas');
+    const viewProp = document.getElementById('view-comercial-proposta') || document.getElementById('view-comercial-propostas');
     const viewCtr = document.getElementById('view-comercial-contratos');
     const viewOs = document.getElementById('view-comercial-os');
     const propVisivel = Boolean((viewProp && viewProp.offsetParent !== null) || (viewCtr && viewCtr.offsetParent !== null));
@@ -45168,26 +45168,30 @@ window.adiarPendenciaExpiradaPor1Hora = async function(propId, btnEl) {
 
 window.salvarJustificativaBloqueioOs = async function(propId, btnEl) {
     const idNum = Number(propId);
-    const selMotivoEl = document.getElementById(`sel-motivo-bloq-os-${idNum}`);
     const txtEl = document.getElementById(`txt-justif-bloq-os-${idNum}`);
-    const motivo = String(selMotivoEl ? selMotivoEl.value : '').trim();
     const justificativa = String(txtEl ? txtEl.value : '').trim();
-    if (!motivo) {
-        Swal.fire('Motivo obrigatório', 'Selecione o motivo da pendência (Aguardando comprovante PIX do cliente ou Aguardando informações da OS).', 'warning');
-        if (selMotivoEl) selMotivoEl.focus();
-        return;
-    }
     if (justificativa.length < 5) {
-        Swal.fire('Justificativa obrigatória', 'Explique detalhadamente a situação (mínimo de 5 caracteres). O texto será gravado automaticamente nos Comentários do Contrato.', 'warning');
+        Swal.fire('Explicação obrigatória', 'Preencha a explicação obrigatória (mínimo de 5 caracteres) para adiar o bloqueio por 1h.', 'warning');
         if (txtEl) txtEl.focus();
         return;
     }
+    const itemPend = typeof window._buscarItemPendenciaComercialPorId === 'function'
+        ? window._buscarItemPendenciaComercialPorId(idNum)
+        : null;
+    const motivoAuto = itemPend
+        ? (itemPend.falta_comprovante_pix
+            ? 'Falta comprovante PIX'
+            : (itemPend.os_em_elaboracao_nao_enviada
+                ? `OS Nº ${itemPend.numero_os || ''} gerada mas não enviada à Logística`.trim()
+                : 'Falta gerar e enviar OS à Logística'))
+        : 'Falta gerar e enviar OS à Logística';
+
     if (btnEl && typeof window.ativarLoadingBotao === 'function') {
         window.ativarLoadingBotao(btnEl, 'Salvando...');
     }
     try {
         const res = await apiPost(`/comercial/pendencias-bloqueio-os/${idNum}/justificar`, {
-            motivo,
+            motivo: motivoAuto,
             justificativa,
             janela_hora: window._bloqueioOsComercialState.ultimaJanelaHora
         });
@@ -45339,14 +45343,27 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
     const esc = _escHtmlProp;
     const somenteExpiradas = pendenciasExpAtivas.length > 0 && pendenciasOsAtivas.length === 0;
 
+    const formatarTipoContratoTitulo = (tRaw) => {
+        const limpo = String(tRaw || '').trim().replace(/^PROPOSTA\s+/i, '');
+        if (!limpo) return '';
+        return limpo
+            .toLowerCase()
+            .split(/\s+/)
+            .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+            .join(' ');
+    };
+
     const cardsHtml = listaCombinada.map(item => {
         const ehExpCard = item.tipo_pendencia === 'assinatura_expirada';
         const cliExib = typeof window.formatarNomeClienteComIcone === 'function'
             ? window.formatarNomeClienteComIcone(item.cliente_nome || '', item.cliente_grupo || '')
             : (item.cliente_nome || '—');
+        const tipoContratoFmt = formatarTipoContratoTitulo(item.tipo);
         const rotuloDoc = item.categoria === 'aditivo'
             ? `Aditivo Nº ${item.codigo_proposta} · Contrato Base Nº ${String(item.contrato || '').padStart(2, '0')} (OS Base Nº ${String(item.os_original_numero || '').padStart(2, '0')})`
-            : (item.contrato ? `Contrato Nº ${String(item.contrato).padStart(2, '0')} (Proposta Nº ${item.codigo_proposta})` : `Proposta Assinada Nº ${item.codigo_proposta}`);
+            : (item.contrato
+                ? `Contrato Nº ${String(item.contrato).padStart(2, '0')}${tipoContratoFmt ? ' - ' + tipoContratoFmt : ''}`
+                : `Proposta Assinada Nº ${item.codigo_proposta}${tipoContratoFmt ? ' - ' + tipoContratoFmt : ''}`);
         const dtIniFmt = item.periodo_inicio ? String(item.periodo_inicio).slice(0, 10).split('-').reverse().join('/') : '—';
         const diasAteIniCard = (item.dias_ate_inicio !== null && item.dias_ate_inicio !== undefined) ? Number(item.dias_ate_inicio) : null;
         const ehAtrasadoCard = diasAteIniCard !== null && diasAteIniCard < 0;
@@ -45386,11 +45403,10 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
         return `
             <div style="background:${ehExpCard ? '#fffdf5' : (ehAtrasadoCard ? '#fffafb' : '#ffffff')}; color:#0f172a; border-radius:12px; padding:16px 20px; border:2.5px solid ${cardBorderColor}; box-shadow:0 8px 24px rgba(0,0,0,0.22); display:flex; flex-direction:column; gap:10px;">
                 <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:nowrap;">
-                    <div style="display:flex; flex-direction:column; gap:6px; flex:1 1 0%; min-width:0;">
-                        <div style="font-size:0.98rem; font-weight:900; color:#0f172a; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                            <span>${esc(rotuloDoc)}</span>
-                            ${badgeUrgenciaInicio}
-                        </div>
+                    <div style="display:flex; flex-direction:column; gap:5px; flex:1 1 0%; min-width:0;">
+                        <div style="font-size:0.98rem; font-weight:900; color:#0f172a;">${esc(cliExib)}</div>
+                        <div style="font-size:0.9rem; font-weight:800; color:#1e293b;">${esc(rotuloDoc)}</div>
+                        ${badgeUrgenciaInicio ? `<div style="display:flex; align-items:center;">${badgeUrgenciaInicio}</div>` : ''}
                         <div style="display:flex; align-items:center;">
                             <span onclick="window.abrirModalDetalhesPendenciaComercial(${Number(item.id)})" title="Clique para ver detalhes completos da pendência"
                                 style="background:#e0e7ff; color:#3730a3; padding:2px 11px 2px 4px; border-radius:999px; font-size:0.76rem; font-weight:800; display:inline-flex; align-items:center; gap:7px; cursor:pointer;">
@@ -45398,9 +45414,9 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                                 <span>Atendente: ${esc(item.responsavel_nome || item.atendente)}</span>
                             </span>
                         </div>
-                        <div style="font-size:0.88rem; font-weight:700; color:#1e293b;">${esc(cliExib)}</div>
-                        <div style="font-size:0.78rem; color:#475569; display:flex; gap:14px; flex-wrap:wrap;">
+                        <div style="font-size:0.78rem; color:#475569; margin-top:4px;">
                             <span><strong>Condição de Pagamento:</strong> ${esc(item.condicao_pagamento)}</span>
+                            <span> - </span>
                             <span style="${ehAtrasadoCard || ehHojeCard || ehExpCard ? 'color:#dc2626; font-weight:800;' : ''}"><strong>Período Início:</strong> ${esc(dtIniFmt)}</span>
                         </div>
                     </div>
@@ -45469,28 +45485,20 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
 
                     const exibirFormJustif = !dados.eh_gestor || !item.justificativa_ativa_1h;
                     const formJustifHtml = (!dados.eh_gestor && exibirFormJustif) ? `
-                        <div style="background:#fef2f2; border:1px dashed #f87171; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:8px;">
-                            <label style="font-size:0.77rem; font-weight:800; color:#991b1b; margin:0; text-transform:none;">
+                        <div style="background:#fef2f2; border:1px dashed #f87171; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:6px;">
+                            <label style="font-size:0.78rem; font-weight:800; color:#991b1b; margin:0; text-transform:none;">
                                 <i class="ph ph-chat-centered-text"></i> ${textoJustifSalvo && !item.justificativa_ativa_1h
-                                    ? 'O prazo de 1 hora expirou. Cobre o cliente novamente ou atualize o motivo e a justificativa para liberar por mais 1 hora:'
-                                    : 'Caso dependa de retorno do cliente (comprovante PIX ou dados da OS), selecione o motivo e explique a situação para liberar sua tela por 1 hora (será gravado nos Comentários do Contrato):'} <span style="color:#dc2626;">*</span>
+                                    ? 'O prazo de 1h expirou — caso ainda dependa de retorno do cliente, adie o bloqueio por 1h'
+                                    : 'Caso dependa de retorno do cliente, adie o bloqueio por 1h'}
                             </label>
-                            <div style="display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap;">
-                                <div style="min-width:250px; flex:0.8 1 250px;">
-                                    <div style="font-size:0.72rem; font-weight:700; color:#7f1d1d; margin-bottom:3px;">Motivo *</div>
-                                    <select id="sel-motivo-bloq-os-${Number(item.id)}"
-                                        style="width:100%; height:38px; padding:0 10px; border:1px solid #fca5a5; border-radius:7px; font-size:0.81rem; font-weight:700; font-family:inherit; text-transform:none; background:#ffffff; color:#0f172a; cursor:pointer;">
-                                        <option value="Aguardando comprovante PIX do cliente" ${motivoPadraoSel === 'Aguardando comprovante PIX do cliente' ? 'selected' : ''}>Aguardando comprovante PIX do cliente</option>
-                                        <option value="Aguardando informações da OS" ${motivoPadraoSel === 'Aguardando informações da OS' ? 'selected' : ''}>Aguardando informações da OS</option>
-                                    </select>
-                                </div>
-                                <div style="flex:2 1 300px; min-width:240px;">
-                                    <div style="font-size:0.72rem; font-weight:700; color:#7f1d1d; margin-bottom:3px;">Explicação obrigatória (gravada nos Comentários do Contrato) *</div>
+                            <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
+                                <div style="flex:1 1 320px; min-width:240px;">
+                                    <div style="font-size:0.73rem; font-weight:700; color:#7f1d1d; margin-bottom:3px;">Explicação obrigatória<span style="color:#dc2626;">*</span></div>
                                     <textarea id="txt-justif-bloq-os-${Number(item.id)}" rows="2"
                                         placeholder="Explique detalhadamente o que falta o cliente enviar/responder..."
                                         style="width:100%; padding:8px 10px; border:1px solid #fca5a5; border-radius:7px; font-size:0.82rem; font-family:inherit; resize:vertical; text-transform:none; background:#ffffff; color:#0f172a; box-sizing:border-box;"></textarea>
                                 </div>
-                                <div style="align-self:flex-end;">
+                                <div>
                                     <button type="button" onclick="window.salvarJustificativaBloqueioOs(${Number(item.id)}, this)"
                                         style="background:#dc2626; color:#ffffff; border:none; border-radius:7px; padding:0 16px; height:40px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
                                         <i class="ph ph-paper-plane-right"></i> Salvar Justificativa (Liberar 1h)
