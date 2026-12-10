@@ -1131,6 +1131,44 @@ window.aplicarPermissoesProntuario = function () {
 window.carregarPermissoesOnline = async function () {
     if (!currentUser || !currentToken) return;
 
+    // Sincroniza dados atuais do usuário no banco (grupo_permissao_id, role, departamento, ativo) ao dar F5
+    try {
+        const resMe = await fetch(`${API_URL}/auth/me`, {
+            headers: { Authorization: `Bearer ${currentToken}` },
+            cache: 'no-store'
+        });
+        if (resMe.status === 403) {
+            const errMe = await resMe.json().catch(() => ({}));
+            if (errMe && errMe.inativo) {
+                localStorage.removeItem('erp_token');
+                localStorage.removeItem('erp_user');
+                currentToken = null;
+                currentUser = null;
+                window.currentToken = null;
+                window.currentUser = null;
+                showView('view-login');
+                return;
+            }
+        } else if (resMe.ok) {
+            const dataMe = await resMe.json();
+            if (dataMe && dataMe.user) {
+                if (dataMe.token) {
+                    currentToken = dataMe.token;
+                    window.currentToken = currentToken;
+                    localStorage.setItem('erp_token', currentToken);
+                }
+                localStorage.setItem('erp_user', JSON.stringify(dataMe.user));
+                currentUser = Object.assign({}, dataMe.user);
+                window.currentUser = currentUser;
+                if (typeof window.sincronizarUsuarioConformeModoVisThais === 'function') {
+                    window.sincronizarUsuarioConformeModoVisThais(currentUser);
+                }
+            }
+        }
+    } catch (eMe) {
+        console.warn('[AUTH] Falha ao sincronizar /api/auth/me, mantendo sessão local:', eMe.message);
+    }
+
     const simulandoUsuarioNormalThais = typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais();
     const simulandoSoLeituraThais = typeof window.estaSimulandoSomenteLeituraThais === 'function' && window.estaSimulandoSomenteLeituraThais();
 
@@ -1236,7 +1274,8 @@ window.carregarPermissoesOnline = async function () {
 
     try {
         const res = await fetch(`${API_URL}/grupos-permissao/${currentUser.grupo_permissao_id}/permissoes`, {
-            headers: { Authorization: `Bearer ${currentToken}` }
+            headers: { Authorization: `Bearer ${currentToken}` },
+            cache: 'no-store'
         });
         if (!res.ok) throw new Error('Falha ao obter permissões do grupo.');
         const permissoes = await res.json();
@@ -2004,6 +2043,15 @@ window.navigateToTab = function (tabId) {
     }
     if (tab.target === 'diretoria-senhas-exclusao' && typeof window.initSenhasExclusaoDiretoria === 'function') {
         setTimeout(() => window.initSenhasExclusaoDiretoria(), 80);
+    }
+    if (tab.target === 'usuarios-permissoes' && typeof window.initUsuariosPermissoes === 'function') {
+        setTimeout(() => window.initUsuariosPermissoes(), 50);
+    }
+    if (tab.target === 'form-usuario' && typeof window.abrirFormUsuario === 'function') {
+        const treeEl = document.getElementById('fu-perm-tree');
+        if (!treeEl || !treeEl.innerHTML.trim()) {
+            setTimeout(() => window.abrirFormUsuario(window._editarUserId || null), 50);
+        }
     }
     if (tab.target === 'comercial-aprovacao' && typeof window.renderTelaAprovacaoComercial === 'function') {
         setTimeout(() => window.renderTelaAprovacaoComercial(), 50);

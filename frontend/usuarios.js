@@ -106,6 +106,7 @@ const TELAS_SISTEMA = [
 
     { modulo: 'Administrativo', pagina_id: 'celulares-corporativos', pagina_nome: 'Celulares Corporativos', icone: 'ph-device-mobile' },
     { modulo: 'Administrativo', pagina_id: 'computadores-corporativos', pagina_nome: 'Computadores', icone: 'ph-desktop' },
+    { modulo: 'Administrativo', pagina_id: 'emails-corporativos', pagina_nome: 'E-mails Corporativos', icone: 'ph-envelope-simple' },
     { modulo: 'Administrativo', pagina_id: 'administrativo-senhas', pagina_nome: 'Cofre de Senhas', icone: 'ph-lock-key' },
     { modulo: 'Administrativo', pagina_id: 'assinaturas-adm', pagina_nome: 'Assinaturas', icone: 'ph-signature' },
     { modulo: 'Administrativo', pagina_id: 'administrativo-protocolos', pagina_nome: 'Protocolos', icone: 'ph-file-text' },
@@ -148,7 +149,8 @@ let _resumoPermsPorGrupo = {};
 async function carregarResumoUsuariosTelas() {
     try {
         const res = await fetch(`${API_URL}/permissoes/resumo-usuarios-telas`, {
-            headers: { Authorization: `Bearer ${currentToken}` }
+            headers: { Authorization: `Bearer ${currentToken}` },
+            cache: 'no-store'
         });
         if (!res.ok) return;
         const data = await res.json();
@@ -240,17 +242,20 @@ window.toggleUsuariosTelaPerm = function(domKey, evt) {
 
 // ── CARREGAMENTO INICIAL ──────────────────────────────────────
 
-window.initUsuariosPermissoes = async function() {
+async function garantirEnderecosEstoquePermissoes() {
     try {
-        const reqEnd = await fetch(API_URL + '/estoque-enderecos', { headers: { Authorization: `Bearer ${currentToken}` }});
+        const reqEnd = await fetch(API_URL + '/estoque-enderecos', {
+            headers: { Authorization: `Bearer ${currentToken}` },
+            cache: 'no-store'
+        });
         if (reqEnd.ok) {
             const enderecos = await reqEnd.json();
-            
+
             // Adicionar em TELAS_SISTEMA
             enderecos.forEach(end => {
                 const idTela = 'estoque-endereco:' + end.id;
                 if (!TELAS_SISTEMA.find(t => t.pagina_id === idTela)) {
-                    TELAS_SISTEMA.push({ modulo: 'Administrativo', pagina_id: idTela, pagina_nome: end.nome, icone: 'ph-map-pin' });
+                    TELAS_SISTEMA.push({ modulo: 'Administrativo', pagina_id: idTela, pagina_nome: end.nome || idTela, icone: 'ph-map-pin' });
                 }
             });
 
@@ -268,19 +273,28 @@ window.initUsuariosPermissoes = async function() {
     } catch(e) {
         console.warn('[PERMISSOES] Erro ao carregar enderecos do estoque:', e);
     }
+}
 
+window.initUsuariosPermissoes = async function() {
+    await garantirEnderecosEstoquePermissoes();
     await Promise.all([carregarUsuariosLista(), carregarGruposLista(), carregarResumoUsuariosTelas()]);
 };
 
 async function carregarUsuariosLista() {
-    const res = await fetch(`${API_URL}/usuarios`, { headers: { Authorization: `Bearer ${currentToken}` } });
+    const res = await fetch(`${API_URL}/usuarios`, {
+        headers: { Authorization: `Bearer ${currentToken}` },
+        cache: 'no-store'
+    });
     _permUsuarios = await res.json();
     renderTabelaUsuarios();
     popularSelectCopiarUsuario();
 }
 
 async function carregarGruposLista() {
-    const res = await fetch(`${API_URL}/grupos-permissao`, { headers: { Authorization: `Bearer ${currentToken}` } });
+    const res = await fetch(`${API_URL}/grupos-permissao`, {
+        headers: { Authorization: `Bearer ${currentToken}` },
+        cache: 'no-store'
+    });
     _permGrupos = await res.json();
     renderListaGrupos();
 }
@@ -361,8 +375,27 @@ function renderTabelaUsuarios() {
 // ── FORMULÁRIO DE USUÁRIO (TELA CHEIA) ─────────────────────────
 
 window.abrirFormUsuario = async function(userId = null) {
-    await carregarResumoUsuariosTelas();
-    const user = userId ? _permUsuarios.find(u => u.id === userId) : null;
+    if (userId == null && !window._abrindoNovoUsuarioExplicito) {
+        try {
+            const salvoSessao = sessionStorage.getItem('erp_ultimo_editar_user_id');
+            if (salvoSessao) userId = Number(salvoSessao) || null;
+        } catch (e) {}
+    }
+    window._abrindoNovoUsuarioExplicito = false;
+
+    await Promise.all([
+        garantirEnderecosEstoquePermissoes(),
+        carregarUsuariosLista(),
+        carregarGruposLista(),
+        carregarResumoUsuariosTelas()
+    ]);
+    const user = userId ? _permUsuarios.find(u => Number(u.id) === Number(userId)) : null;
+    if (user) {
+        try { sessionStorage.setItem('erp_ultimo_editar_user_id', String(user.id)); } catch (e) {}
+    } else {
+        userId = null;
+        try { sessionStorage.removeItem('erp_ultimo_editar_user_id'); } catch (e) {}
+    }
     
     // Configurar layout
     document.getElementById('fu-title').innerHTML = user ? `Editar Usuário: <span style="color:#1e293b;">${user.nome || user.username}</span>` : 'Novo Usuário do Sistema';
@@ -542,7 +575,10 @@ window.carregarPermissoesCopia = async function(uid) {
         return;
     }
     try {
-        const res = await fetch(`${API_URL}/grupos-permissao/${user.grupo_permissao_id}/permissoes`, { headers: { Authorization: `Bearer ${currentToken}` }});
+        const res = await fetch(`${API_URL}/grupos-permissao/${user.grupo_permissao_id}/permissoes`, {
+            headers: { Authorization: `Bearer ${currentToken}` },
+            cache: 'no-store'
+        });
         const permsExistentes = await res.json();
         _permissoesFormAtivas = {};
         permsExistentes.forEach(p => {
@@ -578,22 +614,40 @@ window.preencherDadosColabForm = function(sel) {
     }
 };
 
-window.editarUsuario = function(id) {
-    window._editarUserId = id;
+window.novoUsuarioView = function() {
+    window._editarUserId = null;
+    window._abrindoNovoUsuarioExplicito = true;
+    try { sessionStorage.removeItem('erp_ultimo_editar_user_id'); } catch (e) {}
     navigateTo('form-usuario');
 };
 
-window.salvarUsuarioView = async function() {
+window.voltarListaUsuariosView = function() {
+    window._editarUserId = null;
+    try { sessionStorage.removeItem('erp_ultimo_editar_user_id'); } catch (e) {}
+    navigateTo('usuarios-permissoes');
+};
+
+window.editarUsuario = function(id) {
+    window._editarUserId = id;
+    window._abrindoNovoUsuarioExplicito = false;
+    try { sessionStorage.setItem('erp_ultimo_editar_user_id', String(id)); } catch (e) {}
+    navigateTo('form-usuario');
+};
+
+let _salvandoUsuarioEmAndamento = false;
+
+window.salvarUsuarioView = async function(btnTrigger) {
+    if (_salvandoUsuarioEmAndamento) return;
+    const btn = btnTrigger
+        || document.getElementById('btn-salvar-usuario-view')
+        || document.querySelector('#view-form-usuario button[onclick*="salvarUsuarioView"]');
+
     const userId = document.getElementById('fu-id').value;
     const nome = document.getElementById('fu-nome').value.trim();
     const username = document.getElementById('fu-username').value.trim();
     const password = document.getElementById('fu-password').value;
     const email = document.getElementById('fu-email').value.trim();
     const departamento = document.getElementById('fu-departamento').value.trim();
-    const modeloTipo    = document.getElementById('fu-tipo-modelo')?.value || '';
-    const subGrupoId    = document.getElementById('fu-sub-grupo')?.value || '';
-    let modeloSelecionado = '';
-    if (modeloTipo === 'grupo' && subGrupoId) modeloSelecionado = `grupo|${subGrupoId}`;
 
     if (!userId) {
         const colabSel = document.getElementById('fu-colab-select');
@@ -602,113 +656,159 @@ window.salvarUsuarioView = async function() {
     if (!username) return alert('Username é obrigatório');
     if (!userId && !password) return alert('Senha é obrigatória para novo usuário');
 
-    // Sempre salva as permissoes individualmente (o grupo é apenas atalho para pre-marcar)
-    // Isso garante que o que esta visivel na tela eh exatamente o que sera salvo
-    permissoesPersonalizadas = TELAS_SISTEMA.map(t => ({
-        pagina_id: t.pagina_id,
-        pagina_nome: t.pagina_nome,
-        modulo: t.modulo,
-        ...(_permissoesFormAtivas[t.pagina_id] || { visualizar: false, alterar: false, incluir: false, excluir: false })
-    }));
-    const ativadas = permissoesPersonalizadas.filter(p => p.visualizar).length;
-    console.log(`[SALVAR] Permissoes: ${permissoesPersonalizadas.length} telas, ${ativadas} ativas`);
+    const executarSalvamento = async () => {
+        _salvandoUsuarioEmAndamento = true;
+        try {
+            await garantirEnderecosEstoquePermissoes();
 
-    // Payload do usuario (grupo_permissao_id sera definido apos criar grupo personalizado)
-    const payload = { nome, username, email, departamento };
-    if (password) payload.password = password;
-    if (userId) {
-        const _chkAtivo = document.getElementById('fu-ativo');
-        if (_chkAtivo) payload.ativo = _chkAtivo.checked ? 1 : 0;
-    }
-
-    try {
-        const userUrl = userId ? `${API_URL}/usuarios/${userId}` : `${API_URL}/usuarios`;
-        const resUser = await fetch(userUrl, {
-            method: userId ? 'PUT' : 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
-            body: JSON.stringify(payload)
-        });
-        if (!resUser.ok) {
-            const errText = await resUser.text();
-            return alert(`Erro HTTP ${resUser.status} ao salvar usuário: ${errText}`);
-        }
-        const dataUser = await resUser.json();
-        if (dataUser.error) return alert(dataUser.error);
-        const targetUserId = userId || dataUser.id;
-        console.log(`[SALVAR] Usuário salvo. targetUserId=${targetUserId}`);
-
-        if (permissoesPersonalizadas) {
-            // ── Encontrar ou criar o grupo personalizado para este usuário ──
-            let gId = null;
-
-            // 1. Verificar se o usuário já tem um grupo personalizado pelo grupo atual
-            const usuarioAtual = _permUsuarios.find(u => u.id == targetUserId);
-            if (usuarioAtual?.grupo_permissao_id) {
-                const grpAtual = _permGrupos.find(g => g.id == usuarioAtual.grupo_permissao_id && g.tipo === 'personalizado');
-                if (grpAtual) { gId = grpAtual.id; console.log(`[SALVAR] Reusando grupo personalizado id=${gId}`); }
-            }
-
-            // 2. Buscar por nome (caso criado em tentativa anterior)
-            if (!gId) {
-                const existente = _permGrupos.find(g => g.nome === `Personalizado (${username})` && g.tipo === 'personalizado');
-                if (existente) { gId = existente.id; console.log(`[SALVAR] Grupo personalizado encontrado por nome id=${gId}`); }
-            }
-
-            // 3. Criar novo grupo personalizado
-            if (!gId) {
-                console.log(`[SALVAR] Criando grupo personalizado para ${username}...`);
-                const gRes = await fetch(`${API_URL}/grupos-permissao`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
-                    body: JSON.stringify({ nome: `Personalizado (${username})`, tipo: 'personalizado', departamento: departamento || 'Todas' })
-                });
-                const gData = await gRes.json();
-                if (gData.id) {
-                    gId = gData.id;
-                    console.log(`[SALVAR] Grupo criado com id=${gId}`);
-                } else {
-                    // Provavelmente já existe (UNIQUE constraint) — recarregar e buscar
-                    console.warn('[SALVAR] Falha ao criar grupo, buscando pelo nome...');
-                    await carregarGruposLista();
-                    const recheck = _permGrupos.find(g => g.nome === `Personalizado (${username})`);
-                    if (recheck) { gId = recheck.id; console.log(`[SALVAR] Grupo encontrado após reload id=${gId}`); }
+            // Sempre salva as permissoes individualmente (o grupo é apenas atalho para pre-marcar)
+            // Isso garante que o que esta visivel na tela eh exatamente o que sera salvo
+            const idsCatalogados = new Set();
+            const permissoesPersonalizadas = TELAS_SISTEMA.map(t => {
+                idsCatalogados.add(t.pagina_id);
+                return {
+                    pagina_id: t.pagina_id,
+                    pagina_nome: t.pagina_nome || t.pagina_id,
+                    modulo: t.modulo || 'Geral',
+                    ...(_permissoesFormAtivas[t.pagina_id] || { visualizar: false, alterar: false, incluir: false, excluir: false })
+                };
+            });
+            // Preserva eventuais chaves extras presentes em _permissoesFormAtivas
+            Object.keys(_permissoesFormAtivas || {}).forEach(extraKey => {
+                if (!idsCatalogados.has(extraKey) && extraKey !== 'licencas') {
+                    const pExtra = _permissoesFormAtivas[extraKey] || {};
+                    permissoesPersonalizadas.push({
+                        pagina_id: extraKey,
+                        pagina_nome: extraKey,
+                        modulo: extraKey.startsWith('estoque-endereco:') ? 'Administrativo' : 'Geral',
+                        visualizar: !!pExtra.visualizar,
+                        alterar: !!pExtra.alterar,
+                        incluir: !!pExtra.incluir,
+                        excluir: !!pExtra.excluir
+                    });
                 }
-            }
-
-            if (!gId) {
-                return alert('Erro: não foi possível criar ou encontrar o grupo personalizado. Tente novamente.');
-            }
-
-            // 4. Vincular usuário ao grupo personalizado
-            await fetch(`${API_URL}/usuarios/${targetUserId}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
-                body: JSON.stringify({ grupo_permissao_id: gId })
             });
-            console.log(`[SALVAR] Usuário ${targetUserId} vinculado ao grupo ${gId}`);
 
-            // 5. Salvar as permissões no grupo
-            const permsRes = await fetch(`${API_URL}/grupos-permissao/${gId}/permissoes`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
-                body: JSON.stringify({ permissoes: permissoesPersonalizadas })
-            });
-            if (!permsRes.ok) {
-                const errText = await permsRes.text();
-                return alert(`Erro HTTP ${permsRes.status} ao salvar permissões: ${errText}`);
+            const ativadas = permissoesPersonalizadas.filter(p => p.visualizar).length;
+            console.log(`[SALVAR] Permissoes: ${permissoesPersonalizadas.length} telas, ${ativadas} ativas`);
+
+            // Payload do usuario (grupo_permissao_id sera definido apos criar/encontrar grupo personalizado)
+            const payload = { nome, username, email, departamento };
+            if (password) payload.password = password;
+            if (userId) {
+                const _chkAtivo = document.getElementById('fu-ativo');
+                if (_chkAtivo) payload.ativo = _chkAtivo.checked ? 1 : 0;
             }
-            const permsData = await permsRes.json();
-            console.log(`[SALVAR] Permissões salvas:`, permsData);
-            if (permsData.error) return alert('Erro ao salvar permissões: ' + permsData.error);
+
+            const userUrl = userId ? `${API_URL}/usuarios/${userId}` : `${API_URL}/usuarios`;
+            const resUser = await fetch(userUrl, {
+                method: userId ? 'PUT' : 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
+                body: JSON.stringify(payload)
+            });
+            if (!resUser.ok) {
+                const errText = await resUser.text();
+                return alert(`Erro HTTP ${resUser.status} ao salvar usuário: ${errText}`);
+            }
+            const dataUser = await resUser.json();
+            if (dataUser.error) return alert(dataUser.error);
+            const targetUserId = userId || dataUser.id;
+            console.log(`[SALVAR] Usuário salvo. targetUserId=${targetUserId}`);
+
+            if (permissoesPersonalizadas) {
+                // ── Encontrar ou criar o grupo personalizado para este usuário ──
+                let gId = null;
+
+                // 1. Verificar se o usuário já tem um grupo personalizado pelo grupo atual
+                const usuarioAtual = _permUsuarios.find(u => Number(u.id) === Number(targetUserId));
+                if (usuarioAtual?.grupo_permissao_id) {
+                    const grpAtual = _permGrupos.find(g => Number(g.id) === Number(usuarioAtual.grupo_permissao_id) && g.tipo === 'personalizado');
+                    if (grpAtual) { gId = grpAtual.id; console.log(`[SALVAR] Reusando grupo personalizado id=${gId}`); }
+                }
+
+                // 2. Buscar por nome (caso criado em tentativa anterior)
+                if (!gId) {
+                    const existente = _permGrupos.find(g => g.nome === `Personalizado (${username})` && g.tipo === 'personalizado');
+                    if (existente) { gId = existente.id; console.log(`[SALVAR] Grupo personalizado encontrado por nome id=${gId}`); }
+                }
+
+                // 3. Criar novo grupo personalizado
+                if (!gId) {
+                    console.log(`[SALVAR] Criando grupo personalizado para ${username}...`);
+                    const gRes = await fetch(`${API_URL}/grupos-permissao`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
+                        body: JSON.stringify({ nome: `Personalizado (${username})`, tipo: 'personalizado', departamento: departamento || 'Todas' })
+                    });
+                    const gData = await gRes.json();
+                    if (gData.id) {
+                        gId = gData.id;
+                        console.log(`[SALVAR] Grupo criado com id=${gId}`);
+                    } else {
+                        // Provavelmente já existe (UNIQUE constraint) — recarregar e buscar
+                        console.warn('[SALVAR] Falha ao criar grupo, buscando pelo nome...');
+                        await carregarGruposLista();
+                        const recheck = _permGrupos.find(g => g.nome === `Personalizado (${username})`);
+                        if (recheck) { gId = recheck.id; console.log(`[SALVAR] Grupo encontrado após reload id=${gId}`); }
+                    }
+                }
+
+                if (!gId) {
+                    return alert('Erro: não foi possível criar ou encontrar o grupo personalizado. Tente novamente.');
+                }
+
+                // 4. Vincular usuário ao grupo personalizado
+                const resVinc = await fetch(`${API_URL}/usuarios/${targetUserId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
+                    body: JSON.stringify({ grupo_permissao_id: gId })
+                });
+                if (!resVinc.ok) {
+                    const errVinc = await resVinc.text();
+                    return alert(`Erro ao vincular grupo de permissão: ${errVinc}`);
+                }
+                console.log(`[SALVAR] Usuário ${targetUserId} vinculado ao grupo ${gId}`);
+
+                // 5. Salvar as permissões no grupo
+                const permsRes = await fetch(`${API_URL}/grupos-permissao/${gId}/permissoes`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
+                    body: JSON.stringify({ permissoes: permissoesPersonalizadas })
+                });
+                if (!permsRes.ok) {
+                    const errText = await permsRes.text();
+                    return alert(`Erro HTTP ${permsRes.status} ao salvar permissões: ${errText}`);
+                }
+                const permsData = await permsRes.json();
+                console.log(`[SALVAR] Permissões salvas:`, permsData);
+                if (permsData.error) return alert('Erro ao salvar permissões: ' + permsData.error);
+            }
+
+            // Se editou o próprio usuário logado, atualiza permissões locais imediatamente
+            if (window.currentUser && Number(window.currentUser.id) === Number(targetUserId) && typeof window.carregarPermissoesOnline === 'function') {
+                await window.carregarPermissoesOnline();
+            }
+
+            try { sessionStorage.removeItem('erp_ultimo_editar_user_id'); } catch (e) {}
+            window._editarUserId = null;
+
+            await Promise.all([carregarUsuariosLista(), carregarGruposLista(), carregarResumoUsuariosTelas()]);
+            if (typeof showToast === 'function') {
+                showToast('Usuário e permissões salvos com sucesso!', 'success');
+            }
+            navigateTo('usuarios-permissoes');
+        } catch(e) {
+            console.error('[SALVAR] Exceção:', e);
+            alert('Erro ao salvar usuário: ' + e.message);
+        } finally {
+            _salvandoUsuarioEmAndamento = false;
         }
+    };
 
-        // Sucesso!
-        navigateTo('usuarios-permissoes');
-        await Promise.all([carregarUsuariosLista(), carregarGruposLista(), carregarResumoUsuariosTelas()]);
-
-    } catch(e) {
-        console.error('[SALVAR] Exceção:', e);
-        alert('Erro ao salvar usuário: ' + e.message);
+    if (btn && typeof window.executarComLoadingBotao === 'function') {
+        await window.executarComLoadingBotao(btn, 'Salvando...', executarSalvamento);
+    } else {
+        await executarSalvamento();
     }
 };
 
@@ -845,7 +945,10 @@ const MENU_HIERARQUIA = [
 async function carregarArvorePermissoesUsuario(grupoId) {
     _permissoesFormAtivas = {};
     if (grupoId) {
-        const res = await fetch(`${API_URL}/grupos-permissao/${grupoId}/permissoes`, { headers: { Authorization: `Bearer ${currentToken}` }});
+        const res = await fetch(`${API_URL}/grupos-permissao/${grupoId}/permissoes`, {
+            headers: { Authorization: `Bearer ${currentToken}` },
+            cache: 'no-store'
+        });
         const permsExistentes = await res.json();
         permsExistentes.forEach(p => {
             _permissoesFormAtivas[p.pagina_id] = { visualizar: !!p.visualizar, alterar: !!p.alterar, incluir: !!p.incluir, excluir: !!p.excluir };
@@ -878,7 +981,7 @@ function renderArvorePermissoesForm() {
             
         mod.grupos.forEach(grp => {
             const isExpandable = !!grp.expandable;
-            const groupIdSafe = (grp.titulo || 'telas').replace(/\W/g, '');
+            const groupIdSafe = (mod.modulo + '_' + (grp.titulo || 'telas')).replace(/\W/g, '');
             let tituloHTML = '';
 
             if (grp.titulo && grp.titulo !== 'Telas') {
@@ -996,7 +1099,7 @@ window.atualizarCheckboxTodasGrupo = function(groupIdSafe) {
     let telas = [];
     MENU_HIERARQUIA.forEach(mod => {
         mod.grupos.forEach(grp => {
-            const gId = (grp.titulo || 'telas').replace(/\W/g, '');
+            const gId = (mod.modulo + '_' + (grp.titulo || 'telas')).replace(/\W/g, '');
             if (gId === groupIdSafe) telas = grp.telas;
         });
     });
@@ -1064,7 +1167,8 @@ window.selecionarGrupo = async function(id) {
 
     // Buscar permissões do grupo
     const res = await fetch(`${API_URL}/grupos-permissao/${id}/permissoes`, {
-        headers: { Authorization: `Bearer ${currentToken}` }
+        headers: { Authorization: `Bearer ${currentToken}` },
+        cache: 'no-store'
     });
     const permsExistentes = await res.json();
     const licKeysGrupo = ['licencas-america-rental', 'licencas-attend-ambiental', 'licencas-brk', 'licencas-outras-licencas'];
@@ -1177,59 +1281,62 @@ window.selecionarTodasPermissoes = function(marcar) {
     renderTabelaPermissoes();
 };
 
-window.salvarPermissoes = async function() {
+window.salvarPermissoes = async function(btnTrigger) {
     if (!_grupoSelecionadoId) {
         alert('ERRO: Nenhum grupo selecionado (_grupoSelecionadoId é null). Selecione um grupo primeiro.');
         return;
     }
-    const permissoes = TELAS_SISTEMA.map(t => ({
-        pagina_id: t.pagina_id,
-        pagina_nome: t.pagina_nome,
-        modulo: t.modulo,
-        ..._permissoesAtivas[t.pagina_id] || { visualizar: 0, alterar: 0, incluir: 0, excluir: 0 }
-    }));
-    const ativadas = permissoes.filter(p => p.visualizar).length;
-    console.log(`[SALVAR PERMISSÕES] grupoId=${_grupoSelecionadoId}, total=${permissoes.length}, ativadas=${ativadas}`);
-    try {
-        const res = await fetch(`${API_URL}/grupos-permissao/${_grupoSelecionadoId}/permissoes`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
-            body: JSON.stringify({ permissoes })
-        });
-        console.log(`[SALVAR PERMISSÕES] HTTP status: ${res.status}`);
-        if (!res.ok) {
-            const errText = await res.text();
-            return alert(`ERRO HTTP ${res.status} ao salvar permissões:\n${errText}`);
+    const btn = btnTrigger || document.querySelector('[onclick*="salvarPermissoes"]');
+    const executar = async () => {
+        const permissoes = TELAS_SISTEMA.map(t => ({
+            pagina_id: t.pagina_id,
+            pagina_nome: t.pagina_nome || t.pagina_id,
+            modulo: t.modulo || 'Geral',
+            ...(_permissoesAtivas[t.pagina_id] || { visualizar: 0, alterar: 0, incluir: 0, excluir: 0 })
+        }));
+        const ativadas = permissoes.filter(p => p.visualizar).length;
+        console.log(`[SALVAR PERMISSÕES] grupoId=${_grupoSelecionadoId}, total=${permissoes.length}, ativadas=${ativadas}`);
+        try {
+            const res = await fetch(`${API_URL}/grupos-permissao/${_grupoSelecionadoId}/permissoes`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentToken}` },
+                body: JSON.stringify({ permissoes })
+            });
+            console.log(`[SALVAR PERMISSÕES] HTTP status: ${res.status}`);
+            if (!res.ok) {
+                const errText = await res.text();
+                return alert(`ERRO HTTP ${res.status} ao salvar permissões:\n${errText}`);
+            }
+            const data = await res.json();
+            console.log('[SALVAR PERMISSÕES] Resposta servidor:', data);
+            if (data.error) return alert('Erro do servidor: ' + data.error);
+
+            // Após salvar, recarregar do banco para confirmar visualmente
+            const resVerify = await fetch(`${API_URL}/grupos-permissao/${_grupoSelecionadoId}/permissoes`, {
+                headers: { Authorization: `Bearer ${currentToken}` },
+                cache: 'no-store'
+            });
+            const salvoNoBanco = await resVerify.json();
+            const ativadasNoBanco = (salvoNoBanco || []).filter(p => p.visualizar).length;
+            console.log(`[VERIFICAR] Registros no banco: ${salvoNoBanco.length}, com visualizar=1: ${ativadasNoBanco}`);
+
+            // Recarregar o editor para mostrar o que realmente está salvo
+            await carregarResumoUsuariosTelas();
+            await selecionarGrupo(_grupoSelecionadoId);
+
+            if (typeof showToast === 'function') {
+                showToast(`Permissões salvas! (${ativadasNoBanco} telas ativas)`, 'success');
+            }
+        } catch(e) {
+            console.error('[SALVAR PERMISSÕES] Erro:', e);
+            alert('Erro de conexão ao salvar permissões: ' + e.message);
         }
-        const data = await res.json();
-        console.log('[SALVAR PERMISSÕES] Resposta servidor:', data);
-        if (data.error) return alert('Erro do servidor: ' + data.error);
+    };
 
-        // Após salvar, recarregar do banco para confirmar visualmente
-        const resVerify = await fetch(`${API_URL}/grupos-permissao/${_grupoSelecionadoId}/permissoes`, {
-            headers: { Authorization: `Bearer ${currentToken}` }
-        });
-        const salvoNoBanco = await resVerify.json();
-        const ativadasNoBanco = (salvoNoBanco || []).filter(p => p.visualizar).length;
-        console.log(`[VERIFICAR] Registros no banco: ${salvoNoBanco.length}, com visualizar=1: ${ativadasNoBanco}`);
-
-        // Recarregar o editor para mostrar o que realmente está salvo
-        await carregarResumoUsuariosTelas();
-        await selecionarGrupo(_grupoSelecionadoId);
-
-        // Feedback visual
-        const btn = document.querySelector('[onclick="salvarPermissoes()"]');
-        if (btn) {
-            btn.innerHTML = `<i class="ph ph-check-circle"></i> Salvo! (${ativadasNoBanco} ativos)`;
-            btn.style.background = '#2d9e5f';
-            setTimeout(() => {
-                btn.innerHTML = '<i class="ph ph-floppy-disk"></i> Salvar';
-                btn.style.background = '';
-            }, 3000);
-        }
-    } catch(e) {
-        console.error('[SALVAR PERMISSÕES] Erro:', e);
-        alert('Erro de conexão ao salvar permissões: ' + e.message);
+    if (btn && typeof window.executarComLoadingBotao === 'function') {
+        await window.executarComLoadingBotao(btn, 'Salvando...', executar);
+    } else {
+        await executar();
     }
 };
 

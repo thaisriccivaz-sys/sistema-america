@@ -4878,9 +4878,54 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
                 }
             }
             const token = jwt.sign({ id: user.id, username: user.username, role: user.role, grupo_permissao_id: user.grupo_permissao_id, departamento: user.departamento, grupo_nome: user.grupo_nome }, SECRET_KEY, { expiresIn: '8h' });
-            res.json({ token, user: { id: user.id, username: user.username, role: user.role, grupo_permissao_id: user.grupo_permissao_id, departamento: user.departamento, grupo_nome: user.grupo_nome, page_bookmarks: user.page_bookmarks } });
+            res.json({ token, user: { id: user.id, username: user.username, nome: user.nome, email: user.email, role: user.role, grupo_permissao_id: user.grupo_permissao_id, departamento: user.departamento, grupo_nome: user.grupo_nome, ativo: user.ativo, page_bookmarks: user.page_bookmarks } });
         });
     });
+});
+
+app.get('/api/auth/me', authenticateToken, (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const uid = req.user && req.user.id;
+    if (!uid) return res.status(401).json({ error: 'Usuário não autenticado' });
+    db.get(
+        `SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id, u.ativo, u.page_bookmarks, g.nome AS grupo_nome
+         FROM usuarios u
+         LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id
+         WHERE u.id = ? LIMIT 1`,
+        [uid],
+        (err, user) => {
+            if (err) return res.status(500).json({ error: err.message });
+            if (!user) return res.status(404).json({ error: 'Usuário não encontrado' });
+            if (user.ativo === 0) return res.status(403).json({ error: 'Conta inativa. Acesso bloqueado.', inativo: true });
+            const token = jwt.sign(
+                {
+                    id: user.id,
+                    username: user.username,
+                    role: user.role,
+                    grupo_permissao_id: user.grupo_permissao_id,
+                    departamento: user.departamento,
+                    grupo_nome: user.grupo_nome
+                },
+                SECRET_KEY,
+                { expiresIn: '8h' }
+            );
+            res.json({
+                token,
+                user: {
+                    id: user.id,
+                    username: user.username,
+                    nome: user.nome,
+                    email: user.email,
+                    role: user.role,
+                    grupo_permissao_id: user.grupo_permissao_id,
+                    departamento: user.departamento,
+                    grupo_nome: user.grupo_nome,
+                    ativo: user.ativo,
+                    page_bookmarks: user.page_bookmarks
+                }
+            });
+        }
+    );
 });
 
 app.post('/api/usuarios/bookmarks', authenticateToken, (req, res) => {
@@ -21386,6 +21431,7 @@ app.delete('/api/epi-templates/:id', authenticateToken, (req, res) => {
 
 // --- USUÁRIOS ---
 app.get('/api/usuarios', authenticateToken, (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     db.all(`SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id, u.ativo,
                    g.nome as grupo_nome
             FROM usuarios u
@@ -21779,6 +21825,7 @@ app.delete('/api/ocorrencias/:id/anexos/:aid', authenticateToken, (req, res) => 
 
 // --- GRUPOS DE PERMISS??O ---
 app.get('/api/grupos-permissao', authenticateToken, (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     db.all('SELECT * FROM grupos_permissao ORDER BY nome', [], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
         res.json(rows);
@@ -21822,6 +21869,7 @@ app.delete('/api/grupos-permissao/:id', authenticateToken, (req, res) => {
 
 // --- PERMISS??ES POR GRUPO ---
 app.get('/api/grupos-permissao/:id/permissoes', authenticateToken, (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     db.all('SELECT * FROM permissoes_grupo WHERE grupo_id = ? ORDER BY modulo, pagina_nome', [req.params.id], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
         res.json(rows);
@@ -21829,6 +21877,7 @@ app.get('/api/grupos-permissao/:id/permissoes', authenticateToken, (req, res) =>
 });
 
 app.get('/api/permissoes/resumo-usuarios-telas', authenticateToken, (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     db.all(`SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id, u.ativo,
                    g.nome as grupo_nome
             FROM usuarios u
@@ -21906,52 +21955,81 @@ app.post('/api/senhas-menus/validar', authenticateToken, async (req, res) => {
     }
 });
 
+let _filaSalvarPermissoesGrupo = Promise.resolve();
+
 app.put('/api/grupos-permissao/:id/permissoes', authenticateToken, (req, res) => {
     const { permissoes } = req.body;
     if (!Array.isArray(permissoes)) return res.status(400).json({ error: 'permissoes deve ser um array' });
-    const gid = req.params.id;
+    const gid = Number(req.params.id);
+    if (!Number.isFinite(gid) || gid <= 0) return res.status(400).json({ error: 'grupo_id inválido' });
 
-    // Usar transação: DELETE todas do grupo + INSERT novas
-    // Garante funcionamento mesmo sem UNIQUE constraint no banco existente
-    db.serialize(() => {
-        db.run('BEGIN TRANSACTION');
+    // Deduplica por pagina_id e garante campos NOT NULL seguros
+    const mapaUnico = new Map();
+    for (const p of permissoes) {
+        if (!p || !p.pagina_id) continue;
+        const pagId = String(p.pagina_id).trim();
+        if (!pagId) continue;
+        mapaUnico.set(pagId, {
+            modulo: String(p.modulo || 'Geral').trim() || 'Geral',
+            pagina_id: pagId,
+            pagina_nome: String(p.pagina_nome || pagId).trim() || pagId,
+            visualizar: p.visualizar ? 1 : 0,
+            alterar: p.alterar ? 1 : 0,
+            incluir: p.incluir ? 1 : 0,
+            excluir: p.excluir ? 1 : 0
+        });
+    }
+    const listaLimpa = Array.from(mapaUnico.values());
 
-        db.run('DELETE FROM permissoes_grupo WHERE grupo_id = ?', [gid], (errDel) => {
-            if (errDel) {
-                db.run('ROLLBACK');
-                return res.status(500).json({ error: 'Erro ao limpar permissões antigas: ' + errDel.message });
-            }
-
-            const stmt = db.prepare(
-                `INSERT INTO permissoes_grupo (grupo_id, modulo, pagina_id, pagina_nome, visualizar, alterar, incluir, excluir)
-                 VALUES (?,?,?,?,?,?,?,?)`
-            );
-
-            let hasError = false;
-            permissoes.forEach(p => {
-                stmt.run(
-                    [gid, p.modulo, p.pagina_id, p.pagina_nome,
-                        p.visualizar ? 1 : 0, p.alterar ? 1 : 0, p.incluir ? 1 : 0, p.excluir ? 1 : 0],
-                    (err) => { if (err) hasError = true; }
-                );
-            });
-
-            stmt.finalize((errFin) => {
-                if (errFin || hasError) {
-                    db.run('ROLLBACK');
-                    return res.status(500).json({ error: 'Erro ao salvar permissões: ' + (errFin ? errFin.message : 'erro no insert') });
-                }
-                db.run('COMMIT', (errCommit) => {
-                    if (errCommit) {
-                        db.run('ROLLBACK');
-                        return res.status(500).json({ error: 'Erro ao confirmar transação: ' + errCommit.message });
-                    }
-                    console.log(`[PERMISS??ES] Grupo ${gid}: ${permissoes.length} permissões salvas com sucesso.`);
-                    res.json({ message: 'Permiss??es salvas com sucesso', count: permissoes.length });
-                });
-            });
+    const runDb = (sql, params) => new Promise((resolve, reject) => {
+        db.run(sql, params, function (err) {
+            if (err) reject(err);
+            else resolve(this);
         });
     });
+
+    // Serializa gravações de permissões em fila para evitar colisão de transações concorrentes no SQLite
+    const tarefa = _filaSalvarPermissoesGrupo.then(async () => {
+        await runDb('DELETE FROM permissoes_grupo WHERE grupo_id = ?', [gid]);
+
+        // Inserção em lote (80 linhas por query = máx. 640 variáveis, rápido em 1-2 escritas de disco sem colisão)
+        const CHUNK_SIZE = 80;
+        for (let i = 0; i < listaLimpa.length; i += CHUNK_SIZE) {
+            const fatia = listaLimpa.slice(i, i + CHUNK_SIZE);
+            const placeholders = fatia.map(() => '(?,?,?,?,?,?,?,?)').join(',');
+            const vals = [];
+            for (const item of fatia) {
+                vals.push(
+                    gid,
+                    item.modulo,
+                    item.pagina_id,
+                    item.pagina_nome,
+                    item.visualizar,
+                    item.alterar,
+                    item.incluir,
+                    item.excluir
+                );
+            }
+            await runDb(
+                `INSERT OR REPLACE INTO permissoes_grupo (grupo_id, modulo, pagina_id, pagina_nome, visualizar, alterar, incluir, excluir) VALUES ${placeholders}`,
+                vals
+            );
+        }
+        return listaLimpa.length;
+    });
+
+    _filaSalvarPermissoesGrupo = tarefa.catch(() => {});
+
+    tarefa
+        .then((savedCount) => {
+            const ativasCount = listaLimpa.filter(x => x.visualizar === 1).length;
+            console.log(`[PERMISSOES] Grupo ${gid}: ${savedCount} permissões salvas (${ativasCount} ativas).`);
+            res.json({ message: 'Permissões salvas com sucesso', count: savedCount, ativas: ativasCount });
+        })
+        .catch((err) => {
+            console.error(`[PERMISSOES] Erro ao salvar grupo ${gid}:`, err.message);
+            res.status(500).json({ error: 'Erro ao salvar permissões: ' + err.message });
+        });
 });
 
 // Copiar permissões de um usuário para um grupo

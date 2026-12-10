@@ -5663,7 +5663,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                         <option value="inativos">Status: Apenas Inativos</option>
                                     </select>
                                 </div>
-                                <button class="btn btn-primary" onclick="navigateTo('form-usuario')"
+                                <button class="btn btn-primary" onclick="novoUsuarioView()"
                                     style="background:#d9480f;">
                                     <i class="ph ph-plus"></i> Novo Usuário
                                 </button>
@@ -5734,7 +5734,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                                                 style="background:#ef4444;color:#fff;">
                                                 <i class="ph ph-x-square"></i> Desmarcar Todos
                                             </button>
-                                            <button class="btn btn-sm" onclick="salvarPermissoes()"
+                                            <button class="btn btn-sm" onclick="salvarPermissoes(this)"
                                                 style="background:#d9480f;color:#fff;font-weight:700;">
                                                 <i class="ph ph-floppy-disk"></i> Salvar
                                             </button>
@@ -5777,14 +5777,14 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                 <section id="view-form-usuario" class="content-view">
                     <div class="page-header flex-between mb-3">
                         <div style="display:flex;align-items:center;gap:15px;">
-                            <button class="btn btn-secondary btn-sm" onclick="navigateTo('usuarios-permissoes')"
+                            <button class="btn btn-secondary btn-sm" onclick="voltarListaUsuariosView()"
                                 style="padding:0.4rem 0.6rem;">
                                 <i class="ph ph-arrow-left"></i> Voltar
                             </button>
                             <h2><i class="ph ph-user-plus" style="color:#d9480f;"></i> <span id="fu-title">Novo Usuário
                                     do Sistema</span></h2>
                         </div>
-                        <button class="btn btn-primary" onclick="salvarUsuarioView()"
+                        <button id="btn-salvar-usuario-view" class="btn btn-primary" onclick="salvarUsuarioView(this)"
                             style="background:#d9480f;font-weight:700;">
                             <i class="ph ph-floppy-disk"></i> Salvar Usuário
                         </button>
@@ -7063,7 +7063,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="gerenciar_avaliacoes.js?v=20261203v1"></script>
     <script src="epi.js?v=20261202v1"></script>
     <script src="sinistros.js?v=20261202v1"></script>
-    <script src="usuarios.js?v=20261209v1"></script>
+    <script src="usuarios.js?v=20261210v1"></script>
     <script src="integracao.js"></script>
     <script src="dissidio.js?v=1778869020176"></script>
     <script src="ferias.js?v=1778869020176"></script>
@@ -7116,7 +7116,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="rota_redonda.js?v=20261208v2"></script>
     <script src="sorteio_gestao.js?v=20261210v1"></script>
     <script src="senhas_exclusao.js?v=20261202v3"></script>
-    <script src="app.js?v=20261210v2"></script>
+    <script src="app.js?v=20261210v3"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
     <script src="testes_candidatos.js?v=20261210v1"></script>
     <!-- Global Scroll-to-Top Button -->
