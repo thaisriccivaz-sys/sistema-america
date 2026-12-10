@@ -45492,9 +45492,12 @@ window.adiarPendenciaExpiradaPor1Hora = async function(propId, btnEl) {
             window.carregarComentariosContratoAtivo(idNum).catch(() => {});
         }
         if (typeof mostrarToastSucesso === 'function') {
-            mostrarToastSucesso('Pendência adiada por 1 hora! Sua tela foi liberada temporariamente para cobrar o cliente.');
+            mostrarToastSucesso('Pendência adiada por 1 hora!');
         }
         await window.verificarPendenciasBloqueioOsComercial(true);
+        if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+            window.atualizarBarraPendenciasUnificada(true, true);
+        }
     } catch (e) {
         Swal.fire('Erro', e.message || 'Erro ao adiar pendência por 1h.', 'error');
     } finally {
@@ -45541,9 +45544,12 @@ window.salvarJustificativaBloqueioOs = async function(propId, btnEl) {
             window.carregarComentariosContratoAtivo(idNum).catch(() => {});
         }
         if (typeof mostrarToastSucesso === 'function') {
-            mostrarToastSucesso('Justificativa gravada nos Comentários do Contrato! Sua tela foi liberada por 1 hora.');
+            mostrarToastSucesso('Justificativa gravada nos Comentários do Contrato por 1 hora!');
         }
         await window.verificarPendenciasBloqueioOsComercial(true);
+        if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+            window.atualizarBarraPendenciasUnificada(true, true);
+        }
     } catch (e) {
         Swal.fire('Erro', e.message || 'Erro ao salvar justificativa.', 'error');
     } finally {
@@ -45816,18 +45822,19 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                     ` : '';
 
                     if (ehExpCard) {
-                        const formAdiarExpHtml = !dados.eh_gestor ? `
+                        const exibirAdiarExp = !dados.eh_gestor || !item.justificativa_ativa_1h;
+                        const formAdiarExpHtml = exibirAdiarExp ? `
                             <div style="background:#fffbeb; border:1px dashed #f59e0b; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:7px;">
                                 <div style="font-size:0.77rem; font-weight:800; color:#92400e;">
-                                    <i class="ph ph-clock-clockwise"></i> O link anterior do Assinafy foi cancelado automaticamente. Entre no contrato acima para <strong>atualizar o Período Início e reenviar para assinatura</strong> ou mudar para <strong>REPROVADO | CANCELADO</strong> — ou adie por 1 hora enquanto cobra o retorno do cliente:
+                                    <i class="ph ph-clock-clockwise"></i> O link anterior do Assinafy foi cancelado automaticamente. Entre no contrato acima para <strong>atualizar o Período Início e reenviar para assinatura</strong> ou mudar para <strong>REPROVADO | CANCELADO</strong> — ou inclua uma justificativa para adiar por 1 hora:
                                 </div>
                                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                                     <input type="text" id="txt-adiar-exp-1h-${Number(item.id)}"
-                                        placeholder="Observação opcional (ex.: entrei em contato com o cliente aguardando nova data de início)..."
+                                        placeholder="Observação / justificativa (ex.: entrei em contato com o cliente aguardando nova data de início)..."
                                         style="flex:1 1 280px; height:38px; padding:0 11px; border:1px solid #fbbf24; border-radius:7px; font-size:0.81rem; font-family:inherit; text-transform:none; background:#ffffff; color:#0f172a; box-sizing:border-box;">
                                     <button type="button" onclick="window.adiarPendenciaExpiradaPor1Hora(${Number(item.id)}, this)"
                                         style="background:#d97706; color:#ffffff; border:none; border-radius:7px; padding:0 16px; height:38px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
-                                        <i class="ph ph-clock-countdown"></i> Adiar por 1h
+                                        <i class="ph ph-clock-countdown"></i> ${dados.eh_gestor ? 'Justificar (1h)' : 'Adiar por 1h'}
                                     </button>
                                 </div>
                             </div>
@@ -45836,18 +45843,20 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
                     }
 
                     const exibirFormJustif = !dados.eh_gestor || !item.justificativa_ativa_1h;
-                    const formJustifHtml = (!dados.eh_gestor && exibirFormJustif) ? `
+                    const formJustifHtml = exibirFormJustif ? `
                         <div style="background:#fef2f2; border:1px dashed #f87171; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:6px;">
                             <label style="font-size:0.78rem; font-weight:800; color:#991b1b; margin:0; text-transform:none;">
-                                <i class="ph ph-chat-centered-text"></i> ${textoJustifSalvo && !item.justificativa_ativa_1h
-                                    ? 'O prazo de 1h expirou — caso ainda dependa de retorno do cliente, adie o bloqueio por 1h'
-                                    : 'Caso dependa de retorno do cliente, adie o bloqueio por 1h'}
+                                <i class="ph ph-chat-centered-text"></i> ${dados.eh_gestor
+                                    ? 'Incluir justificativa do gestor (libera por 1h)'
+                                    : (textoJustifSalvo && !item.justificativa_ativa_1h
+                                        ? 'O prazo de 1h expirou — caso ainda dependa de retorno do cliente, adie o bloqueio por 1h'
+                                        : 'Caso dependa de retorno do cliente, adie o bloqueio por 1h')}
                             </label>
                             <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
                                 <div style="flex:1 1 320px; min-width:240px;">
                                     <div style="font-size:0.73rem; font-weight:700; color:#7f1d1d; margin-bottom:3px;">Explicação obrigatória<span style="color:#dc2626;">*</span></div>
                                     <textarea id="txt-justif-bloq-os-${Number(item.id)}" rows="2"
-                                        placeholder="Explique detalhadamente o que falta o cliente enviar/responder..."
+                                        placeholder="Explique detalhadamente a situação desta pendência..."
                                         style="width:100%; padding:8px 10px; border:1px solid #fca5a5; border-radius:7px; font-size:0.82rem; font-family:inherit; resize:vertical; text-transform:none; background:#ffffff; color:#0f172a; box-sizing:border-box;"></textarea>
                                 </div>
                                 <div>

@@ -49838,6 +49838,27 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
 // ============================================================================
 // GET /api/pendencias-barra-superior — Barra Superior Unificada de Pendências (13 fontes)
 // ============================================================================
+// TABELA + ROTAS: BARRA SUPERIOR UNIFICADA DE PENDÊNCIAS (13 FONTES + JUSTIFICATIVA 1H DO GESTOR)
+// ============================================================================
+db.run(`CREATE TABLE IF NOT EXISTS pendencias_barra_justificativas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id_unico TEXT NOT NULL,
+  setor TEXT,
+  subtipo TEXT,
+  proposta_id INTEGER,
+  data_ref TEXT,
+  usuario_id INTEGER,
+  usuario_username TEXT,
+  usuario_nome TEXT,
+  motivo TEXT,
+  justificativa TEXT NOT NULL,
+  liberado_ate_ts INTEGER NOT NULL,
+  liberado_ate_br TEXT,
+  criado_em TEXT
+)`, (errTblJb) => {
+  if (errTblJb) console.error('[BARRA-PENDENCIAS] Erro ao criar pendencias_barra_justificativas:', errTblJb.message);
+});
+
 app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   try {
@@ -49902,6 +49923,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       expFormsRows,
       celAtribRows,
       computadoresRows,
+      justifBarraRows,
       estoqueDados
     ] = await Promise.all([
       dbAllSafe('SELECT id, username, nome, email, departamento, role, ativo FROM usuarios'),
@@ -49951,6 +49973,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       dbAllSafe('SELECT id, colaborador_id, situacao, situacao_avaliacao, criado_em FROM experiencia_formularios ORDER BY id DESC'),
       dbAllSafe('SELECT id, aparelho_id, chip_id, chip_id2, colaborador_id, responsavel_nome, data_inicio, data_fim FROM celulares_atribuicoes WHERE data_fim IS NULL OR TRIM(data_fim) = ""'),
       dbAllSafe('SELECT id, tipo, modelo, patrimonio, numero_serie, colaborador_id, status FROM computadores WHERE colaborador_id IS NOT NULL'),
+      dbAllSafe('SELECT id, id_unico, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em FROM pendencias_barra_justificativas ORDER BY id DESC'),
       new Promise((resolve) => {
         if (typeof coletarListasEstoqueMinimo !== 'function') return resolve({ itensCompras: [], itensReposicao: [] });
         coletarListasEstoqueMinimo((err, d) => resolve(err || !d ? { itensCompras: [], itensReposicao: [] } : d));
@@ -50101,7 +50124,45 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     const todasEmpresa = [];
     const idsMinhas = new Set();
     const idsEmpresa = new Set();
+
+    const mapUltimaJustifBarra = new Map();
+    const mapQtdJustifBarra = new Map();
+    justifBarraRows.forEach(jb => {
+      const k = String(jb.id_unico || '').trim();
+      if (!k) return;
+      if (!mapUltimaJustifBarra.has(k)) mapUltimaJustifBarra.set(k, jb);
+      mapQtdJustifBarra.set(k, (mapQtdJustifBarra.get(k) || 0) + 1);
+    });
+
+    const simulandoNormalBarra = Boolean(req.user && req.user._simulando_usuario_normal);
+    const roleNormBarra = normTxt(myUserRow?.role || req.user?.role || '');
+    const souResponsavelAlgumDepto = !simulandoNormalBarra && deptosDb.some(d => {
+      if (myColabRow && d.responsavel_id && Number(d.responsavel_id) === Number(myColabRow.id)) return true;
+      if (d.responsavel_nome && (meusNomesNorm.has(normTxt(d.responsavel_nome)) || meusNomesNorm.has(normExato(d.responsavel_nome)))) return true;
+      return false;
+    });
+    const podeJustificarNaBarra = !simulandoNormalBarra && Boolean(
+      ehThaisAdminReal ||
+      ehGestorComercial ||
+      souResponsavelAlgumDepto ||
+      ['gestor', 'diretoria', 'administrador', 'admin'].includes(roleNormBarra)
+    );
+
     const pushItem = (item, paraMim, paraEmpresa = true) => {
+      const jb = mapUltimaJustifBarra.get(item.id_unico) || null;
+      if (jb) {
+        const tsJb = Number(jb.liberado_ate_ts || 0);
+        const tsItem = Number(item.liberado_ate_ts || 0);
+        if (tsJb >= tsItem) {
+          item.justificada_ativa = Boolean(tsJb > agoraEpochMs);
+          item.justificativa_motivo = String(jb.motivo || '').trim() || 'Justificativa do Gestor';
+          item.justificativa_texto = String(jb.justificativa || '');
+          item.justificado_por = String(jb.usuario_nome || 'Gestor');
+          item.liberado_ate_ts = tsJb;
+          item.liberado_ate_br = String(jb.liberado_ate_br || '');
+        }
+        item.qtd_adiamentos = Number(item.qtd_adiamentos || 0) + (mapQtdJustifBarra.get(item.id_unico) || 0);
+      }
       if (paraEmpresa && !idsEmpresa.has(item.id_unico)) {
         idsEmpresa.add(item.id_unico);
         todasEmpresa.push(item);
@@ -50250,6 +50311,8 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           justificada_ativa: liberadoPor1HoraAtivo,
           justificativa_motivo: justifAtual ? (String(justifAtual.motivo || '').trim() || 'Adiado por 1h') : '',
           justificativa_texto: justifAtual ? String(justifAtual.justificativa || '') : '',
+          justificado_por: justifAtual ? String(justifAtual.usuario_nome || '') : '',
+          liberado_ate_ts: libAteTs,
           liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : '',
           qtd_adiamentos: qtdAdiam,
           acao_label: 'Abrir Contrato e Atualizar Período',
@@ -50361,6 +50424,8 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         justificada_ativa: liberadoPor1HoraAtivo,
         justificativa_motivo: justifAtual ? (String(justifAtual.motivo || '').trim() || (faltaComprovantePix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS')) : '',
         justificativa_texto: justifAtual ? String(justifAtual.justificativa || '') : '',
+        justificado_por: justifAtual ? String(justifAtual.usuario_nome || '') : '',
+        liberado_ate_ts: libAteTs,
         liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : '',
         qtd_adiamentos: qtdAdiam,
         acao_label: lblBtn,
@@ -51166,6 +51231,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     res.json({
       success: true,
       pode_ver_todas_empresa: ehThaisAdminReal,
+      pode_justificar_na_barra: podeJustificarNaBarra,
       resumo_minhas: montarResumo(minhasPendencias),
       resumo_empresa: ehThaisAdminReal ? montarResumo(todasEmpresa) : null,
       minhas_pendencias: minhasPendencias,
@@ -51174,6 +51240,166 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
   } catch (err) {
     console.error('[BARRA-PENDENCIAS] Erro em GET /api/pendencias-barra-superior:', err);
     res.status(500).json({ error: err.message || 'Erro ao carregar pendências da barra superior.' });
+  }
+});
+
+// POST /api/pendencias-barra-superior/justificar — Permite ao Gestor justificar qualquer pendência da barra superior por 1 hora
+app.post('/api/pendencias-barra-superior/justificar', authenticateToken, async (req, res) => {
+  try {
+    const idUnico = String(req.body?.id_unico || '').trim();
+    const textoJustif = String(req.body?.justificativa || '').trim();
+    const setorVal = String(req.body?.setor || '').trim() || null;
+    const subtipoVal = String(req.body?.subtipo || '').trim() || null;
+    if (!idUnico) return res.status(400).json({ error: 'Identificador da pendência não informado.' });
+    if (!textoJustif) return res.status(400).json({ error: 'Preencha a justificativa obrigatória.' });
+
+    if (req.user && req.user._simulando_usuario_normal) {
+      return res.status(403).json({ error: 'Apenas gestores podem incluir justificativa pela barra superior.' });
+    }
+
+    const normTxt = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const normExato = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const ctxUser = await resolverContextoUsuarioComercial(req.user);
+    const myUserId = Number(ctxUser?.usuario_id || req.user?.id || 0) || null;
+    const myColabId = Number(ctxUser?.colaborador_id || 0) || null;
+    const [userDbRow, deptosRows] = await Promise.all([
+      myUserId
+        ? new Promise((resolve) => db.get('SELECT id, username, nome, role, departamento FROM usuarios WHERE id = ?', [myUserId], (e, r) => resolve(r || null)))
+        : Promise.resolve(null),
+      new Promise((resolve) => db.all('SELECT id, nome, responsavel_id, responsavel_nome FROM departamentos', [], (e, r) => resolve(Array.isArray(r) ? r : [])))
+    ]);
+
+    const nomesMeus = new Set();
+    [ctxUser?.nome_colaborador, ctxUser?.username, req.user?.nome, req.user?.username, userDbRow?.nome, userDbRow?.username].forEach(v => {
+      const a = normTxt(v);
+      const b = normExato(v);
+      if (a) nomesMeus.add(a);
+      if (b) nomesMeus.add(b);
+    });
+    const roleNorm = normTxt(userDbRow?.role || req.user?.role || '');
+    const ehRespDepto = deptosRows.some(d => {
+      if (myColabId && d.responsavel_id && Number(d.responsavel_id) === myColabId) return true;
+      if (d.responsavel_nome && (nomesMeus.has(normTxt(d.responsavel_nome)) || nomesMeus.has(normExato(d.responsavel_nome)))) return true;
+      return false;
+    });
+    const ehGestorPermitido = Boolean(
+      (ctxUser && (ctxUser.is_thais || ctxUser.is_gestor_comercial || ctxUser.is_gestor_departamento)) ||
+      ehRespDepto ||
+      ['gestor', 'diretoria', 'administrador', 'admin'].includes(roleNorm)
+    );
+    if (!ehGestorPermitido) {
+      return res.status(403).json({ error: 'Apenas gestores possuem permissão para justificar pendências na barra superior.' });
+    }
+
+    const autorNome = String(ctxUser?.nome_colaborador || userDbRow?.nome || req.user?.nome || req.user?.username || 'Gestor').trim();
+    const autorUsername = String(userDbRow?.username || req.user?.username || ctxUser?.username || '').trim();
+    const autorDepto = String(ctxUser?.departamento || userDbRow?.departamento || req.user?.departamento || 'Gestão').trim();
+    const autorFoto = String(ctxUser?.foto_url || '').trim();
+
+    const agoraMs = Date.now();
+    const liberadoAteTs = agoraMs + (60 * 60 * 1000); // 1 hora
+    const agoraBr = new Date(agoraMs - 3 * 60 * 60 * 1000);
+    const liberadoAteBr = new Date(liberadoAteTs - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+    const hojeIso = agoraBr.toISOString().slice(0, 10);
+    const agoraSql = agoraBr.toISOString().replace('T', ' ').substring(0, 19);
+    const horaBr = agoraBr.getUTCHours();
+
+    // Se for pendência operacional/expirada do Comercial (com_op_<id> ou com_exp_<id>),
+    // grava também em comercial_contratos_comentarios e comercial_os_bloqueio_justificativas para liberar o bloqueio de 1h do atendente
+    const matchComCtr = idUnico.match(/^com_(op|exp)_(\d+)$/);
+    if (matchComCtr) {
+      const tipoMatch = matchComCtr[1];
+      const propId = Number(matchComCtr[2]);
+      const [propRow, anexosRows] = await Promise.all([
+        new Promise((resolve) => db.get('SELECT * FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null))),
+        new Promise((resolve) => db.all('SELECT id, proposta_id, titulo, categoria_anexo, r2_key, file_path FROM comercial_contratos_anexos WHERE proposta_id = ?', [propId], (e, r) => resolve(Array.isArray(r) ? r : [])))
+      ]);
+
+      let motivoValido = 'Justificativa do Gestor';
+      if (tipoMatch === 'exp' || (propRow && Number(propRow.contrato_expirado_sem_assinatura) === 1 && !contratoJaEstaAssinadoServer(propRow))) {
+        motivoValido = 'Justificativa Gestor — Contrato expirado sem assinatura';
+      } else if (propRow) {
+        const infoPixJust = avaliarComprovantePagamentoObrigatorioServer(propRow, anexosRows);
+        const faltaPixVencJust = Boolean(infoPixJust.exige && !infoPixJust.ok && infoPixJust.temAlgumVencido);
+        const numOsJust = String(propRow.numero_os || '').trim();
+        const stOsJustNorm = String(propRow.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+        const osEmElabJust = Boolean(numOsJust) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsJustNorm) && !osComercialEfetivamenteEnviadaLogisticaServer(propRow);
+        if (faltaPixVencJust) {
+          motivoValido = 'Justificativa Gestor — Comprovante PIX pendente';
+        } else if (osEmElabJust) {
+          motivoValido = `Justificativa Gestor — OS Nº ${numOsJust} não enviada à Logística`;
+        } else {
+          motivoValido = 'Justificativa Gestor — Falta gerar e enviar OS à Logística';
+        }
+      }
+
+      const janelaHora = obterJanelaHoraBloqueioOsComercial(horaBr, true) || 16;
+      const textoComentario = `[${motivoValido} — 1h]: ${textoJustif}`;
+      const comentarioId = await new Promise((resolve, reject) => {
+        db.run(
+          `INSERT INTO comercial_contratos_comentarios (
+             proposta_id, parent_id, usuario_id, usuario_username, colaborador_id,
+             autor_nome, autor_departamento, autor_foto_url, comentario, anexos_json, criado_em
+           ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, '[]', ?)`,
+          [propId, myUserId, autorUsername, myColabId, autorNome, autorDepto, autorFoto, textoComentario, agoraSql],
+          function (errIns) {
+            if (errIns) return reject(errIns);
+            resolve(this.lastID);
+          }
+        );
+      });
+
+      await new Promise((resolve, reject) => {
+        db.run(
+          `INSERT INTO comercial_os_bloqueio_justificativas (proposta_id, data_ref, janela_hora, usuario_username, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, comentario_id, criado_em)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [propId, hojeIso, janelaHora, autorUsername, autorNome, motivoValido, textoJustif, liberadoAteTs, liberadoAteBr, comentarioId, agoraSql],
+          (errJ) => errJ ? reject(errJ) : resolve()
+        );
+      });
+
+      return res.json({
+        success: true,
+        id_unico: idUnico,
+        motivo: motivoValido,
+        liberado_ate_ts: liberadoAteTs,
+        liberado_ate_br: liberadoAteBr
+      });
+    }
+
+    // Demais pendências da barra (qualquer setor + propostas aprovadas Pós-Venda)
+    const matchPosVenda = idUnico.match(/^com_posvenda_(\d+)$/);
+    const propIdRef = matchPosVenda ? Number(matchPosVenda[1]) : null;
+    const motivoFinal = String(req.body?.motivo || '').trim() || 'Justificativa do Gestor';
+
+    await new Promise((resolve, reject) => {
+      db.run(
+        `INSERT INTO pendencias_barra_justificativas (
+           id_unico, setor, subtipo, proposta_id, data_ref, usuario_id, usuario_username, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [idUnico, setorVal, subtipoVal, propIdRef, hojeIso, myUserId, autorUsername, autorNome, motivoFinal, textoJustif, liberadoAteTs, liberadoAteBr, agoraSql],
+        (errIns) => errIns ? reject(errIns) : resolve()
+      );
+    });
+
+    if (propIdRef) {
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
+         VALUES (?, 'Proposta', 'Justificativa Gestor (1h)', 'Pendente Pós-Venda', ?, ?)`,
+        [autorNome, `${textoJustif} (liberado por 1h até ${liberadoAteBr.slice(11, 16)})`, propIdRef]
+      );
+    }
+
+    res.json({
+      success: true,
+      id_unico: idUnico,
+      motivo: motivoFinal,
+      liberado_ate_ts: liberadoAteTs,
+      liberado_ate_br: liberadoAteBr
+    });
+  } catch (err) {
+    console.error('[BARRA-PENDENCIAS] Erro em POST /api/pendencias-barra-superior/justificar:', err);
+    res.status(500).json({ error: err.message || 'Erro ao salvar justificativa da pendência.' });
   }
 });
 

@@ -26502,6 +26502,8 @@ setInterval(() => {
         escopoModal: 'minhas', // 'minhas' | 'empresa'
         abaSetorAtiva: 'todas',
         buscaTexto: '',
+        justificativasAbertasIds: new Set(),
+        rascunhosJustificativa: {},
         carregando: false,
         debounceTimer: null,
         iniciado: false
@@ -26677,14 +26679,53 @@ setInterval(() => {
 
         const blocoJustificativaTexto = (item.justificativa_texto && String(item.justificativa_texto).trim())
             ? `<div style="margin-top:6px; background:#fffbeb; border:1px solid #fde68a; border-left:3.5px solid #d97706; border-radius:6px; padding:6px 10px; font-size:0.77rem; color:#78350f;">
-                <strong>💬 ${escH(item.justificativa_motivo || 'Justificativa do atendente')}:</strong> ${escH(item.justificativa_texto)}
+                <div><strong>💬 ${escH(item.justificativa_motivo || 'Justificativa')}:</strong> ${escH(item.justificativa_texto)}</div>
+                ${item.justificado_por ? `<div style="font-size:0.71rem; color:#92400e; margin-top:2px;">Registrado por <strong>${escH(item.justificado_por)}</strong>${horaLib ? ' · válido por 1h (até ' + escH(horaLib) + ')' : ''}</div>` : ''}
+               </div>`
+            : '';
+
+        const podeJustificar = Boolean(state.dados && state.dados.pode_justificar_na_barra);
+        const idUnicoStr = String(item.id_unico || '');
+        const formJustifAberto = podeJustificar && state.justificativasAbertasIds.has(idUnicoStr);
+        const rascunhoAtual = state.rascunhosJustificativa[idUnicoStr] || '';
+
+        const btnToggleJustifHtml = podeJustificar
+            ? `<button type="button" onclick="window.toggleFormJustificativaCardBarra('${escH(idUnicoStr)}')"
+                style="background:${formJustifAberto ? '#fef3c7' : '#ffffff'}; color:#b45309; border:1.5px solid #f59e0b; border-radius:8px; padding:7px 13px; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; text-transform:none;">
+                <i class="ph ph-chat-centered-text" style="font-size:0.95rem;"></i> ${ehJustif1h ? 'Renovar Justificativa (1h)' : 'Incluir Justificativa (1h)'}
+               </button>`
+            : '';
+
+        const blocoFormJustifGestorHtml = formJustifAberto
+            ? `<div style="flex:1 1 100%; width:100%; margin-top:4px; padding-top:10px; border-top:1px dashed #cbd5e1;">
+                <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:9px; padding:10px 12px; display:flex; flex-direction:column; gap:7px;">
+                    <div style="font-size:0.77rem; font-weight:800; color:#92400e; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                        <span><i class="ph ph-clock-countdown"></i> Justificativa do Gestor (libera/justifica esta pendência por 1 hora) <span style="color:#dc2626;">*</span></span>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
+                        <textarea id="inp-justif-barra-${escH(idUnicoStr)}" rows="2"
+                            oninput="window._salvarRascunhoJustifBarra('${escH(idUnicoStr)}', this.value)"
+                            placeholder="Descreva a justificativa desta pendência..."
+                            style="flex:1 1 320px; min-width:220px; padding:8px 10px; border:1px solid #fbbf24; border-radius:7px; font-size:0.82rem; font-family:inherit; resize:vertical; background:#ffffff; color:#0f172a; box-sizing:border-box; outline:none; text-transform:none !important;">${escH(rascunhoAtual)}</textarea>
+                        <div style="display:inline-flex; align-items:center; gap:6px;">
+                            <button type="button" onclick="window.toggleFormJustificativaCardBarra('${escH(idUnicoStr)}')"
+                                style="background:#ffffff; color:#475569; border:1px solid #cbd5e1; border-radius:7px; height:38px; padding:0 12px; font-size:0.78rem; font-weight:700; cursor:pointer; text-transform:none;">
+                                Cancelar
+                            </button>
+                            <button type="button" onclick="window.salvarJustificativaCardBarra('${escH(idUnicoStr)}', this)"
+                                style="background:#d97706; color:#ffffff; border:none; border-radius:7px; height:38px; padding:0 15px; font-size:0.8rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; text-transform:none;">
+                                <i class="ph ph-paper-plane-right"></i> Salvar Justificativa (1h)
+                            </button>
+                        </div>
+                    </div>
+                </div>
                </div>`
             : '';
 
         const rotuloResponsavelPrefix = item.subtipo === 'comercial_contrato' ? 'Atendente' : 'Responsável';
 
         return `
-            <div style="background:${bgCard}; border:${bordaCard}; border-radius:12px; padding:14px 16px; display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; box-shadow:0 2px 8px rgba(15,23,42,0.05);">
+            <div style="background:${bgCard}; border:${bordaCard}; border-radius:12px; padding:14px 16px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; box-shadow:0 2px 8px rgba(15,23,42,0.05);">
                 <div style="flex:1 1 420px; min-width:260px; display:flex; flex-direction:column; gap:5px;">
                     <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
                         <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800;">
@@ -26714,12 +26755,16 @@ setInterval(() => {
 
                 <div style="display:flex; flex-direction:column; align-items:flex-end; justify-content:center; gap:8px; flex-shrink:0; margin-left:auto; text-align:right;">
                     ${item.detalhe_direita ? `<span style="background:#fff7ed; color:#9a3412; border:1px solid #fed7aa; padding:4px 11px; border-radius:999px; font-size:0.74rem; font-weight:800; max-width:340px; line-height:1.3;">${escH(item.detalhe_direita)}</span>` : ''}
-                    <button type="button" onclick="window.executarAcaoCardPendenciaUnificada('${escH(item.id_unico)}')"
-                        style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 6px rgba(22,163,74,0.28); text-transform:none;"
-                        onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
-                        <i class="ph ph-arrow-square-out" style="font-size:0.98rem;"></i> ${escH(item.acao_label || 'Abrir Tela')}
-                    </button>
+                    <div style="display:inline-flex; align-items:center; gap:7px; flex-wrap:wrap; justify-content:flex-end;">
+                        ${btnToggleJustifHtml}
+                        <button type="button" onclick="window.executarAcaoCardPendenciaUnificada('${escH(item.id_unico)}')"
+                            style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 6px rgba(22,163,74,0.28); text-transform:none;"
+                            onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
+                            <i class="ph ph-arrow-square-out" style="font-size:0.98rem;"></i> ${escH(item.acao_label || 'Abrir Tela')}
+                        </button>
+                    </div>
                 </div>
+                ${blocoFormJustifGestorHtml}
             </div>
         `;
     }
@@ -26832,6 +26877,93 @@ setInterval(() => {
     window._filtrarBuscaModalPendenciasUnificadas = function (val) {
         state.buscaTexto = String(val || '');
         atualizarConteudoModalPendencias(false);
+    };
+
+    window._salvarRascunhoJustifBarra = function (idUnico, val) {
+        state.rascunhosJustificativa[String(idUnico || '')] = String(val ?? '');
+    };
+
+    window.toggleFormJustificativaCardBarra = function (idUnico) {
+        const k = String(idUnico || '');
+        if (!k) return;
+        if (state.justificativasAbertasIds.has(k)) {
+            state.justificativasAbertasIds.delete(k);
+        } else {
+            state.justificativasAbertasIds.add(k);
+        }
+        atualizarConteudoModalPendencias(true);
+        if (state.justificativasAbertasIds.has(k)) {
+            setTimeout(() => {
+                const inp = document.getElementById('inp-justif-barra-' + k);
+                if (inp) inp.focus();
+            }, 40);
+        }
+    };
+
+    window.salvarJustificativaCardBarra = async function (idUnico, btnEl) {
+        const k = String(idUnico || '');
+        if (!k) return;
+        const inp = document.getElementById('inp-justif-barra-' + k);
+        const texto = String((inp ? inp.value : state.rascunhosJustificativa[k]) || '').trim();
+        if (!texto) {
+            if (typeof Swal !== 'undefined') {
+                Swal.fire('Justificativa obrigatória', 'Digite a justificativa antes de salvar.', 'warning');
+            } else {
+                alert('Digite a justificativa antes de salvar.');
+            }
+            if (inp) inp.focus();
+            return;
+        }
+
+        const lista = [
+            ...(Array.isArray(state.dados?.minhas_pendencias) ? state.dados.minhas_pendencias : []),
+            ...(Array.isArray(state.dados?.todas_empresa) ? state.dados.todas_empresa : [])
+        ];
+        const item = lista.find(it => it && String(it.id_unico) === k) || {};
+        const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+
+        const acaoSalvar = async () => {
+            try {
+                const resp = await fetch('/api/pendencias-barra-superior/justificar', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': 'Bearer ' + tk,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        id_unico: k,
+                        setor: item.setor || '',
+                        subtipo: item.subtipo || '',
+                        justificativa: texto
+                    })
+                });
+                const resJson = await resp.json().catch(() => ({}));
+                if (!resp.ok || !resJson.success) {
+                    throw new Error(resJson.error || 'Não foi possível salvar a justificativa.');
+                }
+                state.justificativasAbertasIds.delete(k);
+                delete state.rascunhosJustificativa[k];
+                await window.atualizarBarraPendenciasUnificada(true, true);
+                if (String(item.setor || '') === 'comercial' && typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
+                    window.verificarPendenciasBloqueioOsComercial(true);
+                }
+                if (typeof showToast === 'function') {
+                    showToast('Justificativa salva por 1 hora!', 'success');
+                }
+            } catch (err) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire('Aviso', err.message || 'Erro ao salvar justificativa.', 'warning');
+                } else {
+                    alert(err.message || 'Erro ao salvar justificativa.');
+                }
+            }
+        };
+
+        if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btnEl, 'Salvando...', acaoSalvar);
+        } else {
+            await acaoSalvar();
+        }
     };
 
     window.fecharModalPendenciasUnificadas = function () {
@@ -26983,7 +27115,7 @@ setInterval(() => {
         }
     };
 
-    window.atualizarBarraPendenciasUnificada = async function (forcar = false) {
+    window.atualizarBarraPendenciasUnificada = async function (forcar = false, ignorarFocoDigitacao = false) {
         if (state.carregando && !forcar) return;
         const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
         if (!tk) {
@@ -27001,8 +27133,17 @@ setInterval(() => {
             if (dados && dados.success) {
                 state.dados = dados;
                 renderizarBarraSuperiorDom();
-                if (document.getElementById('modal-pendencias-unificadas')) {
-                    atualizarConteudoModalPendencias(true);
+                const modalAbertoEl = document.getElementById('modal-pendencias-unificadas');
+                if (modalAbertoEl) {
+                    const cardsScrollEl = document.getElementById('modal-pend-unif-cards-scroll');
+                    const digitandoJustif = !ignorarFocoDigitacao
+                        && cardsScrollEl
+                        && document.activeElement
+                        && cardsScrollEl.contains(document.activeElement)
+                        && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName);
+                    if (!digitandoJustif) {
+                        atualizarConteudoModalPendencias(true);
+                    }
                 }
             }
         } catch (_) {
