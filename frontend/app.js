@@ -460,7 +460,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const nameEl = document.getElementById('logged-user-name');
-        if (nameEl) nameEl.textContent = currentUser.username;
+        if (nameEl) {
+            const nmIni = currentUser.nome || currentUser.username || '';
+            nameEl.textContent = typeof window.formatarNomeUsuarioColaborador15 === 'function' ? window.formatarNomeUsuarioColaborador15(nmIni) : nmIni.slice(0, 15);
+            nameEl.title = nmIni;
+        }
 
         carregarFotoUsuarioTopbar();
 
@@ -578,7 +582,11 @@ if (formLogin) {
             }
 
             const nameEl = document.getElementById('logged-user-name');
-            if (nameEl) nameEl.textContent = currentUser.username;
+            if (nameEl) {
+                const nmIni = currentUser.nome || currentUser.username || '';
+                nameEl.textContent = typeof window.formatarNomeUsuarioColaborador15 === 'function' ? window.formatarNomeUsuarioColaborador15(nmIni) : nmIni.slice(0, 15);
+                nameEl.title = nmIni;
+            }
 
             carregarFotoUsuarioTopbar();
 
@@ -803,15 +811,122 @@ window.navigateInitialPage = function () {
     navigateTo('dashboard');
 };
 
-// --- CARREGAMENTO DE FOTO DO USUARIO NO TOPBAR ---
+// --- MAPEAMENTO GLOBAL USUÁRIO -> COLABORADOR (MÁX. 15 CARACTERES) + FOTO TOPBAR ---
+window._mapaUsuarioColaboradorCache = window._mapaUsuarioColaboradorCache || new Map();
+
+function _normChaveUsuColab(s) {
+    return s ? String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim() : "";
+}
+function _normSZUsuColab(s) {
+    return _normChaveUsuColab(s).replace(/z/g, "s");
+}
+function _escHtmlUsuColab(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+window.popularMapaUsuariosColaboradores = function (usuarios, colaboradores) {
+    const map = new Map();
+    const uList = Array.isArray(usuarios) ? usuarios : [];
+    const cList = Array.isArray(colaboradores) ? colaboradores : [];
+    const stopWords = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+
+    const acharColabDeUsuario = (u) => {
+        const uNome = _normChaveUsuColab(u.nome);
+        const uUser = _normChaveUsuColab(u.username);
+        const uEmail = _normChaveUsuColab(u.email);
+        let colab = cList.find(c =>
+            (uNome && (_normChaveUsuColab(c.nome_completo) === uNome || _normSZUsuColab(c.nome_completo) === _normSZUsuColab(u.nome))) ||
+            (uEmail && (_normChaveUsuColab(c.email_corporativo) === uEmail || _normChaveUsuColab(c.email) === uEmail))
+        );
+        if (!colab && uNome) {
+            colab = cList.find(c => {
+                const cNome = _normChaveUsuColab(c.nome_completo);
+                return cNome && (cNome.includes(uNome) || uNome.includes(cNome));
+            });
+        }
+        if (!colab && uNome) {
+            const uTokens = _normSZUsuColab(u.nome).split(' ').filter(t => t && !stopWords.has(t));
+            if (uTokens.length >= 2) {
+                colab = cList.find(c => {
+                    const cTokens = _normSZUsuColab(c.nome_completo).split(' ').filter(t => t && !stopWords.has(t));
+                    return uTokens.every(ut => cTokens.includes(ut)) || (cTokens.length >= 2 && cTokens[0] === uTokens[0] && cTokens.some((ct, idx) => idx > 0 && uTokens.includes(ct)));
+                });
+            }
+        }
+        if (!colab && uUser) {
+            const userParts = uUser.split(/[._-]+/).filter(p => p.length >= 3 && p !== 'rh' && p !== 'adm' && p !== 'admin');
+            if (userParts.length >= 1) {
+                const matches = cList.filter(c => {
+                    const cTokens = _normSZUsuColab(c.nome_completo).split(' ');
+                    return userParts.every(up => cTokens.some(ct => ct === _normSZUsuColab(up) || ct.startsWith(_normSZUsuColab(up))));
+                });
+                if (matches.length === 1) colab = matches[0];
+            }
+        }
+        return colab || null;
+    };
+
+    cList.forEach(c => {
+        if (!c || !c.nome_completo) return;
+        const nComp = String(c.nome_completo).trim();
+        map.set(_normChaveUsuColab(nComp), nComp);
+        map.set(_normSZUsuColab(nComp), nComp);
+        if (c.email_corporativo) map.set(_normChaveUsuColab(c.email_corporativo), nComp);
+        if (c.email) map.set(_normChaveUsuColab(c.email), nComp);
+    });
+
+    uList.forEach(u => {
+        if (!u) return;
+        const colab = acharColabDeUsuario(u);
+        const nomeFinal = String((colab && colab.nome_completo) || u.nome || u.username || '').trim();
+        if (!nomeFinal) return;
+        if (u.username) map.set(_normChaveUsuColab(u.username), nomeFinal);
+        if (u.nome) {
+            map.set(_normChaveUsuColab(u.nome), nomeFinal);
+            map.set(_normSZUsuColab(u.nome), nomeFinal);
+        }
+        if (u.email) map.set(_normChaveUsuColab(u.email), nomeFinal);
+        if (u.id) map.set('id:' + String(u.id), nomeFinal);
+    });
+
+    window._mapaUsuarioColaboradorCache = map;
+};
+
+window.resolverNomeColaboradorDeUsuario = function (valorBruto) {
+    const raw = String(valorBruto ?? '').trim();
+    if (!raw || raw === '—' || raw === '-') return raw;
+    const low = _normChaveUsuColab(raw);
+    if (low === 'sistema' || low === 'system') return 'Sistema';
+    const map = window._mapaUsuarioColaboradorCache;
+    if (map && map.size > 0) {
+        if (/^\d+$/.test(raw) && map.has('id:' + raw)) return map.get('id:' + raw);
+        if (map.has(low)) return map.get(low);
+        const sz = _normSZUsuColab(raw);
+        if (map.has(sz)) return map.get(sz);
+    }
+    return raw;
+};
+
+window.formatarNomeUsuarioColaborador15 = function (valorBruto) {
+    const completo = window.resolverNomeColaboradorDeUsuario(valorBruto);
+    if (!completo) return '';
+    return completo.length > 15 ? completo.slice(0, 15) : completo;
+};
+
+window.montarHtmlNomeUsuarioColaborador15 = function (valorBruto, fallback = '—') {
+    const completo = window.resolverNomeColaboradorDeUsuario(valorBruto);
+    if (!completo) return _escHtmlUsuColab(fallback);
+    const curto = completo.length > 15 ? completo.slice(0, 15) : completo;
+    return `<span title="${_escHtmlUsuColab(completo)}" style="text-transform:none;">${_escHtmlUsuColab(curto)}</span>`;
+};
+
 async function carregarFotoUsuarioTopbar() {
     if (!currentUser) return;
     const imgEl = document.getElementById('user-avatar-img');
     const iconEl = document.getElementById('user-avatar-icon');
-    if (!imgEl || !iconEl) return;
+    const nameElTop = document.getElementById('logged-user-name');
 
     try {
-        // Busca lista de usuarios para encontrar colaborador vinculado pelo nome
         const resUsuarios = await fetch(`${API_URL}/usuarios`, {
             headers: { Authorization: `Bearer ${currentToken}` }
         });
@@ -819,16 +934,27 @@ async function carregarFotoUsuarioTopbar() {
         const usuarios = await resUsuarios.json();
         const usuarioAtual = usuarios.find(u => u.username === currentUser.username);
 
-        if (!usuarioAtual || !usuarioAtual.nome) return;
-
-        // Busca colaboradores para encontrar o que tem o mesmo nome
         const resColabs = await fetch(`${API_URL}/colaboradores?incluir_servico=1`, {
             headers: { Authorization: `Bearer ${currentToken}` }
         });
         if (!resColabs.ok) return;
         const colaboradores = await resColabs.json();
-        const norm = (s) => s ? s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim() : "";
-        const normSZ = (s) => norm(s).replace(/z/g, "s");
+
+        window.popularMapaUsuariosColaboradores(usuarios, colaboradores);
+
+        const nomeColabLogado = window.resolverNomeColaboradorDeUsuario(
+            (usuarioAtual && (usuarioAtual.username || usuarioAtual.nome)) || currentUser.username || currentUser.nome || ''
+        );
+        if (nameElTop && nomeColabLogado) {
+            nameElTop.textContent = window.formatarNomeUsuarioColaborador15(nomeColabLogado);
+            nameElTop.title = nomeColabLogado;
+        }
+
+        if (!usuarioAtual || !usuarioAtual.nome) return;
+        if (!imgEl || !iconEl) return;
+
+        const norm = _normChaveUsuColab;
+        const normSZ = _normSZUsuColab;
         const uNome = norm(usuarioAtual.nome);
         const uUser = norm(usuarioAtual.username);
         let colaborador = colaboradores.find(c => norm(c.nome_completo) === uNome || normSZ(c.nome_completo) === normSZ(usuarioAtual.nome));
@@ -22731,7 +22857,7 @@ window._renderHistoryPage = function () {
         html += `<tr style="${stripBg}border-bottom:1px solid #f1f5f9;">
             <td style="padding:0.7rem 1rem; white-space:nowrap; color:#334155; font-size:0.82rem;">${dateStr}</td>
             <td style="padding:0.7rem 1rem; white-space:nowrap; color:#64748b; font-family:monospace; font-size:0.82rem;">${horaStr}</td>
-            <td style="padding:0.7rem 1rem; font-weight:700; color:#f503c5; font-size:0.82rem; text-transform:uppercase;">${log.usuario || 'SISTEMA'}</td>
+            <td style="padding:0.7rem 1rem; font-weight:700; color:#f503c5; font-size:0.82rem; text-transform:none;">${window.montarHtmlNomeUsuarioColaborador15(log.usuario_nome_completo || log.usuario || 'Sistema')}</td>
             ${docCell}
             <td style="padding:0.7rem 1rem; color:#ef4444; font-size:0.82rem;">${anteriorCell}</td>
             <td style="padding:0.7rem 1rem; color:#16a34a; font-size:0.82rem;">${atualCell}</td>
@@ -25875,7 +26001,7 @@ window.abrirHistoricoGeradorAtual = async function(idOverride) {
                 
                 tr.innerHTML = `
                     <td style="padding: 10px 8px; color:#334155; font-size: 0.9rem;">${dataStr}</td>
-                    <td style="padding: 10px 8px; color:#64748b; font-size: 0.9rem;">${h.usuario || 'Sistema'}</td>
+                    <td style="padding: 10px 8px; color:#64748b; font-size: 0.9rem;">${window.montarHtmlNomeUsuarioColaborador15(h.usuario || 'Sistema')}</td>
                     <td style="padding: 10px 8px; text-align:center;">
                         <button onclick="window.abrirPdfHistorico(${h.id})" title="Ver como o documento estava" style="background:#0ea5e9; color:#fff; border:none; border-radius:4px; padding:4px 8px; cursor:pointer;">
                             <i class="ph ph-eye"></i>
@@ -25936,7 +26062,7 @@ window.abrirPdfHistorico = async function(historicoId) {
         container.innerHTML = `
             <div style="padding: 2rem; font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #000;">
                 <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:0.75rem 1rem; margin-bottom:1.5rem; font-size:0.85rem; color:#1d4ed8;">
-                    <i class="ph ph-clock-counter-clockwise"></i> <b>Versão histórica</b> — Salva em ${dataStr} por ${h.usuario || 'Sistema'}
+                    <i class="ph ph-clock-counter-clockwise"></i> <b>Versão histórica</b> — Salva em ${dataStr} por ${window.montarHtmlNomeUsuarioColaborador15(h.usuario || 'Sistema')}
                 </div>
                 ${conteudoFinal}
             </div>
@@ -26664,19 +26790,19 @@ setInterval(() => {
 
         const urgBg = item.urgencia_cor === 'roxo' ? '#7c3aed' : '#dc2626';
         const badgeUrgHtml = item.urgencia_badge
-            ? `<span style="background:${urgBg}; color:#ffffff; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:800; display:inline-flex; align-items:center; gap:4px;">${escH(item.urgencia_badge)}</span>`
+            ? `<span style="background:${urgBg}; color:#ffffff; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:800; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">${escH(item.urgencia_badge)}</span>`
             : '';
 
         const badgeAdiamHtml = qtdAdiam > 0
-            ? `<span style="background:#ede9fe; color:#5b21b6; border:1px solid #c4b5fd; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:800;">🔁 Adiado ${qtdAdiam}x</span>`
+            ? `<span style="background:#ede9fe; color:#5b21b6; border:1px solid #c4b5fd; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:800; white-space:nowrap;">🔁 Adiado ${qtdAdiam}x</span>`
             : '';
 
         const badgeLib1hHtml = ehJustif1h
-            ? `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:800;">✅ Justificado por 1h${horaLib ? ' (até ' + escH(horaLib) + ')' : ''}</span>`
+            ? `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:800; white-space:nowrap;">✅ Justificado por 1h${horaLib ? ' (até ' + escH(horaLib) + ')' : ''}</span>`
             : '';
 
         const blocoJustificativaTexto = (item.justificativa_texto && String(item.justificativa_texto).trim())
-            ? `<div style="margin-top:6px; background:#fffbeb; border:1px solid #fde68a; border-left:3.5px solid #d97706; border-radius:6px; padding:6px 10px; font-size:0.77rem; color:#78350f;">
+            ? `<div style="width:100%; box-sizing:border-box; margin-top:2px; background:#fffbeb; border:1px solid #fde68a; border-left:3.5px solid #d97706; border-radius:6px; padding:6px 10px; font-size:0.77rem; color:#78350f;">
                 <div><strong>💬 ${escH(item.justificativa_motivo || 'Justificativa')}:</strong> ${escH(item.justificativa_texto)}</div>
                 ${item.justificado_por ? `<div style="font-size:0.71rem; color:#92400e; margin-top:2px;">Registrado por <strong>${escH(item.justificado_por)}</strong>${horaLib ? ' · válido por 1h (até ' + escH(horaLib) + ')' : ''}</div>` : ''}
                </div>`
@@ -26689,13 +26815,13 @@ setInterval(() => {
 
         const btnToggleJustifHtml = podeJustificar
             ? `<button type="button" onclick="window.toggleFormJustificativaCardBarra('${escH(idUnicoStr)}')"
-                style="background:${formJustifAberto ? '#fef3c7' : '#ffffff'}; color:#b45309; border:1.5px solid #f59e0b; border-radius:8px; padding:7px 13px; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; text-transform:none;">
+                style="background:${formJustifAberto ? '#fef3c7' : '#ffffff'}; color:#b45309; border:1.5px solid #f59e0b; border-radius:8px; padding:7px 14px; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;">
                 <i class="ph ph-chat-centered-text" style="font-size:0.95rem;"></i> ${ehJustif1h ? 'Renovar Justificativa (1h)' : 'Incluir Justificativa (1h)'}
                </button>`
             : '';
 
         const blocoFormJustifGestorHtml = formJustifAberto
-            ? `<div style="flex:1 1 100%; width:100%; margin-top:4px; padding-top:10px; border-top:1px dashed #cbd5e1;">
+            ? `<div style="flex:1 1 100%; width:100%; margin-top:2px; padding-top:10px; border-top:1px dashed #cbd5e1;">
                 <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:9px; padding:10px 12px; display:flex; flex-direction:column; gap:7px;">
                     <div style="font-size:0.77rem; font-weight:800; color:#92400e; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
                         <span><i class="ph ph-clock-countdown"></i> Justificativa do Gestor (libera/justifica esta pendência por 1 hora) <span style="color:#dc2626;">*</span></span>
@@ -26720,48 +26846,53 @@ setInterval(() => {
                </div>`
             : '';
 
-        const rotuloResponsavelPrefix = item.subtipo === 'comercial_contrato' ? 'Atendente' : 'Responsável';
+        const rotuloResponsavelPrefix = 'Responsável';
+        const badgeDetalheDireitaTopo = item.detalhe_direita
+            ? `<span style="background:#fff7ed; color:#9a3412; border:1px solid #fed7aa; padding:3px 11px; border-radius:999px; font-size:0.73rem; font-weight:800; line-height:1.3; margin-left:auto; text-align:right;">${escH(item.detalhe_direita)}</span>`
+            : '';
 
         return `
-            <div style="background:${bgCard}; border:${bordaCard}; border-radius:12px; padding:14px 16px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; box-shadow:0 2px 8px rgba(15,23,42,0.05);">
-                <div style="flex:1 1 420px; min-width:260px; display:flex; flex-direction:column; gap:5px;">
+            <div style="background:${bgCard}; border:${bordaCard}; border-radius:12px; padding:13px 16px; display:flex; flex-direction:column; gap:8px; box-shadow:0 2px 8px rgba(15,23,42,0.05);">
+                <div style="width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
                     <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-                        <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800;">
+                        <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800; white-space:nowrap;">
                             <i class="ph ph-monitor"></i> ${escH(item.tela_origem || item.setor_label || 'Sistema')}
                         </span>
                         ${badgeUrgHtml}
                         ${badgeAdiamHtml}
                         ${badgeLib1hHtml}
                     </div>
-
-                    ${cliExib ? `<div style="font-size:0.95rem; font-weight:900; color:#0f172a; line-height:1.28;">${escH(cliExib)}</div>` : ''}
-                    <div style="font-size:${cliExib ? '0.86rem' : '0.94rem'}; font-weight:800; color:${cliExib ? '#1e293b' : '#0f172a'}; line-height:1.3;">
-                        ${escH(item.titulo || 'Pendência')}
-                    </div>
-
-                    <div style="display:flex; align-items:center; gap:9px; margin-top:2px;">
-                        ${avatarHtml}
-                        <div style="min-width:0;">
-                            <div style="font-size:0.8rem; font-weight:800; color:#1e293b;">
-                                ${rotuloResponsavelPrefix}: <span style="color:#0f172a;">${escH(item.responsavel_nome || 'Não informado')}</span>
-                            </div>
-                            ${item.subtitulo ? `<div style="font-size:0.77rem; color:#475569; font-weight:600; margin-top:1px;">${escH(item.subtitulo)}</div>` : ''}
-                        </div>
-                    </div>
-                    ${blocoJustificativaTexto}
+                    ${badgeDetalheDireitaTopo}
                 </div>
 
-                <div style="display:flex; flex-direction:column; align-items:flex-end; justify-content:center; gap:8px; flex-shrink:0; margin-left:auto; text-align:right;">
-                    ${item.detalhe_direita ? `<span style="background:#fff7ed; color:#9a3412; border:1px solid #fed7aa; padding:4px 11px; border-radius:999px; font-size:0.74rem; font-weight:800; max-width:340px; line-height:1.3;">${escH(item.detalhe_direita)}</span>` : ''}
-                    <div style="display:inline-flex; align-items:center; gap:7px; flex-wrap:wrap; justify-content:flex-end;">
+                <div style="width:100%; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;">
+                    <div style="flex:1 1 420px; min-width:240px; display:flex; flex-direction:column; gap:4px;">
+                        ${cliExib ? `<div style="font-size:0.95rem; font-weight:900; color:#0f172a; line-height:1.28;">${escH(cliExib)}</div>` : ''}
+                        <div style="font-size:${cliExib ? '0.86rem' : '0.94rem'}; font-weight:800; color:${cliExib ? '#1e293b' : '#0f172a'}; line-height:1.3;">
+                            ${escH(item.titulo || 'Pendência')}
+                        </div>
+
+                        <div style="display:flex; align-items:center; gap:9px; margin-top:2px;">
+                            ${avatarHtml}
+                            <div style="min-width:0;">
+                                <div style="font-size:0.8rem; font-weight:800; color:#1e293b;">
+                                    ${rotuloResponsavelPrefix}: <span style="color:#0f172a;">${escH(item.responsavel_nome || 'Não informado')}</span>
+                                </div>
+                                ${item.subtitulo ? `<div style="font-size:0.77rem; color:#475569; font-weight:600; margin-top:1px;">${escH(item.subtitulo)}</div>` : ''}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="display:flex; flex-direction:column; align-items:flex-end; justify-content:center; gap:6px; flex-shrink:0; margin-left:auto;">
                         ${btnToggleJustifHtml}
                         <button type="button" onclick="window.executarAcaoCardPendenciaUnificada('${escH(item.id_unico)}')"
-                            style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 6px rgba(22,163,74,0.28); text-transform:none;"
+                            style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; box-shadow:0 2px 6px rgba(22,163,74,0.28); text-transform:none;"
                             onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
                             <i class="ph ph-arrow-square-out" style="font-size:0.98rem;"></i> ${escH(item.acao_label || 'Abrir Tela')}
                         </button>
                     </div>
                 </div>
+                ${blocoJustificativaTexto}
                 ${blocoFormJustifGestorHtml}
             </div>
         `;

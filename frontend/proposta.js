@@ -2145,6 +2145,18 @@ window.validarTodosCamposObrigatoriosContratoParaAcao = function(propOverride = 
         });
         return false;
     }
+    if (!jaAssinadoCtr && typeof window.obterEstadoDocumentosPfAtualSync === 'function') {
+        const stPfCtr = window.obterEstadoDocumentosPfAtualSync(propSalva);
+        if (stPfCtr && stPfCtr.eh_pf && !stPfCtr.ok_para_contrato) {
+            Swal.fire({
+                icon: 'warning',
+                title: 'Documentos Obrigatórios — Pessoa Física (CPF)',
+                html: `Para <strong>${_escHtmlProp(nomeAcao)}</strong> de cliente Pessoa Física (CPF), é obrigatório anexar:<br><div style="margin-top:8px;text-align:left;background:#fef2f2;border:1px solid #fecaca;padding:8px 12px;border-radius:8px;color:#991b1b;font-weight:700;font-size:0.84rem;">${(stPfCtr.pendencias || []).map(p => `• ${_escHtmlProp(p)}`).join('<br>')}</div><div style="margin-top:8px;font-size:0.8rem;color:#475569;">Anexe no quadro <strong>Anexos</strong> abaixo (ao salvar no contrato, o documento já fica salvo automaticamente no cadastro do cliente).</div>`
+            });
+            document.getElementById('prop-anexos-pf-obrigatorios-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return false;
+        }
+    }
     return true;
 };
 
@@ -2214,6 +2226,15 @@ window.propostaOuContratoProntoParaEnviarAssinaturaQuadro = function(propOverrid
                 ok: false,
                 motivo: `Preencha e salve todos os campos obrigatórios do contrato antes de enviar para assinatura (${verifCtr.pendentes.join(', ')}).`
             };
+        }
+        if (typeof window.obterEstadoDocumentosPfAtualSync === 'function') {
+            const stPfAssin = window.obterEstadoDocumentosPfAtualSync(propRef);
+            if (stPfAssin && stPfAssin.eh_pf && !stPfAssin.ok_para_contrato) {
+                return {
+                    ok: false,
+                    motivo: `Cliente Pessoa Física (CPF): anexe ${(stPfAssin.pendencias || ['RG e Comprovante de Endereço (validade máx. 6 meses)']).join(' e ')} no quadro Anexos antes de enviar o contrato.`
+                };
+            }
         }
         const modoAssin = typeof window.obterModoAssinaturaContratoAtual === 'function'
             ? window.obterModoAssinaturaContratoAtual(propRef)
@@ -6937,7 +6958,25 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         ? window.obterCondicaoPagamentoCompletaForm(prop)
         : lerCampo('prop-cond-pag', 'condicao_pagamento', '');
     const condPagDomEl = usarDom ? document.getElementById('prop-cond-pag') : null;
-    const condPagVermelho = Boolean(condPagDomEl && (condPagDomEl.classList.contains('cond-pag-score-baixo') || condPagDomEl.classList.contains('cond-pag-faturamento-bloqueado')));
+    const cliResumoPf = (() => {
+        if (condPagDomEl && condPagDomEl.getAttribute('data-cliente-pf-cpf') === '1') return true;
+        const nomeCliRef = window.limparPrefixoGrupoCliente(cliLimpo || '');
+        if (!nomeCliRef || !Array.isArray(_clientesCache)) return false;
+        const foundCli = _clientesCache.find(c =>
+            (c.nome_razao_social && c.nome_razao_social.trim().toLowerCase() === nomeCliRef.toLowerCase()) ||
+            (c.nome_fantasia && c.nome_fantasia.trim().toLowerCase() === nomeCliRef.toLowerCase())
+        );
+        const docDigits = foundCli && foundCli.cpf_cnpj ? String(foundCli.cpf_cnpj).replace(/\D/g, '') : '';
+        return docDigits.length === 11;
+    })();
+    const condPagVermelho = Boolean(
+        cliResumoPf ||
+        (condPagDomEl && (
+            condPagDomEl.classList.contains('cond-pag-score-baixo') ||
+            condPagDomEl.classList.contains('cond-pag-faturamento-bloqueado') ||
+            condPagDomEl.classList.contains('cond-pag-pf-obrigatorio')
+        ))
+    );
     const nomeEvento = ehEvento ? lerCampo('prop-nome-evento', 'nome_evento', '') : '';
 
     const endRaw = ehVenda ? '' : lerCampo('prop-endereco', 'endereco_instalacao', '');
@@ -7182,19 +7221,25 @@ window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, u
                     : `<div>${vazioSpan('Nenhum produto adicionado')}</div>`}
             </div>
             ${r.servsLinhas.length > 0 ? `
-                <div style="margin-bottom:4px;">
+                <div style="margin-bottom:2px;">
                     <span style="font-size:0.69rem; font-weight:700; color:#475569;">Serviços:</span>
                     ${r.servsLinhas.map(s => `<div style="${valorStyle}">• ${_escHtmlProp(s)}</div>`).join('')}
                 </div>
             ` : ''}
-            <div style="margin-top:5px; padding-top:4px; border-top:1px solid #cbd5e1; display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                <span style="font-size:0.7rem; font-weight:800; color:#334155; text-transform:uppercase;">${r.ehContrato ? 'Total do Contrato' : 'Total da Proposta'}:</span>
-                <span style="font-size:0.82rem; font-weight:800; color:#15803d;">${_escHtmlProp(r.valorTotalFmt)}</span>
-            </div>
         </div>
     `;
 
     return `${htmlTituloCtr}${htmlClienteContato}${htmlInfoContrato}${htmlPeriodoCond}${htmlEndereco}${htmlObservacoes}${htmlProdServ}`;
+};
+
+window.gerarRodapeTotalResumoPropostaContratoHtml = function(propOverride = null, usarDom = true) {
+    const r = window.coletarDadosResumoLateralPropostaContrato(propOverride, usarDom);
+    return `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+            <span style="font-size:0.72rem; font-weight:800; color:#334155; text-transform:uppercase;">${r.ehContrato ? 'Total do Contrato' : 'Total da Proposta'}:</span>
+            <span style="font-size:0.86rem; font-weight:800; color:#15803d;">${_escHtmlProp(r.valorTotalFmt)}</span>
+        </div>
+    `;
 };
 
 window.atualizarQuadroResumoPropostaContrato = function(propOverride = null) {
@@ -7205,6 +7250,10 @@ window.atualizarQuadroResumoPropostaContrato = function(propOverride = null) {
         titEl.textContent = window._modoTelaComercial === 'contrato' ? 'Resumo do Contrato' : 'Resumo da Proposta';
     }
     bodyEl.innerHTML = window.gerarConteudoResumoPropostaContratoHtml(propOverride, true);
+    const footerEl = document.getElementById('prop-resumo-lateral-footer');
+    if (footerEl && typeof window.gerarRodapeTotalResumoPropostaContratoHtml === 'function') {
+        footerEl.innerHTML = window.gerarRodapeTotalResumoPropostaContratoHtml(propOverride, true);
+    }
 };
 
 function _renderFormPropostaInt() {
@@ -7494,8 +7543,11 @@ function _renderFormPropostaInt() {
                             <h4 style="margin:0 0 0.35rem !important; color:#1e3a8a !important; border-bottom:1.5px solid #cbd5e1 !important;">
                                 <i class="ph ph-article" style="color:#2563eb;"></i> <span id="prop-resumo-lateral-titulo">${window._modoTelaComercial === 'contrato' ? 'Resumo do Contrato' : 'Resumo da Proposta'}</span>
                             </h4>
-                            <div id="prop-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:265px; padding-right:2px; text-transform:none;">
+                            <div id="prop-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:232px; padding-right:2px; text-transform:none;">
                                 ${window.gerarConteudoResumoPropostaContratoHtml(prop, false)}
+                            </div>
+                            <div id="prop-resumo-lateral-footer" style="margin-top:6px; padding-top:6px; border-top:1.5px solid #cbd5e1; flex-shrink:0; background:#f8fafc;">
+                                ${window.gerarRodapeTotalResumoPropostaContratoHtml(prop, false)}
                             </div>
                         </aside>
 
@@ -8408,13 +8460,15 @@ function _renderFormPropostaInt() {
                     <!-- Seção: Anexos (Sempre aberta e sem seta de minimizar) -->
                     <div id="prop-secao-anexos" style="display:block; background:#fefce8; border:1.5px solid #fde047; border-radius:9px; padding:0.65rem 0.9rem; margin-bottom:0.65rem;">
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; user-select:none;">
-                            <h4 style="margin:0; font-size:0.82rem; color:#854d0e; font-weight:800; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em;">
+                            <h4 style="margin:0; font-size:0.82rem; color:#854d0e; font-weight:800; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em; flex-wrap:wrap;">
                                 <i class="ph ph-paperclip" style="font-size:1.05rem; color:#ca8a04;"></i> Anexos
                                 <span id="prop-anexos-contrato-count-badge" style="background:#fef08a; color:#854d0e; border:1px solid #facc15; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:800;">0 anexo(s)</span>
+                                <span id="prop-anexos-pf-header-badge"></span>
                                 <span id="prop-anexos-comprovante-header-badge"></span>
                             </h4>
                         </div>
                         <div id="prop-secao-anexos-body" style="display:block; margin-top:0.6rem;">
+                            <div id="prop-anexos-pf-obrigatorios-box" style="margin-bottom:0.6rem;"></div>
                             <div id="prop-anexos-comprovante-pix-box" style="margin-bottom:0.6rem;"></div>
                             <div id="prop-anexo-contrato-upload-box" style="background:#ffffff; border:1px solid #fde047; border-radius:8px; padding:0.65rem 0.85rem; margin-bottom:0.6rem;">
                                 <div style="display:grid; grid-template-columns:1fr auto; gap:0.6rem; align-items:end;">
@@ -8816,7 +8870,7 @@ window.aplicarBloqueioContratoComOsAtiva = function(propOpcional = null) {
             onclickStr.includes('toggleDetalhesDiasLimpaFossaGrid') ||
             onclickStr.includes('irParaQuadroOsDoContrato') ||
             onclickStr.includes('clicarInputComprovantePagamento') ||
-            (el.closest && (el.closest('#prop-anexos-comprovante-pix-box') || el.closest('#prop-secao-comentarios')))
+            (el.closest && (el.closest('#prop-anexos-comprovante-pix-box') || el.closest('#prop-anexos-pf-obrigatorios-box') || el.closest('#prop-secao-comentarios')))
         ) {
             return;
         }
@@ -8911,7 +8965,7 @@ window.aplicarBloqueioContratoAssinado = function(propOpcional = null) {
             onclickStr.includes('prop-anexo-contrato-files-inp') ||
             onchangeStr.includes('enviarArquivosAnexosContrato') ||
             el.id === 'prop-anexo-contrato-titulo-inp' ||
-            (el.closest && (el.closest('#prop-anexos-comprovante-pix-box') || el.closest('#prop-secao-comentarios')))
+            (el.closest && (el.closest('#prop-anexos-comprovante-pix-box') || el.closest('#prop-anexos-pf-obrigatorios-box') || el.closest('#prop-secao-comentarios')))
         ) {
             return;
         }
@@ -9486,7 +9540,8 @@ window.clienteTemFaturamentoBloqueado = function(c) {
                 font-weight: 700 !important;
                 border-color: #dc2626 !important;
             }
-            #prop-cond-pag.cond-pag-score-baixo {
+            #prop-cond-pag.cond-pag-score-baixo,
+            #prop-cond-pag.cond-pag-pf-obrigatorio {
                 background: #fef2f2 !important;
                 background-color: #fef2f2 !important;
                 color: #dc2626 !important;
@@ -9679,6 +9734,12 @@ window._aplicarEstiloCondPagBloqueado = function(bloqueado) {
         const tinhaBloq = condPagEl.getAttribute('data-faturamento-bloqueado') === '1';
         condPagEl.removeAttribute('data-faturamento-bloqueado');
         condPagEl.classList.remove('cond-pag-faturamento-bloqueado');
+        if (condPagEl.getAttribute('data-cliente-pf-cpf') === '1') {
+            if (typeof window._aplicarCondPagPessoaFisicaCpf === 'function') {
+                window._aplicarCondPagPessoaFisicaCpf(true);
+            }
+            return;
+        }
         condPagEl.style.removeProperty('color');
         condPagEl.style.removeProperty('font-weight');
         condPagEl.style.removeProperty('border-color');
@@ -10640,7 +10701,7 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                             <div class="mcli-field">
                                 <label>CPF / CNPJ *</label>
                                 <div class="mcli-input-group">
-                                    <input type="text" id="modal-cli-cpf-cnpj" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.modalBuscarCNPJ();}" value="${client ? (client.cpf_cnpj || '') : ''}" placeholder="Apenas números" class="mcli-input">
+                                    <input type="text" id="modal-cli-cpf-cnpj" oninput="if(typeof window.renderPainelDocumentosPfCliente === 'function') window.renderPainelDocumentosPfCliente('modal');" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.modalBuscarCNPJ();}" value="${client ? (client.cpf_cnpj || '') : ''}" placeholder="Apenas números" class="mcli-input">
                                     <button type="button" onclick="window.modalBuscarCNPJ()" id="modal-btn-busca-cnpj" class="mcli-btn-addon" title="Buscar CNPJ">
                                         <i class="ph ph-magnifying-glass"></i>
                                     </button>
@@ -11069,6 +11130,7 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                                 <span id="modal-acc-anexos-arrow" style="transition:transform 0.2s;">▼</span>
                             </div>
                             <div id="modal-acc-anexos" style="display:block; padding:1rem; border-top:1px solid #e2e8f0; font-size:0.85rem;">
+                                <div id="modal-cli-pf-docs-container" style="margin-bottom:0.65rem;"></div>
                                 <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.5rem;">
                                     <input type="file" id="modal-cli-anexo-file" multiple accept="image/*,video/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mov" onchange="window.adicionarArquivosPendentesCliente(this.files, 'modal')" style="padding:0.35rem; border:1px solid #cbd5e1; border-radius:6px; background:#fff; font-size:0.82rem;">
                                     <button type="button" id="btn-salvar-anexo-modal-cli" onclick="window.salvarAnexosCliente('modal', ${_modalClienteEditandoId || 'null'})" style="background:#16a34a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; font-weight:600; font-size:0.83rem; cursor:pointer; display:none; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
@@ -14542,6 +14604,11 @@ window.aprovarPropostaEdicao = async function() {
         Swal.fire('Aviso', 'Salve a proposta antes de aprovar.', 'warning');
         return;
     }
+    const ehPropostasPluralAprov = Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva());
+    if (!ehPropostasPluralAprov && window._modoTelaComercial !== 'contrato' && typeof window.garantirDocumentosPfAntesDeGerarContrato === 'function') {
+        const okPfAprov = await window.garantirDocumentosPfAntesDeGerarContrato(_propostasEditandoId);
+        if (!okPfAprov) return;
+    }
     if (typeof window.carregarCacheDadosQuadroEvento === 'function') {
         await window.carregarCacheDadosQuadroEvento(false);
     }
@@ -16559,7 +16626,7 @@ window.abrirLogsAlteracao = async function(id, opcoes = {}) {
                 const lblOs = _escHtmlProp(log.label_tela || (numOsRef ? `OS Nº ${numOsRef.padStart(2, '0')}` : 'OS'));
                 return `
                     <tr data-origem-hist="os" style="background:#ffffff; border-bottom:1px solid #cbd5e1; font-size:0.82rem;" title="Histórico da OS">
-                        <td style="padding:0.55rem 0.7rem; font-weight:600; color:#1e293b; white-space:nowrap;">${_escHtmlProp(log.usuario || '—')}</td>
+                        <td style="padding:0.55rem 0.7rem; font-weight:600; color:#1e293b; white-space:nowrap;">${typeof window.montarHtmlNomeUsuarioColaborador15 === 'function' ? window.montarHtmlNomeUsuarioColaborador15(log.usuario_nome_completo || log.usuario || '—') : _escHtmlProp(log.usuario || '—')}</td>
                         <td style="padding:0.55rem 0.7rem; color:#475569; white-space:nowrap;">${_escHtmlProp(dataHora)}</td>
                         <td style="padding:0.55rem 0.7rem; font-weight:700; color:#1d4ed8; white-space:nowrap;">${lblOs}</td>
                         <td style="padding:0.55rem 0.7rem; color:#334155; line-height:1.4;">${descEdicao}</td>
@@ -16600,7 +16667,7 @@ window.abrirLogsAlteracao = async function(id, opcoes = {}) {
             const catHist = ehLogAditivo ? 'aditivo' : (ehLogContrato ? 'contrato' : 'proposta');
             return `
                 <tr data-origem-hist="${catHist}" style="background:${bgLinhaHist}; border-bottom:1px solid #cbd5e1; font-size:0.82rem;" title="${ehLogAditivo ? 'Histórico do Aditivo Vinculado' : (ehLogContrato ? 'Histórico do Contrato' : 'Histórico da Proposta')}">
-                    <td style="padding:0.55rem 0.7rem; font-weight:600; color:#1e293b; white-space:nowrap;">${_escHtmlProp(log.usuario || '—')}</td>
+                    <td style="padding:0.55rem 0.7rem; font-weight:600; color:#1e293b; white-space:nowrap;">${typeof window.montarHtmlNomeUsuarioColaborador15 === 'function' ? window.montarHtmlNomeUsuarioColaborador15(log.usuario_nome_completo || log.usuario || '—') : _escHtmlProp(log.usuario || '—')}</td>
                     <td style="padding:0.55rem 0.7rem; color:#475569; white-space:nowrap;">${_escHtmlProp(dataHora)}</td>
                     <td style="padding:0.55rem 0.7rem; font-weight:700; color:${ehLogAditivo ? '#854d0e' : (ehLogContrato ? '#0f172a' : '#334155')}; white-space:nowrap;">${labelTelaHist}</td>
                     <td style="padding:0.55rem 0.7rem; color:#334155; line-height:1.4;">${descEdicao}</td>
@@ -17282,7 +17349,7 @@ function _renderCadastroClienteInt() {
                             <div>
                                 <label class="prop-lbl">CPF / CNPJ *</label>
                                 <div style="display:flex; gap:3px;">
-                                    <input type="text" id="cli-cpf-cnpj" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); buscarCNPJ();}" placeholder="Apenas números" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
+                                    <input type="text" id="cli-cpf-cnpj" oninput="if(typeof window.renderPainelDocumentosPfCliente === 'function') window.renderPainelDocumentosPfCliente('main');" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); buscarCNPJ();}" placeholder="Apenas números" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
                                     <button type="button" onclick="buscarCNPJ()" id="btn-busca-cnpj" title="Buscar CNPJ" style="background:#2563eb;color:white;border:none;padding:0.45rem 0.6rem;border-radius:4px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-weight:bold;gap:3px;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'"><i class="ph ph-magnifying-glass"></i></button>
                                 </div>
                             </div>
@@ -17632,6 +17699,7 @@ function _renderCadastroClienteInt() {
                             <span id="acc-anexos-arrow" style="transform:rotate(90deg); transition:transform 0.2s;">▶</span>
                         </div>
                         <div id="acc-anexos" style="display:block; padding:1rem; border-top:1px solid #e2e8f0; font-size:0.85rem;">
+                            <div id="cli-pf-docs-container" style="margin-bottom:0.65rem;"></div>
                             <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.5rem;">
                                 <input type="file" id="cli-anexo-file" multiple accept="image/*,video/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mov" onchange="window.adicionarArquivosPendentesCliente(this.files, 'main')" style="padding:0.35rem; border:1px solid #cbd5e1; border-radius:6px; background:#fff; font-size:0.82rem;">
                                 <button type="button" id="btn-salvar-anexo-cli" onclick="window.salvarAnexosCliente('main')" style="background:#16a34a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; font-weight:600; font-size:0.83rem; cursor:pointer; display:none; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
@@ -19591,8 +19659,11 @@ window._cliAnexosSalvos = window._cliAnexosSalvos || [];
 window._modalCliAnexosPendentes = window._modalCliAnexosPendentes || [];
 window._modalCliAnexosSalvos = window._modalCliAnexosSalvos || [];
 
-window.adicionarArquivosPendentesCliente = async function(fileList, escopo = 'main') {
+window.adicionarArquivosPendentesCliente = async function(fileList, escopo = 'main', categoriaDoc = 'geral') {
     if (!fileList || fileList.length === 0) return;
+    const catNorm = ['rg', 'comprovante_endereco'].includes(String(categoriaDoc || '').toLowerCase())
+        ? String(categoriaDoc).toLowerCase()
+        : 'geral';
     const pendentes = escopo === 'modal' ? window._modalCliAnexosPendentes : window._cliAnexosPendentes;
     Array.from(fileList).forEach(file => {
         if (!file) return;
@@ -19602,6 +19673,7 @@ window.adicionarArquivosPendentesCliente = async function(fileList, escopo = 'ma
             nome: file.name || `anexo_${Date.now()}`,
             mime: file.type || '',
             tamanho: file.size || 0,
+            categoria_doc: catNorm,
             previewUrl
         });
     });
@@ -19699,11 +19771,14 @@ window.salvarAnexosCliente = async function(escopo = 'main', modalCliId = null, 
 
     try {
         const formData = new FormData();
+        const categoriasEnvio = [];
         pendentes.forEach(item => {
             if (item && item.file) {
                 formData.append('arquivos', item.file, item.nome);
+                categoriasEnvio.push(item.categoria_doc || 'geral');
             }
         });
+        formData.append('categorias_json', JSON.stringify(categoriasEnvio));
 
         const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('rh_token') || localStorage.getItem('token') || '';
         const resp = await fetch(`/api/clientes/${clienteId}/anexos`, {
@@ -19854,6 +19929,9 @@ window.renderAnexosCliente = function(escopo = 'main', clienteIdParam = null) {
     const salvos = escopo === 'modal' ? (window._modalCliAnexosSalvos || []) : (window._cliAnexosSalvos || []);
     const cliId = clienteIdParam || (escopo === 'modal' ? _modalClienteEditandoId : _clienteEditandoId);
     const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('rh_token') || localStorage.getItem('token') || '';
+    if (typeof window.renderPainelDocumentosPfCliente === 'function') {
+        window.renderPainelDocumentosPfCliente(escopo, cliId);
+    }
 
     if (pendContainer) {
         if (pendentes.length === 0) {
@@ -19905,19 +19983,29 @@ window.renderAnexosCliente = function(escopo = 'main', clienteIdParam = null) {
                         const safeNome = String(a.nome_original || 'Anexo').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                         const safeNomeJs = String(a.nome_original || 'Anexo').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                         const safeMimeJs = String(a.mime_type || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                        const catDoc = String(a.categoria_doc || 'geral').toLowerCase();
+                        const badgeCatHtml = catDoc === 'rg'
+                            ? `<span style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; font-size:0.65rem; font-weight:800; padding:1px 6px; border-radius:999px; align-self:flex-start;">RG (PF)</span>`
+                            : (catDoc === 'comprovante_endereco'
+                                ? `<span style="background:${a.comprovante_vencido ? '#fee2e2' : '#dcfce7'}; color:${a.comprovante_vencido ? '#dc2626' : '#15803d'}; border:1px solid ${a.comprovante_vencido ? '#fca5a5' : '#86efac'}; font-size:0.64rem; font-weight:800; padding:1px 6px; border-radius:999px; align-self:flex-start;">${a.comprovante_vencido ? 'Comp. Endereço Vencido' : `Comp. Endereço · até ${_escHtmlProp(a.validade_ate_br || '')}`}</span>`
+                                : '');
+                        const btnExcluirHtml = catDoc === 'comprovante_endereco'
+                            ? `<span style="font-size:0.65rem; color:#64748b; font-weight:700;" title="Mantido permanentemente no histórico de comprovantes de endereço">Histórico</span>`
+                            : `<button type="button" onclick="window.excluirAnexoCliente(${a.id}, '${escopo}', ${cliId || 'null'})" style="background:#fee2e2; color:#dc2626; border:none; border-radius:5px; padding:3px 7px; cursor:pointer; font-size:0.72rem; font-weight:600;" title="Excluir Anexo">
+                                        <i class="ph ph-trash"></i>
+                                    </button>`;
                         return `
                             <div style="background:#fff; border:1px solid #e2e8f0; border-radius:8px; padding:0.45rem; display:flex; flex-direction:column; gap:0.35rem; box-shadow:0 1px 3px rgba(0,0,0,0.04);">
                                 <div onclick="window.visualizarAnexoClienteModal('${fullUrl}', '${safeNomeJs}', '${safeMimeJs}')" style="cursor:pointer;" title="Clique para visualizar">
                                     ${window._buildMiniaturaAnexoHtml(fullUrl, a.nome_original, a.mime_type)}
                                 </div>
+                                ${badgeCatHtml}
                                 <div style="font-size:0.75rem; font-weight:600; color:#1e293b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${safeNome}">${safeNome}</div>
                                 <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
                                     <button type="button" onclick="window.visualizarAnexoClienteModal('${fullUrl}', '${safeNomeJs}', '${safeMimeJs}')" style="background:#eff6ff; color:#2563eb; border:none; border-radius:5px; padding:3px 8px; cursor:pointer; font-size:0.72rem; font-weight:600; display:inline-flex; align-items:center; gap:3px;" title="Visualizar">
                                         <i class="ph ph-eye"></i> Ver
                                     </button>
-                                    <button type="button" onclick="window.excluirAnexoCliente(${a.id}, '${escopo}', ${cliId || 'null'})" style="background:#fee2e2; color:#dc2626; border:none; border-radius:5px; padding:3px 7px; cursor:pointer; font-size:0.72rem; font-weight:600;" title="Excluir Anexo">
-                                        <i class="ph ph-trash"></i>
-                                    </button>
+                                    ${btnExcluirHtml}
                                 </div>
                             </div>
                         `;
@@ -20913,7 +21001,7 @@ function _renderCadastroContatosInt() {
                             <div class="cc-field">
                                 <label>CNPJ *</label>
                                 <div class="cc-input-group">
-                                    <input type="text" id="emp-cnpj" placeholder="CPF, CNPJ ou Nome" class="cc-input" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.buscarEmpresaClienteContato('cnpj', document.getElementById('btn-busca-cnpj'));}">
+                                    <input type="text" id="emp-cnpj" placeholder="CPF, CNPJ ou Nome" class="cc-input" oninput="if(typeof window.atualizarHistoricoComprovantesPfNoContato === 'function') window.atualizarHistoricoComprovantesPfNoContato();" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.buscarEmpresaClienteContato('cnpj', document.getElementById('btn-busca-cnpj'));}">
                                     <button type="button" onclick="window.buscarEmpresaClienteContato('cnpj', this)" id="btn-busca-cnpj" class="cc-btn-addon" title="Buscar Cliente / CNPJ"><i class="ph ph-magnifying-glass"></i></button>
                                 </div>
                             </div>
@@ -21018,6 +21106,7 @@ function _renderCadastroContatosInt() {
                                 <input type="email" id="emp-email" placeholder="contato@empresa.com" class="cc-input">
                             </div>
                         </div>
+                        <div id="con-pf-historico-comprovantes-box" style="margin-top:0.85rem;"></div>
                     </div>
 
                     <!-- SEÇÃO EXPANSÍVEL: ▼ CADASTRO -->
@@ -21468,6 +21557,9 @@ window.carregarEmpresaSelecionada = async function(id) {
         document.getElementById('emp-fax').value = c.fax || '';
         document.getElementById('emp-site').value = c.website || '';
         if (document.getElementById('emp-email')) document.getElementById('emp-email').value = c.email || '';
+        if (typeof window.atualizarHistoricoComprovantesPfNoContato === 'function') {
+            window.atualizarHistoricoComprovantesPfNoContato(c.id, c.cpf_cnpj);
+        }
 
         if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso(`Empresa ${c.nome_razao_social} selecionada!`);
@@ -21493,6 +21585,9 @@ window.limparEmpresaCliente = function() {
     document.getElementById('emp-cidade').value = '';
     document.getElementById('emp-uf').value = '';
     document.getElementById('emp-grupo').value = '';
+    if (typeof window.atualizarHistoricoComprovantesPfNoContato === 'function') {
+        window.atualizarHistoricoComprovantesPfNoContato(null, '');
+    }
     
     const selectCentralizador = document.getElementById('emp-centralizador');
     if (selectCentralizador) {
@@ -21625,6 +21720,9 @@ window.carregarContatoParaEdicao = async function(id) {
         document.getElementById('emp-fax').value = c.cliente_fax || '';
         document.getElementById('emp-site').value = c.cliente_site || '';
         if (document.getElementById('emp-email')) document.getElementById('emp-email').value = c.cliente_email || '';
+        if (typeof window.atualizarHistoricoComprovantesPfNoContato === 'function') {
+            window.atualizarHistoricoComprovantesPfNoContato(c.cliente_id || _empresaSelecionadaId, c.cpf_cnpj);
+        }
 
         if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso(`Contato ${c.codigo} carregado com sucesso!`);
@@ -21680,6 +21778,9 @@ window.limparFormContato = function() {
     document.getElementById('emp-cidade').value = '';
     document.getElementById('emp-uf').value = '';
     document.getElementById('emp-grupo').value = '';
+    if (typeof window.atualizarHistoricoComprovantesPfNoContato === 'function') {
+        window.atualizarHistoricoComprovantesPfNoContato(null, '');
+    }
     
     const selectCentralizador = document.getElementById('emp-centralizador');
     if (selectCentralizador) {
@@ -21693,6 +21794,9 @@ window.limparFormContato = function() {
     document.getElementById('emp-fax').value = '';
     document.getElementById('emp-site').value = '';
     if (document.getElementById('emp-email')) document.getElementById('emp-email').value = '';
+    if (typeof window.atualizarHistoricoComprovantesPfNoContato === 'function') {
+        window.atualizarHistoricoComprovantesPfNoContato(null, '');
+    }
 };
 
 window.recarregarContato = function() {
@@ -30818,6 +30922,10 @@ window.onChangeTipoPropostaPrecos = async function(novoTipo) {
         if (typeof window._aplicarEstiloCondPagBloqueado === 'function') {
             window._aplicarEstiloCondPagBloqueado(true);
         }
+    } else if (condPagEl?.getAttribute('data-cliente-pf-cpf') === '1') {
+        if (typeof window._aplicarCondPagPessoaFisicaCpf === 'function') {
+            window._aplicarCondPagPessoaFisicaCpf(true);
+        }
     } else if (condPagEl?.getAttribute('data-score-baixo-credithub') && !(typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda(tipoLimpo))) {
         if (typeof window._aplicarCondPagScoreBaixoCreditHub === 'function') {
             window._aplicarCondPagScoreBaixoCreditHub(true, condPagEl.getAttribute('data-score-baixo-credithub'), { forcarValor: true });
@@ -37932,6 +38040,9 @@ window.renderizarBlocoComprovanteNoQuadroAnexos = function(listaAnexosOpcional =
     if (prevBanner) prevBanner.remove();
 
     // Regra obrigatória: o selo e o bloco de Comprovante PIX aparecem APENAS na tela de Contrato
+    if (typeof window.renderizarBlocoDocumentosPfNoQuadroAnexos === 'function') {
+        window.renderizarBlocoDocumentosPfNoQuadroAnexos();
+    }
     if (window._modoTelaComercial !== 'contrato') {
         if (hdrBadge) hdrBadge.innerHTML = '';
         if (box) box.innerHTML = '';
@@ -38557,7 +38668,7 @@ window.renderizarAvisoContratoSemOsLogistica = function(propOpcional = null, lis
     if (!formEl) return;
 
     const seloAtrasoBanner = inicioAtrasado
-        ? `<span style="background:#dc2626; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:900; margin-right:6px; white-space:nowrap;">🚨 INÍCIO ATRASADO HÁ ${diasAtrasoAbs} ${diasAtrasoAbs === 1 ? 'DIA' : 'DIAS'} (${_escHtmlProp(st.periodoInicioBr)})</span>`
+        ? `<span style="background:#dc2626; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:900; margin-right:6px; white-space:nowrap;">🚨 INÍCIO ATRASADO HÁ ${diasAtrasoAbs} ${diasAtrasoAbs === 1 ? 'DIA' : 'DIAS'}</span>`
         : (inicioHoje ? `<span style="background:#dc2626; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:900; margin-right:6px; white-space:nowrap;">🚨 INÍCIO PREVISTO É HOJE (${_escHtmlProp(st.periodoInicioBr)})</span>` : '');
 
     let msgHtml = '';
@@ -43294,7 +43405,7 @@ window._aplicarEstiloVermelhoCondPagScore = function(condPagEl, ligar) {
         condPagEl.style.setProperty('font-weight', '700', 'important');
     } else {
         condPagEl.classList.remove('cond-pag-score-baixo');
-        if (condPagEl.getAttribute('data-faturamento-bloqueado') !== '1') {
+        if (condPagEl.getAttribute('data-faturamento-bloqueado') !== '1' && condPagEl.getAttribute('data-cliente-pf-cpf') !== '1') {
             condPagEl.style.removeProperty('background');
             condPagEl.style.removeProperty('background-color');
             condPagEl.style.removeProperty('color');
@@ -43309,10 +43420,14 @@ window._aplicarCondPagScoreBaixoCreditHub = function(ativo, notaScore = '', opco
     if (!condPagEl) return;
     const cliBloqFat = condPagEl.getAttribute('data-faturamento-bloqueado') === '1'
         || Boolean(document.getElementById('prop-cliente')?.classList.contains('input-faturamento-bloqueado'));
+    const cliEhPfCpf = condPagEl.getAttribute('data-cliente-pf-cpf') === '1';
 
-    if (cliBloqFat) {
+    if (cliBloqFat || cliEhPfCpf) {
         if (ativo) condPagEl.setAttribute('data-score-baixo-credithub', String(notaScore || 'C').toUpperCase());
         else condPagEl.removeAttribute('data-score-baixo-credithub');
+        if (cliEhPfCpf && typeof window._aplicarCondPagPessoaFisicaCpf === 'function') {
+            window._aplicarCondPagPessoaFisicaCpf(true);
+        }
         return;
     }
 
@@ -43378,6 +43493,641 @@ window._aplicarCondPagScoreBaixoCreditHub = function(ativo, notaScore = '', opco
     }
 };
 
+// =========================================================================
+// REGRAS PESSOA FÍSICA (CPF — 11 dígitos):
+// 1. Forma de pagamento automática: PIX 100% ANTECIPADO em vermelho
+// 2. Anexos obrigatórios para gerar/enviar Contrato: RG + Comprovante de
+//    Endereço (validade máxima de 6 meses), salvando automaticamente no
+//    Cliente e mantendo o histórico completo de comprovantes de endereço
+// =========================================================================
+window._statusDocsPfContratoAtual = null;
+
+window._aplicarCondPagPessoaFisicaCpf = function(ativo, cliObj = null) {
+    const condPagEl = document.getElementById('prop-cond-pag');
+    if (!condPagEl) return;
+    if (ativo) {
+        const valPf = 'PIX 100% ANTECIPADO';
+        let opt = Array.from(condPagEl.options || []).find(o => String(o.value || '').trim().toUpperCase() === valPf);
+        if (!opt) {
+            opt = document.createElement('option');
+            opt.value = valPf;
+            opt.textContent = valPf;
+            condPagEl.appendChild(opt);
+        }
+        opt.style.color = '#dc2626';
+        opt.style.fontWeight = '700';
+        const valorMudou = String(condPagEl.value || '').trim().toUpperCase() !== valPf;
+        condPagEl.setAttribute('data-cliente-pf-cpf', '1');
+        if (cliObj && cliObj.id) condPagEl.setAttribute('data-cliente-pf-id', String(cliObj.id));
+        condPagEl.classList.add('cond-pag-pf-obrigatorio');
+        if (!condPagEl.disabled) {
+            condPagEl.value = opt.value;
+            condPagEl.setAttribute('data-valor-anterior', opt.value);
+            condPagEl.setAttribute('data-senha-gestor-liberada', valPf);
+            if (valorMudou && typeof window.marcarPropostaComoEditada === 'function' && _propostasEditandoId) {
+                // Em registro existente que estava com outra condição, sinaliza para salvar
+            }
+        }
+        condPagEl.style.setProperty('background', '#fef2f2', 'important');
+        condPagEl.style.setProperty('background-color', '#fef2f2', 'important');
+        condPagEl.style.setProperty('color', '#dc2626', 'important');
+        condPagEl.style.setProperty('border-color', '#dc2626', 'important');
+        condPagEl.style.setProperty('font-weight', '700', 'important');
+        condPagEl.title = 'Cadastro Pessoa Física (CPF): forma de pagamento obrigatória PIX 100% ANTECIPADO';
+        if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
+            window.sincronizarVisibilidadeDiasPixFaturado();
+        }
+        if (typeof window.sincronizarVisibilidadeDatasPagamentoPixContrato === 'function') {
+            window.sincronizarVisibilidadeDatasPagamentoPixContrato();
+        }
+        if (typeof window.renderizarBlocoComprovanteNoQuadroAnexos === 'function') {
+            window.renderizarBlocoComprovanteNoQuadroAnexos();
+        }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
+    } else {
+        const tinhaPf = condPagEl.getAttribute('data-cliente-pf-cpf') === '1';
+        condPagEl.removeAttribute('data-cliente-pf-cpf');
+        condPagEl.removeAttribute('data-cliente-pf-id');
+        condPagEl.classList.remove('cond-pag-pf-obrigatorio');
+        if (!tinhaPf) return;
+        if (condPagEl.getAttribute('data-faturamento-bloqueado') !== '1' && !condPagEl.getAttribute('data-score-baixo-credithub')) {
+            condPagEl.style.removeProperty('background');
+            condPagEl.style.removeProperty('background-color');
+            condPagEl.style.removeProperty('color');
+            condPagEl.style.removeProperty('border-color');
+            condPagEl.style.removeProperty('font-weight');
+            condPagEl.title = '';
+            Array.from(condPagEl.options || []).forEach(o => {
+                if (String(o.value || '').trim().toUpperCase() === 'PIX 100% ANTECIPADO') {
+                    o.style.removeProperty('color');
+                    o.style.removeProperty('font-weight');
+                }
+            });
+            if (!condPagEl.disabled && !_propostasEditandoId) {
+                const tipoAtu = document.getElementById('prop-tipo')?.value || '';
+                const condPadrao = typeof window.obterCondicaoPagamentoPadraoPorTipo === 'function'
+                    ? window.obterCondicaoPagamentoPadraoPorTipo(tipoAtu)
+                    : '';
+                if (condPadrao) {
+                    condPagEl.value = condPadrao;
+                    condPagEl.setAttribute('data-valor-anterior', condPadrao);
+                }
+            }
+        }
+        if (typeof window.sincronizarVisibilidadeDatasPagamentoPixContrato === 'function') {
+            window.sincronizarVisibilidadeDatasPagamentoPixContrato();
+        }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
+    }
+};
+
+window.obterEstadoDocumentosPfAtualSync = function(propOverride = null) {
+    if (window._statusDocsPfContratoAtual && window._statusDocsPfContratoAtual.eh_pf) {
+        return window._statusDocsPfContratoAtual;
+    }
+    const condPagEl = document.getElementById('prop-cond-pag');
+    if (condPagEl && condPagEl.getAttribute('data-cliente-pf-cpf') === '1') {
+        return window._statusDocsPfContratoAtual || {
+            eh_pf: true,
+            ok_para_contrato: false,
+            pendencias: ['RG do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)']
+        };
+    }
+    const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null);
+    const nomeCli = window.limparPrefixoGrupoCliente(document.getElementById('prop-cliente')?.value || (prop && prop.cliente_nome) || '');
+    if (nomeCli && Array.isArray(_clientesCache)) {
+        const cli = _clientesCache.find(c =>
+            (c.nome_razao_social && c.nome_razao_social.trim().toLowerCase() === nomeCli.toLowerCase()) ||
+            (c.nome_fantasia && c.nome_fantasia.trim().toLowerCase() === nomeCli.toLowerCase())
+        );
+        const doc = cli && cli.cpf_cnpj ? String(cli.cpf_cnpj).replace(/\D/g, '') : '';
+        if (doc.length === 11) {
+            return window._statusDocsPfContratoAtual || {
+                eh_pf: true,
+                cliente_id: cli.id,
+                cpf: doc,
+                ok_para_contrato: false,
+                pendencias: ['RG do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)']
+            };
+        }
+    }
+    return { eh_pf: false, ok_para_contrato: true, pendencias: [] };
+};
+
+window.carregarStatusDocumentosPfContrato = async function(cliObjOpcional = null) {
+    const seq = (window._pfDocsSeq = (window._pfDocsSeq || 0) + 1);
+    try {
+        let cli = cliObjOpcional;
+        if (!cli && typeof window._resolverClienteObjetoContratoCreditHub === 'function') {
+            cli = await window._resolverClienteObjetoContratoCreditHub();
+        }
+        const doc = cli && cli.cpf_cnpj ? String(cli.cpf_cnpj).replace(/\D/g, '') : '';
+        if (!cli || doc.length !== 11) {
+            if (seq !== window._pfDocsSeq) return null;
+            window._statusDocsPfContratoAtual = { eh_pf: false, ok_para_contrato: true, pendencias: [] };
+            if (typeof window.renderizarBlocoDocumentosPfNoQuadroAnexos === 'function') {
+                window.renderizarBlocoDocumentosPfNoQuadroAnexos();
+            }
+            if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
+                window.atualizarEstadoBotaoEnviarAssinaturaQuadro();
+            }
+            return window._statusDocsPfContratoAtual;
+        }
+        const qs = new URLSearchParams();
+        if (cli.id) qs.set('cliente_id', String(cli.id));
+        if (doc) qs.set('cpf_cnpj', doc);
+        if (cli.nome_razao_social) qs.set('cliente_nome', cli.nome_razao_social);
+        const st = await apiGet('/comercial/status-documentos-pf?' + qs.toString());
+        if (seq !== window._pfDocsSeq) return st;
+        window._statusDocsPfContratoAtual = (st && typeof st === 'object')
+            ? st
+            : { eh_pf: true, cliente_id: cli.id, cpf: doc, ok_para_contrato: false, pendencias: ['RG do cliente (PF)', 'Comprovante de Endereço (validade máxima de 6 meses)'] };
+        if (typeof window.renderizarBlocoDocumentosPfNoQuadroAnexos === 'function') {
+            window.renderizarBlocoDocumentosPfNoQuadroAnexos();
+        }
+        if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
+            window.atualizarEstadoBotaoEnviarAssinaturaQuadro();
+        }
+        return window._statusDocsPfContratoAtual;
+    } catch (e) {
+        console.warn('[PF] Falha ao consultar documentos PF:', e);
+        return window._statusDocsPfContratoAtual;
+    }
+};
+
+window._montarCardMiniaturaDocPfHtml = function(anexo, rotuloTopo = '') {
+    if (!anexo) return '';
+    const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('rh_token') || localStorage.getItem('token') || '';
+    const rawUrl = anexo.url || `/api/clientes/anexo-arquivo/${anexo.id}`;
+    const fullUrl = token ? `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}` : rawUrl;
+    const nomeOrig = typeof window.normalizarNomeArquivoExibicao === 'function'
+        ? window.normalizarNomeArquivoExibicao(anexo.nome_original || 'Documento')
+        : String(anexo.nome_original || 'Documento');
+    const safeNome = _escHtmlProp(nomeOrig);
+    const safeNomeJs = typeof window.escaparJsEmAtributoHtml === 'function'
+        ? window.escaparJsEmAtributoHtml(nomeOrig)
+        : nomeOrig.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const safeMimeJs = typeof window.escaparJsEmAtributoHtml === 'function'
+        ? window.escaparJsEmAtributoHtml(String(anexo.mime_type || ''))
+        : String(anexo.mime_type || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const safeUrlJs = typeof window.escaparJsEmAtributoHtml === 'function'
+        ? window.escaparJsEmAtributoHtml(fullUrl)
+        : fullUrl.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    return `
+        <div onclick="window.visualizarAnexoClienteModal('${safeUrlJs}', '${safeNomeJs}', '${safeMimeJs}')"
+            style="background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:6px; width:148px; cursor:pointer; display:flex; flex-direction:column; gap:4px; box-shadow:0 1px 2px rgba(15,23,42,0.05); text-transform:none;"
+            title="Clique na miniatura para visualizar o documento">
+            ${rotuloTopo ? `<div style="font-size:0.65rem; font-weight:800; color:#334155;">${rotuloTopo}</div>` : ''}
+            <div style="border-radius:6px; overflow:hidden;">
+                ${window._buildMiniaturaAnexoHtml(fullUrl, nomeOrig, anexo.mime_type)}
+            </div>
+            <div style="font-size:0.71rem; font-weight:600; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${safeNome}">${safeNome}</div>
+            <div style="font-size:0.65rem; color:#64748b;">Anexado: ${_escHtmlProp(anexo.criado_em_br || '—')}</div>
+        </div>
+    `;
+};
+
+window.renderizarBlocoDocumentosPfNoQuadroAnexos = function() {
+    const box = document.getElementById('prop-anexos-pf-obrigatorios-box');
+    const hdrBadge = document.getElementById('prop-anexos-pf-header-badge');
+    if (window._modoTelaComercial !== 'contrato') {
+        if (hdrBadge) hdrBadge.innerHTML = '';
+        if (box) box.innerHTML = '';
+        return;
+    }
+    const st = window.obterEstadoDocumentosPfAtualSync();
+    if (!st || !st.eh_pf) {
+        if (hdrBadge) hdrBadge.innerHTML = '';
+        if (box) box.innerHTML = '';
+        return;
+    }
+
+    if (hdrBadge) {
+        hdrBadge.innerHTML = st.ok_para_contrato
+            ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">✓ Docs PF OK (RG + Comp. Endereço)</span>`
+            : `<span style="background:#fee2e2; color:#dc2626; border:1px solid #fca5a5; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">⚠ Docs PF Obrigatórios Pendentes</span>`;
+    }
+    if (!box) return;
+
+    const rgOk = Boolean(st.tem_rg && st.rg_atual);
+    const compOk = Boolean(st.tem_comprovante_valido && st.comprovante_valido_atual);
+    const compVencido = Boolean(!compOk && st.tem_comprovante_vencido && st.ultimo_comprovante);
+    const histComps = Array.isArray(st.historico_comprovantes) ? st.historico_comprovantes : [];
+
+    const histHtml = histComps.length > 0 ? `
+        <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
+            <div style="font-size:0.73rem; font-weight:800; color:#334155; margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+                <i class="ph ph-clock-counter-clockwise" style="color:#2563eb;"></i>
+                Histórico de Comprovantes de Endereço do Cliente (${histComps.length}) — Validade máxima: 6 meses
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                ${histComps.map(c => {
+                    const selo = c.comprovante_vencido
+                        ? `<span style="color:#dc2626;">⚠ Vencido em ${_escHtmlProp(c.validade_ate_br || '')}</span>`
+                        : `<span style="color:#15803d;">✓ Válido até ${_escHtmlProp(c.validade_ate_br || '')}</span>`;
+                    return window._montarCardMiniaturaDocPfHtml(c, selo);
+                }).join('')}
+            </div>
+        </div>
+    ` : '';
+
+    box.innerHTML = `
+        <div style="background:${st.ok_para_contrato ? '#f0fdf4' : '#fef2f2'}; border:1.5px solid ${st.ok_para_contrato ? '#86efac' : '#fca5a5'}; border-radius:8px; padding:0.7rem 0.85rem; text-transform:none;">
+            <div style="display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:10px;">
+                <div style="flex:1 1 300px;">
+                    <div style="font-size:0.81rem; font-weight:800; color:${st.ok_para_contrato ? '#15803d' : '#b91c1c'}; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <i class="ph ${st.ok_para_contrato ? 'ph-identification-card' : 'ph-warning-circle'}" style="font-size:1.05rem;"></i>
+                        Documentos Obrigatórios — Pessoa Física (CPF): RG e Comprovante de Endereço
+                    </div>
+                    <div style="font-size:0.74rem; color:#475569; margin-top:3px; line-height:1.4;">
+                        Ao anexar abaixo no contrato, o documento é salvo automaticamente também no cadastro do cliente para reaproveitamento nos próximos contratos (comprovante de endereço tem validade máxima de 6 meses).
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:8px; align-items:flex-start;">
+                        <div>
+                            <div style="font-size:0.72rem; font-weight:800; color:${rgOk ? '#15803d' : '#dc2626'}; margin-bottom:4px;">
+                                ${rgOk ? '✓ RG anexado no cadastro do cliente' : '⚠ RG pendente (obrigatório)'}
+                            </div>
+                            ${rgOk ? window._montarCardMiniaturaDocPfHtml(st.rg_atual, '<span style="color:#1d4ed8;">RG do Cliente</span>') : ''}
+                        </div>
+                        <div>
+                            <div style="font-size:0.72rem; font-weight:800; color:${compOk ? '#15803d' : '#dc2626'}; margin-bottom:4px;">
+                                ${compOk
+                                    ? `✓ Comprovante de Endereço válido até ${_escHtmlProp(st.comprovante_valido_atual.validade_ate_br || '')}`
+                                    : (compVencido
+                                        ? `⚠ Comprovante de Endereço vencido (> 6 meses · venceu em ${_escHtmlProp(st.ultimo_comprovante.validade_ate_br || '')}) — anexe um novo`
+                                        : '⚠ Comprovante de Endereço pendente (obrigatório · validade 6 meses)')}
+                            </div>
+                            ${compOk ? window._montarCardMiniaturaDocPfHtml(st.comprovante_valido_atual, '<span style="color:#15803d;">Comprovante Vigente</span>') : ''}
+                        </div>
+                    </div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:7px; align-items:stretch; min-width:235px;">
+                    <input type="file" id="inp-pf-contrato-rg" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.anexarDocumentoPfPeloContrato('rg', this.files, 'btn-pf-contrato-rg')">
+                    <button type="button" id="btn-pf-contrato-rg" onclick="document.getElementById('inp-pf-contrato-rg')?.click()"
+                        style="background:${rgOk ? '#16a34a' : '#1d4ed8'}; color:#ffffff; border:none; height:34px; padding:0 12px; border-radius:6px; font-weight:700; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;">
+                        <i class="ph ${rgOk ? 'ph-check-circle' : 'ph-identification-card'}" style="font-size:0.95rem;"></i>
+                        ${rgOk ? 'Substituir / Novo RG' : 'Anexar RG (Contrato + Cliente)'}
+                    </button>
+                    <input type="file" id="inp-pf-contrato-comp-end" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.anexarDocumentoPfPeloContrato('comprovante_endereco', this.files, 'btn-pf-contrato-comp-end')">
+                    <button type="button" id="btn-pf-contrato-comp-end" onclick="document.getElementById('inp-pf-contrato-comp-end')?.click()"
+                        style="background:${compOk ? '#0f766e' : '#dc2626'}; color:#ffffff; border:none; height:34px; padding:0 12px; border-radius:6px; font-weight:700; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;">
+                        <i class="ph ${compOk ? 'ph-house-line' : 'ph-upload-simple'}" style="font-size:0.95rem;"></i>
+                        ${compOk ? 'Anexar Novo Comprovante de Endereço' : 'Anexar Comprovante de Endereço'}
+                    </button>
+                </div>
+            </div>
+            ${histHtml}
+        </div>
+    `;
+};
+
+window.anexarDocumentoPfPeloContrato = async function(categoriaDoc, fileList, btnId = '') {
+    const inpId = categoriaDoc === 'rg' ? 'inp-pf-contrato-rg' : 'inp-pf-contrato-comp-end';
+    const inpEl = document.getElementById(inpId);
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    let propId = _propostasEditandoId;
+    if (!propId) {
+        if (inpEl) inpEl.value = '';
+        Swal.fire('Salve o Contrato Primeiro', 'Clique em Salvar no topo do contrato antes de anexar o documento do cliente.', 'warning');
+        return;
+    }
+
+    const btnEl = btnId ? document.getElementById(btnId) : null;
+    const executarUpload = async () => {
+        const fd = new FormData();
+        fd.append('categoria_doc', categoriaDoc);
+        const cliIdAttr = document.getElementById('prop-cond-pag')?.getAttribute('data-cliente-pf-id') || (window._statusDocsPfContratoAtual && window._statusDocsPfContratoAtual.cliente_id) || '';
+        if (cliIdAttr) fd.append('cliente_id', String(cliIdAttr));
+        files.forEach(f => fd.append('arquivos', f, f.name));
+
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('rh_token') || localStorage.getItem('token') || '';
+        const resp = await fetch(`/api/propostas/${propId}/anexos-pf-cliente`, {
+            method: 'POST',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            body: fd
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.success) {
+            throw new Error(data.error || 'Falha ao anexar documento PF.');
+        }
+        if (data.status_pf) {
+            window._statusDocsPfContratoAtual = data.status_pf;
+        }
+        if (Array.isArray(data.anexos_contrato)) {
+            window._anexosContratoCache = data.anexos_contrato;
+            if (typeof window.renderizarListaAnexosContrato === 'function') {
+                window.renderizarListaAnexosContrato(data.anexos_contrato);
+            }
+        }
+        window.renderizarBlocoDocumentosPfNoQuadroAnexos();
+        if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
+            window.atualizarEstadoBotaoEnviarAssinaturaQuadro();
+        }
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso(categoriaDoc === 'rg'
+                ? 'RG salvo com sucesso no Contrato e no Cadastro do Cliente!'
+                : 'Comprovante de Endereço salvo com sucesso no Contrato e no Histórico do Cliente (válido por 6 meses)!');
+        }
+        return data;
+    };
+
+    try {
+        if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btnEl, 'Anexando...', executarUpload);
+        } else {
+            await executarUpload();
+        }
+    } catch (err) {
+        console.error('[PF] Erro ao anexar documento PF:', err);
+        Swal.fire('Erro ao Anexar', err.message || 'Não foi possível anexar o documento.', 'error');
+    } finally {
+        if (inpEl) inpEl.value = '';
+    }
+};
+
+window.garantirDocumentosPfAntesDeGerarContrato = async function(propId) {
+    const st = await window.carregarStatusDocumentosPfContrato();
+    if (!st || !st.eh_pf || st.ok_para_contrato) return true;
+
+    return await new Promise((resolve) => {
+        const renderConteudoModalPf = () => {
+            const cur = window._statusDocsPfContratoAtual || st;
+            const rgOk = Boolean(cur.tem_rg && cur.rg_atual);
+            const compOk = Boolean(cur.tem_comprovante_valido && cur.comprovante_valido_atual);
+            const compVenc = Boolean(!compOk && cur.tem_comprovante_vencido && cur.ultimo_comprovante);
+            const hist = Array.isArray(cur.historico_comprovantes) ? cur.historico_comprovantes : [];
+            return `
+                <div id="swal-pf-docs-wrap" style="text-align:left; font-family:'Inter',sans-serif; font-size:0.84rem; color:#1e293b; text-transform:none;">
+                    <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 12px; color:#991b1b; margin-bottom:12px; line-height:1.45;">
+                        Para gerar contrato de cliente <strong>Pessoa Física (CPF)</strong>, é obrigatório ter o <strong>RG</strong> e um <strong>Comprovante de Endereço</strong> com validade máxima de <strong>6 meses</strong> anexados no cadastro do cliente.
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+                        <div style="border:1px solid ${rgOk ? '#86efac' : '#fca5a5'}; background:${rgOk ? '#f0fdf4' : '#fff'}; border-radius:8px; padding:10px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+                            <div>
+                                <div style="font-weight:800; color:${rgOk ? '#15803d' : '#dc2626'}; margin-bottom:6px;">
+                                    ${rgOk ? '✓ 1. RG Anexado' : '⚠ 1. RG Obrigatório Pendente'}
+                                </div>
+                                ${rgOk ? window._montarCardMiniaturaDocPfHtml(cur.rg_atual) : '<div style="font-size:0.76rem; color:#64748b;">Anexe foto ou PDF do RG/CNH do cliente.</div>'}
+                            </div>
+                            <div>
+                                <input type="file" id="swal-inp-pf-rg" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;">
+                                <button type="button" id="swal-btn-pf-rg" onclick="document.getElementById('swal-inp-pf-rg')?.click()" style="width:100%; background:${rgOk ? '#16a34a' : '#1d4ed8'}; color:#fff; border:none; height:34px; border-radius:6px; font-weight:700; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px;">
+                                    <i class="ph ph-upload-simple"></i> ${rgOk ? 'Substituir RG' : 'Anexar RG no Cliente'}
+                                </button>
+                            </div>
+                        </div>
+                        <div style="border:1px solid ${compOk ? '#86efac' : '#fca5a5'}; background:${compOk ? '#f0fdf4' : '#fff'}; border-radius:8px; padding:10px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+                            <div>
+                                <div style="font-weight:800; color:${compOk ? '#15803d' : '#dc2626'}; margin-bottom:6px;">
+                                    ${compOk
+                                        ? `✓ 2. Comprovante Válido até ${_escHtmlProp(cur.comprovante_valido_atual.validade_ate_br || '')}`
+                                        : (compVenc
+                                            ? `⚠ 2. Comprovante Vencido (> 6 meses)`
+                                            : '⚠ 2. Comprovante de Endereço Pendente')}
+                                </div>
+                                ${compOk ? window._montarCardMiniaturaDocPfHtml(cur.comprovante_valido_atual) : `<div style="font-size:0.76rem; color:#64748b;">${compVenc ? `Último comprovante venceu em ${_escHtmlProp(cur.ultimo_comprovante.validade_ate_br || '')}. Anexe um comprovante atualizado.` : 'Validade máxima de 6 meses (fica salvo no histórico do cliente).'}</div>`}
+                            </div>
+                            <div>
+                                <input type="file" id="swal-inp-pf-comp" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;">
+                                <button type="button" id="swal-btn-pf-comp" onclick="document.getElementById('swal-inp-pf-comp')?.click()" style="width:100%; background:${compOk ? '#0f766e' : '#dc2626'}; color:#fff; border:none; height:34px; border-radius:6px; font-weight:700; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px;">
+                                    <i class="ph ph-upload-simple"></i> ${compOk ? 'Anexar Novo Comprovante' : 'Anexar Comprovante de Endereço'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    ${hist.length > 0 ? `<div style="font-size:0.74rem; color:#475569;"><strong>Histórico no cliente:</strong> ${hist.length} comprovante(s) registrado(s).</div>` : ''}
+                </div>
+            `;
+        };
+
+        const bindInputsSwalPf = () => {
+            const bindCat = (inpId, btnId, cat) => {
+                const inp = document.getElementById(inpId);
+                const btn = document.getElementById(btnId);
+                if (!inp) return;
+                inp.onchange = async () => {
+                    if (!inp.files || inp.files.length === 0) return;
+                    await window.anexarDocumentoPfPeloContrato(cat, inp.files, btnId);
+                    const container = Swal.getHtmlContainer();
+                    if (container) {
+                        container.innerHTML = renderConteudoModalPf();
+                        bindInputsSwalPf();
+                    }
+                };
+            };
+            bindCat('swal-inp-pf-rg', 'swal-btn-pf-rg', 'rg');
+            bindCat('swal-inp-pf-comp', 'swal-btn-pf-comp', 'comprovante_endereco');
+        };
+
+        Swal.fire({
+            title: 'Documentos Obrigatórios — Pessoa Física (CPF)',
+            width: '680px',
+            html: renderConteudoModalPf(),
+            showCancelButton: true,
+            confirmButtonText: 'Continuar e Gerar Contrato',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#1b358f',
+            didOpen: () => bindInputsSwalPf(),
+            preConfirm: () => {
+                const cur = window._statusDocsPfContratoAtual;
+                if (!cur || !cur.ok_para_contrato) {
+                    Swal.showValidationMessage('Anexe o RG e um Comprovante de Endereço válido (máx. 6 meses) para gerar o contrato.');
+                    return false;
+                }
+                return true;
+            }
+        }).then((res) => resolve(Boolean(res && res.isConfirmed)));
+    });
+};
+
+window.renderPainelDocumentosPfCliente = function(escopo = 'main', cliIdParam = null) {
+    const container = document.getElementById(escopo === 'modal' ? 'modal-cli-pf-docs-container' : 'cli-pf-docs-container');
+    if (!container) return;
+    const inpCpf = document.getElementById(escopo === 'modal' ? 'modal-cli-cpf-cnpj' : 'cli-cpf-cnpj');
+    const digits = String(inpCpf?.value || '').replace(/\D/g, '');
+    const salvos = escopo === 'modal' ? (window._modalCliAnexosSalvos || []) : (window._cliAnexosSalvos || []);
+    const pendentes = escopo === 'modal' ? (window._modalCliAnexosPendentes || []) : (window._cliAnexosPendentes || []);
+    const temDocsPf = salvos.some(a => ['rg', 'comprovante_endereco'].includes(String(a.categoria_doc || '').toLowerCase()))
+        || pendentes.some(a => ['rg', 'comprovante_endereco'].includes(String(a.categoria_doc || '').toLowerCase()));
+
+    if (digits.length !== 11 && !temDocsPf) {
+        container.innerHTML = '';
+        return;
+    }
+
+    const rgsSalvos = salvos.filter(a => String(a.categoria_doc || '').toLowerCase() === 'rg');
+    const compsSalvos = salvos.filter(a => String(a.categoria_doc || '').toLowerCase() === 'comprovante_endereco');
+    const compValido = compsSalvos.find(a => !a.comprovante_vencido) || null;
+    const rgPendente = pendentes.some(a => a.categoria_doc === 'rg');
+    const compPendente = pendentes.some(a => a.categoria_doc === 'comprovante_endereco');
+    const rgOk = rgsSalvos.length > 0 || rgPendente;
+    const compOk = Boolean(compValido) || compPendente;
+
+    const inpRgId = escopo === 'modal' ? 'modal-cli-file-pf-rg' : 'cli-file-pf-rg';
+    const inpCompId = escopo === 'modal' ? 'modal-cli-file-pf-comp' : 'cli-file-pf-comp';
+
+    const histCompsHtml = compsSalvos.length > 0 ? `
+        <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">
+            <div style="font-size:0.74rem; font-weight:800; color:#334155; margin-bottom:6px;">
+                <i class="ph ph-clock-counter-clockwise" style="color:#2563eb;"></i>
+                Histórico de Comprovantes de Endereço (${compsSalvos.length}) — Validade máxima: 6 meses
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                ${compsSalvos.map(c => {
+                    const selo = c.comprovante_vencido
+                        ? `<span style="color:#dc2626;">⚠ Vencido em ${_escHtmlProp(c.validade_ate_br || '')}</span>`
+                        : `<span style="color:#15803d;">✓ Válido até ${_escHtmlProp(c.validade_ate_br || '')}</span>`;
+                    return window._montarCardMiniaturaDocPfHtml(c, selo);
+                }).join('')}
+            </div>
+        </div>
+    ` : '';
+
+    container.innerHTML = `
+        <div style="background:${(rgOk && compOk) ? '#f0fdf4' : '#fef2f2'}; border:1.5px solid ${(rgOk && compOk) ? '#86efac' : '#fca5a5'}; border-radius:8px; padding:0.75rem 0.9rem; text-transform:none;">
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+                <div style="flex:1 1 280px;">
+                    <div style="font-size:0.81rem; font-weight:800; color:${(rgOk && compOk) ? '#15803d' : '#b91c1c'}; display:flex; align-items:center; gap:6px;">
+                        <i class="ph ph-identification-card" style="font-size:1.05rem;"></i>
+                        Documentos Obrigatórios para Contrato — Pessoa Física (CPF)
+                    </div>
+                    <div style="font-size:0.74rem; color:#475569; margin-top:2px;">
+                        RG: <strong style="color:${rgOk ? '#15803d' : '#dc2626'};">${rgOk ? (rgPendente ? 'Na fila para salvar ✓' : 'Anexado ✓') : 'Pendente'}</strong>
+                        &nbsp;·&nbsp;
+                        Comprovante de Endereço (6 meses): <strong style="color:${compOk ? '#15803d' : '#dc2626'};">${compValido ? `Válido até ${_escHtmlProp(compValido.validade_ate_br || '')} ✓` : (compPendente ? 'Na fila para salvar ✓' : (compsSalvos.length > 0 ? 'Vencido (> 6 meses) — anexe novo' : 'Pendente'))}</strong>
+                    </div>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                    <input type="file" id="${inpRgId}" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.adicionarArquivosPendentesCliente(this.files, '${escopo}', 'rg'); this.value='';">
+                    <button type="button" onclick="document.getElementById('${inpRgId}')?.click()"
+                        style="background:${rgOk ? '#16a34a' : '#1d4ed8'}; color:#fff; border:none; height:33px; padding:0 12px; border-radius:6px; font-weight:700; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                        <i class="ph ph-identification-card"></i> ${rgOk ? 'Novo RG' : 'Anexar RG *'}
+                    </button>
+                    <input type="file" id="${inpCompId}" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.adicionarArquivosPendentesCliente(this.files, '${escopo}', 'comprovante_endereco'); this.value='';">
+                    <button type="button" onclick="document.getElementById('${inpCompId}')?.click()"
+                        style="background:${compOk ? '#0f766e' : '#dc2626'}; color:#fff; border:none; height:33px; padding:0 12px; border-radius:6px; font-weight:700; font-size:0.76rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                        <i class="ph ph-house-line"></i> ${compOk ? 'Novo Comprovante de Endereço' : 'Anexar Comprovante de Endereço *'}
+                    </button>
+                </div>
+            </div>
+            ${histCompsHtml}
+        </div>
+    `;
+};
+
+window.anexarNovoComprovantePfPeloContato = async function(clienteId, fileList) {
+    const inp = document.getElementById('con-inp-pf-novo-comp');
+    const btn = document.getElementById('con-btn-pf-novo-comp');
+    const files = Array.from(fileList || []);
+    if (!clienteId || files.length === 0) return;
+    const run = async () => {
+        const fd = new FormData();
+        const cats = files.map(() => 'comprovante_endereco');
+        files.forEach(f => fd.append('arquivos', f, f.name));
+        fd.append('categorias_json', JSON.stringify(cats));
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('rh_token') || localStorage.getItem('token') || '';
+        const resp = await fetch(`/api/clientes/${clienteId}/anexos`, {
+            method: 'POST',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            body: fd
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.success) throw new Error(data.error || 'Falha ao anexar comprovante de endereço.');
+        await window.atualizarHistoricoComprovantesPfNoContato(clienteId);
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso('Comprovante de Endereço salvo no histórico do cliente/contato!');
+        }
+    };
+    try {
+        if (btn && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btn, 'Anexando...', run);
+        } else {
+            await run();
+        }
+    } catch (e) {
+        Swal.fire('Erro', e.message || 'Falha ao salvar comprovante.', 'error');
+    } finally {
+        if (inp) inp.value = '';
+    }
+};
+
+window.atualizarHistoricoComprovantesPfNoContato = async function(clienteIdOpcional = undefined, cpfCnpjOpcional = undefined) {
+    const box = document.getElementById('con-pf-historico-comprovantes-box');
+    if (!box) return;
+    const cpfRaw = cpfCnpjOpcional !== undefined
+        ? String(cpfCnpjOpcional || '')
+        : String(document.getElementById('emp-cnpj')?.value || '');
+    const digits = cpfRaw.replace(/\D/g, '');
+    const cliId = clienteIdOpcional !== undefined ? clienteIdOpcional : _empresaSelecionadaId;
+
+    if (digits.length !== 11 && !cliId) {
+        box.innerHTML = '';
+        return;
+    }
+
+    const seq = (window._conPfHistSeq = (window._conPfHistSeq || 0) + 1);
+    try {
+        const qs = new URLSearchParams();
+        if (cliId) qs.set('cliente_id', String(cliId));
+        if (digits) qs.set('cpf_cnpj', digits);
+        const st = await apiGet('/comercial/status-documentos-pf?' + qs.toString());
+        if (seq !== window._conPfHistSeq) return;
+        if (!st || !st.eh_pf) {
+            box.innerHTML = '';
+            return;
+        }
+        const hist = Array.isArray(st.historico_comprovantes) ? st.historico_comprovantes : [];
+        const idAlvo = st.cliente_id || cliId || null;
+        box.innerHTML = `
+            <div style="background:#f8fafc; border:1.5px solid #cbd5e1; border-radius:8px; padding:0.75rem 0.9rem; text-transform:none;">
+                <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:${hist.length > 0 ? '8px' : '0'};">
+                    <div>
+                        <div style="font-size:0.8rem; font-weight:800; color:#1e293b; display:flex; align-items:center; gap:6px;">
+                            <i class="ph ph-clock-counter-clockwise" style="color:#2563eb; font-size:1rem;"></i>
+                            Histórico de Comprovantes de Endereço (Pessoa Física · CPF) — ${hist.length} registro(s)
+                        </div>
+                        <div style="font-size:0.73rem; color:#64748b; margin-top:2px;">
+                            ${st.tem_comprovante_valido && st.comprovante_valido_atual
+                                ? `<span style="color:#15803d; font-weight:700;">✓ Comprovante atual válido até ${_escHtmlProp(st.comprovante_valido_atual.validade_ate_br || '')}</span>`
+                                : (st.tem_comprovante_vencido
+                                    ? `<span style="color:#dc2626; font-weight:700;">⚠ Último comprovante venceu (> 6 meses) — obrigatório anexar novo comprovante</span>`
+                                    : `<span style="color:#dc2626; font-weight:700;">⚠ Nenhum comprovante de endereço anexado ainda (validade máxima de 6 meses)</span>`)}
+                            ${st.tem_rg ? ' · <span style="color:#15803d; font-weight:700;">✓ RG anexado</span>' : ' · <span style="color:#dc2626; font-weight:700;">⚠ RG pendente</span>'}
+                        </div>
+                    </div>
+                    ${idAlvo ? `
+                        <div>
+                            <input type="file" id="con-inp-pf-novo-comp" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg,.webp" style="display:none;" onchange="window.anexarNovoComprovantePfPeloContato(${Number(idAlvo)}, this.files)">
+                            <button type="button" id="con-btn-pf-novo-comp" onclick="document.getElementById('con-inp-pf-novo-comp')?.click()"
+                                style="background:#0f766e; color:#fff; border:none; height:32px; padding:0 12px; border-radius:6px; font-weight:700; font-size:0.75rem; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                                <i class="ph ph-upload-simple"></i> Anexar Comprovante de Endereço
+                            </button>
+                        </div>
+                    ` : ''}
+                </div>
+                ${hist.length > 0 ? `
+                    <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                        ${hist.map(c => {
+                            const selo = c.comprovante_vencido
+                                ? `<span style="color:#dc2626;">⚠ Vencido em ${_escHtmlProp(c.validade_ate_br || '')}</span>`
+                                : `<span style="color:#15803d;">✓ Válido até ${_escHtmlProp(c.validade_ate_br || '')}</span>`;
+                            return window._montarCardMiniaturaDocPfHtml(c, selo);
+                        }).join('')}
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    } catch (e) {
+        console.warn('[Contatos PF] Erro ao carregar histórico de comprovantes:', e);
+    }
+};
+
 window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcional) {
     const reqSeqCh = (window._credithubBtnSeq = (window._credithubBtnSeq || 0) + 1);
     const btn = document.getElementById('btn-credithub-score-cliente');
@@ -43419,6 +44169,12 @@ window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcion
         const cli = await window._resolverClienteObjetoContratoCreditHub(valorClienteOpcional);
         if (reqSeqCh !== window._credithubBtnSeq) return;
         const doc = cli && cli.cpf_cnpj ? String(cli.cpf_cnpj).replace(/\D/g, '') : '';
+        if (typeof window._aplicarCondPagPessoaFisicaCpf === 'function') {
+            window._aplicarCondPagPessoaFisicaCpf(doc.length === 11, cli || null);
+        }
+        if (typeof window.carregarStatusDocumentosPfContrato === 'function') {
+            window.carregarStatusDocumentosPfContrato(doc.length === 11 ? cli : null);
+        }
         if (doc.length !== 11 && doc.length !== 14) {
             setCinza('Selecione um cliente com CPF/CNPJ cadastrado para consultar o Score na CreditHub');
             return;
@@ -43585,6 +44341,21 @@ window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEsc
 window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
     const el = selectEl || document.getElementById('prop-cond-pag');
     if (!el) return;
+    if (el.getAttribute('data-cliente-pf-cpf') === '1') {
+        const normSel = window._normalizarCondicaoPagamentoComercial(el.value || '');
+        if (normSel !== 'PIX 100% ANTECIPADO' && normSel !== 'PIX 100% ADIANTADO') {
+            window._aplicarCondPagPessoaFisicaCpf(true);
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Cadastro Pessoa Física (CPF)',
+                    text: 'Para clientes Pessoa Física cadastrados com CPF, a forma de pagamento é obrigatoriamente PIX 100% ANTECIPADO.'
+                });
+            }
+            return;
+        }
+        window._aplicarCondPagPessoaFisicaCpf(true);
+    }
     if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
         window.sincronizarVisibilidadeDiasPixFaturado();
     }
@@ -43714,6 +44485,19 @@ window.validarRegrasCreditoEEnvioContrato = async function(propIdOpcional = null
         Swal.fire('Condição de Pagamento Obrigatória', 'Selecione a Condição de Pagamento * antes de enviar o contrato.', 'warning');
         document.getElementById('prop-cond-pag')?.focus();
         return false;
+    }
+
+    if (typeof window.carregarStatusDocumentosPfContrato === 'function') {
+        const stPfEnv = await window.carregarStatusDocumentosPfContrato();
+        if (stPfEnv && stPfEnv.eh_pf && !stPfEnv.ok_para_contrato) {
+            Swal.fire({
+                icon: 'warning',
+                title: 'Documentos Obrigatórios — Pessoa Física (CPF)',
+                html: `Para enviar o contrato de cliente <strong>Pessoa Física (CPF)</strong>, é obrigatório anexar:<br><div style="margin-top:8px;text-align:left;background:#fef2f2;border:1px solid #fecaca;padding:8px 12px;border-radius:8px;color:#991b1b;font-weight:700;font-size:0.84rem;">${(stPfEnv.pendencias || []).map(p => `• ${esc(p)}`).join('<br>')}</div><div style="margin-top:8px;font-size:0.8rem;color:#475569;">Anexe no quadro <strong>Anexos</strong> do contrato (o documento também ficará salvo automaticamente no cadastro do cliente).</div>`
+            });
+            document.getElementById('prop-anexos-pf-obrigatorios-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return false;
+        }
     }
 
     const tipoRaw = document.getElementById('prop-tipo')?.value || (prop && prop.tipo) || '';
@@ -45717,7 +46501,7 @@ window.renderizarModalBloqueioOs100Pct = function(dados, opcoes = {}) {
 
         let badgeUrgenciaInicio = '';
         if (ehAtrasadoCard) {
-            badgeUrgenciaInicio = `<span style="background:#dc2626; color:#ffffff; border:1px solid #991b1b; padding:3px 11px; border-radius:999px; font-size:0.75rem; font-weight:900; box-shadow:0 2px 6px rgba(220,38,38,0.35);">🚨 INÍCIO ATRASADO HÁ ${diasAtrasoCard} ${diasAtrasoCard === 1 ? 'DIA' : 'DIAS'} (${esc(dtIniFmt)})</span>`;
+            badgeUrgenciaInicio = `<span style="background:#dc2626; color:#ffffff; border:1px solid #991b1b; padding:3px 11px; border-radius:999px; font-size:0.75rem; font-weight:900; box-shadow:0 2px 6px rgba(220,38,38,0.35);">🚨 INÍCIO ATRASADO HÁ ${diasAtrasoCard} ${diasAtrasoCard === 1 ? 'DIA' : 'DIAS'}</span>`;
         } else if (ehHojeCard) {
             badgeUrgenciaInicio = `<span style="background:#dc2626; color:#ffffff; border:1px solid #991b1b; padding:3px 11px; border-radius:999px; font-size:0.75rem; font-weight:900;">🚨 INÍCIO É HOJE (${esc(dtIniFmt)})</span>`;
         } else if (item.inicio_fim_semana_segunda) {

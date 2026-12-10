@@ -597,7 +597,7 @@ const statusOptions = COLUNAS.map(col => `<option value="${col.id}" ${c.status =
     const proxData = datesArr.find(d => d >= todayStr) || datesArr[datesArr.length - 1] || "";
     return proxData ? fmtBR(proxData) : "Não definida";
 })()}</div>
-                        <div><b style="color:#64748b;">Criado por:</b> ${c.criado_por_nome||"-"}</div>
+                        <div><b style="color:#64748b;">Criado por:</b> ${typeof window.montarHtmlNomeUsuarioColaborador15 === "function" ? window.montarHtmlNomeUsuarioColaborador15(c.criado_por_nome || "-", "-") : (c.criado_por_nome || "-")}</div>
                     ${c.status === "Teste Finalizado" ? `
                     <div style="margin-top:12px;display:flex;gap:8px;">
                         <span style="font-size:0.8rem;font-weight:700;color:#475569;display:flex;align-items:center;">Resultado:</span>

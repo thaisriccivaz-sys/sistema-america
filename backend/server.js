@@ -22134,9 +22134,85 @@ app.get('/api/auditoria/:id?', authenticateToken, (req, res) => {
 
     db.all(sql, params, (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
+        if (typeof global.enriquecerListaUsuariosColaborador15 === 'function') {
+            return global.enriquecerListaUsuariosColaborador15(rows || [], 'usuario', (enriq) => res.json(enriq));
+        }
         res.json(rows || []);
     });
 });
+
+global.enriquecerListaUsuariosColaborador15 = function (lista, campoUsuario, cb) {
+    const arr = Array.isArray(lista) ? lista : [];
+    if (!arr.length) return cb(arr);
+    const normU = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const normEx = (s) => normU(s).replace(/z/g, 's');
+
+    db.all('SELECT id, username, nome, email FROM usuarios', [], (eU, uRows) => {
+        db.all('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo FROM colaboradores', [], (eC, cRows) => {
+            const users = Array.isArray(uRows) ? uRows : [];
+            const colabs = Array.isArray(cRows) ? cRows : [];
+            const cacheResolvido = new Map();
+
+            const resolverNomeCompletoColab = (raw) => {
+                const s = String(raw || '').trim();
+                if (!s) return '';
+                const sLow = normU(s);
+                if (sLow === 'sistema' || sLow === 'system') return 'Sistema';
+                if (cacheResolvido.has(sLow)) return cacheResolvido.get(sLow);
+
+                const uFound = users.find(u =>
+                    normU(u.username) === sLow ||
+                    normU(u.email) === sLow ||
+                    normEx(u.nome) === normEx(s) ||
+                    (/^\d+$/.test(s) && Number(u.id) === Number(s))
+                ) || null;
+
+                let colab = null;
+                if (uFound && typeof global.matchUsuarioComColaborador === 'function') {
+                    colab = global.matchUsuarioComColaborador(uFound, colabs) || null;
+                }
+                if (!colab && uFound) {
+                    const uNomeEx = normEx(uFound.nome || '');
+                    const uEm = normU(uFound.email || '');
+                    colab = colabs.find(c =>
+                        (uNomeEx && normEx(c.nome_completo) === uNomeEx) ||
+                        (uEm && (normU(c.email_corporativo) === uEm || normU(c.email) === uEm))
+                    ) || null;
+                }
+                if (!colab) {
+                    colab = colabs.find(c => normEx(c.nome_completo) === normEx(s) || normU(c.email_corporativo) === sLow || normU(c.email) === sLow) || null;
+                }
+                if (!colab && s.includes('.')) {
+                    const partes = sLow.split(/[._-]+/).filter(p => p.length >= 3);
+                    if (partes.length >= 2) {
+                        const matches = colabs.filter(c => {
+                            const toks = normEx(c.nome_completo).split(' ');
+                            return partes.every(pt => toks.some(tk => tk === normEx(pt) || tk.startsWith(normEx(pt))));
+                        });
+                        if (matches.length === 1) colab = matches[0];
+                    }
+                }
+
+                const nomeCompleto = (colab && colab.nome_completo)
+                    || (uFound && uFound.nome)
+                    || s;
+                cacheResolvido.set(sLow, nomeCompleto);
+                return nomeCompleto;
+            };
+
+            const out = arr.map(item => {
+                if (!item || typeof item !== 'object') return item;
+                const valBruto = item[campoUsuario];
+                const nomeCompleto = resolverNomeCompletoColab(valBruto);
+                const copy = Object.assign({}, item);
+                copy[`${campoUsuario}_nome_completo`] = nomeCompleto;
+                copy[campoUsuario] = nomeCompleto.length > 15 ? nomeCompleto.slice(0, 15) : nomeCompleto;
+                return copy;
+            });
+            cb(out);
+        });
+    });
+};
 
 // Middleware de Erro Global
 
@@ -45458,19 +45534,26 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
           return item;
         }).filter(Boolean);
 
+        const responderComNomesColab15 = (arrFinal) => {
+          if (typeof global.enriquecerListaUsuariosColaborador15 === 'function') {
+            return global.enriquecerListaUsuariosColaborador15(arrFinal, 'usuario', (out) => res.json(out));
+          }
+          return res.json(arrFinal);
+        };
+
         if (apenasOsQuery) {
           // Na OS, se já houver 'Geração da OS', evita duplicar com 'OS Gerada do Contrato' do mesmo instante
           const temGeracaoOsDedicada = enriquecidos.some(r => normTxt(r.campo) === 'GERACAO DA OS');
           const listaOsFinal = temGeracaoOsDedicada
             ? enriquecidos.filter(r => normTxt(r.campo) !== 'OS GERADA DO CONTRATO')
             : enriquecidos;
-          return res.json(listaOsFinal.sort((a, b) => b.id - a.id));
+          return responderComNomesColab15(listaOsFinal.sort((a, b) => b.id - a.id));
         }
 
         // Ordena do mais recente para o mais antigo (id DESC), mantendo a Criação da proposta base como primeiro evento histórico (última linha)
         const semCriacaoBase = enriquecidos.filter(r => !(r.campo === 'Criação' && !r.eh_aditivo_vinculado)).sort((a, b) => b.id - a.id);
         const apenasCriacaoBase = enriquecidos.filter(r => r.campo === 'Criação' && !r.eh_aditivo_vinculado).sort((a, b) => b.id - a.id);
-        res.json([...semCriacaoBase, ...apenasCriacaoBase]);
+        responderComNomesColab15([...semCriacaoBase, ...apenasCriacaoBase]);
       });
     });
   });
@@ -50357,7 +50440,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           titulo: `Contrato Nº ${numCtrFmt}${p.tipo ? ' - ' + p.tipo : ''}`,
           urgencia_badge: `⚠️ DATA DE INÍCIO EXPIROU SEM ASSINATURA (${dtAntBr})`,
           urgencia_cor: 'vermelho',
-          subtitulo: `Condição de Pagamento: ${p.condicao_pagamento || '—'} - Período Início: ${fmtIsoBr(p.periodo_inicio)}`,
+          subtitulo: p.periodo_inicio ? `Período Início: ${fmtIsoBr(p.periodo_inicio)}` : '',
           detalhe_direita: '⚠️ Link cancelado — atualize o Período Início para reenviar ou cancele',
           justificada_ativa: liberadoPor1HoraAtivo,
           justificativa_motivo: justifAtual ? (String(justifAtual.motivo || '').trim() || 'Adiado por 1h') : '',
@@ -50425,7 +50508,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       let urgBadge = '';
       if (diasIni !== null && diasIni < 0) {
         const dAbs = Math.abs(diasIni);
-        urgBadge = `🚨 INÍCIO ATRASADO HÁ ${dAbs} ${dAbs === 1 ? 'DIA' : 'DIAS'} (${fmtIsoBr(p.periodo_inicio)})`;
+        urgBadge = `🚨 INÍCIO ATRASADO HÁ ${dAbs} ${dAbs === 1 ? 'DIA' : 'DIAS'}`;
       } else if (diasIni === 0) {
         urgBadge = `🚨 INÍCIO É HOJE (${fmtIsoBr(p.periodo_inicio)})`;
       } else if (inicioFimSemanaOuSegunda) {
@@ -50470,7 +50553,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         titulo: rotuloDoc,
         urgencia_badge: urgBadge,
         urgencia_cor: 'vermelho',
-        subtitulo: `Condição de Pagamento: ${p.condicao_pagamento || '—'} - Período Início: ${fmtIsoBr(p.periodo_inicio)}`,
+        subtitulo: p.periodo_inicio ? `Período Início: ${fmtIsoBr(p.periodo_inicio)}` : '',
         detalhe_direita: detDireita,
         justificada_ativa: liberadoPor1HoraAtivo,
         justificativa_motivo: justifAtual ? (String(justifAtual.motivo || '').trim() || (faltaComprovantePix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS')) : '',
@@ -50809,11 +50892,12 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           motivoLic = 'Documento sem PDF anexado';
           badgeLic = '📄 SEM PDF ANEXADO';
         } else if (!semVal && diasAteVenc !== null && diasAteVenc <= 0) {
-          motivoLic = diasAteVenc === 0 ? `Vence HOJE (${fmtIsoBr(valEfetiva)})` : `Vencida há ${Math.abs(diasAteVenc)} dia(s) (${fmtIsoBr(valEfetiva)})`;
-          badgeLic = diasAteVenc === 0 ? `🚨 VENCE HOJE (${fmtIsoBr(valEfetiva)})` : `🚨 VENCIDA HÁ ${Math.abs(diasAteVenc)} DIA(S)`;
+          const dAbsLic = Math.abs(diasAteVenc);
+          motivoLic = diasAteVenc === 0 ? `Vence HOJE (${fmtIsoBr(valEfetiva)})` : `Vencida há ${dAbsLic} ${dAbsLic === 1 ? 'dia' : 'dias'}`;
+          badgeLic = diasAteVenc === 0 ? `🚨 VENCE HOJE (${fmtIsoBr(valEfetiva)})` : `🚨 VENCIDA HÁ ${dAbsLic} ${dAbsLic === 1 ? 'DIA' : 'DIAS'}`;
         } else if (!semVal && diasAteVenc !== null && diasAteVenc <= limiteDiasAviso) {
-          motivoLic = `Vence em ${diasAteVenc} dia(s) (${fmtIsoBr(valEfetiva)})`;
-          badgeLic = `⚠️ VENCE EM ${diasAteVenc} DIA(S) (${fmtIsoBr(valEfetiva)})`;
+          motivoLic = `Vence em ${diasAteVenc} ${diasAteVenc === 1 ? 'dia' : 'dias'} (${fmtIsoBr(valEfetiva)})`;
+          badgeLic = `⚠️ VENCE EM ${diasAteVenc} ${diasAteVenc === 1 ? 'DIA' : 'DIAS'} (${fmtIsoBr(valEfetiva)})`;
         } else {
           continue;
         }
@@ -50960,18 +51044,20 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     const respMultas = obterPrimeiroResponsavelQuadro('nova_multa_monaco', 'Logística — Multas', ['logistica']);
     const STATUS_MULTAS_TRATADAS = new Set([
       'indicado', 'id. deferida', 'id. indeferida', 'recorrida', 'rec. deferida', 'rec. indeferida',
-      'antiga', 'nao se aplica', 'conferido', 'verificar erro', 'ex colaborador', 'cobrada - pz. perdido'
+      'antiga', 'nao se aplica', 'conferido', 'verificar erro', 'ex colaborador', 'cobrada - pz. perdido', 'multa nic'
     ]);
     for (const ml of multasRows) {
-      if (/\bnic\b/i.test(String(ml.motivo || ''))) continue;
+      const motNormMl = normTxt(ml.motivo || '');
+      if (/\bnic\b/i.test(String(ml.motivo || '')) || motNormMl.includes('nao identificacao do condutor')) continue;
       const stNorm = normTxt(ml.status || '');
       if (stNorm && STATUS_MULTAS_TRATADAS.has(stNorm)) continue;
       const diasLim = calcularDiasAteIso(ml.data_limite);
       if (diasLim === null || diasLim > 10) continue;
 
+      const dAbsMulta = Math.abs(diasLim);
       const badgeMulta = diasLim < 0
-        ? `🚨 PRAZO VENCIDO HÁ ${Math.abs(diasLim)} DIA(S) (${fmtIsoBr(ml.data_limite)})`
-        : (diasLim === 0 ? `🚨 PRAZO LIMITE É HOJE (${fmtIsoBr(ml.data_limite)})` : `⚠️ PRAZO EM ${diasLim} DIA(S) (${fmtIsoBr(ml.data_limite)})`);
+        ? `🚨 PRAZO VENCIDO HÁ ${dAbsMulta} ${dAbsMulta === 1 ? 'DIA' : 'DIAS'}`
+        : (diasLim === 0 ? `🚨 PRAZO LIMITE É HOJE (${fmtIsoBr(ml.data_limite)})` : `⚠️ PRAZO EM ${diasLim} ${diasLim === 1 ? 'DIA' : 'DIAS'} (${fmtIsoBr(ml.data_limite)})`);
 
       pushItem({
         id_unico: `multa_${ml.id}`,
@@ -51000,8 +51086,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     const respCred = obterPrimeiroResponsavelQuadro('nova_solicitacao_credenciamento', 'Logística — Credenciamento', ['logistica']);
     for (const cr of credRows) {
       const diasLimCred = cr.data_limite_envio ? calcularDiasAteIso(cr.data_limite_envio) : null;
+      const dAbsCred = diasLimCred !== null ? Math.abs(diasLimCred) : 0;
       const badgeCred = diasLimCred !== null && diasLimCred < 0
-        ? `🚨 ATRASADO (${fmtIsoBr(cr.data_limite_envio)})`
+        ? `🚨 ATRASADO HÁ ${dAbsCred} ${dAbsCred === 1 ? 'DIA' : 'DIAS'}`
         : (diasLimCred === 0 ? `🚨 ENVIAR HOJE (${fmtIsoBr(cr.data_limite_envio)})` : '🪪 AGUARDANDO ENVIO DE CREDENCIAMENTO');
       pushItem({
         id_unico: `cred_${cr.id}`,
@@ -51152,9 +51239,10 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       if (diasParaVencer > 60) continue;
 
       const prazoGozoIso = prazoGozo.toISOString().slice(0, 10);
+      const dAbsFerias = Math.abs(diasParaVencer);
       const badgeFerias = diasParaVencer < 0
-        ? `🚨 PRAZO CONCESSIVO VENCIDO HÁ ${Math.abs(diasParaVencer)} DIA(S)`
-        : (diasParaVencer === 0 ? `🚨 PRAZO CONCESSIVO VENCE HOJE (${fmtIsoBr(prazoGozoIso)})` : `⚠️ LIMITE CONCESSIVO EM ${diasParaVencer} DIA(S) (${fmtIsoBr(prazoGozoIso)})`);
+        ? `🚨 PRAZO CONCESSIVO VENCIDO HÁ ${dAbsFerias} ${dAbsFerias === 1 ? 'DIA' : 'DIAS'}`
+        : (diasParaVencer === 0 ? `🚨 PRAZO CONCESSIVO VENCE HOJE (${fmtIsoBr(prazoGozoIso)})` : `⚠️ LIMITE CONCESSIVO EM ${diasParaVencer} ${diasParaVencer === 1 ? 'DIA' : 'DIAS'} (${fmtIsoBr(prazoGozoIso)})`);
 
       pushItem({
         id_unico: `ferias_${c.id}`,
@@ -51318,7 +51406,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       const comps = mapCompPorColab.get(cid) || [];
       const deptoLow = normTxt(c.departamento);
       const cargoLow = normTxt(c.cargo);
-      const ehColabAdmin = (setDeptosAdmin.has(deptoLow) || setDeptosAdmin.has(cargoLow)) && deptoLow !== 'limpeza';
+      const nomeColabLow = normTxt(c.nome_completo);
+      const dispensaComputador = /\bjoaquim\b/.test(nomeColabLow);
+      const ehColabAdmin = (setDeptosAdmin.has(deptoLow) || setDeptosAdmin.has(cargoLow)) && deptoLow !== 'limpeza' && !dispensaComputador;
 
       if (!ehDesligado && ehColabAdmin && comps.length === 0) {
         pushItem({
@@ -55367,6 +55457,16 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
           });
         }
       }
+      if (typeof global.avaliarDocumentosPfClienteDb === 'function') {
+        const stPfAssin = await new Promise((resolve) => {
+          global.avaliarDocumentosPfClienteDb({ clienteNome: p.cliente_nome }, (errPf, resPf) => resolve(errPf ? null : resPf));
+        });
+        if (stPfAssin && stPfAssin.eh_pf && !stPfAssin.ok_para_contrato) {
+          return res.status(400).json({
+            error: stPfAssin.motivo_pendencia || 'Para cliente Pessoa Física (CPF), é obrigatório anexar o RG e um Comprovante de Endereço válido (até 6 meses) antes de gerar/enviar o contrato.'
+          });
+        }
+      }
       const ehModoPdfPersonalizadoAssin = String(p.contrato_modo_assinatura || '').trim().toLowerCase() === 'assinafy_pdf' || Number(p.contrato_assinafy_eh_diferenciado) === 1;
       if (ehModoPdfPersonalizadoAssin) {
         const stIaAssin = String(p.analise_ia_contrato_status || '').trim().toLowerCase();
@@ -56459,8 +56559,10 @@ db.serialize(() => {
     r2_key TEXT,
     file_path TEXT,
     criado_por TEXT,
-    criado_em DATETIME DEFAULT CURRENT_TIMESTAMP
+    criado_em DATETIME DEFAULT CURRENT_TIMESTAMP,
+    categoria_doc TEXT DEFAULT 'geral'
   )`);
+  db.run("ALTER TABLE clientes_anexos ADD COLUMN categoria_doc TEXT DEFAULT 'geral'", () => {});
   db.run('CREATE INDEX IF NOT EXISTS idx_clientes_anexos_cliente_id ON clientes_anexos(cliente_id)');
 });
 
@@ -56535,13 +56637,10 @@ app.get('/api/clientes/:id', authenticateToken, (req, res) => {
       (errCt, ctRows) => {
         row.contatos_tabela = (!errCt && Array.isArray(ctRows)) ? ctRows : [];
         db.all(
-          'SELECT id, cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, criado_em FROM clientes_anexos WHERE cliente_id = ? ORDER BY id DESC',
+          "SELECT id, cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, COALESCE(categoria_doc, 'geral') AS categoria_doc FROM clientes_anexos WHERE cliente_id = ? ORDER BY id DESC",
           [row.id],
           (errAnx, anxRows) => {
-            row.anexos_tabela = (!errAnx && Array.isArray(anxRows)) ? anxRows.map(a => ({
-              ...a,
-              url: `/api/clientes/anexo-arquivo/${a.id}`
-            })) : [];
+            row.anexos_tabela = (!errAnx && Array.isArray(anxRows)) ? anxRows.map(a => global.enriquecerAnexoClienteMetadadosPf(a)) : [];
             syncEnderecoFaturamentoCliente(row.id, () => {
               db.all(
                 'SELECT * FROM clientes_enderecos_entrega WHERE cliente_id = ? ORDER BY sequencia ASC, id ASC',
@@ -56559,17 +56658,253 @@ app.get('/api/clientes/:id', authenticateToken, (req, res) => {
   });
 });
 
+// Utilitários de validação e validade de 6 meses para Documentos PF (CPF: RG + Comprovante de Endereço)
+global.enriquecerAnexoClienteMetadadosPf = function (a) {
+  if (!a) return a;
+  const cat = String(a.categoria_doc || 'geral').trim().toLowerCase() || 'geral';
+  const rawDt = String(a.criado_em || '').trim();
+  const isoAnexo = /^\d{4}-\d{2}-\d{2}/.test(rawDt) ? rawDt.slice(0, 10) : '';
+  const fmtBr = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split('-').reverse().join('/') : '');
+  let validadeFimIso = '';
+  let vencido6Meses = false;
+  if (cat === 'comprovante_endereco' && isoAnexo) {
+    const [yy, mm, dd] = isoAnexo.split('-').map(Number);
+    const dtVal = new Date(Date.UTC(yy, mm - 1 + 6, dd));
+    validadeFimIso = dtVal.toISOString().slice(0, 10);
+    const hojeBrIso = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+    vencido6Meses = Boolean(hojeBrIso > validadeFimIso);
+  }
+  return {
+    ...a,
+    categoria_doc: cat,
+    data_anexo_iso: isoAnexo,
+    data_anexo_br: fmtBr(isoAnexo),
+    validade_fim_iso: validadeFimIso,
+    validade_fim_br: fmtBr(validadeFimIso),
+    vencido_6_meses: vencido6Meses,
+    url: `/api/clientes/anexo-arquivo/${a.id}`
+  };
+};
+
+global.avaliarDocumentosPfClienteDb = function (filtro, cb) {
+  const f = filtro || {};
+  const cliId = Number(f.clienteId || 0) || 0;
+  const docDigits = String(f.cpfCnpj || '').replace(/\D/g, '');
+  const nomeLimpo = String(f.clienteNome || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+  const normN = (s) => String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+  const processarCliente = (cliRow) => {
+    if (!cliRow) {
+      const ehPfAvulso = docDigits.length === 11;
+      return cb(null, {
+        encontrado: false,
+        eh_pf: ehPfAvulso,
+        cliente_id: null,
+        cliente_nome: nomeLimpo,
+        cpf_cnpj: docDigits,
+        tem_rg: false,
+        tem_comprovante_valido: false,
+        tem_comprovante_vencido: false,
+        ok_para_contrato: !ehPfAvulso,
+        motivo_pendencia: ehPfAvulso ? 'Salve o cadastro do cliente Pessoa Física (CPF) e anexe o RG e o Comprovante de Endereço (validade máxima de 6 meses) para gerar o contrato.' : '',
+        rgs: [],
+        historico_comprovantes_endereco: []
+      });
+    }
+
+    const cpfCnpjDigits = String(cliRow.cpf_cnpj || '').replace(/\D/g, '');
+    const ehPf = cpfCnpjDigits.length === 11;
+    db.all(
+      "SELECT id, cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, COALESCE(categoria_doc, 'geral') AS categoria_doc FROM clientes_anexos WHERE cliente_id = ? ORDER BY id DESC",
+      [cliRow.id],
+      (errAnx, rowsAnx) => {
+        if (errAnx) return cb(errAnx);
+        const todos = (rowsAnx || []).map(a => global.enriquecerAnexoClienteMetadadosPf(a));
+        const rgs = todos.filter(a => a.categoria_doc === 'rg' || (a.categoria_doc === 'geral' && /\b(rg|cnh|identidade)\b/i.test(String(a.nome_original || ''))));
+        const histComp = todos.filter(a => a.categoria_doc === 'comprovante_endereco' || (a.categoria_doc === 'geral' && /comprovante.*endere/i.test(normN(a.nome_original || ''))));
+        histComp.forEach(h => {
+          if (!h.validade_fim_iso && h.data_anexo_iso) {
+            const [yy, mm, dd] = h.data_anexo_iso.split('-').map(Number);
+            const dtVal = new Date(Date.UTC(yy, mm - 1 + 6, dd));
+            h.validade_fim_iso = dtVal.toISOString().slice(0, 10);
+            h.validade_fim_br = h.validade_fim_iso.split('-').reverse().join('/');
+            const hojeBrIso = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+            h.vencido_6_meses = Boolean(hojeBrIso > h.validade_fim_iso);
+          }
+        });
+
+        const temRg = rgs.length > 0;
+        const compValido = histComp.find(h => !h.vencido_6_meses) || null;
+        const temCompValido = Boolean(compValido);
+        const temCompVencido = !temCompValido && histComp.length > 0;
+        const okContrato = !ehPf || (temRg && temCompValido);
+
+        let motivo = '';
+        if (ehPf && !okContrato) {
+          const faltas = [];
+          if (!temRg) faltas.push('RG');
+          if (!temCompValido) {
+            faltas.push(temCompVencido
+              ? `novo Comprovante de Endereço (o último anexado em ${histComp[0].data_anexo_br || 'data anterior'} venceu os 6 meses em ${histComp[0].validade_fim_br || '—'})`
+              : 'Comprovante de Endereço (validade de até 6 meses)');
+          }
+          motivo = `Para cliente Pessoa Física (CPF), é obrigatório anexar: ${faltas.join(' e ')} antes de gerar/enviar o contrato.`;
+        }
+
+        cb(null, {
+          encontrado: true,
+          eh_pf: ehPf,
+          cliente_id: Number(cliRow.id),
+          cliente_codigo: cliRow.codigo || '',
+          cliente_nome: cliRow.nome_razao_social || cliRow.nome_fantasia || nomeLimpo,
+          cpf_cnpj: cliRow.cpf_cnpj || '',
+          tem_rg: temRg,
+          tem_comprovante_valido: temCompValido,
+          tem_comprovante_vencido: temCompVencido,
+          comprovante_valido_atual: compValido,
+          ok_para_contrato: okContrato,
+          motivo_pendencia: motivo,
+          rgs,
+          historico_comprovantes_endereco: histComp
+        });
+      }
+    );
+  };
+
+  if (cliId > 0) {
+    return db.get('SELECT * FROM clientes WHERE id = ?', [cliId], (err, row) => {
+      if (err) return cb(err);
+      processarCliente(row || null);
+    });
+  }
+  db.all('SELECT id, codigo, cpf_cnpj, nome_razao_social, nome_fantasia FROM clientes', [], (errAll, rowsAll) => {
+    if (errAll) return cb(errAll);
+    const lista = rowsAll || [];
+    let achado = null;
+    if (docDigits.length >= 11) {
+      achado = lista.find(c => String(c.cpf_cnpj || '').replace(/\D/g, '') === docDigits) || null;
+    }
+    if (!achado && nomeLimpo) {
+      const nAlvo = normN(nomeLimpo);
+      achado = lista.find(c => normN(c.nome_razao_social) === nAlvo || normN(c.nome_fantasia) === nAlvo) || null;
+    }
+    processarCliente(achado);
+  });
+};
+
+// GET /api/comercial/status-documentos-pf - Status de RG + Histórico de Comprovantes de Endereço (validade 6 meses) do cliente PF
+app.get('/api/comercial/status-documentos-pf', authenticateToken, (req, res) => {
+  global.avaliarDocumentosPfClienteDb({
+    clienteId: req.query.cliente_id,
+    cpfCnpj: req.query.cpf_cnpj,
+    clienteNome: req.query.cliente_nome
+  }, (err, result) => {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json(result);
+  });
+});
+
+// POST /api/propostas/:id/anexos-pf-cliente - Anexa RG ou Comprovante de Endereço pela tela de Contrato e já salva automaticamente no cadastro do Cliente
+app.post('/api/propostas/:id/anexos-pf-cliente', authenticateToken, uploadClientesAnexosMem.any(), async (req, res) => {
+  const propId = Number(req.params.id || 0);
+  const catRaw = String(req.body?.categoria_doc || '').trim().toLowerCase();
+  if (!['rg', 'comprovante_endereco'].includes(catRaw)) {
+    return res.status(400).json({ error: 'Categoria de documento PF inválida (use rg ou comprovante_endereco).' });
+  }
+  const files = req.files || [];
+  if (!files.length) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+
+  try {
+    const propRow = propId ? await new Promise((resolve) => {
+      db.get('SELECT id, cliente_nome, numero_os, status_os FROM propostas WHERE id = ?', [propId], (e, r) => resolve(r || null));
+    }) : null;
+
+    const infoCli = await new Promise((resolve, reject) => {
+      global.avaliarDocumentosPfClienteDb({
+        clienteId: req.body?.cliente_id,
+        cpfCnpj: req.body?.cpf_cnpj,
+        clienteNome: req.body?.cliente_nome || (propRow && propRow.cliente_nome) || ''
+      }, (e, r) => e ? reject(e) : resolve(r));
+    });
+
+    if (!infoCli || !infoCli.cliente_id) {
+      return res.status(404).json({ error: 'Cliente não encontrado no cadastro para vincular o documento.' });
+    }
+
+    const clienteId = Number(infoCli.cliente_id);
+    const { normalizarNomeArquivo, sanitizarNomeParaStorage } = require('./utils/filenames');
+    const r2 = require('./utils/r2');
+    const criadoPor = req.user?.nome || req.user?.username || 'Sistema';
+    const now = new Date();
+    const ano = now.getFullYear();
+    const mes = String(now.getMonth() + 1).padStart(2, '0');
+    const dia = String(now.getDate()).padStart(2, '0');
+    const agoraSql = now.toISOString().replace('T', ' ').substring(0, 19);
+
+    for (const file of files) {
+      const origName = normalizarNomeArquivo(file.originalname || (catRaw === 'rg' ? 'RG.pdf' : 'Comprovante_Endereco.pdf'));
+      const ext = (origName.includes('.') ? origName.split('.').pop() : 'pdf').toLowerCase().replace(/[^a-z0-9]/g, '') || 'pdf';
+      const safeDesc = sanitizarNomeParaStorage(origName.replace(/\.[^/.]+$/, '')).slice(0, 45) || catRaw;
+      const hash = Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
+      const r2Key = `Clientes/Anexos/${ano}/${mes}/${dia}_cli${clienteId}_${catRaw}_${safeDesc}_${hash}.${ext}`;
+      const contentType = file.mimetype || 'application/octet-stream';
+
+      let savedR2Key = null;
+      let savedLocalPath = null;
+      if (r2.isReady()) {
+        await r2.uploadToR2(r2Key, file.buffer, contentType);
+        savedR2Key = r2Key;
+      } else {
+        const localDir = path.join(__dirname, '..', 'uploads', 'clientes_anexos');
+        if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
+        savedLocalPath = path.join(localDir, `${dia}_cli${clienteId}_${catRaw}_${safeDesc}_${hash}.${ext}`);
+        fs.writeFileSync(savedLocalPath, file.buffer);
+      }
+
+      // 1) Salva no cadastro do Cliente (mantendo histórico permanente de todos os comprovantes de endereço)
+      await new Promise((resolve, reject) => {
+        db.run(
+          'INSERT INTO clientes_anexos (cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, categoria_doc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [clienteId, origName, contentType, file.size || 0, savedR2Key, savedLocalPath, criadoPor, catRaw],
+          function (insErr) {
+            if (insErr) return reject(insErr);
+            resolve(this.lastID);
+          }
+        );
+      });
+
+      // 2) Se enviado a partir de um Contrato salvo, espelha também nos anexos daquele Contrato apontando para a mesma chave R2
+      if (propId > 0) {
+        const tituloCtr = catRaw === 'rg' ? 'Documento RG / Identidade (PF)' : 'Comprovante de Endereço (PF)';
+        await new Promise((resolve) => {
+          db.run(
+            `INSERT INTO comercial_contratos_anexos (proposta_id, titulo, categoria_anexo, nome_arquivo, mime_type, tamanho, r2_key, file_path, enviado_por, criado_em, atualizado_em)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [propId, tituloCtr, `pf_${catRaw}`, origName, contentType, file.size || 0, savedR2Key, savedLocalPath, criadoPor, agoraSql, agoraSql],
+            () => resolve()
+          );
+        });
+      }
+    }
+
+    global.avaliarDocumentosPfClienteDb({ clienteId }, (errSt, statusAtualizado) => {
+      if (errSt) return res.status(500).json({ error: errSt.message });
+      res.json({ success: true, status_pf: statusAtualizado });
+    });
+  } catch (e) {
+    console.error('[ANEXOS PF CONTRATO->CLIENTE] Erro:', e);
+    res.status(500).json({ error: e.message || 'Erro ao anexar documento PF.' });
+  }
+});
+
 // GET /api/clientes/:clienteId/anexos - Listar anexos do cliente
 app.get('/api/clientes/:clienteId/anexos', authenticateToken, (req, res) => {
   db.all(
-    'SELECT id, cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, criado_em FROM clientes_anexos WHERE cliente_id = ? ORDER BY id DESC',
+    "SELECT id, cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, COALESCE(categoria_doc, 'geral') AS categoria_doc FROM clientes_anexos WHERE cliente_id = ? ORDER BY id DESC",
     [req.params.clienteId],
     (err, rows) => {
       if (err) return res.status(500).json({ error: err.message });
-      const list = (rows || []).map(a => ({
-        ...a,
-        url: `/api/clientes/anexo-arquivo/${a.id}`
-      }));
+      const list = (rows || []).map(a => global.enriquecerAnexoClienteMetadadosPf(a));
       res.json(list);
     }
   );
@@ -56582,8 +56917,11 @@ app.post('/api/clientes/:clienteId/anexos', authenticateToken, uploadClientesAne
   const files = req.files || [];
   if (files.length === 0) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
 
+  const { normalizarNomeArquivo, sanitizarNomeParaStorage } = require('./utils/filenames');
   const r2 = require('./utils/r2');
   const criadoPor = req.user?.nome || req.user?.username || 'Sistema';
+  const catReq = String(req.body?.categoria_doc || 'geral').trim().toLowerCase();
+  const categoriaDoc = ['rg', 'comprovante_endereco', 'geral'].includes(catReq) ? catReq : 'geral';
   const now = new Date();
   const ano = now.getFullYear();
   const mes = String(now.getMonth() + 1).padStart(2, '0');
@@ -56591,11 +56929,11 @@ app.post('/api/clientes/:clienteId/anexos', authenticateToken, uploadClientesAne
 
   try {
     for (const file of files) {
-      const origName = file.originalname || 'anexo';
+      const origName = normalizarNomeArquivo(file.originalname || 'anexo');
       const ext = (origName.includes('.') ? origName.split('.').pop() : 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
-      const safeDesc = origName.replace(/\.[^/.]+$/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 45) || 'documento';
+      const safeDesc = sanitizarNomeParaStorage(origName.replace(/\.[^/.]+$/, '')).slice(0, 45) || 'documento';
       const hash = Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
-      const r2Key = `Clientes/Anexos/${ano}/${mes}/${dia}_cli${clienteId}_${safeDesc}_${hash}.${ext}`;
+      const r2Key = `Clientes/Anexos/${ano}/${mes}/${dia}_cli${clienteId}_${categoriaDoc}_${safeDesc}_${hash}.${ext}`;
       const contentType = file.mimetype || 'application/octet-stream';
 
       let savedR2Key = null;
@@ -56608,15 +56946,15 @@ app.post('/api/clientes/:clienteId/anexos', authenticateToken, uploadClientesAne
         console.warn('[R2] Storage não configurado — arquivo salvo apenas localmente.');
         const localDir = path.join(__dirname, '..', 'uploads', 'clientes_anexos');
         if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true });
-        const localFileName = `${dia}_cli${clienteId}_${safeDesc}_${hash}.${ext}`;
+        const localFileName = `${dia}_cli${clienteId}_${categoriaDoc}_${safeDesc}_${hash}.${ext}`;
         savedLocalPath = path.join(localDir, localFileName);
         fs.writeFileSync(savedLocalPath, file.buffer);
       }
 
       await new Promise((resolve, reject) => {
         db.run(
-          'INSERT INTO clientes_anexos (cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [clienteId, origName, contentType, file.size || 0, savedR2Key, savedLocalPath, criadoPor],
+          'INSERT INTO clientes_anexos (cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, categoria_doc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [clienteId, origName, contentType, file.size || 0, savedR2Key, savedLocalPath, criadoPor, categoriaDoc],
           function (insErr) {
             if (insErr) return reject(insErr);
             resolve(this.lastID);
@@ -56626,14 +56964,11 @@ app.post('/api/clientes/:clienteId/anexos', authenticateToken, uploadClientesAne
     }
 
     db.all(
-      'SELECT id, cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, criado_em FROM clientes_anexos WHERE cliente_id = ? ORDER BY id DESC',
+      "SELECT id, cliente_id, nome_original, mime_type, tamanho, r2_key, file_path, criado_por, criado_em, COALESCE(categoria_doc, 'geral') AS categoria_doc FROM clientes_anexos WHERE cliente_id = ? ORDER BY id DESC",
       [clienteId],
       (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
-        const anexos = (rows || []).map(a => ({
-          ...a,
-          url: `/api/clientes/anexo-arquivo/${a.id}`
-        }));
+        const anexos = (rows || []).map(a => global.enriquecerAnexoClienteMetadadosPf(a));
         res.json({ success: true, anexos, lista: anexos });
       }
     );
@@ -56660,14 +56995,14 @@ app.get('/api/clientes/anexo-arquivo/:anexoId', async (req, res) => {
     async (err, row) => {
       if (err || !row) return res.status(404).send('Anexo não encontrado');
       const r2 = require('./utils/r2');
-      const safeFileName = String(row.nome_original || 'anexo').replace(/"/g, '');
+      const { montarContentDisposition } = require('./utils/filenames');
       const disposition = req.query.download === '1' ? 'attachment' : 'inline';
 
       if (row.r2_key && r2.isReady()) {
         try {
           const { stream, contentType } = await r2.downloadStreamFromR2(row.r2_key);
           res.setHeader('Content-Type', row.mime_type || contentType || 'application/octet-stream');
-          res.setHeader('Content-Disposition', `${disposition}; filename="${safeFileName}"`);
+          res.setHeader('Content-Disposition', montarContentDisposition(disposition, row.nome_original || 'anexo', 'anexo'));
           return stream.pipe(res);
         } catch (r2Err) {
           console.error('[CLIENTES ANEXOS] Erro ao baixar do R2:', r2Err);
@@ -56676,7 +57011,7 @@ app.get('/api/clientes/anexo-arquivo/:anexoId', async (req, res) => {
 
       if (row.file_path && fs.existsSync(row.file_path)) {
         res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
-        res.setHeader('Content-Disposition', `${disposition}; filename="${safeFileName}"`);
+        res.setHeader('Content-Disposition', montarContentDisposition(disposition, row.nome_original || 'anexo', 'anexo'));
         return fs.createReadStream(row.file_path).pipe(res);
       }
 
@@ -56685,28 +57020,20 @@ app.get('/api/clientes/anexo-arquivo/:anexoId', async (req, res) => {
   );
 });
 
-// DELETE /api/clientes/:clienteId/anexos/:anexoId - Excluir anexo do R2 e do banco
+// DELETE /api/clientes/:clienteId/anexos/:anexoId - Excluir registro de anexo do banco (preservando arquivo no Cloudflare R2 e protegendo histórico de comprovantes de endereço)
 app.delete('/api/clientes/:clienteId/anexos/:anexoId', authenticateToken, (req, res) => {
   const { clienteId, anexoId } = req.params;
   db.get(
-    'SELECT id, r2_key, file_path FROM clientes_anexos WHERE id = ? AND cliente_id = ?',
+    "SELECT id, r2_key, file_path, COALESCE(categoria_doc, 'geral') AS categoria_doc FROM clientes_anexos WHERE id = ? AND cliente_id = ?",
     [anexoId, clienteId],
     async (err, row) => {
       if (err) return res.status(500).json({ error: err.message });
       if (!row) return res.status(404).json({ error: 'Anexo não encontrado.' });
-
-      try {
-        const r2 = require('./utils/r2');
-        if (row.r2_key && r2.isReady()) {
-          await r2.deleteFromR2(row.r2_key);
-        }
-        if (row.file_path && fs.existsSync(row.file_path)) {
-          try { fs.unlinkSync(row.file_path); } catch (e) {}
-        }
-      } catch (delErr) {
-        console.error('[CLIENTES ANEXOS] Erro ao excluir do R2:', delErr);
+      if (String(row.categoria_doc || '').toLowerCase() === 'comprovante_endereco') {
+        return res.status(400).json({ error: 'O histórico de comprovantes de endereço não pode ser excluído.' });
       }
 
+      // Regra obrigatória: NUNCA apagar arquivos do Cloudflare R2
       db.run(
         'DELETE FROM clientes_anexos WHERE id = ? AND cliente_id = ?',
         [anexoId, clienteId],
