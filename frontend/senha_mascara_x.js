@@ -63,31 +63,49 @@
         window._fetchModoVisThaisInstalado = true;
         const _nativeFetch = window.fetch.bind(window);
         window.fetch = function (input, init) {
+            let urlStr = '';
+            let ehApiInterna = false;
+            let metodoUp = 'GET';
+            let finalInit = init;
             try {
-                if (window.estaSimulandoUsuarioNormalThais()) {
-                    const urlStr = typeof input === 'string'
-                        ? input
-                        : (input && typeof input.url === 'string' ? input.url : String(input || ''));
-                    const ehApiInterna = urlStr.startsWith('/api/')
-                        || urlStr.startsWith('api/')
-                        || urlStr.includes(window.location.origin + '/api/');
-                    if (ehApiInterna) {
-                        const modoVis = window.obterModoVisualizacaoThais();
-                        const nextInit = Object.assign({}, init || {});
-                        if (typeof Headers !== 'undefined' && nextInit.headers instanceof Headers) {
-                            const hClone = new Headers(nextInit.headers);
-                            hClone.set('X-Modo-Visualizacao-Thais', modoVis);
-                            nextInit.headers = hClone;
-                        } else {
-                            nextInit.headers = Object.assign({}, nextInit.headers || {}, {
-                                'X-Modo-Visualizacao-Thais': modoVis
-                            });
-                        }
-                        return _nativeFetch(input, nextInit);
+                urlStr = typeof input === 'string'
+                    ? input
+                    : (input && typeof input.url === 'string' ? input.url : String(input || ''));
+                ehApiInterna = urlStr.startsWith('/api/')
+                    || urlStr.startsWith('api/')
+                    || urlStr.includes(window.location.origin + '/api/');
+                metodoUp = String((init && init.method) || (input && input.method) || 'GET').trim().toUpperCase();
+
+                if (ehApiInterna && window.estaSimulandoUsuarioNormalThais()) {
+                    const modoVis = window.obterModoVisualizacaoThais();
+                    const nextInit = Object.assign({}, init || {});
+                    if (typeof Headers !== 'undefined' && nextInit.headers instanceof Headers) {
+                        const hClone = new Headers(nextInit.headers);
+                        hClone.set('X-Modo-Visualizacao-Thais', modoVis);
+                        nextInit.headers = hClone;
+                    } else {
+                        nextInit.headers = Object.assign({}, nextInit.headers || {}, {
+                            'X-Modo-Visualizacao-Thais': modoVis
+                        });
                     }
+                    finalInit = nextInit;
                 }
             } catch (_) {}
-            return _nativeFetch(input, init);
+
+            const prom = _nativeFetch(input, finalInit);
+            if (ehApiInterna && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(metodoUp)) {
+                const ignoraRecalculo = urlStr.includes('/api/auth/login')
+                    || urlStr.includes('/api/pendencias-barra-superior')
+                    || urlStr.includes('/api/comercial/pendencias-bloqueio-os');
+                if (!ignoraRecalculo) {
+                    prom.then((resp) => {
+                        if (resp && resp.ok && typeof window.agendarRecalculoBarraPendenciasUnificada === 'function') {
+                            window.agendarRecalculoBarraPendenciasUnificada(420);
+                        }
+                    }).catch(() => {});
+                }
+            }
+            return prom;
         };
     }
 

@@ -1176,6 +1176,9 @@ window.carregarContextoUsuarioComercial = async function(force = false) {
             if (typeof window.sincronizarExibicaoInputAtendenteDOM === 'function') {
                 setTimeout(() => window.sincronizarExibicaoInputAtendenteDOM(), 0);
             }
+            if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+                setTimeout(() => window.atualizarVisibilidadeBotoesPosSalvoProposta(), 0);
+            }
             return ctx;
         }
     } catch (e) {
@@ -1193,6 +1196,12 @@ window.carregarContextoUsuarioComercial = async function(force = false) {
         setTimeout(() => window.aplicarPermissaoDescontoPropostaDOM(), 0);
     }
     return window._contextoUsuarioComercial;
+};
+
+window.usuarioEhGestorComercialAtivo = function() {
+    if (typeof window.usuarioLogadoEhThais === 'function' && window.usuarioLogadoEhThais()) return true;
+    const ctx = window._contextoUsuarioComercial;
+    return Boolean(ctx && (ctx.is_gestor_comercial || ctx.is_gestor_departamento || ctx.is_thais));
 };
 
 window.normalizarListaAtendentesComercial = function(listaRaw) {
@@ -5082,7 +5091,7 @@ window._resetarEstadoMemoriaFormComercial = function(modo) {
     _propostasEditandoId = null;
     if (modo === 'contrato') {
         window._propostasEditandoId_contrato = null;
-        window._contratoSecoesAbertas = { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
+        window._contratoSecoesAbertas = { periodo: true, produtos: true, servicos: true, assinatura_digital: true, anexos: true, os_contrato: true, comentarios: true };
     } else if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()) {
         window._propostasEditandoId_propostas_nova = null;
     } else {
@@ -5175,7 +5184,7 @@ window.restaurarSnapshotEstadoFormComercial = function(modo, tabIdOverride) {
     if (m === 'contrato') {
         window._ehTelaPropostasNova = false;
         window._propostasEditandoId_contrato = _propostasEditandoId;
-        window._contratoSecoesAbertas = { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
+        window._contratoSecoesAbertas = { periodo: true, produtos: true, servicos: true, assinatura_digital: true, anexos: true, os_contrato: true, comentarios: true };
     } else if (Boolean(snap.ehTelaPropostasNova) || String(chave || '').startsWith('comercial-propostas-nova')) {
         window._ehTelaPropostasNova = true;
         window._propostasEditandoId_propostas_nova = _propostasEditandoId;
@@ -6371,7 +6380,7 @@ async function abrirFormProposta(id, rascunhoDuplicado = null) {
     window._propostaDuplicadaRascunho = (!id && rascunhoDuplicado) ? rascunhoDuplicado : null;
     if (modoAtu === 'contrato') {
         window._propostasEditandoId_contrato = id;
-        window._contratoSecoesAbertas = { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
+        window._contratoSecoesAbertas = { periodo: true, produtos: true, servicos: true, assinatura_digital: true, anexos: true, os_contrato: true, comentarios: true };
     } else if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()) {
         window._propostasEditandoId_propostas_nova = id;
     } else {
@@ -7305,34 +7314,12 @@ function _renderFormPropostaInt() {
     const v = (campo) => prop ? (prop[campo] || '') : '';
     const vn = (campo, def='0') => prop ? (prop[campo] ?? def) : def;
     const isModoContratoRender = window._modoTelaComercial === 'contrato';
-    window._contratoSecoesAbertas = window._contratoSecoesAbertas || { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
-    if (window._contratoSecoesAbertas.assinatura_digital === undefined) window._contratoSecoesAbertas.assinatura_digital = true;
-    if (window._contratoSecoesAbertas.anexos === undefined) window._contratoSecoesAbertas.anexos = false;
-    if (window._contratoSecoesAbertas.os_contrato === undefined) window._contratoSecoesAbertas.os_contrato = false;
-    if (window._contratoSecoesAbertas.comentarios === undefined) window._contratoSecoesAbertas.comentarios = true;
+    window._contratoSecoesAbertas = { periodo: true, produtos: true, servicos: true, assinatura_digital: true, anexos: true, os_contrato: true, comentarios: true };
     window.toggleSecaoContratoAccordion = function(chave, event) {
         if (event) event.stopPropagation();
-        if (window._modoTelaComercial !== 'contrato') return;
-        window._contratoSecoesAbertas = window._contratoSecoesAbertas || { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
+        window._contratoSecoesAbertas = { periodo: true, produtos: true, servicos: true, assinatura_digital: true, anexos: true, os_contrato: true, comentarios: true };
         const bodyEl = document.getElementById('prop-secao-' + chave + '-body');
-        const caretEl = document.getElementById('prop-caret-' + chave);
-        if (!bodyEl) return;
-        const estavaAberto = bodyEl.style.display !== 'none';
-        const novoEstado = !estavaAberto;
-        window._contratoSecoesAbertas[chave] = novoEstado;
-        bodyEl.style.display = novoEstado ? 'block' : 'none';
-        if (caretEl) {
-            caretEl.style.transform = novoEstado ? 'rotate(180deg)' : 'rotate(0deg)';
-        }
-        if (novoEstado && chave === 'anexos' && typeof window.carregarAnexosContratoAtivo === 'function') {
-            window.carregarAnexosContratoAtivo();
-        }
-        if (novoEstado && chave === 'os_contrato' && typeof window.carregarOsContratoAtivo === 'function') {
-            window.carregarOsContratoAtivo();
-        }
-        if (novoEstado && chave === 'comentarios' && typeof window.carregarComentariosContratoAtivo === 'function') {
-            window.carregarComentariosContratoAtivo();
-        }
+        if (bodyEl) bodyEl.style.display = 'block';
     };
     const dataCadastroValorForm = isModoContratoRender
         ? (String(v('aprovado_em') || '').trim().substring(0, 10) || v('data_cadastro') || hoje)
@@ -7461,6 +7448,12 @@ function _renderFormPropostaInt() {
                     <button id="btn-prop-estornar" onclick="${isNovo ? "Swal.fire('Aviso', 'Salve a proposta primeiro para poder estorná-la.', 'warning')" : `estornarPropostaEdicao()`}" style="display:${(window._modoTelaComercial !== 'contrato' && String(v('fase_negociacao') || '').trim().toUpperCase() === 'APROVADA') ? 'inline-flex' : 'none'}; background:#64748b; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#475569'" onmouseout="this.style.background='#64748b'" onfocus="this.blur()">
                         <i class="ph ph-arrow-counter-clockwise" style="font-size:1rem;"></i> Estornar
                     </button>
+                    <button type="button" id="btn-prop-enviar-pos-venda" onclick="window.marcarPropostaEnviadaPosVenda(this)" title="Confirmar que esta proposta aprovada já foi enviada ao Pós-Venda (remove o alerta da barra superior do Gestor Comercial)" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(String(v('fase_negociacao') || '').trim().toUpperCase()) && Number(v('enviado_pos_venda') || 0) !== 1 && (window.usuarioEhGestorComercialAtivo && window.usuarioEhGestorComercialAtivo())) ? 'inline-flex' : 'none'}; background:#15803d; color:#ffffff; border:1px solid #166534; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#166534'" onmouseout="this.style.background='#15803d'" onfocus="this.blur()">
+                        <i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> Enviado Pós-Venda
+                    </button>
+                    <span id="badge-prop-enviado-pos-venda" title="${_escHtmlProp(v('enviado_pos_venda_por') ? `Enviado Pós-Venda por ${v('enviado_pos_venda_por')}${v('enviado_pos_venda_em') ? ' em ' + v('enviado_pos_venda_em') : ''}` : 'Proposta já marcada como Enviado Pós-Venda')}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(String(v('fase_negociacao') || '').trim().toUpperCase()) && Number(v('enviado_pos_venda') || 0) === 1) ? 'inline-flex' : 'none'}; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:0.42rem 0.9rem; border-radius:6px; font-weight:800; font-size:0.8rem; align-items:center; gap:5px;">
+                        <i class="ph ph-check-circle" style="font-size:1rem;"></i> Enviado Pós-Venda
+                    </span>
                     <div style="margin-left:auto; display:inline-flex; align-items:center; gap:0.45rem;">
                         <button type="button" id="btn-prop-aditivo-operacao" onclick="window.abrirModalOperacaoAditivoContratoBase()" title="Clique para alterar a operação do aditivo no contrato base" style="display:${(window._modoTelaComercial !== 'contrato' && String(v('tipo') || '').trim().toUpperCase().replace(/^PROPOSTA\\s+/i, '') === 'ADITIVO' && (!isNovo || Boolean(v('contrato_vinculado')))) ? 'inline-flex' : 'none'}; background:${window._propAditivoOperacao === 'substituir' ? '#d97706' : (window._propAditivoOperacao === 'adicionar_manutencao' ? '#7c3aed' : '#0284c7')}; color:#ffffff; border:1px solid ${window._propAditivoOperacao === 'substituir' ? '#b45309' : (window._propAditivoOperacao === 'adicionar_manutencao' ? '#6d28d9' : '#0369a1')}; padding:0.45rem 0.95rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onfocus="this.blur()">
                             <i id="ico-btn-prop-aditivo-operacao" class="ph ${window._propAditivoOperacao === 'substituir' ? 'ph-arrows-left-right' : (window._propAditivoOperacao === 'adicionar_manutencao' ? 'ph-wrench' : 'ph-plus-circle')}" style="font-size:1rem;"></i>
@@ -7874,15 +7867,12 @@ function _renderFormPropostaInt() {
 
                     <!-- Seção: Período e Condições -->
                     <div id="prop-secao-periodo" onclick="if(typeof window.onClickProdutoBloqueadoPorContratoBase === 'function') window.onClickProdutoBloqueadoPorContratoBase(event);" style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:9px; padding:0.6rem 0.9rem; margin-bottom:0.6rem;">
-                        <div onclick="if(window._modoTelaComercial==='contrato') window.toggleSecaoContratoAccordion('periodo', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:${window._modoTelaComercial === 'contrato' ? 'pointer' : 'default'}; user-select:none;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; user-select:none;">
                             <h4 style="margin:0; font-size:0.8rem; color:#475569; font-weight:700; display:flex; align-items:center; gap:6px;">
                                 <i class="ph ph-calendar-blank" style="color:#7048e8;"></i> Período e Condições <span style="color:#dc2626;">*</span>
                             </h4>
-                            <button type="button" onclick="window.toggleSecaoContratoAccordion('periodo', event)" title="Abrir / Fechar Período e Condições" style="display:${window._modoTelaComercial === 'contrato' ? 'inline-flex' : 'none'}; align-items:center; justify-content:center; width:26px; height:26px; border-radius:6px; border:1px solid #86efac; background:#dcfce7; color:#166534; cursor:pointer;">
-                                <i id="prop-caret-periodo" class="ph ph-caret-down" style="font-size:0.95rem; font-weight:700; transition:transform 0.2s; transform:${(window._modoTelaComercial === 'contrato' && window._contratoSecoesAbertas && window._contratoSecoesAbertas.periodo) ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                            </button>
                         </div>
-                        <div id="prop-secao-periodo-body" style="display:${(window._modoTelaComercial !== 'contrato' || (window._contratoSecoesAbertas && window._contratoSecoesAbertas.periodo)) ? 'block' : 'none'}; margin-top:0.45rem;">
+                        <div id="prop-secao-periodo-body" style="display:block; margin-top:0.45rem;">
                         <div id="prop-periodo-condicoes-grid" style="display:grid; grid-template-columns:${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? '0.85fr 1.1fr 1.8fr' : '1fr 1fr 0.75fr 1.6fr'}; gap:0.5rem 0.75rem; margin-bottom:0.5rem;">
                             <div id="prop-wrapper-periodo-ini">
                                 <label class="prop-lbl" id="prop-lbl-periodo-ini">${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? 'Previsão de Entrega *' : 'Período Início *'}</label>
@@ -8034,7 +8024,7 @@ function _renderFormPropostaInt() {
 
                     <!-- Seção: Produtos -->
                     <div id="prop-secao-produtos" onclick="if(typeof window.onClickProdutoBloqueadoPorContratoBase === 'function') window.onClickProdutoBloqueadoPorContratoBase(event);" style="background:#fefce8; border:1px solid #fde68a; border-radius:9px; padding:0.6rem 0.9rem; margin-bottom:0.6rem;">
-                        <div onclick="if(window._modoTelaComercial==='contrato') window.toggleSecaoContratoAccordion('produtos', event)" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin:0; cursor:${window._modoTelaComercial === 'contrato' ? 'pointer' : 'default'}; user-select:none;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin:0; user-select:none;">
                             <h4 style="margin:0; font-size:0.8rem; color:#475569; font-weight:700; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                                 <i class="ph ph-package" style="color:#7048e8;"></i> <span id="prop-produtos-titulo">Produtos <span style="color:#dc2626;">*</span></span>
                                 <span id="prop-produtos-count-badge" style="display:none; background:#fef9c3; color:#854d0e; border:1px solid #fde047; font-size:0.7rem; font-weight:800; padding:1px 8px; border-radius:999px;"></span>
@@ -8050,12 +8040,9 @@ function _renderFormPropostaInt() {
                                     <input type="checkbox" id="prop-comparativa" ${Number(v('proposta_comparativa')) === 1 ? 'checked' : ''} onchange="if(!this.checked) window._propProdutosAprovadosAtual = []; if(typeof window.renderizarProdutosPropostaGrid === 'function') window.renderizarProdutosPropostaGrid();" style="width:15px; height:15px; accent-color:#1d4ed8; cursor:pointer;">
                                     <span>Proposta comparativa</span>
                                 </label>
-                                <button type="button" onclick="window.toggleSecaoContratoAccordion('produtos', event)" title="Abrir / Fechar Produtos" style="display:${window._modoTelaComercial === 'contrato' ? 'inline-flex' : 'none'}; align-items:center; justify-content:center; width:26px; height:26px; border-radius:6px; border:1px solid #fcd34d; background:#fef08a; color:#854d0e; cursor:pointer;">
-                                    <i id="prop-caret-produtos" class="ph ph-caret-down" style="font-size:0.95rem; font-weight:700; transition:transform 0.2s; transform:${(window._modoTelaComercial === 'contrato' && window._contratoSecoesAbertas && window._contratoSecoesAbertas.produtos) ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                                </button>
                             </div>
                         </div>
-                        <div id="prop-secao-produtos-body" style="display:${(window._modoTelaComercial !== 'contrato' || (window._contratoSecoesAbertas && window._contratoSecoesAbertas.produtos)) ? 'block' : 'none'}; margin-top:0.45rem;">
+                        <div id="prop-secao-produtos-body" style="display:block; margin-top:0.45rem;">
                         
                         <!-- Inputs para adicionar produto -->
                         <div id="prop-prod-add-grid" style="display:grid; grid-template-columns:2fr 2.5fr 0.8fr; gap:0.5rem 0.75rem; align-items:flex-end; margin-bottom:0.55rem;">
@@ -8418,19 +8405,16 @@ function _renderFormPropostaInt() {
                         </div>
                     </div>
 
-                    <!-- Seção: Anexos (Disponível na Proposta e no Contrato — fechada por padrão com seta para baixo) -->
+                    <!-- Seção: Anexos (Sempre aberta e sem seta de minimizar) -->
                     <div id="prop-secao-anexos" style="display:block; background:#fefce8; border:1.5px solid #fde047; border-radius:9px; padding:0.65rem 0.9rem; margin-bottom:0.65rem;">
-                        <div onclick="window.toggleSecaoContratoAccordion('anexos', event)" style="display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; user-select:none;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; user-select:none;">
                             <h4 style="margin:0; font-size:0.82rem; color:#854d0e; font-weight:800; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em;">
                                 <i class="ph ph-paperclip" style="font-size:1.05rem; color:#ca8a04;"></i> Anexos
                                 <span id="prop-anexos-contrato-count-badge" style="background:#fef08a; color:#854d0e; border:1px solid #facc15; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:800;">0 anexo(s)</span>
                                 <span id="prop-anexos-comprovante-header-badge"></span>
                             </h4>
-                            <button type="button" onclick="window.toggleSecaoContratoAccordion('anexos', event)" title="Abrir / Fechar Anexos" style="display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:6px; border:1px solid #facc15; background:#fef08a; color:#854d0e; cursor:pointer;">
-                                <i id="prop-caret-anexos" class="ph ph-caret-down" style="font-size:0.95rem; font-weight:700; transition:transform 0.2s; transform:${(window._contratoSecoesAbertas && window._contratoSecoesAbertas.anexos) ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                            </button>
                         </div>
-                        <div id="prop-secao-anexos-body" style="display:${(window._contratoSecoesAbertas && window._contratoSecoesAbertas.anexos) ? 'block' : 'none'}; margin-top:0.6rem;">
+                        <div id="prop-secao-anexos-body" style="display:block; margin-top:0.6rem;">
                             <div id="prop-anexos-comprovante-pix-box" style="margin-bottom:0.6rem;"></div>
                             <div id="prop-anexo-contrato-upload-box" style="background:#ffffff; border:1px solid #fde047; border-radius:8px; padding:0.65rem 0.85rem; margin-bottom:0.6rem;">
                                 <div style="display:grid; grid-template-columns:1fr auto; gap:0.6rem; align-items:end;">
@@ -8457,9 +8441,9 @@ function _renderFormPropostaInt() {
                         </div>
                     </div>
 
-                    <!-- Seção: OS do Contrato (Exclusiva na tela de Contratos — fechada por padrão com seta para baixo) -->
+                    <!-- Seção: OS do Contrato (Exclusiva na tela de Contratos — sempre aberta e sem seta de minimizar) -->
                     <div id="prop-secao-os-contrato" style="display:${isModoContratoRender ? 'block' : 'none'}; background:#eff6ff; border:1.5px solid #bfdbfe; border-radius:9px; padding:0.65rem 0.9rem; margin-bottom:0.65rem;">
-                        <div onclick="window.toggleSecaoContratoAccordion('os_contrato', event)" style="display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; user-select:none;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; user-select:none;">
                             <h4 style="margin:0; font-size:0.82rem; color:#1e40af; font-weight:800; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em; flex-wrap:wrap;">
                                 <i class="ph ph-clipboard-text" style="font-size:1.05rem; color:#2563eb;"></i> OS do Contrato
                                 <span id="prop-os-contrato-count-badge" style="background:#dbeafe; color:#1e3a8a; border:1px solid #93c5fd; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:800;">0 OS</span>
@@ -8469,12 +8453,9 @@ function _renderFormPropostaInt() {
                                 <button type="button" onclick="event.stopPropagation(); window.carregarOsContratoAtivo(null, true);" title="Atualizar lista de OS deste contrato" style="background:#2563eb; color:#ffffff; border:none; padding:4px 9px; border-radius:6px; font-weight:700; font-size:0.72rem; cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:background 0.15s;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
                                     <i class="ph ph-arrows-clockwise" style="font-size:0.85rem;"></i> Atualizar
                                 </button>
-                                <button type="button" onclick="window.toggleSecaoContratoAccordion('os_contrato', event)" title="Abrir / Fechar OS do Contrato" style="display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:6px; border:1px solid #93c5fd; background:#dbeafe; color:#1e40af; cursor:pointer;">
-                                    <i id="prop-caret-os_contrato" class="ph ph-caret-down" style="font-size:0.95rem; font-weight:700; transition:transform 0.2s; transform:${(window._contratoSecoesAbertas && window._contratoSecoesAbertas.os_contrato) ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                                </button>
                             </div>
                         </div>
-                        <div id="prop-secao-os_contrato-body" style="display:${(window._contratoSecoesAbertas && window._contratoSecoesAbertas.os_contrato) ? 'block' : 'none'}; margin-top:0.6rem;">
+                        <div id="prop-secao-os_contrato-body" style="display:block; margin-top:0.6rem;">
                             <div id="prop-os-contrato-lista-wrap">
                                 <div style="text-align:center; color:#64748b; font-size:0.82rem; padding:0.85rem; background:#ffffff; border:1px dashed #cbd5e1; border-radius:8px;">
                                     Carregando Ordens de Serviço vinculadas a este contrato...
@@ -9014,6 +8995,30 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
             btnEstornar.style.display = 'none';
         } else {
             btnEstornar.style.display = (faseForm === 'APROVADA') ? 'inline-flex' : 'none';
+        }
+    }
+
+    const btnEnvPosVenda = document.getElementById('btn-prop-enviar-pos-venda');
+    const badgeEnvPosVenda = document.getElementById('badge-prop-enviado-pos-venda');
+    if (btnEnvPosVenda || badgeEnvPosVenda) {
+        const ehApPosVenda = window._modoTelaComercial !== 'contrato'
+            && Boolean(_propostasEditandoId)
+            && ehTelaPropostasNovaAtu
+            && ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseForm);
+        const jaEnviadoPos = Boolean(prop && Number(prop.enviado_pos_venda || 0) === 1);
+        const ehGestorCom = Boolean(window.usuarioEhGestorComercialAtivo && window.usuarioEhGestorComercialAtivo());
+        if (btnEnvPosVenda) {
+            btnEnvPosVenda.style.display = (ehApPosVenda && !jaEnviadoPos && ehGestorCom) ? 'inline-flex' : 'none';
+            btnEnvPosVenda.disabled = false;
+            btnEnvPosVenda.style.pointerEvents = 'auto';
+        }
+        if (badgeEnvPosVenda) {
+            badgeEnvPosVenda.style.display = (ehApPosVenda && jaEnviadoPos) ? 'inline-flex' : 'none';
+            if (jaEnviadoPos && prop) {
+                badgeEnvPosVenda.title = prop.enviado_pos_venda_por
+                    ? `Enviado Pós-Venda por ${prop.enviado_pos_venda_por}${prop.enviado_pos_venda_em ? ' em ' + prop.enviado_pos_venda_em : ''}`
+                    : 'Proposta já marcada como Enviado Pós-Venda';
+            }
         }
     }
 
@@ -14191,6 +14196,51 @@ window.confirmarSalvarProposta = async function(shouldPrint = false) {
     }
 };
 
+window.marcarPropostaEnviadaPosVenda = async function(btnEl = null) {
+    if (!_propostasEditandoId) {
+        Swal.fire('Aviso', 'Abra uma proposta salva antes de marcar como Enviado Pós-Venda.', 'warning');
+        return;
+    }
+    const idAlvo = Number(_propostasEditandoId);
+    const acao = async () => {
+        try {
+            const resp = await apiPost(`/propostas/${idAlvo}/enviar-pos-venda`, {});
+            if (!resp || !resp.success) {
+                throw new Error((resp && resp.error) || 'Não foi possível marcar a proposta como Enviado Pós-Venda.');
+            }
+            if (Array.isArray(_propostasData)) {
+                const pLocal = _propostasData.find(p => Number(p.id) === idAlvo);
+                if (pLocal) {
+                    pLocal.enviado_pos_venda = 1;
+                    pLocal.enviado_pos_venda_em = resp.enviado_pos_venda_em || '';
+                    pLocal.enviado_pos_venda_por = resp.enviado_pos_venda_por || '';
+                }
+            }
+            if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+                window.atualizarVisibilidadeBotoesPosSalvoProposta();
+            }
+            if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                window.atualizarBarraPendenciasUnificada(true);
+            }
+            if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
+                window.verificarPendenciasBloqueioOsComercial(true);
+            }
+            if (typeof mostrarToastSucesso === 'function') {
+                mostrarToastSucesso('Proposta marcada como Enviado Pós-Venda!');
+            } else if (typeof showToast === 'function') {
+                showToast('Proposta marcada como Enviado Pós-Venda!', 'success');
+            }
+        } catch (err) {
+            Swal.fire('Aviso', err.message || 'Erro ao marcar como Enviado Pós-Venda.', 'warning');
+        }
+    };
+    if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+        await window.executarComLoadingBotao(btnEl, 'Enviando...', acao);
+    } else {
+        await acao();
+    }
+};
+
 window.estornarPropostaEdicao = async function() {
     if (!_propostasEditandoId) {
         alert('Nenhuma proposta para estornar.');
@@ -15053,7 +15103,7 @@ window.abrirContratoDaProposta = async function(id, forcarNovaAba = false) {
     window._modoTelaComercial = 'contrato';
     window._propostasEditandoId_contrato = targetId;
     _propostasEditandoId = targetId;
-    window._contratoSecoesAbertas = { periodo: false, produtos: false, servicos: false, assinatura_digital: true, anexos: false, os_contrato: false, comentarios: true };
+    window._contratoSecoesAbertas = { periodo: true, produtos: true, servicos: true, assinatura_digital: true, anexos: true, os_contrato: true, comentarios: true };
     await abrirFormProposta(targetId);
     if (typeof window.salvarSnapshotEstadoFormComercial === 'function') {
         window.salvarSnapshotEstadoFormComercial('contrato', chaveSnapCtr);
@@ -45058,128 +45108,29 @@ window._removerBarraTopoExpiradasGestorComercial = function() {
     window._recalcularOffsetStackBannersGestorComercial();
 };
 
-window._atualizarBarraTopoExpiradasGestorComercial = function(listaExpiradas) {
-    const lista = Array.isArray(listaExpiradas) ? listaExpiradas : [];
-    if (!lista.length) {
-        window._removerBarraTopoExpiradasGestorComercial();
-        return;
+window._atualizarBarraTopoExpiradasGestorComercial = function() {
+    window._removerBarraTopoExpiradasGestorComercial();
+    if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+        window.atualizarBarraPendenciasUnificada();
     }
-    const stack = window._garantirStackBannersGestorComercial();
-    let bar = document.getElementById('banner-pendencias-expiradas-gestor-comercial');
-    if (!bar) {
-        bar = document.createElement('div');
-        bar.id = 'banner-pendencias-expiradas-gestor-comercial';
-        bar.style.cssText = 'background:linear-gradient(90deg, #fef08a 0%, #fde047 50%, #facc15 100%); color:#713f12; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-family:Inter,sans-serif; font-size:0.81rem; font-weight:800; box-shadow:0 2px 10px rgba(202,138,4,0.25); border-bottom:1.5px solid #eab308; box-sizing:border-box;';
-        stack.appendChild(bar);
-    }
-
-    const total = lista.length;
-    const adiados1h = lista.filter(p => p && p.justificativa_ativa_1h).length;
-    const totalAdiamentosExp = lista.reduce((acc, p) => acc + Number((p && p.qtd_adiamentos) || 0), 0);
-    const pillAdiados = adiados1h > 0
-        ? `<span style="background:#ffffff; color:#92400e; border:1px solid #f59e0b; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;">⏰ ${adiados1h} adiado(s) por 1h pelo atendente</span>`
-        : '';
-    const pillContagemAdiamentosExp = totalAdiamentosExp > 0
-        ? `<span style="background:#fef3c7; color:#78350f; border:1px solid #d97706; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;">🔁 Adiado ${totalAdiamentosExp}x</span>`
-        : '';
-
-    bar.innerHTML = `
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; line-height:1.35;">
-            <i class="ph ph-warning" style="font-size:1.15rem; color:#b45309; flex-shrink:0;"></i>
-            <span>Aviso Gestor Comercial: há <strong>${total}</strong> ${total === 1 ? 'contrato com data de início expirada sem assinatura' : 'contratos com data de início expirada sem assinatura'} aguardando atualização de período ou cancelamento.</span>
-            ${pillAdiados}
-            ${pillContagemAdiamentosExp}
-        </div>
-        <div style="display:inline-flex; align-items:center; gap:7px; flex-shrink:0;">
-            ${total === 1 ? `<button type="button" onclick="window.abrirModalDetalhesPendenciaComercial(${Number(lista[0].id)})"
-                style="background:#713f12; color:#fef9c3; border:none; border-radius:6px; padding:5px 12px; font-size:0.75rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px;">
-                <i class="ph ph-identification-card" style="font-size:0.95rem;"></i> Ver Detalhes
-            </button>` : ''}
-            <button type="button" onclick="window.reabrirPopupPendenciasGestorComercial('expiradas')"
-                style="background:#ffffff; color:#713f12; border:1.5px solid #ca8a04; border-radius:6px; padding:5px 13px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; box-shadow:0 1px 3px rgba(0,0,0,0.12);">
-                <i class="ph ph-list-magnifying-glass" style="font-size:0.95rem;"></i> Ver Pendências (${total})
-            </button>
-        </div>
-    `;
-
-    window._recalcularOffsetStackBannersGestorComercial();
 };
 
-window._atualizarBarraTopoPendenciasGestorComercial = function(listaPendencias) {
-    const lista = Array.isArray(listaPendencias) ? listaPendencias : [];
-    if (!lista.length) {
-        window._removerBarraTopoPendenciasGestorComercial();
-        return;
+window._atualizarBarraTopoPendenciasGestorComercial = function() {
+    window._removerBarraTopoPendenciasGestorComercial();
+    if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+        window.atualizarBarraPendenciasUnificada();
     }
-
-    const stack = window._garantirStackBannersGestorComercial();
-    let bar = document.getElementById('banner-pendencias-gestor-comercial');
-    if (!bar) {
-        bar = document.createElement('div');
-        bar.id = 'banner-pendencias-gestor-comercial';
-        bar.style.cssText = 'background:linear-gradient(90deg, #991b1b 0%, #dc2626 50%, #991b1b 100%); color:#ffffff; padding:8px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-family:Inter,sans-serif; font-size:0.81rem; font-weight:700; box-shadow:0 3px 12px rgba(153,27,27,0.32); border-bottom:1px solid rgba(255,255,255,0.2); box-sizing:border-box;';
-        stack.insertBefore(bar, stack.firstChild);
-    }
-
-    const total = lista.length;
-    const qtdSemPix = lista.filter(p => Boolean(p && p.falta_comprovante_pix)).length;
-    const qtdSemOs = total - qtdSemPix;
-    const qtdCriticos = lista.filter(p => p && p.dias_ate_inicio !== null && p.dias_ate_inicio !== undefined && Number(p.dias_ate_inicio) <= 0).length;
-
-    const partesDet = [];
-    if (qtdSemOs > 0) {
-        partesDet.push(`<strong>${qtdSemOs}</strong> com OS sem gerar/enviar à Logística`);
-    }
-    if (qtdSemPix > 0) {
-        partesDet.push(`<strong>${qtdSemPix}</strong> com comprovante de pagamento pendente`);
-    }
-    const resumoDetHtml = partesDet.join(' <span style="opacity:0.75; margin:0 4px;">•</span> ');
-    const pillCriticoHtml = qtdCriticos > 0
-        ? `<span style="background:#fef08a; color:#7f1d1d; padding:2px 8px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;">🚨 ${qtdCriticos} com início hoje/atrasado</span>`
-        : '';
-
-    const itensComMotivo = lista.filter(p => p && String(p.justificativa_texto || p.justificativa_janela_atual || '').trim());
-    let pillMotivosJustifHtml = '';
-    if (itensComMotivo.length > 0) {
-        const contPorMotivo = {};
-        itensComMotivo.forEach(it => {
-            const m = String(it.justificativa_motivo || (it.falta_comprovante_pix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS')).trim();
-            contPorMotivo[m] = (contPorMotivo[m] || 0) + 1;
-        });
-        const resumoMotivos = Object.entries(contPorMotivo)
-            .map(([mot, qt]) => `${qt}x ${_escHtmlProp(mot)}`)
-            .join(' · ');
-        pillMotivosJustifHtml = `<span style="background:#fef3c7; color:#78350f; border:1px solid #fde68a; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;" title="Clique em Ver Pendências para ler a justificativa completa gravada pelo atendente">💬 Justificativa atendente: ${resumoMotivos}</span>`;
-    }
-
-    const itensComAdiamentos = lista.filter(p => p && Number(p.qtd_adiamentos || 0) > 0);
-    const totalAdiamentosBarra = itensComAdiamentos.reduce((acc, p) => acc + Number(p.qtd_adiamentos || 0), 0);
-    const pillAdiamentosHtml = totalAdiamentosBarra > 0
-        ? `<span style="background:#ede9fe; color:#5b21b6; border:1px solid #c4b5fd; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:900; white-space:nowrap;" title="Total de adiamentos de 1h registrados nas pendências em aberto">🔁 Adiado ${totalAdiamentosBarra}x</span>`
-        : '';
-
-    bar.innerHTML = `
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; line-height:1.35;">
-            <i class="ph ph-warning-octagon" style="font-size:1.15rem; color:#fde047; flex-shrink:0;"></i>
-            <span>Alerta Gestor Comercial (${total} ${total === 1 ? 'pendência em aberto' : 'pendências em aberto'}): ${resumoDetHtml}</span>
-            ${pillCriticoHtml}
-            ${pillAdiamentosHtml}
-            ${pillMotivosJustifHtml}
-        </div>
-        <button type="button" onclick="window.reabrirPopupPendenciasGestorComercial('os')"
-            style="background:#ffffff; color:#991b1b; border:none; border-radius:6px; padding:5px 13px; font-size:0.76rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; box-shadow:0 1px 4px rgba(0,0,0,0.18);">
-            <i class="ph ph-list-magnifying-glass" style="font-size:0.95rem;"></i> Ver Pendências (${total})
-        </button>
-    `;
-
-    window._recalcularOffsetStackBannersGestorComercial();
 };
 
-window.reabrirPopupPendenciasGestorComercial = function(modoFiltro = null) {
+window.reabrirPopupPendenciasGestorComercial = function() {
+    if (typeof window.abrirModalPendenciasUnificadas === 'function') {
+        window.abrirModalPendenciasUnificadas('comercial');
+        return;
+    }
     if (window._bloqueioOsComercialState.ultimoDadosApi) {
-        window.renderizarModalBloqueioOs100Pct(window._bloqueioOsComercialState.ultimoDadosApi, { forcarAberturaGestor: true, modoFiltro });
+        window.renderizarModalBloqueioOs100Pct(window._bloqueioOsComercialState.ultimoDadosApi, { forcarAberturaGestor: true, modoFiltro: null });
     } else {
-        window._forcarReaberturaGestorProximaBusca = modoFiltro || true;
+        window._forcarReaberturaGestorProximaBusca = true;
         window.verificarPendenciasBloqueioOsComercial(true);
     }
 };

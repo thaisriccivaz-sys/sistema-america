@@ -86,7 +86,9 @@ module.exports = function registerCandidatosTesteRoutes(app, db, authenticateTok
     }
 
     function notificarTestesCandidatos(mensagem, extraData = {}) {
-        const tipoNotif = 'testes_candidatos';
+        const tipoNotif = (extraData && (extraData.isAguardandoData || extraData.isSla))
+            ? 'candidatos_aguardando_data_teste'
+            : 'testes_candidatos';
         db.all('SELECT usuario_id FROM config_notificacoes WHERE tipo = ?', [tipoNotif], (err, rows) => {
             if (!err && rows && rows.length > 0) {
                 rows.forEach(r => {

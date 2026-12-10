@@ -41875,8 +41875,21 @@ async function enviarCopiaLicencaAnexada(empresa, nome, validade, pdfBufferOrPat
                 (err, r) => resolve(err ? null : r)
             );
         });
-        if (!row || !row.emails) return;
-        const destinatarios = licencaNormalizarEmails(row.emails);
+        let rawEmails = '';
+        if (row && row.emails !== undefined && row.emails !== null) {
+            rawEmails = String(row.emails || '');
+        } else {
+            const rowNotif = await new Promise((resolve) => {
+                db.get(
+                    'SELECT email FROM licencas_emails_notificacao WHERE LOWER(TRIM(empresa)) = ? AND LOWER(TRIM(nome)) = LOWER(TRIM(?))',
+                    [emp, nomeChave],
+                    (err, r) => resolve(err ? null : r)
+                );
+            });
+            rawEmails = rowNotif && rowNotif.email ? String(rowNotif.email) : '';
+        }
+        if (!rawEmails) return;
+        const destinatarios = licencaNormalizarEmails(rawEmails);
         if (!destinatarios.length) return;
 
         let pdfBuffer = null;
@@ -44395,6 +44408,9 @@ db.run(`CREATE TABLE IF NOT EXISTS propostas (
     db.run("ALTER TABLE propostas ADD COLUMN contrato_interveniente INTEGER DEFAULT 0", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN interveniente_contato_nome TEXT", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN periodo_cobranca_inicio TEXT", () => {});
+    db.run("ALTER TABLE propostas ADD COLUMN enviado_pos_venda INTEGER DEFAULT 0", () => {});
+    db.run("ALTER TABLE propostas ADD COLUMN enviado_pos_venda_em TEXT", () => {});
+    db.run("ALTER TABLE propostas ADD COLUMN enviado_pos_venda_por TEXT", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN periodo_cobranca_fim TEXT", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN datas_entrega_equipamentos TEXT", () => {});
     db.run("ALTER TABLE propostas ADD COLUMN datas_retirada_equipamentos TEXT", () => {});
@@ -49819,6 +49835,1348 @@ app.get('/api/comercial/pendencias-bloqueio-os', authenticateToken, async (req, 
   }
 });
 
+// ============================================================================
+// GET /api/pendencias-barra-superior — Barra Superior Unificada de Pendências (13 fontes)
+// ============================================================================
+app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  try {
+    const dbAllSafe = (sql, params = []) => new Promise((resolve) => {
+      db.all(sql, params, (err, rows) => {
+        if (err) {
+          console.warn('[BARRA-PENDENCIAS] Aviso SQL:', err.message);
+          return resolve([]);
+        }
+        resolve(Array.isArray(rows) ? rows : []);
+      });
+    });
+
+    const normTxt = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const normExato = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const fmtIsoBr = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—');
+
+    const ctxUser = await resolverContextoUsuarioComercial(req.user);
+    const myUserId = Number(ctxUser?.usuario_id || req.user?.id || 0) || null;
+    const myColabId = Number(ctxUser?.colaborador_id || 0) || null;
+    const ehThaisAdminReal = Boolean(ctxUser && ctxUser.is_thais && !req.user?._simulando_usuario_normal);
+    const ehGestorComercial = Boolean(ctxUser && (ctxUser.is_gestor_comercial || ctxUser.is_gestor_departamento || ehThaisAdminReal));
+
+    const agoraEpochMs = Date.now();
+    const agoraBr = new Date(agoraEpochMs - 3 * 60 * 60 * 1000);
+    const hojeIso = agoraBr.toISOString().slice(0, 10);
+    const horaBr = agoraBr.getUTCHours();
+    const diaSemanaBr = agoraBr.getUTCDay();
+    const emJanelaFechamentoPadrao = [16, 17, 18].includes(horaBr);
+    const emExpedienteCobrancaAntecipada = horaBr >= 8;
+
+    const calcularDiasAteIso = (isoStr) => {
+      const s = String(isoStr || '').trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+      const dtAlvo = new Date(s + 'T00:00:00Z');
+      const dtHj = new Date(hojeIso + 'T00:00:00Z');
+      if (isNaN(dtAlvo.getTime()) || isNaN(dtHj.getTime())) return null;
+      return Math.round((dtAlvo.getTime() - dtHj.getTime()) / 86400000);
+    };
+
+    await processarContratosExpiradosSemAssinatura({ forcar: false }).catch(() => {});
+
+    const [
+      usuariosDb,
+      colabsDb,
+      deptosDb,
+      configNotifsDb,
+      clientesDb,
+      todasProps,
+      todosAnexosCtr,
+      justifRows,
+      sacRows,
+      licencasRows,
+      licEmailsNotifRows,
+      emailsCorpRows,
+      emailsAtribRows,
+      candidatosRows,
+      veiculosRows,
+      multasRows,
+      credRows,
+      semEquipeRows,
+      expFormsRows,
+      celAtribRows,
+      computadoresRows,
+      estoqueDados
+    ] = await Promise.all([
+      dbAllSafe('SELECT id, username, nome, email, departamento, role, ativo FROM usuarios'),
+      dbAllSafe('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, status, data_admissao, ferias_programadas_inicio, ferias_programadas_fim, celular_participa, foto_base64, foto_path FROM colaboradores'),
+      dbAllSafe('SELECT id, nome, tipo, responsavel_id, responsavel_nome FROM departamentos'),
+      dbAllSafe('SELECT tipo, usuario_id, email_override FROM config_notificacoes'),
+      dbAllSafe('SELECT nome_razao_social, nome_fantasia, grupo_clientes FROM clientes'),
+      dbAllSafe(
+        `SELECT id, codigo, numero_propostas_tela, contrato, titulo_contrato, origem_tela, tipo, atendente, criado_por,
+                cliente_nome, contato_nome, fase_negociacao, situacao_contrato, condicao_pagamento, periodo_inicio, periodo_fim,
+                valor_total, data_pagamento_pix_1, data_pagamento_pix_2, contrato_assinado_liberado_ts, contrato_assinado_liberado_em,
+                numero_os, numero_os_fixo, status_os, os_enviada_logistica_em, os_tipo_operacao, os_comercial_dados_json,
+                contrato_vinculado, contrato_vinculado_id, aditivo_operacao,
+                assinafy_status, assinafy_signed_at, assinafy_signed_r2_key,
+                contrato_fisico_assinado_em, contrato_fisico_assinado_r2_key,
+                contrato_expirado_sem_assinatura, contrato_expirado_em, contrato_expirado_periodo_anterior,
+                enviado_pos_venda, enviado_pos_venda_em, enviado_pos_venda_por,
+                aprovado_por, aprovado_em, atualizado_em, data_cadastro
+         FROM propostas
+         WHERE COALESCE(status, 'Ativa') != 'Excluída'
+         ORDER BY id DESC`
+      ),
+      dbAllSafe('SELECT id, proposta_id, titulo, categoria_anexo, r2_key, file_path FROM comercial_contratos_anexos'),
+      dbAllSafe('SELECT id, proposta_id, data_ref, janela_hora, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em FROM comercial_os_bloqueio_justificativas ORDER BY id DESC'),
+      dbAllSafe("SELECT id, protocol, os_number, client_name, type_key, is_urgent, stage, created_at, open_date, os_date, sla_frozen_at, sla_elapsed_ms, follow_up_deadline, aguard_deadline, logistics_task, commercial_task, financial_task, timeline FROM sac_tickets WHERE LOWER(TRIM(COALESCE(stage, ''))) NOT IN ('concluido', 'encerrado') ORDER BY created_at DESC"),
+      dbAllSafe('SELECT * FROM licencas'),
+      dbAllSafe('SELECT empresa, nome, email FROM licencas_emails_notificacao'),
+      dbAllSafe('SELECT id, endereco, colaborador_id, responsavel_nome, status FROM emails_corporativos'),
+      dbAllSafe('SELECT email_id, colaborador_id, responsavel_nome FROM emails_atribuicoes'),
+      dbAllSafe("SELECT id, nome, tipo, status, data_teste_1, data_teste_2, created_at FROM candidatos_teste WHERE status IN ('Aguardando Data', 'Respondido', 'Teste Finalizado') ORDER BY id DESC"),
+      dbAllSafe("SELECT id, placa, marca_modelo_versao, tipo_veiculo, exercicio FROM frota_veiculos WHERE exercicio IS NOT NULL AND TRIM(exercicio) != '' ORDER BY placa ASC"),
+      dbAllSafe("SELECT ml.id, ml.numero_ait, ml.placa, ml.motivo, ml.local_infracao, ml.data_infracao, ml.data_limite, ml.status, ml.motorista_id, ml.motorista_nome, c.nome_completo AS motorista_nome_colab FROM multas_logistica ml LEFT JOIN colaboradores c ON c.id = ml.motorista_id WHERE ml.data_limite IS NOT NULL AND TRIM(ml.data_limite) != '' ORDER BY ml.data_limite ASC"),
+      dbAllSafe("SELECT cr.id, cr.cliente_nome, cr.os, cr.endereco_instalacao, cr.data_limite_envio, cr.status, cr.solicitado_por_id, cr.created_at, u.nome AS sol_nome, u.username AS sol_username FROM credenciamentos cr LEFT JOIN usuarios u ON u.id = cr.solicitado_por_id WHERE LOWER(TRIM(COALESCE(cr.status, ''))) = 'solicitado' ORDER BY cr.id DESC"),
+      dbAllSafe(
+        `SELECT c.id, c.nome_completo, c.cargo, c.departamento, c.data_admissao, c.foto_base64, c.foto_path
+         FROM colaboradores c
+         LEFT JOIN departamentos d ON LOWER(TRIM(d.nome)) = LOWER(TRIM(c.departamento)) OR LOWER(TRIM(d.nome)) = LOWER(TRIM(c.cargo))
+         WHERE LOWER(COALESCE(c.status, '')) NOT LIKE '%desligado%' AND LOWER(COALESCE(c.status, '')) NOT LIKE '%iniciado%'
+           AND c.id NOT IN (SELECT colaborador_id FROM equipes_membros WHERE colaborador_id IS NOT NULL)
+           AND (d.tipo = 'Operacional' OR (d.id IS NULL AND UPPER(TRIM(COALESCE(c.departamento, ''))) IN ('EXTERNO', 'PÁTIO', 'PATIO', 'MOTORISTA FREE')))
+           AND (c.departamento IS NULL OR LOWER(c.departamento) NOT LIKE '%manuten%')
+           AND (c.cargo IS NULL OR LOWER(c.cargo) NOT LIKE '%manuten%')
+           AND LOWER(COALESCE(c.nome_completo, '')) NOT LIKE '%thais ricci vaz%'
+         GROUP BY c.id
+         ORDER BY c.nome_completo ASC`
+      ),
+      dbAllSafe('SELECT id, colaborador_id, situacao, situacao_avaliacao, criado_em FROM experiencia_formularios ORDER BY id DESC'),
+      dbAllSafe('SELECT id, aparelho_id, chip_id, chip_id2, colaborador_id, responsavel_nome, data_inicio, data_fim FROM celulares_atribuicoes WHERE data_fim IS NULL OR TRIM(data_fim) = ""'),
+      dbAllSafe('SELECT id, tipo, modelo, patrimonio, numero_serie, colaborador_id, status FROM computadores WHERE colaborador_id IS NOT NULL'),
+      new Promise((resolve) => {
+        if (typeof coletarListasEstoqueMinimo !== 'function') return resolve({ itensCompras: [], itensReposicao: [] });
+        coletarListasEstoqueMinimo((err, d) => resolve(err || !d ? { itensCompras: [], itensReposicao: [] } : d));
+      })
+    ]);
+
+    // Mapas auxiliares de Usuários, Colaboradores, Fotos, Grupos de Clientes e Notificações
+    const mapColabPorId = new Map();
+    colabsDb.forEach(c => mapColabPorId.set(Number(c.id), c));
+
+    const mapUserPorId = new Map();
+    usuariosDb.forEach(u => mapUserPorId.set(Number(u.id), u));
+
+    const temFotoValida = (colab) => Boolean(colab && ((colab.foto_base64 && String(colab.foto_base64).trim().length > 20) || (colab.foto_path && String(colab.foto_path).trim())));
+    const fotoDeColab = (colab) => (colab && colab.id && temFotoValida(colab)) ? `/api/colaboradores/foto/${colab.id}` : '';
+
+    const mapColabPorUserId = new Map();
+    const mapUserIdsPorColabId = new Map();
+    usuariosDb.forEach(u => {
+      let colab = null;
+      if (typeof global.matchUsuarioComColaborador === 'function') {
+        colab = global.matchUsuarioComColaborador(u, colabsDb) || null;
+      }
+      if (!colab) {
+        const uNome = normExato(u.nome || u.username || '');
+        const uEm = String(u.email || '').trim().toLowerCase();
+        colab = colabsDb.find(c =>
+          (uNome && normExato(c.nome_completo) === uNome) ||
+          (uEm && (String(c.email_corporativo || '').trim().toLowerCase() === uEm || String(c.email || '').trim().toLowerCase() === uEm))
+        ) || null;
+      }
+      if (colab) {
+        mapColabPorUserId.set(Number(u.id), colab);
+        const cid = Number(colab.id);
+        if (!mapUserIdsPorColabId.has(cid)) mapUserIdsPorColabId.set(cid, new Set());
+        mapUserIdsPorColabId.get(cid).add(Number(u.id));
+      }
+    });
+
+    const mapNotifUsers = new Map();
+    configNotifsDb.forEach(cn => {
+      const t = String(cn.tipo || '').trim();
+      const uid = Number(cn.usuario_id || 0);
+      if (!t || !uid) return;
+      if (!mapNotifUsers.has(t)) mapNotifUsers.set(t, new Set());
+      mapNotifUsers.get(t).add(uid);
+    });
+    const euEstouNoQuadro = (tipo) => Boolean(myUserId && mapNotifUsers.has(tipo) && mapNotifUsers.get(tipo).has(myUserId));
+
+    const obterPrimeiroResponsavelQuadro = (tipo, fallbackNome = 'Equipe Responsável') => {
+      const setU = mapNotifUsers.get(tipo);
+      if (setU && setU.size > 0) {
+        // Se o próprio usuário logado está marcado, exibir os dados dele na visão dele; caso contrário o 1º usuário marcado
+        const uidEscolhido = (myUserId && setU.has(myUserId)) ? myUserId : Array.from(setU)[0];
+        const u = mapUserPorId.get(Number(uidEscolhido));
+        const c = mapColabPorUserId.get(Number(uidEscolhido));
+        const qtdMais = setU.size > 1 ? ` (+${setU.size - 1})` : '';
+        return {
+          nome: ((c && c.nome_completo) || (u && (u.nome || u.username)) || fallbackNome) + (!myUserId || !setU.has(myUserId) ? qtdMais : ''),
+          foto_url: fotoDeColab(c)
+        };
+      }
+      return { nome: fallbackNome, foto_url: '' };
+    };
+
+    const mapGrupoPorNomeCli = new Map();
+    clientesDb.forEach(cl => {
+      const grp = String(cl.grupo_clientes || '').trim();
+      if (!grp) return;
+      const nRaz = normExato(String(cl.nome_razao_social || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+      const nFan = normExato(String(cl.nome_fantasia || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+      if (nRaz && !mapGrupoPorNomeCli.has(nRaz)) mapGrupoPorNomeCli.set(nRaz, grp);
+      if (nFan && !mapGrupoPorNomeCli.has(nFan)) mapGrupoPorNomeCli.set(nFan, grp);
+    });
+    const resolverGrupoCli = (nomeRaw) => {
+      const k = normExato(String(nomeRaw || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+      return (k && mapGrupoPorNomeCli.get(k)) || '';
+    };
+
+    // Identificadores do usuário logado para cruzamentos (atendente, SAC, e-mails de licenças, gestor depto)
+    const meusNomesNorm = new Set();
+    [ctxUser?.nome_colaborador, ctxUser?.username, req.user?.nome, req.user?.username].forEach(v => {
+      const a = normTxt(v);
+      const b = normExato(v);
+      if (a) meusNomesNorm.add(a);
+      if (b) meusNomesNorm.add(b);
+    });
+    const myUserRow = myUserId ? mapUserPorId.get(myUserId) : null;
+    const myColabRow = (myColabId && mapColabPorId.get(myColabId)) || (myUserId && mapColabPorUserId.get(myUserId)) || null;
+    if (myColabRow && myColabRow.nome_completo) {
+      meusNomesNorm.add(normTxt(myColabRow.nome_completo));
+      meusNomesNorm.add(normExato(myColabRow.nome_completo));
+    }
+
+    const meusEmailsSet = new Set();
+    [myUserRow?.email, req.user?.email, myColabRow?.email, myColabRow?.email_corporativo].forEach(em => {
+      const eLow = String(em || '').trim().toLowerCase();
+      if (eLow && eLow.includes('@')) meusEmailsSet.add(eLow);
+    });
+    // Incluir e-mails corporativos atribuídos ao colaborador logado (ex.: rh@americarental.com.br -> Juliene)
+    const mapEmailCorpDonos = new Map(); // email -> Array<{ colab, userIds: Set }>
+    const registrarDonoEmail = (enderecoRaw, colabIdRef, respNomeRef) => {
+      const em = String(enderecoRaw || '').trim().toLowerCase();
+      if (!em || !em.includes('@')) return;
+      let colab = colabIdRef ? mapColabPorId.get(Number(colabIdRef)) : null;
+      if (!colab && respNomeRef) {
+        const rn = normExato(respNomeRef);
+        colab = colabsDb.find(c => normExato(c.nome_completo) === rn) || null;
+      }
+      const uids = new Set();
+      if (colab) {
+        const s = mapUserIdsPorColabId.get(Number(colab.id));
+        if (s) s.forEach(id => uids.add(id));
+      }
+      usuariosDb.forEach(u => {
+        if (String(u.email || '').trim().toLowerCase() === em) uids.add(Number(u.id));
+      });
+      if (!mapEmailCorpDonos.has(em)) mapEmailCorpDonos.set(em, { colab: colab || null, userIds: new Set() });
+      const entry = mapEmailCorpDonos.get(em);
+      if (!entry.colab && colab) entry.colab = colab;
+      uids.forEach(id => entry.userIds.add(id));
+
+      if ((myColabRow && colab && Number(colab.id) === Number(myColabRow.id)) || (myUserId && uids.has(myUserId))) {
+        meusEmailsSet.add(em);
+      }
+    };
+    const mapEmailCorpPorId = new Map();
+    emailsCorpRows.forEach(ec => {
+      mapEmailCorpPorId.set(Number(ec.id), ec);
+      registrarDonoEmail(ec.endereco, ec.colaborador_id, ec.responsavel_nome);
+    });
+    emailsAtribRows.forEach(ea => {
+      const ec = mapEmailCorpPorId.get(Number(ea.email_id));
+      if (ec) registrarDonoEmail(ec.endereco, ea.colaborador_id, ea.responsavel_nome);
+    });
+    colabsDb.forEach(c => {
+      if (c.email_corporativo) registrarDonoEmail(c.email_corporativo, c.id, c.nome_completo);
+      if (c.email) registrarDonoEmail(c.email, c.id, c.nome_completo);
+    });
+    usuariosDb.forEach(u => {
+      if (u.email) {
+        const c = mapColabPorUserId.get(Number(u.id));
+        registrarDonoEmail(u.email, c ? c.id : null, u.nome || u.username);
+      }
+    });
+
+    const minhasPendencias = [];
+    const todasEmpresa = [];
+    const idsMinhas = new Set();
+    const idsEmpresa = new Set();
+    const pushItem = (item, paraMim, paraEmpresa = true) => {
+      if (paraEmpresa && !idsEmpresa.has(item.id_unico)) {
+        idsEmpresa.add(item.id_unico);
+        todasEmpresa.push(item);
+      }
+      if (paraMim && !idsMinhas.has(item.id_unico)) {
+        idsMinhas.add(item.id_unico);
+        minhasPendencias.push(item);
+      }
+    };
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 1 & 2) COMERCIAL: OS / PIX / CONTRATOS EXPIRADOS + PROPOSTAS PÓS-VENDA
+    // ════════════════════════════════════════════════════════════════════════
+    const mapAnexosCtr = new Map();
+    todosAnexosCtr.forEach(a => {
+      const pid = Number(a.proposta_id);
+      if (!mapAnexosCtr.has(pid)) mapAnexosCtr.set(pid, []);
+      mapAnexosCtr.get(pid).push(a);
+    });
+    const mapUltimaJustif = new Map();
+    const mapQtdAdiamentos = new Map();
+    justifRows.forEach(j => {
+      const pid = Number(j.proposta_id);
+      if (!mapUltimaJustif.has(pid)) mapUltimaJustif.set(pid, j);
+      mapQtdAdiamentos.set(pid, (mapQtdAdiamentos.get(pid) || 0) + 1);
+    });
+    const mapContratosPorId = new Map();
+    const mapContratosPorNum = new Map();
+    todasProps.forEach(p => {
+      if (String(p.origem_tela || '').trim().toLowerCase() === 'propostas') return;
+      const tUp = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+      if (tUp !== 'ADITIVO') {
+        mapContratosPorId.set(Number(p.id), p);
+        const cNum = String(p.contrato || '').trim().replace(/^0+/, '').toUpperCase();
+        if (cNum && !mapContratosPorNum.has(cNum)) mapContratosPorNum.set(cNum, p);
+      }
+    });
+
+    const resolverRespComercial = (chaveBruta) => {
+      const k = normExato(chaveBruta);
+      let colab = k ? (colabsDb.find(c => normExato(c.nome_completo) === k) || null) : null;
+      let userRow = k ? (usuariosDb.find(u => normExato(u.nome) === k || normExato(u.username) === k) || null) : null;
+      if (!colab && userRow) colab = mapColabPorUserId.get(Number(userRow.id)) || null;
+      const nome = (colab && colab.nome_completo) || (userRow && (userRow.nome || userRow.username)) || String(chaveBruta || 'Comercial').trim();
+      const desligado = Boolean(colab && /desligad|inativ|demitid/i.test(String(colab.status || '')));
+      return { nome, foto_url: fotoDeColab(colab), desligado };
+    };
+
+    const usuarioEhDonoProp = (p) => {
+      if (meusNomesNorm.size === 0) return false;
+      const at = String(p.atendente || '').trim();
+      if (at) return meusNomesNorm.has(normTxt(at)) || meusNomesNorm.has(normExato(at));
+      const cr = String(p.criado_por || '').trim();
+      if (cr) return meusNomesNorm.has(normTxt(cr)) || meusNomesNorm.has(normExato(cr));
+      return false;
+    };
+
+    // Gestor do departamento Comercial para exibir nas propostas Pós-Venda
+    const deptoComercialRow = deptosDb.find(d => normTxt(d.nome).includes('comercial')) || null;
+    const colabGestorComercial = (deptoComercialRow && deptoComercialRow.responsavel_id)
+      ? mapColabPorId.get(Number(deptoComercialRow.responsavel_id))
+      : null;
+
+    for (const p of todasProps) {
+      const ehTelaPropostasPlural = String(p.origem_tela || '').trim().toLowerCase() === 'propostas';
+      const faseNorm = String(p.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+
+      // Fonte 2: Propostas aprovadas na tela Propostas aguardando clicar em "Enviado Pós-Venda"
+      if (ehTelaPropostasPlural) {
+        if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseNorm) && Number(p.enviado_pos_venda || 0) !== 1) {
+          const codPropPlural = String(p.numero_propostas_tela || p.codigo || p.id).padStart(2, '0');
+          const respAtend = resolverRespComercial(p.atendente || p.criado_por);
+          const respGestorNome = (colabGestorComercial && colabGestorComercial.nome_completo) || respAtend.nome || 'Gestor Comercial';
+          const respGestorFoto = fotoDeColab(colabGestorComercial) || respAtend.foto_url;
+          pushItem({
+            id_unico: `com_posvenda_${p.id}`,
+            setor: 'comercial',
+            setor_label: 'Comercial',
+            subtipo: 'propostas_pos_venda',
+            tela_origem: 'Comercial → Propostas',
+            responsavel_nome: respGestorNome,
+            responsavel_foto_url: respGestorFoto,
+            cliente_nome: p.cliente_nome || '',
+            cliente_grupo: resolverGrupoCli(p.cliente_nome),
+            titulo: `Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
+            urgencia_badge: '🟣 APROVADA — AGUARDANDO ENVIADO PÓS-VENDA',
+            urgencia_cor: 'roxo',
+            subtitulo: `Atendente: ${respAtend.nome} · Condição: ${p.condicao_pagamento || '—'}${p.periodo_inicio ? ' · Início: ' + fmtIsoBr(p.periodo_inicio) : ''}`,
+            detalhe_direita: 'Proposta aprovada aguardando envio ao Pós-Venda',
+            justificada_ativa: false,
+            acao_label: `Abrir Proposta Nº ${codPropPlural}`,
+            acao_tipo: 'abrir_proposta_plural',
+            acao_payload: { id: Number(p.id) }
+          }, ehGestorComercial, true);
+        }
+        continue;
+      }
+
+      // Fonte 1: Contratos expirados sem assinatura / Falta Comprovante PIX / Falta OS enviada à Logística
+      const tUp = String(p.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+      const sitNorm = String(p.situacao_contrato || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const assinafyOk = String(p.assinafy_status || '').trim().toLowerCase() === 'assinado' || Boolean(p.assinafy_signed_r2_key) || Boolean(p.assinafy_signed_at);
+      if (sitNorm === 'OS AVULSA' || faseNorm === 'OS AVULSA') continue;
+      if (sitNorm.includes('CANCELAD') || sitNorm.includes('REPROVAD') || sitNorm.includes('ESTORNAD') || sitNorm.includes('ENCERRAD')) continue;
+      if (faseNorm.includes('REPROVAD') || faseNorm.includes('CANCELAD')) continue;
+
+      const infoResp = resolverRespComercial(p.atendente || p.criado_por);
+      const justifAtual = mapUltimaJustif.get(Number(p.id)) || null;
+      const libAteTs = justifAtual ? Number(justifAtual.liberado_ate_ts || 0) : 0;
+      const liberadoPor1HoraAtivo = Boolean(justifAtual && libAteTs > agoraEpochMs);
+      const qtdAdiam = mapQtdAdiamentos.get(Number(p.id)) || 0;
+      const souDono = !infoResp.desligado && usuarioEhDonoProp(p);
+
+      const sitsJaReenviadasOuAssinadas = [
+        'CONTRATO ENVIADO PARA ASSINATURA',
+        'ENVIADO PARA ASSINATURA DIGITAL',
+        'ENVIADO PARA ASSINATURA',
+        'CONTRATO ASSINADO',
+        'CONTRATO DIGITAL ASSINADO',
+        'ADITIVO ADICIONADO',
+        'NAO ASSINA CONTRATO - ENTREGA LIBERADA'
+      ];
+      if (
+        Number(p.contrato_expirado_sem_assinatura) === 1 &&
+        Boolean(String(p.contrato || '').trim()) &&
+        !sitsJaReenviadasOuAssinadas.includes(sitNorm) &&
+        !contratoJaEstaAssinadoServer(p)
+      ) {
+        const dtAntBr = fmtIsoBr(p.contrato_expirado_periodo_anterior || p.periodo_inicio);
+        const numCtrFmt = String(p.contrato || '').padStart(2, '0');
+        pushItem({
+          id_unico: `com_exp_${p.id}`,
+          setor: 'comercial',
+          setor_label: 'Comercial',
+          subtipo: 'comercial_contrato',
+          tela_origem: 'Comercial → Contratos',
+          responsavel_nome: infoResp.nome,
+          responsavel_foto_url: infoResp.foto_url,
+          cliente_nome: p.cliente_nome || '',
+          cliente_grupo: resolverGrupoCli(p.cliente_nome),
+          titulo: `Contrato Nº ${numCtrFmt}${p.tipo ? ' - ' + p.tipo : ''}`,
+          urgencia_badge: `⚠️ DATA DE INÍCIO EXPIROU SEM ASSINATURA (${dtAntBr})`,
+          urgencia_cor: 'vermelho',
+          subtitulo: `Condição de Pagamento: ${p.condicao_pagamento || '—'} - Período Início: ${fmtIsoBr(p.periodo_inicio)}`,
+          detalhe_direita: '⚠️ Link cancelado — atualize o Período Início para reenviar ou cancele',
+          justificada_ativa: liberadoPor1HoraAtivo,
+          justificativa_motivo: justifAtual ? (String(justifAtual.motivo || '').trim() || 'Adiado por 1h') : '',
+          justificativa_texto: justifAtual ? String(justifAtual.justificativa || '') : '',
+          liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : '',
+          qtd_adiamentos: qtdAdiam,
+          acao_label: 'Abrir Contrato e Atualizar Período',
+          acao_tipo: 'abrir_pendencia_comercial',
+          acao_payload: { id: Number(p.id), categoria: 'contrato', temOsJaCriada: false }
+        }, ehGestorComercial || souDono, true);
+        continue;
+      }
+
+      let categoriaItem = '';
+      let contratoBaseRef = null;
+      if (tUp === 'ADITIVO') {
+        if (!['PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'APROVADA', 'APROVADO'].includes(faseNorm)) continue;
+        const vincId = Number(p.contrato_vinculado_id || 0);
+        const vincNum = String(p.contrato_vinculado || '').trim().replace(/^0+/, '').toUpperCase();
+        contratoBaseRef = (vincId && mapContratosPorId.get(vincId)) || (vincNum && mapContratosPorNum.get(vincNum)) || null;
+        if (!contratoBaseRef) continue;
+        const numOsBase = String(contratoBaseRef.numero_os || '').trim();
+        const stOsBase = String(contratoBaseRef.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+        if (!numOsBase || ['', 'OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsBase)) continue;
+        categoriaItem = 'aditivo';
+      } else if (tUp === 'VENDA' || tUp === 'VENDAS') {
+        if (!(assinafyOk || faseNorm === 'PROPOSTA ASSINADA' || sitNorm === 'CONTRATO ASSINADO')) continue;
+        categoriaItem = p.contrato ? 'contrato' : 'proposta';
+      } else if (tUp === 'AVARIA' || tUp === 'AVARIAS') {
+        continue;
+      } else {
+        if (!['CONTRATO ASSINADO', 'CONTRATO DIGITAL ASSINADO', 'ADITIVO ADICIONADO', 'NAO ASSINA CONTRATO - ENTREGA LIBERADA'].includes(sitNorm)) continue;
+        categoriaItem = 'contrato';
+      }
+
+      const jaEnviadaLogistica = osComercialEfetivamenteEnviadaLogisticaServer(p);
+      const anexosItem = mapAnexosCtr.get(Number(p.id)) || [];
+      const infoPix = avaliarComprovantePagamentoObrigatorioServer(p, anexosItem, hojeIso);
+      const faltaComprovantePix = Boolean(infoPix.exige && !infoPix.ok && infoPix.temAlgumVencido);
+      const faltaEnviarOs = !jaEnviadaLogistica;
+      if (!faltaComprovantePix && !faltaEnviarOs) continue;
+
+      const rawDataAssin = String(p.contrato_assinado_liberado_em || p.contrato_fisico_assinado_em || p.assinafy_signed_at || p.aprovado_em || p.data_cadastro || p.atualizado_em || hojeIso).trim().slice(0, 10);
+      if (!faltaComprovantePix && /^\d{4}-\d{2}-\d{2}$/.test(rawDataAssin) && rawDataAssin > hojeIso) continue;
+
+      const tsAssinLib = Number(p.contrato_assinado_liberado_ts || 0);
+      const emTolerancia20Min = Boolean(tsAssinLib > 0 && (agoraEpochMs - tsAssinLib) >= 0 && (agoraEpochMs - tsAssinLib) < (20 * 60 * 1000));
+      const assinadoDiaAnterior = /^\d{4}-\d{2}-\d{2}$/.test(rawDataAssin) && rawDataAssin < hojeIso;
+      const inicioHojeAmanhaOuAtrasado = infoPix.diasAteInicio !== null && infoPix.diasAteInicio <= 1;
+      const inicioFimSemanaOuSegunda = Boolean(
+        (diaSemanaBr === 5 && infoPix.diasAteInicio !== null && infoPix.diasAteInicio >= 1 && infoPix.diasAteInicio <= 3) ||
+        (diaSemanaBr === 6 && infoPix.diasAteInicio !== null && infoPix.diasAteInicio >= 1 && infoPix.diasAteInicio <= 2)
+      );
+      const bloqueioDesdeManha = faltaComprovantePix ? true : Boolean(inicioHojeAmanhaOuAtrasado || inicioFimSemanaOuSegunda || assinadoDiaAnterior);
+      const ativoParaAtendente = !emTolerancia20Min && (liberadoPor1HoraAtivo || emJanelaFechamentoPadrao || (bloqueioDesdeManha && emExpedienteCobrancaAntecipada));
+
+      const numOsAtual = String(p.numero_os || '').trim();
+      const stOsAtualNorm = String(p.status_os || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const osAtivaExiste = Boolean(numOsAtual) && !['OS ESTORNADA', 'ESTORNADA', 'CANCELADA'].includes(stOsAtualNorm);
+      const osEmElaboracaoNaoEnviada = osAtivaExiste && !jaEnviadaLogistica;
+
+      const diasIni = infoPix.diasAteInicio;
+      let urgBadge = '';
+      if (diasIni !== null && diasIni < 0) {
+        const dAbs = Math.abs(diasIni);
+        urgBadge = `🚨 INÍCIO ATRASADO HÁ ${dAbs} ${dAbs === 1 ? 'DIA' : 'DIAS'} (${fmtIsoBr(p.periodo_inicio)})`;
+      } else if (diasIni === 0) {
+        urgBadge = `🚨 INÍCIO É HOJE (${fmtIsoBr(p.periodo_inicio)})`;
+      } else if (inicioFimSemanaOuSegunda) {
+        urgBadge = `⚠️ INÍCIO NO FIM DE SEMANA / SEGUNDA (${fmtIsoBr(p.periodo_inicio)})`;
+      } else if (diasIni === 1) {
+        urgBadge = `⚠️ INÍCIO AMANHÃ (${fmtIsoBr(p.periodo_inicio)})`;
+      }
+
+      const numCtrRef = String(p.contrato || (contratoBaseRef ? contratoBaseRef.contrato : '') || '').trim();
+      const rotuloDoc = categoriaItem === 'aditivo'
+        ? `Aditivo Nº ${String(p.codigo || p.id).padStart(2, '0')}${numCtrRef ? ' - Contrato Nº ' + numCtrRef.padStart(2, '0') : ''}`
+        : (numCtrRef
+            ? `Contrato Nº ${numCtrRef.padStart(2, '0')}${p.tipo ? ' - ' + p.tipo : ''}`
+            : `Proposta Nº ${String(p.codigo || p.id).padStart(2, '0')}${p.tipo ? ' - ' + p.tipo : ''}`);
+
+      const detDireita = faltaComprovantePix
+        ? `⚠️ Comprovante PIX Vencido (${infoPix.qtdAnexada}/${infoPix.qtdExigida} anexado)`
+        : (osEmElaboracaoNaoEnviada
+            ? `⏳ OS Nº ${numOsAtual} gerada mas ainda EM ELABORAÇÃO (não enviada à Logística)`
+            : '🚨 Assinado sem OS gerada e enviada para a Logística');
+
+      const lblBtn = faltaComprovantePix
+        ? 'Abrir e Anexar Comprovante PIX'
+        : (osEmElaboracaoNaoEnviada
+            ? `Abrir OS Nº ${numOsAtual} e Enviar para a Logística`
+            : 'Abrir Agora para Gerar e Enviar OS');
+
+      const telaOrig = faltaComprovantePix
+        ? (categoriaItem === 'contrato' ? 'Comercial → Contratos' : 'Comercial → Proposta')
+        : (osEmElaboracaoNaoEnviada ? 'Comercial → OS' : (categoriaItem === 'contrato' ? 'Comercial → Contratos' : 'Comercial → Proposta'));
+
+      pushItem({
+        id_unico: `com_op_${p.id}`,
+        setor: 'comercial',
+        setor_label: 'Comercial',
+        subtipo: 'comercial_contrato',
+        tela_origem: telaOrig,
+        responsavel_nome: infoResp.nome,
+        responsavel_foto_url: infoResp.foto_url,
+        cliente_nome: p.cliente_nome || '',
+        cliente_grupo: resolverGrupoCli(p.cliente_nome),
+        titulo: rotuloDoc,
+        urgencia_badge: urgBadge,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Condição de Pagamento: ${p.condicao_pagamento || '—'} - Período Início: ${fmtIsoBr(p.periodo_inicio)}`,
+        detalhe_direita: detDireita,
+        justificada_ativa: liberadoPor1HoraAtivo,
+        justificativa_motivo: justifAtual ? (String(justifAtual.motivo || '').trim() || (faltaComprovantePix ? 'Aguardando comprovante PIX do cliente' : 'Aguardando informações da OS')) : '',
+        justificativa_texto: justifAtual ? String(justifAtual.justificativa || '') : '',
+        liberado_ate_br: justifAtual ? String(justifAtual.liberado_ate_br || '') : '',
+        qtd_adiamentos: qtdAdiam,
+        acao_label: lblBtn,
+        acao_tipo: 'abrir_pendencia_comercial',
+        acao_payload: { id: Number(p.id), categoria: categoriaItem, temOsJaCriada: osEmElaboracaoNaoEnviada }
+      }, ehGestorComercial || (souDono && ativoParaAtendente), true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 3) PROCESSOS — SAC (Aguardando Setores p/ atribuído na hora; Gestor só quando atrasar)
+    // ════════════════════════════════════════════════════════════════════════
+    const SAC_SLAS_HORAS = {
+      manutencao: 36, avaria_funcional: 48, avaria_nao_funcional: 36,
+      entrega: 48, retirada: 48, contrato: 48, furto: 24,
+      visita_tecnica: 48, credenciamento: 48, tipo_teste: (2 / 60)
+    };
+    const normDateSac = (str) => {
+      if (!str || typeof str !== 'string') return str;
+      let s = str.replace(' ', 'T');
+      if (s.length === 19 && !s.endsWith('Z')) s += 'Z';
+      return s;
+    };
+    const businessMsBetweenBrt = (startMs, endMs) => {
+      const WS = 8, WE = 17, OFFSET = 3 * 3600000;
+      if (!startMs || !endMs || startMs >= endMs) return 0;
+      let total = 0;
+      let cur = new Date(startMs - OFFSET);
+      const fim = new Date(endMs - OFFSET);
+      let g = 0;
+      while (cur < fim && ++g < 2000) {
+        const dow = cur.getUTCDay(), h = cur.getUTCHours();
+        if (dow === 0 || dow === 6) {
+          const n = new Date(cur);
+          n.setUTCDate(n.getUTCDate() + (dow === 6 ? 2 : 1));
+          n.setUTCHours(WS, 0, 0, 0);
+          cur = n;
+          continue;
+        }
+        if (h < WS) { cur = new Date(cur); cur.setUTCHours(WS, 0, 0, 0); continue; }
+        if (h >= WE) { const n = new Date(cur); n.setUTCDate(n.getUTCDate() + 1); n.setUTCHours(WS, 0, 0, 0); cur = n; continue; }
+        const eod = new Date(cur); eod.setUTCHours(WE, 0, 0, 0);
+        const pe = new Date(Math.min(eod.getTime(), fim.getTime()));
+        total += pe.getTime() - cur.getTime();
+        cur = eod;
+      }
+      return total;
+    };
+    const sacEstaAtrasado = (r, timelineArr) => {
+      const stageLow = String(r.stage || '').trim().toLowerCase();
+      if (r.follow_up_deadline && stageLow === 'execucao') {
+        const p = new Date(r.follow_up_deadline).getTime();
+        if (!isNaN(p) && p < agoraEpochMs) return { atrasado: true, motivo: 'Prazo de Acompanhamento vencido' };
+      }
+      if (r.aguard_deadline && stageLow === 'aguardando_setores') {
+        const p = new Date(r.aguard_deadline).getTime();
+        if (!isNaN(p) && p < agoraEpochMs) return { atrasado: true, motivo: 'Prazo de Aguard. Setores vencido' };
+      }
+      const slaHoras = SAC_SLAS_HORAS[r.type_key];
+      if (!slaHoras) return { atrasado: false, motivo: '' };
+      const opened = new Date(normDateSac(r.open_date || r.created_at)).getTime();
+      if (isNaN(opened)) return { atrasado: false, motivo: '' };
+      if (r.type_key === 'credenciamento' && r.os_date) {
+        let dStr = String(r.os_date).split('T')[0].split(' ')[0];
+        if (/^\d{2}\/\d{2}\/\d{4}$/.test(dStr)) { const [dd, mm, yy] = dStr.split('/'); dStr = `${yy}-${mm}-${dd}`; }
+        let dl = new Date(dStr + 'T20:00:00.000Z').getTime();
+        if (!isNaN(dl)) {
+          if (opened > dl) dl += 86400000;
+          if (agoraEpochMs >= dl) return { atrasado: true, motivo: 'SLA de Credenciamento vencido' };
+          return { atrasado: false, motivo: '' };
+        }
+      }
+      if (r.type_key === 'visita_tecnica' && r.os_date) {
+        let dStr = String(r.os_date).split('T')[0].split(' ')[0];
+        if (/^\d{2}\/\d{2}\/\d{4}$/.test(dStr)) { const [dd, mm, yy] = dStr.split('/'); dStr = `${yy}-${mm}-${dd}`; }
+        const dl = new Date(dStr + 'T18:00:00.000Z').getTime() + 86400000;
+        if (!isNaN(dl)) {
+          if (agoraEpochMs >= dl) return { atrasado: true, motivo: 'SLA de Visita Técnica vencido' };
+          return { atrasado: false, motivo: '' };
+        }
+      }
+      let isFrozen = Boolean(r.sla_frozen_at);
+      let fallbackElapsed = null;
+      if (!isFrozen && stageLow === 'execucao' && Array.isArray(timelineArr)) {
+        const log = [...timelineArr].reverse().find(l => l && l.stage === 'execucao');
+        if (log && log.time) {
+          isFrozen = true;
+          fallbackElapsed = new Date(normDateSac(log.time)).getTime() - opened;
+        }
+      }
+      let elapsedMs = businessMsBetweenBrt(opened, agoraEpochMs);
+      if (isFrozen) {
+        if (r.sla_elapsed_ms) elapsedMs = Number(r.sla_elapsed_ms);
+        else if (fallbackElapsed !== null && fallbackElapsed > 0) elapsedMs = businessMsBetweenBrt(opened, opened + fallbackElapsed);
+      }
+      if (elapsedMs >= slaHoras * 3600000) return { atrasado: true, motivo: 'SLA vencido' };
+      return { atrasado: false, motivo: '' };
+    };
+
+    const euSouGestorSacSla = euEstouNoQuadro('sac_sla_vencido');
+    const respPadraoSac = obterPrimeiroResponsavelQuadro('sac_sla_vencido', 'Equipe SAC');
+
+    for (const r of sacRows) {
+      let logTask = null, comTask = null, finTask = null, timelineArr = [];
+      try { logTask = r.logistics_task ? JSON.parse(r.logistics_task) : null; } catch (_) {}
+      try { comTask = r.commercial_task ? JSON.parse(r.commercial_task) : null; } catch (_) {}
+      try { finTask = r.financial_task ? JSON.parse(r.financial_task) : null; } catch (_) {}
+      try { timelineArr = r.timeline ? JSON.parse(r.timeline) : []; } catch (_) {}
+
+      const stageLow = String(r.stage || '').trim().toLowerCase();
+      const tasksAtivas = [
+        logTask && logTask.assignedTo && !logTask.isCompleted ? Object.assign({ setorNome: 'Logística' }, logTask) : null,
+        comTask && comTask.assignedTo && !comTask.isCompleted ? Object.assign({ setorNome: 'Comercial' }, comTask) : null,
+        finTask && finTask.assignedTo && !finTask.isCompleted ? Object.assign({ setorNome: 'Financeiro' }, finTask) : null
+      ].filter(Boolean);
+
+      const taskEhMinha = (t) => {
+        const aRaw = String(t.assignedTo || '').trim();
+        const nRaw = String(t.assignedToName || '').trim();
+        if (myUserId && /^\d+$/.test(aRaw) && Number(aRaw) === myUserId) return true;
+        if (myColabId && /^\d+$/.test(aRaw) && Number(aRaw) === myColabId) return true;
+        if (aRaw && (meusNomesNorm.has(normTxt(aRaw)) || meusNomesNorm.has(normExato(aRaw)))) return true;
+        if (nRaw && (meusNomesNorm.has(normTxt(nRaw)) || meusNomesNorm.has(normExato(nRaw)))) return true;
+        return false;
+      };
+      const souAtribuidoNesteSac = tasksAtivas.some(taskEhMinha);
+      const infoAtraso = sacEstaAtrasado(r, timelineArr);
+
+      // Verificar se o usuário logado é gestor do setor atribuído (para ver apenas quando atrasar)
+      const gestorSetorRaw = (logTask && logTask.gestorSetor) || (comTask && comTask.gestorSetor) || (finTask && finTask.gestorSetor) || '';
+      const souGestorDoSetorSac = Boolean(
+        euSouGestorSacSla ||
+        (gestorSetorRaw && (meusNomesNorm.has(normTxt(gestorSetorRaw)) || meusNomesNorm.has(normExato(gestorSetorRaw))))
+      );
+
+      // Regra:
+      // - Usuário atribuído vê IMEDIATAMENTE quando o SAC estiver em 'aguardando_setores' (mesmo antes de vencer), ou se estiver atrasado atribuído a ele.
+      // - Gestor vê APENAS quando atrasar.
+      const visivelParaAtribuido = souAtribuidoNesteSac && (stageLow === 'aguardando_setores' || infoAtraso.atrasado);
+      const visivelParaGestor = !visivelParaAtribuido && souGestorDoSetorSac && infoAtraso.atrasado;
+      const entraNaEmpresa = (stageLow === 'aguardando_setores' && tasksAtivas.length > 0) || infoAtraso.atrasado;
+
+      if (!entraNaEmpresa && !visivelParaAtribuido && !visivelParaGestor) continue;
+
+      const primTask = tasksAtivas.find(taskEhMinha) || tasksAtivas[0] || null;
+      let respNomeSac = primTask ? (primTask.assignedToName || primTask.assignedTo || 'Responsável') : respPadraoSac.nome;
+      let respFotoSac = (primTask && primTask.assignedToPhoto) ? primTask.assignedToPhoto : '';
+      if (!respFotoSac && primTask) {
+        const infoR = resolverRespComercial(respNomeSac);
+        respNomeSac = infoR.nome;
+        respFotoSac = infoR.foto_url;
+      } else if (!primTask) {
+        respFotoSac = respPadraoSac.foto_url;
+      }
+
+      const protoFmt = String(r.protocol || '').padStart(4, '0');
+      const urgSac = infoAtraso.atrasado
+        ? `🚨 ${infoAtraso.motivo.toUpperCase()}`
+        : '⏳ AGUARDANDO RESPOSTA DO SETOR';
+
+      pushItem({
+        id_unico: `sac_${r.id}`,
+        setor: 'sac',
+        setor_label: 'SAC',
+        subtipo: 'sac_chamado',
+        tela_origem: 'Processos → SAC',
+        responsavel_nome: respNomeSac,
+        responsavel_foto_url: respFotoSac,
+        cliente_nome: r.client_name || '',
+        cliente_grupo: resolverGrupoCli(r.client_name),
+        titulo: `SAC Nº ${protoFmt}${r.type_key ? ' · ' + String(r.type_key).replace(/_/g, ' ').toUpperCase() : ''}`,
+        urgencia_badge: urgSac,
+        urgencia_cor: 'vermelho',
+        subtitulo: `${primTask ? 'Setor aguardado: ' + primTask.setorNome + ' · ' : ''}Coluna: ${stageLow === 'aguardando_setores' ? 'Aguard. Setores' : (r.stage || '—')}${r.os_number ? ' · OS: ' + r.os_number : ''}`,
+        detalhe_direita: infoAtraso.atrasado ? infoAtraso.motivo : 'Aguardando resposta no chamado',
+        justificada_ativa: false,
+        acao_label: `Abrir SAC Nº ${protoFmt}`,
+        acao_tipo: 'abrir_sac',
+        acao_payload: { id: String(r.id), protocol: protoFmt }
+      }, visivelParaAtribuido || visivelParaGestor, entraNaEmpresa);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 4) ADMINISTRATIVO — LICENÇAS (Vencidas + Sem PDF + A vencer em 30d / 5d Outras)
+    // ════════════════════════════════════════════════════════════════════════
+    const CATALOGO_LICENCAS_BARRA = {
+      'america-rental': {
+        label: 'América Rental',
+        docs: ['PCMSO', 'PRG', 'CLI - Alvará', 'AVCB', 'CADRI', 'Cartão de CNPJ', 'CND Estadual', 'CND Federal', 'CND Municipal', 'CND Trabalhista', 'CTF IBAMA', 'Inscrição Estadual', 'Inscrição Municipal', 'LO - CETESB', 'LTCAT']
+      },
+      'attend-ambiental': {
+        label: 'Attend Ambiental',
+        docs: ['CLI - Alvará', 'AVCB', 'CADRI', 'Cartão CNPJ', 'CTF IBAMA', 'Declaração de Contrato', 'LI - Licença de Instalação', 'LO - CETESB', 'Laudo de Monitoramento']
+      },
+      'brk': {
+        label: 'BRK',
+        docs: ['CLI - Alvará', 'AVCB', 'CADRI', 'Cartão CNPJ', 'Contrato', 'CTF IBAMA', 'LO - CETESB']
+      },
+      'outras-licencas': {
+        label: 'Outras Licenças',
+        docs: ['Cadastro Mobiliário', 'Cadesp – Inscrição Estadual', 'Consulta optante pelo Simples Nacional', 'CRF – FGTS', 'Certidão de falência', 'Certidão Estadual de Distribuições Criminais', 'Certidão Estadual de Distribuições Cíveis', 'Certidão de Ação Trabalhista em Tramitação', 'CCT Sincoverg', 'CCT Seaac', 'CCT Sincomércio']
+      }
+    };
+    const isDocSemValidadeServer = (emp, nome) => {
+      if (licencaRegraTipo(emp, nome)) return false;
+      const SEM_VAL = ['cnpj', 'inscrição estadual', 'inscricao estadual', 'inscrição municipal', 'inscricao municipal', 'ltcat', 'contrato', 'cct sincoverg', 'cct seaac', 'cct sincomércio', 'cct sincomercio'];
+      const nLow = String(nome || '').toLowerCase();
+      return SEM_VAL.some(s => nLow.includes(s));
+    };
+    const resolverValidadeEfetivaServer = (emp, nome, lic) => {
+      const tipoRegra = licencaRegraTipo(emp, nome);
+      const inicioMes = hojeIso.slice(0, 7) + '-01';
+      const dia20Mes = hojeIso.slice(0, 7) + '-20';
+      const temArq = Boolean(lic && (lic.file_name || lic.file_path || lic.r2_key));
+      const updatedIso = (temArq && lic && lic.updated_at) ? String(lic.updated_at).slice(0, 10) : '';
+      if (tipoRegra === 'dia_01') {
+        if (lic && lic.validade && lic.validade > hojeIso && updatedIso >= inicioMes) return lic.validade;
+        return (lic && lic.validade && lic.validade <= hojeIso) ? lic.validade : inicioMes;
+      }
+      if (tipoRegra === 'dia_20') {
+        if (lic && lic.validade) {
+          if (hojeIso >= dia20Mes && (!updatedIso || updatedIso < dia20Mes) && lic.validade > hojeIso) return dia20Mes;
+          return lic.validade;
+        }
+        return dia20Mes;
+      }
+      if (tipoRegra === '90_dias') {
+        if (lic && lic.validade) return lic.validade;
+        const nNorm = licencaNormNome(nome);
+        if (nNorm.includes('falencia')) return '2026-12-16';
+        if (nNorm.includes('distribuicoes criminais')) return '2026-12-11';
+        if (nNorm.includes('distribuicoes civeis')) return '2026-10-30';
+        if (nNorm.includes('acao trabalhista')) return '2026-12-10';
+        return null;
+      }
+      return lic ? (lic.validade || null) : null;
+    };
+
+    const mapLicRow = new Map();
+    licencasRows.forEach(l => {
+      const k = `${String(l.empresa || '').trim().toLowerCase()}|${licencaChaveNome(l.nome)}`;
+      mapLicRow.set(k, l);
+    });
+    const mapLicEmail = new Map();
+    licEmailsNotifRows.forEach(r => {
+      const k = `${String(r.empresa || '').trim().toLowerCase()}|${licencaChaveNome(r.nome)}`;
+      mapLicEmail.set(k, String(r.email || '').trim());
+    });
+
+    for (const [empKey, cfgEmp] of Object.entries(CATALOGO_LICENCAS_BARRA)) {
+      const limiteDiasAviso = empKey === 'outras-licencas' ? 5 : 30;
+      for (const docNome of cfgEmp.docs) {
+        const chaveDoc = `${empKey}|${licencaChaveNome(docNome)}`;
+        const lic = mapLicRow.get(chaveDoc) || null;
+        const temPdf = Boolean(lic && (lic.file_name || lic.file_path || lic.r2_key));
+        const semVal = isDocSemValidadeServer(empKey, docNome);
+        const valEfetiva = semVal ? null : resolverValidadeEfetivaServer(empKey, docNome, lic);
+        const diasAteVenc = valEfetiva ? calcularDiasAteIso(valEfetiva) : null;
+
+        let motivoLic = '';
+        let badgeLic = '';
+        if (!temPdf) {
+          motivoLic = 'Documento sem PDF anexado';
+          badgeLic = '📄 SEM PDF ANEXADO';
+        } else if (!semVal && diasAteVenc !== null && diasAteVenc <= 0) {
+          motivoLic = diasAteVenc === 0 ? `Vence HOJE (${fmtIsoBr(valEfetiva)})` : `Vencida há ${Math.abs(diasAteVenc)} dia(s) (${fmtIsoBr(valEfetiva)})`;
+          badgeLic = diasAteVenc === 0 ? `🚨 VENCE HOJE (${fmtIsoBr(valEfetiva)})` : `🚨 VENCIDA HÁ ${Math.abs(diasAteVenc)} DIA(S)`;
+        } else if (!semVal && diasAteVenc !== null && diasAteVenc <= limiteDiasAviso) {
+          motivoLic = `Vence em ${diasAteVenc} dia(s) (${fmtIsoBr(valEfetiva)})`;
+          badgeLic = `⚠️ VENCE EM ${diasAteVenc} DIA(S) (${fmtIsoBr(valEfetiva)})`;
+        } else {
+          continue;
+        }
+
+        const rawEmailNotif = mapLicEmail.get(chaveDoc) || '';
+        const listaEmailsLic = licencaNormalizarEmails(rawEmailNotif);
+        const ehMeuEmailLic = listaEmailsLic.some(em => meusEmailsSet.has(em));
+
+        let respNomeLic = listaEmailsLic.length ? listaEmailsLic.join('; ') : 'Sem e-mail Notifica cadastrado';
+        let respFotoLic = '';
+        for (const em of listaEmailsLic) {
+          const dono = mapEmailCorpDonos.get(em);
+          if (dono && dono.colab) {
+            respNomeLic = `${dono.colab.nome_completo} (${em})`;
+            respFotoLic = fotoDeColab(dono.colab);
+            break;
+          }
+        }
+
+        pushItem({
+          id_unico: `lic_${empKey}_${licencaNormNome(docNome).replace(/[^a-z0-9]+/g, '_')}`,
+          setor: 'licencas',
+          setor_label: 'Licenças',
+          subtipo: 'licenca_pendente',
+          tela_origem: `Administrativo → Licenças (${cfgEmp.label})`,
+          responsavel_nome: respNomeLic,
+          responsavel_foto_url: respFotoLic,
+          titulo: `${docNome} — ${cfgEmp.label}`,
+          urgencia_badge: badgeLic,
+          urgencia_cor: 'vermelho',
+          subtitulo: `Notifica: ${listaEmailsLic.length ? listaEmailsLic.join('; ') : 'Não configurado'}${valEfetiva ? ' · Validade: ' + fmtIsoBr(valEfetiva) : ''}`,
+          detalhe_direita: motivoLic,
+          justificada_ativa: false,
+          acao_label: 'Abrir Licenças',
+          acao_tipo: 'abrir_licencas',
+          acao_payload: { empresa: empKey, nome: docNome }
+        }, ehMeuEmailLic, true);
+      }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 5) RH / LOGÍSTICA — CANDIDATOS (Aguardando Data | Respondido | Teste Finalizado)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoCandAguardData = euEstouNoQuadro('candidatos_aguardando_data_teste');
+    const euVejoCandRh = euEstouNoQuadro('testes_candidatos');
+    const respCandAguard = obterPrimeiroResponsavelQuadro('candidatos_aguardando_data_teste', 'Responsável Data de Teste');
+    const respCandRh = obterPrimeiroResponsavelQuadro('testes_candidatos', 'RH — Candidatos');
+
+    for (const cand of candidatosRows) {
+      const stCand = String(cand.status || '').trim();
+      const ehAguard = stCand === 'Aguardando Data';
+      const ehResp = stCand === 'Respondido';
+      const ehFin = stCand === 'Teste Finalizado';
+      if (!ehAguard && !ehResp && !ehFin) continue;
+
+      const paraMim = ehAguard ? euVejoCandAguardData : euVejoCandRh;
+      const respInfo = ehAguard ? respCandAguard : respCandRh;
+      const badgeCand = ehAguard
+        ? '⏳ AGUARDANDO DATA DE TESTE'
+        : (ehResp ? '📋 DATA RESPONDIDA — VALIDAR RH' : '✅ TESTE FINALIZADO — APROVAR / REPROVAR');
+      const detCand = ehAguard
+        ? 'Definir datas disponíveis para os dias de teste'
+        : (ehResp ? 'Validar data escolhida e confirmar agendamento' : 'Avaliações concluídas aguardando decisão final');
+
+      pushItem({
+        id_unico: `cand_${cand.id}`,
+        setor: 'candidatos',
+        setor_label: 'Candidatos',
+        subtipo: 'candidato_teste',
+        tela_origem: 'RH → Candidatos',
+        responsavel_nome: respInfo.nome,
+        responsavel_foto_url: respInfo.foto_url,
+        titulo: `${cand.nome || 'Candidato'}${cand.tipo ? ' — ' + cand.tipo : ''}`,
+        urgencia_badge: badgeCand,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Coluna atual: ${stCand}${cand.data_teste_1 ? ' · 1º Dia: ' + fmtIsoBr(cand.data_teste_1) : ''}`,
+        detalhe_direita: detCand,
+        justificada_ativa: false,
+        acao_label: 'Abrir Candidato',
+        acao_tipo: 'abrir_candidato',
+        acao_payload: { id: Number(cand.id) }
+      }, paraMim, true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 6) LOGÍSTICA — CRLV VENCIDO (crlv_vencidos)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoCrlv = euEstouNoQuadro('crlv_vencidos');
+    const respCrlv = obterPrimeiroResponsavelQuadro('crlv_vencidos', 'Logística — Frota');
+    const hojeDataLocal = new Date(Number(hojeIso.slice(0, 4)), Number(hojeIso.slice(5, 7)) - 1, Number(hojeIso.slice(8, 10)), 0, 0, 0, 0);
+    const mapaMesVenc = { '1': 7, '2': 7, '3': 8, '4': 8, '5': 9, '6': 9, '7': 10, '8': 10, '9': 11, '0': 12 };
+    const mapaMesVencCaminhao = { '1': 9, '2': 9, '3': 10, '4': 10, '5': 10, '6': 11, '7': 11, '8': 11, '9': 12, '0': 12 };
+    const nomesMeses = ['', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+
+    for (const v of veiculosRows) {
+      const pPlaca = String(v.placa || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+      if (!pPlaca) continue;
+      const last = pPlaca[pPlaca.length - 1];
+      const tipoNorm = normTxt(v.tipo_veiculo || '');
+      const ehCaminhao = /^caminh[^o]/.test(tipoNorm);
+      const mesVenc = (ehCaminhao ? mapaMesVencCaminhao[last] : mapaMesVenc[last]) || null;
+      const exAno = parseInt(v.exercicio, 10);
+      if (!mesVenc || !exAno) continue;
+      const anoVenc = exAno + 1;
+      const dtVenc = new Date(anoVenc, mesVenc, 0, 0, 0, 0, 0);
+      if (hojeDataLocal.getTime() > dtVenc.getTime()) {
+        pushItem({
+          id_unico: `crlv_${v.id}`,
+          setor: 'logistica',
+          setor_label: 'Logística',
+          subtipo: 'crlv_vencido',
+          tela_origem: 'Logística → Frota (CRLV)',
+          responsavel_nome: respCrlv.nome,
+          responsavel_foto_url: respCrlv.foto_url,
+          titulo: `Placa ${v.placa} — ${v.marca_modelo_versao || v.tipo_veiculo || 'Veículo'}`,
+          urgencia_badge: `🚨 CRLV VENCIDO (${nomesMeses[mesVenc]}/${anoVenc})`,
+          urgencia_cor: 'vermelho',
+          subtitulo: `Exercício atual: ${v.exercicio} · Tipo: ${v.tipo_veiculo || '—'}`,
+          detalhe_direita: 'Anexar CRLV atualizado na tela de Frota',
+          justificada_ativa: false,
+          acao_label: 'Abrir Frota',
+          acao_tipo: 'navegar_tela',
+          acao_payload: { target: 'logistica-frota' }
+        }, euVejoCrlv, true);
+      }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 7) LOGÍSTICA — MULTAS PRÓXIMAS DO PRAZO LIMITE (<= 10 dias) (nova_multa_monaco)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoMultas = euEstouNoQuadro('nova_multa_monaco');
+    const respMultas = obterPrimeiroResponsavelQuadro('nova_multa_monaco', 'Logística — Multas');
+    const STATUS_MULTAS_TRATADAS = new Set([
+      'indicado', 'id. deferida', 'id. indeferida', 'recorrida', 'rec. deferida', 'rec. indeferida',
+      'antiga', 'nao se aplica', 'conferido', 'verificar erro', 'ex colaborador', 'cobrada - pz. perdido'
+    ]);
+    for (const ml of multasRows) {
+      if (/\bnic\b/i.test(String(ml.motivo || ''))) continue;
+      const stNorm = normTxt(ml.status || '');
+      if (stNorm && STATUS_MULTAS_TRATADAS.has(stNorm)) continue;
+      const diasLim = calcularDiasAteIso(ml.data_limite);
+      if (diasLim === null || diasLim > 10) continue;
+
+      const badgeMulta = diasLim < 0
+        ? `🚨 PRAZO VENCIDO HÁ ${Math.abs(diasLim)} DIA(S) (${fmtIsoBr(ml.data_limite)})`
+        : (diasLim === 0 ? `🚨 PRAZO LIMITE É HOJE (${fmtIsoBr(ml.data_limite)})` : `⚠️ PRAZO EM ${diasLim} DIA(S) (${fmtIsoBr(ml.data_limite)})`);
+
+      pushItem({
+        id_unico: `multa_${ml.id}`,
+        setor: 'logistica',
+        setor_label: 'Logística',
+        subtipo: 'multa_prazo',
+        tela_origem: 'Logística → Multas',
+        responsavel_nome: respMultas.nome,
+        responsavel_foto_url: respMultas.foto_url,
+        titulo: `AIT ${ml.numero_ait || '#' + ml.id} · Placa ${ml.placa || '—'}`,
+        urgencia_badge: badgeMulta,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Status: ${ml.status || 'Conferência'}${ml.motivo ? ' · Infração: ' + ml.motivo : ''}${(ml.motorista_nome_colab || ml.motorista_nome) ? ' · Condutor: ' + (ml.motorista_nome_colab || ml.motorista_nome) : ''}`,
+        detalhe_direita: 'Pendente de indicação de condutor / recurso',
+        justificada_ativa: false,
+        acao_label: 'Abrir Multas',
+        acao_tipo: 'navegar_tela',
+        acao_payload: { target: 'logistica-multas' }
+      }, euVejoMultas, true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 8) LOGÍSTICA — CREDENCIAMENTOS PENDENTES (nova_solicitacao_credenciamento)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoCred = euEstouNoQuadro('nova_solicitacao_credenciamento');
+    const respCred = obterPrimeiroResponsavelQuadro('nova_solicitacao_credenciamento', 'Logística — Credenciamento');
+    for (const cr of credRows) {
+      const diasLimCred = cr.data_limite_envio ? calcularDiasAteIso(cr.data_limite_envio) : null;
+      const badgeCred = diasLimCred !== null && diasLimCred < 0
+        ? `🚨 ATRASADO (${fmtIsoBr(cr.data_limite_envio)})`
+        : (diasLimCred === 0 ? `🚨 ENVIAR HOJE (${fmtIsoBr(cr.data_limite_envio)})` : '🪪 AGUARDANDO ENVIO DE CREDENCIAMENTO');
+      pushItem({
+        id_unico: `cred_${cr.id}`,
+        setor: 'logistica',
+        setor_label: 'Logística',
+        subtipo: 'credenciamento_pendente',
+        tela_origem: 'Logística → Credenciamento',
+        responsavel_nome: respCred.nome,
+        responsavel_foto_url: respCred.foto_url,
+        cliente_nome: cr.cliente_nome || '',
+        cliente_grupo: resolverGrupoCli(cr.cliente_nome),
+        titulo: `Credenciamento${cr.os ? ' · OS ' + cr.os : ''}`,
+        urgencia_badge: badgeCred,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Solicitado por: ${cr.sol_nome || cr.sol_username || 'Comercial'}${cr.data_limite_envio ? ' · Data Limite: ' + fmtIsoBr(cr.data_limite_envio) : ''}`,
+        detalhe_direita: 'Aguardando seleção e envio da documentação',
+        justificada_ativa: false,
+        acao_label: 'Abrir Credenciamento',
+        acao_tipo: 'navegar_tela',
+        acao_payload: { target: 'logistica-credenciamento' }
+      }, euVejoCred, true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 9) LOGÍSTICA — COLABORADORES SEM EQUIPE (novo_colaborador_equipe)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoEquipe = euEstouNoQuadro('novo_colaborador_equipe');
+    const respEquipe = obterPrimeiroResponsavelQuadro('novo_colaborador_equipe', 'Logística — Equipes');
+    for (const col of semEquipeRows) {
+      pushItem({
+        id_unico: `equipe_sem_${col.id}`,
+        setor: 'logistica',
+        setor_label: 'Logística',
+        subtipo: 'colaborador_sem_equipe',
+        tela_origem: 'Logística → Equipes',
+        responsavel_nome: respEquipe.nome,
+        responsavel_foto_url: respEquipe.foto_url,
+        titulo: `${col.nome_completo || 'Colaborador'} — ${col.cargo || col.departamento || 'Operacional'}`,
+        urgencia_badge: '👥 AGUARDANDO DISTRIBUIÇÃO EM EQUIPE',
+        urgencia_cor: 'vermelho',
+        subtitulo: `Departamento: ${col.departamento || 'Operacional'}${col.data_admissao ? ' · Admissão: ' + fmtIsoBr(col.data_admissao) : ''}`,
+        detalhe_direita: 'Colaborador ativo sem equipe vinculada',
+        justificada_ativa: false,
+        acao_label: 'Abrir Equipes',
+        acao_tipo: 'navegar_tela',
+        acao_payload: { target: 'logistica-equipes' }
+      }, euVejoEquipe, true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 10) RH / GESTÃO — CONTRATO DE EXPERIÊNCIA (45 e 90 dias vencendo em <= 3 dias)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoExpRh = euEstouNoQuadro('formulario_experiencia');
+    const mapUltimoFormExp = new Map();
+    expFormsRows.forEach(ef => {
+      const cid = Number(ef.colaborador_id);
+      if (!mapUltimoFormExp.has(cid)) mapUltimoFormExp.set(cid, ef);
+    });
+    const mapDeptoPorNome = new Map();
+    deptosDb.forEach(d => mapDeptoPorNome.set(normTxt(d.nome), d));
+
+    for (const c of colabsDb) {
+      if (normTxt(c.status) !== 'ativo' || !c.data_admissao) continue;
+      const prazos = calcPrazoExp(c.data_admissao);
+      if (!prazos) continue;
+      const formExp = mapUltimoFormExp.get(Number(c.id)) || null;
+      const sitForm = normTxt(formExp?.situacao || '');
+      if (sitForm === 'finalizado' || sitForm === 'preenchido' || sitForm === 'concluido') continue;
+
+      const d1 = calcularDiasAteIso(prazos.prazo1_fim);
+      const d2 = calcularDiasAteIso(prazos.prazo2_fim);
+      let cicloLabel = '';
+      let diasExp = null;
+      let dataFimCiclo = '';
+      if (d1 !== null && d1 >= 0 && d1 <= 3) {
+        cicloLabel = '1º Período (45 dias)';
+        diasExp = d1;
+        dataFimCiclo = prazos.prazo1_fim;
+      } else if (d2 !== null && d2 >= 0 && d2 <= 3) {
+        cicloLabel = '2º Período (90 dias)';
+        diasExp = d2;
+        dataFimCiclo = prazos.prazo2_fim;
+      } else {
+        continue;
+      }
+
+      const dRow = mapDeptoPorNome.get(normTxt(c.departamento)) || null;
+      const gestorColab = (dRow && dRow.responsavel_id) ? mapColabPorId.get(Number(dRow.responsavel_id)) : null;
+      const gestorNome = (gestorColab && gestorColab.nome_completo) || (dRow && dRow.responsavel_nome) || 'Gestor do Departamento';
+      const souGestorDesteDepto = Boolean(
+        (gestorColab && myColabRow && Number(gestorColab.id) === Number(myColabRow.id)) ||
+        (dRow && dRow.responsavel_nome && (meusNomesNorm.has(normTxt(dRow.responsavel_nome)) || meusNomesNorm.has(normExato(dRow.responsavel_nome))))
+      );
+
+      pushItem({
+        id_unico: `exp_${c.id}_${cicloLabel.startsWith('1') ? '45' : '90'}`,
+        setor: 'rh',
+        setor_label: 'RH',
+        subtipo: 'experiencia_vencendo',
+        tela_origem: souGestorDesteDepto ? 'Gestão → Avaliação de Experiência' : 'RH → Experiência',
+        responsavel_nome: gestorNome,
+        responsavel_foto_url: fotoDeColab(gestorColab),
+        titulo: `${c.nome_completo} — ${cicloLabel}`,
+        urgencia_badge: diasExp === 0 ? `🚨 VENCE HOJE (${fmtIsoBr(dataFimCiclo)})` : `⚠️ VENCE EM ${diasExp} DIA(S) (${fmtIsoBr(dataFimCiclo)})`,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Cargo: ${c.cargo || '—'} · Depto: ${c.departamento || '—'} · Admissão: ${fmtIsoBr(c.data_admissao)}`,
+        detalhe_direita: 'Avaliação de experiência ainda não finalizada',
+        justificada_ativa: false,
+        acao_label: 'Abrir Experiência',
+        acao_tipo: 'navegar_tela',
+        acao_payload: { target: souGestorDesteDepto ? 'experiencia-gestor' : 'experiencia' }
+      }, souGestorDesteDepto || euVejoExpRh, true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 11) RH — FÉRIAS A VENCER EM <= 60 DIAS DO PRAZO CONCESSIVO SEM AGENDAMENTO
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoFerias = euEstouNoQuadro('ferias_vencer_sem_agendamento');
+    const respFerias = obterPrimeiroResponsavelQuadro('ferias_vencer_sem_agendamento', 'RH — Férias');
+    const parseIso12h = (s) => {
+      if (!s) return null;
+      const d = new Date(String(s).split('T')[0] + 'T12:00:00Z');
+      return isNaN(d.getTime()) ? null : d;
+    };
+    const hoje12h = parseIso12h(hojeIso);
+
+    for (const c of colabsDb) {
+      const stLow = normTxt(c.status);
+      if (stLow.includes('desligad') || stLow.includes('inativ') || !c.data_admissao) continue;
+      const adm = parseIso12h(c.data_admissao);
+      if (!adm || !hoje12h) continue;
+
+      const fIni = parseIso12h(c.ferias_programadas_inicio);
+      const fFim = c.ferias_programadas_fim ? parseIso12h(c.ferias_programadas_fim) : null;
+      // Se está de férias agora, já gozou aguardando novo período, ou já tem férias futuras agendadas → NÃO entra!
+      if (fIni && hoje12h >= fIni && (!fFim || hoje12h <= fFim)) continue;
+      if (fIni && fFim && hoje12h > fFim) continue;
+      if (fIni && fIni > hoje12h) continue;
+
+      const diasTotal = Math.floor((hoje12h.getTime() - adm.getTime()) / 86400000);
+      const anosCompletos = Math.floor(diasTotal / 365);
+      if (anosCompletos < 1) continue;
+
+      const iUlt = anosCompletos - 1;
+      const fimAq = new Date(adm); fimAq.setUTCFullYear(fimAq.getUTCFullYear() + iUlt + 1);
+      const prazoGozo = new Date(fimAq); prazoGozo.setUTCFullYear(prazoGozo.getUTCFullYear() + 1);
+      const diasParaVencer = Math.floor((prazoGozo.getTime() - hoje12h.getTime()) / 86400000);
+      if (diasParaVencer > 60) continue;
+
+      const prazoGozoIso = prazoGozo.toISOString().slice(0, 10);
+      const badgeFerias = diasParaVencer < 0
+        ? `🚨 PRAZO CONCESSIVO VENCIDO HÁ ${Math.abs(diasParaVencer)} DIA(S)`
+        : (diasParaVencer === 0 ? `🚨 PRAZO CONCESSIVO VENCE HOJE (${fmtIsoBr(prazoGozoIso)})` : `⚠️ LIMITE CONCESSIVO EM ${diasParaVencer} DIA(S) (${fmtIsoBr(prazoGozoIso)})`);
+
+      pushItem({
+        id_unico: `ferias_${c.id}`,
+        setor: 'rh',
+        setor_label: 'RH',
+        subtipo: 'ferias_sem_agendamento',
+        tela_origem: 'RH → Férias',
+        responsavel_nome: respFerias.nome,
+        responsavel_foto_url: respFerias.foto_url,
+        titulo: `${c.nome_completo} — ${c.departamento || c.cargo || 'Colaborador'}`,
+        urgencia_badge: badgeFerias,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Prazo limite de concessão: ${fmtIsoBr(prazoGozoIso)} · Sem férias agendadas`,
+        detalhe_direita: 'Agendar férias antes do limite concessivo',
+        justificada_ativa: false,
+        acao_label: 'Abrir Férias',
+        acao_tipo: 'navegar_tela',
+        acao_payload: { target: 'ferias' }
+      }, euVejoFerias, true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 12) COMPRAS / ADMINISTRATIVO — ESTOQUE MÍNIMO (COMPRA E REPOSIÇÃO)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoEstCompra = euEstouNoQuadro('estoque_minimo');
+    const respEstCompra = obterPrimeiroResponsavelQuadro('estoque_minimo', 'Compras — Estoque');
+    for (const it of (estoqueDados.itensCompras || [])) {
+      pushItem({
+        id_unico: `est_compra_${it.produto_id}_${it.endereco_id}`,
+        setor: 'estoque',
+        setor_label: 'Estoque',
+        subtipo: 'estoque_compra',
+        tela_origem: 'Compras → Estoque',
+        responsavel_nome: respEstCompra.nome,
+        responsavel_foto_url: respEstCompra.foto_url,
+        titulo: `${it.produto_nome || 'Produto'}${it.codigo ? ' (' + it.codigo + ')' : ''}`,
+        urgencia_badge: `📦 SALDO ${it.quantidade_atual} / MÍN. ${it.estoque_minimo}`,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Endereço: ${it.endereco_nome || 'Matriz'}${it.categoria ? ' · Categoria: ' + it.categoria : ''}`,
+        detalhe_direita: `Abaixo do mínimo para compra (faltam ${Math.max(1, Number(it.estoque_minimo || 0) - Number(it.quantidade_atual || 0))})`,
+        justificada_ativa: false,
+        acao_label: 'Abrir Estoque Compras',
+        acao_tipo: 'navegar_tela',
+        acao_payload: { target: 'compras-estoque' }
+      }, euVejoEstCompra, true);
+    }
+
+    const euVejoEstRepos = euEstouNoQuadro('estoque_reposicao');
+    const respEstRepos = obterPrimeiroResponsavelQuadro('estoque_reposicao', 'Administrativo — Estoque');
+    for (const it of (estoqueDados.itensReposicao || [])) {
+      pushItem({
+        id_unico: `est_repos_${it.produto_id}_${it.endereco_id}`,
+        setor: 'estoque',
+        setor_label: 'Estoque',
+        subtipo: 'estoque_reposicao',
+        tela_origem: 'Administrativo → Estoque',
+        responsavel_nome: respEstRepos.nome,
+        responsavel_foto_url: respEstRepos.foto_url,
+        titulo: `${it.produto_nome || 'Produto'}${it.codigo ? ' (' + it.codigo + ')' : ''}`,
+        urgencia_badge: `🔄 SALDO ${it.quantidade_atual} / MÍN. ${it.estoque_minimo}`,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Endereço de Reposição: ${it.endereco_nome || '—'}${it.categoria ? ' · Categoria: ' + it.categoria : ''}`,
+        detalhe_direita: 'Endereço de reposição em estoque mínimo',
+        justificada_ativa: false,
+        acao_label: 'Abrir Estoque',
+        acao_tipo: 'navegar_tela',
+        acao_payload: { target: 'estoque' }
+      }, euVejoEstRepos, true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 13) ADMINISTRATIVO — CELULARES E COMPUTADORES (sem atribuição ou desligado sem baixa; sem considerar termo)
+    // ════════════════════════════════════════════════════════════════════════
+    const euVejoCel = euEstouNoQuadro('celular_controle');
+    const respCel = obterPrimeiroResponsavelQuadro('celular_controle', 'Administrativo — Celulares');
+    const mapCelAtivoPorColab = new Map();
+    celAtribRows.forEach(ca => {
+      const cid = Number(ca.colaborador_id || 0);
+      if (!cid) return;
+      if (!mapCelAtivoPorColab.has(cid)) mapCelAtivoPorColab.set(cid, []);
+      mapCelAtivoPorColab.get(cid).push(ca);
+    });
+
+    for (const c of colabsDb) {
+      const cid = Number(c.id);
+      const ehDesligado = /desligad|demitid/i.test(String(c.status || ''));
+      const atribs = mapCelAtivoPorColab.get(cid) || [];
+      const participaSim = normTxt(c.celular_participa) === 'sim';
+
+      if (!ehDesligado && participaSim && atribs.length === 0) {
+        pushItem({
+          id_unico: `cel_sem_${cid}`,
+          setor: 'administrativo',
+          setor_label: 'Administrativo',
+          subtipo: 'celular_corporativo',
+          tela_origem: 'Administrativo → Celulares',
+          responsavel_nome: respCel.nome,
+          responsavel_foto_url: respCel.foto_url,
+          titulo: `${c.nome_completo} — Sem celular/chip atribuído`,
+          urgencia_badge: '📱 PENDENTE ATRIBUIR CELULAR',
+          urgencia_cor: 'vermelho',
+          subtitulo: `Colaborador ativo (${c.departamento || '—'} · ${c.cargo || '—'}) participante de celular corporativo`,
+          detalhe_direita: 'Atribuir aparelho/chip corporativo',
+          justificada_ativa: false,
+          acao_label: 'Abrir Celulares',
+          acao_tipo: 'navegar_tela',
+          acao_payload: { target: 'celulares-corporativos' }
+        }, euVejoCel, true);
+      } else if (ehDesligado && atribs.length > 0) {
+        pushItem({
+          id_unico: `cel_dev_${cid}`,
+          setor: 'administrativo',
+          setor_label: 'Administrativo',
+          subtipo: 'celular_corporativo',
+          tela_origem: 'Administrativo → Celulares',
+          responsavel_nome: respCel.nome,
+          responsavel_foto_url: respCel.foto_url,
+          titulo: `${c.nome_completo} — Colaborador Desligado com celular ativo`,
+          urgencia_badge: '🚨 PENDENTE DEVOLUÇÃO / BAIXA DE CELULAR',
+          urgencia_cor: 'vermelho',
+          subtitulo: `Status: ${c.status || 'Desligado'} · ${atribs.length} atribuição(ões) ainda em aberto`,
+          detalhe_direita: 'Registrar devolução/baixa do aparelho ou chip',
+          justificada_ativa: false,
+          acao_label: 'Abrir Celulares',
+          acao_tipo: 'navegar_tela',
+          acao_payload: { target: 'celulares-corporativos' }
+        }, euVejoCel, true);
+      }
+    }
+
+    const euVejoComp = euEstouNoQuadro('computador_controle');
+    const respComp = obterPrimeiroResponsavelQuadro('computador_controle', 'Administrativo — Computadores');
+    const mapCompPorColab = new Map();
+    computadoresRows.forEach(cp => {
+      const cid = Number(cp.colaborador_id || 0);
+      if (!cid) return;
+      if (!mapCompPorColab.has(cid)) mapCompPorColab.set(cid, []);
+      mapCompPorColab.get(cid).push(cp);
+    });
+    const setDeptosAdmin = new Set(
+      deptosDb.filter(d => String(d.tipo || '').trim() === 'Administrativo').map(d => normTxt(d.nome))
+    );
+
+    for (const c of colabsDb) {
+      const cid = Number(c.id);
+      const ehDesligado = /desligad|demitid/i.test(String(c.status || ''));
+      const comps = mapCompPorColab.get(cid) || [];
+      const deptoLow = normTxt(c.departamento);
+      const cargoLow = normTxt(c.cargo);
+      const ehColabAdmin = (setDeptosAdmin.has(deptoLow) || setDeptosAdmin.has(cargoLow)) && deptoLow !== 'limpeza';
+
+      if (!ehDesligado && ehColabAdmin && comps.length === 0) {
+        pushItem({
+          id_unico: `comp_sem_${cid}`,
+          setor: 'administrativo',
+          setor_label: 'Administrativo',
+          subtipo: 'computador_corporativo',
+          tela_origem: 'Administrativo → Computadores',
+          responsavel_nome: respComp.nome,
+          responsavel_foto_url: respComp.foto_url,
+          titulo: `${c.nome_completo} — Sem computador atribuído`,
+          urgencia_badge: '💻 PENDENTE ATRIBUIR COMPUTADOR',
+          urgencia_cor: 'vermelho',
+          subtitulo: `Colaborador ativo (${c.departamento || '—'} · ${c.cargo || '—'})`,
+          detalhe_direita: 'Vincular computador corporativo ao colaborador',
+          justificada_ativa: false,
+          acao_label: 'Abrir Computadores',
+          acao_tipo: 'navegar_tela',
+          acao_payload: { target: 'computadores-corporativos' }
+        }, euVejoComp, true);
+      } else if (ehDesligado && comps.length > 0) {
+        const descComp = comps.map(cp => `${cp.tipo || 'Computador'} ${cp.modelo || ''}${cp.patrimonio ? ' (Patr. ' + cp.patrimonio + ')' : ''}`.trim()).join(', ');
+        pushItem({
+          id_unico: `comp_dev_${cid}`,
+          setor: 'administrativo',
+          setor_label: 'Administrativo',
+          subtipo: 'computador_corporativo',
+          tela_origem: 'Administrativo → Computadores',
+          responsavel_nome: respComp.nome,
+          responsavel_foto_url: respComp.foto_url,
+          titulo: `${c.nome_completo} — Colaborador Desligado com computador vinculado`,
+          urgencia_badge: '🚨 PENDENTE DEVOLUÇÃO / BAIXA DE COMPUTADOR',
+          urgencia_cor: 'vermelho',
+          subtitulo: `Equipamento: ${descComp}`,
+          detalhe_direita: 'Registrar devolução/desvínculo do computador',
+          justificada_ativa: false,
+          acao_label: 'Abrir Computadores',
+          acao_tipo: 'navegar_tela',
+          acao_payload: { target: 'computadores-corporativos' }
+        }, euVejoComp, true);
+      }
+    }
+
+    const montarResumo = (lista) => {
+      const total = lista.length;
+      const todasJustificadas = total > 0 && lista.every(it => Boolean(it && it.justificada_ativa));
+      return {
+        total,
+        visivel: total > 0,
+        todas_justificadas_no_prazo: todasJustificadas,
+        cor_barra: todasJustificadas ? 'verde' : 'vermelha'
+      };
+    };
+
+    res.json({
+      success: true,
+      pode_ver_todas_empresa: ehThaisAdminReal,
+      resumo_minhas: montarResumo(minhasPendencias),
+      resumo_empresa: ehThaisAdminReal ? montarResumo(todasEmpresa) : null,
+      minhas_pendencias: minhasPendencias,
+      todas_empresa: ehThaisAdminReal ? todasEmpresa : []
+    });
+  } catch (err) {
+    console.error('[BARRA-PENDENCIAS] Erro em GET /api/pendencias-barra-superior:', err);
+    res.status(500).json({ error: err.message || 'Erro ao carregar pendências da barra superior.' });
+  }
+});
+
 // POST /api/comercial/pendencias-bloqueio-os/:id/justificar - Salva justificativa/adiamento nos Comentários do Contrato e libera a tela do atendente por 1 hora
 app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateToken, async (req, res) => {
   try {
@@ -52502,6 +53860,12 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       }
 
       if (ehOrigemPropostasPlural) {
+        if (d.acao_estornar || isNovaAprovacaoTelaPropostasPlural) {
+          db.run(
+            "UPDATE propostas SET enviado_pos_venda = 0, enviado_pos_venda_em = NULL, enviado_pos_venda_por = NULL WHERE id = ?",
+            [proposalId]
+          );
+        }
         if (isNovaAprovacaoTelaPropostasPlural) {
           notificarGestorComercialPropostaAprovada(proposalId, nomeAutorAcao, agora);
         }
@@ -52521,6 +53885,78 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
 
     prosseguirAposValidarAprovacao();
   });
+});
+
+// POST /api/propostas/:id/enviar-pos-venda - Marca proposta aprovada da tela Propostas como Enviado Pós-Venda (baixa da barra do Gestor Comercial)
+app.post('/api/propostas/:id/enviar-pos-venda', authenticateToken, async (req, res) => {
+  try {
+    const proposalId = Number(req.params.id);
+    if (!proposalId) return res.status(400).json({ error: 'ID da proposta inválido.' });
+
+    const ctxUser = await resolverContextoUsuarioComercial(req.user);
+    const ehGestorComercial = Boolean(ctxUser && (ctxUser.is_gestor_comercial || ctxUser.is_gestor_departamento || ctxUser.is_thais));
+    if (!ehGestorComercial) {
+      return res.status(403).json({ error: 'Apenas o Gestor do departamento Comercial pode marcar a proposta como Enviado Pós-Venda.' });
+    }
+
+    const row = await new Promise((resolve, reject) => {
+      db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
+    });
+    if (!row) return res.status(404).json({ error: 'Proposta não encontrada.' });
+
+    const ehPlural = String(row.origem_tela || '').trim().toLowerCase() === 'propostas';
+    if (!ehPlural) {
+      return res.status(400).json({ error: 'Esta ação é exclusiva para propostas da tela Propostas.' });
+    }
+    const faseUp = String(row.fase_negociacao || '').trim().toUpperCase();
+    if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseUp)) {
+      return res.status(400).json({ error: 'Apenas propostas aprovadas podem ser marcadas como Enviado Pós-Venda.' });
+    }
+
+    const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+    const autorNome = String(ctxUser?.nome_colaborador || req.user?.nome || req.user?.username || 'Gestor Comercial').trim();
+
+    await new Promise((resolve, reject) => {
+      db.run(
+        `UPDATE propostas
+         SET enviado_pos_venda = 1,
+             enviado_pos_venda_em = ?,
+             enviado_pos_venda_por = ?,
+             atualizado_em = ?
+         WHERE id = ?`,
+        [agoraBr, autorNome, agoraBr, proposalId],
+        (err) => err ? reject(err) : resolve()
+      );
+    });
+
+    const snapAtual = JSON.stringify(Object.assign({}, row, {
+      enviado_pos_venda: 1,
+      enviado_pos_venda_em: agoraBr,
+      enviado_pos_venda_por: autorNome
+    }));
+    db.run(
+      `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+       VALUES (?, 'Proposta', 'Enviado Pós-Venda', ?, ?, ?, ?)`,
+      [
+        autorNome,
+        Number(row.enviado_pos_venda) === 1 ? 'Enviado Pós-Venda' : 'Aguardando envio Pós-Venda',
+        `Enviado Pós-Venda por ${autorNome} em ${agoraBr.slice(0, 16).split(' ')[0].split('-').reverse().join('/')} às ${agoraBr.slice(11, 16)}`,
+        proposalId,
+        snapAtual
+      ]
+    );
+
+    res.json({
+      success: true,
+      id: proposalId,
+      enviado_pos_venda: 1,
+      enviado_pos_venda_em: agoraBr,
+      enviado_pos_venda_por: autorNome
+    });
+  } catch (err) {
+    console.error('[PROPOSTAS] Erro em POST /api/propostas/:id/enviar-pos-venda:', err);
+    res.status(500).json({ error: err.message || 'Erro ao marcar proposta como Enviado Pós-Venda.' });
+  }
 });
 
 async function prepararHtmlImpressaoParaPdf(rawHtml) {

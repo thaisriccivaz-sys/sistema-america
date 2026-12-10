@@ -150,7 +150,7 @@
             servicos: true,
             informacoes_compras: true,
             fob: true,
-            anexos: false
+            anexos: true
         },
         anexosAtuais: []
     };
@@ -1891,28 +1891,20 @@
             </div>`;
         }).join('');
 
-        const distAberto = Boolean(state.secoesAbertas.distribuicao);
         const checkDistAtual = validarDistribuicaoProdutosEnderecosOs(prop, state.dadosOs);
         const statusDistBadge = checkDistAtual.ok
             ? `<span id="cos-dist-header-status" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800;">✓ 100% distribuído</span>`
             : `<span id="cos-dist-header-status" style="background:#ffedd5; color:#c2410c; border:1px solid #fdba74; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800;">Pendente vincular</span>`;
 
         return `<div style="margin-top:0.55rem; background:#fffbeb; border:1.5px solid #f59e0b; border-radius:8px; padding:0.45rem 0.75rem;">
-            <div onclick="window._comercialOS.toggleSecao('distribuicao', event)" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; cursor:pointer; user-select:none;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; user-select:none;">
                 <span style="font-size:0.75rem; font-weight:800; color:#92400e; display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <i class="ph ph-git-branch" style="font-size:0.95rem; color:#d97706;"></i>
                     <span>Vínculo Fracionado de Produtos por Endereço <span style="color:#dc2626;">*</span></span>
                     ${statusDistBadge}
                 </span>
-                <div style="display:inline-flex; align-items:center; gap:8px;">
-                    <span style="font-size:0.69rem; color:#78350f; font-weight:600;">Clique para abrir/minimizar os detalhes</span>
-                    <button type="button" onclick="window._comercialOS.toggleSecao('distribuicao', event)"
-                        style="width:24px !important; height:22px !important; padding:0 !important; border:1px solid #f59e0b; background:#fef3c7; color:#92400e;">
-                        <i id="cos-caret-distribuicao" class="ph ph-caret-down" style="transition:transform 0.2s; transform:${distAberto ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                    </button>
-                </div>
             </div>
-            <div id="cos-secao-distribuicao-body" style="display:${distAberto ? 'block' : 'none'}; margin-top:8px; padding-top:7px; border-top:1px dashed #fcd34d;">
+            <div id="cos-secao-distribuicao-body" style="display:block; margin-top:8px; padding-top:7px; border-top:1px dashed #fcd34d;">
                 <div id="cos-dist-resumo-bar" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:7px;">
                     ${badgesResumoHtml}
                 </div>
@@ -2700,16 +2692,12 @@
 
                         <!-- Seção: Entrega, Manutenções e Retiradas -->
                         <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem; ${lockPorTipoStyle}" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
-                            <div onclick="window._comercialOS.toggleSecao('periodo', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; user-select:none;">
                                 <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important;">
                                     <i class="ph ${regrasPS.ehAlteracaoManutencao ? 'ph-broom' : 'ph-truck'}" style="color:${regrasPS.ehAlteracaoManutencao ? '#7c3aed' : '#16a34a'};"></i> ${regrasPS.ehAlteracaoManutencao ? 'Vigência e Endereço da Alteração de Manutenção' : (ehComprasOs ? 'Informações da Entrega / Coleta' : (osPermiteRetirada(prop, d) ? 'Entrega, Manutenções e Retiradas' : 'Entrega e Manutenções'))} <span style="color:#dc2626;">*</span>
                                 </h4>
-                                <button type="button" onclick="window._comercialOS.toggleSecao('periodo', event)"
-                                    style="width:24px !important; padding:0 !important; border:1px solid #86efac; background:#dcfce7; color:#166534;">
-                                    <i id="cos-caret-periodo" class="ph ph-caret-down" style="transition:transform 0.2s; transform:${state.secoesAbertas.periodo ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                                </button>
                             </div>
-                            <div id="cos-secao-periodo-body" style="display:${state.secoesAbertas.periodo ? 'block' : 'none'}; margin-top:0.45rem;">
+                            <div id="cos-secao-periodo-body" style="display:block; margin-top:0.45rem;">
                                 <!-- Linha Entrega (e Retirada apenas nos contratos/OS do tipo Evento e Equipamentos) -->
                                 ${(() => {
                                     const mostrarBlocoRetirada = osPermiteRetirada(prop, d);
@@ -2968,16 +2956,12 @@
                         <!-- Quadro FOB (exibido apenas quando o frete for do tipo FOB) -->
                         ${temFob ? `
                             <div style="background:#eff6ff; border:1.5px solid #93c5fd; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem; ${lockPorTipoStyle}" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
-                                <div onclick="window._comercialOS.toggleSecao('fob', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; user-select:none;">
                                     <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important; color:#1e3a8a !important;">
                                         <i class="ph ph-steering-wheel" style="color:#2563eb;"></i> FOB (Retirada / Entrega pelo Cliente) <span style="color:#dc2626;">*</span>
                                     </h4>
-                                    <button type="button" onclick="window._comercialOS.toggleSecao('fob', event)"
-                                        style="width:24px !important; padding:0 !important; border:1px solid #93c5fd; background:#dbeafe; color:#1e40af;">
-                                        <i id="cos-caret-fob" class="ph ph-caret-down" style="transition:transform 0.2s; transform:${state.secoesAbertas.fob ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                                    </button>
                                 </div>
-                                <div id="cos-secao-fob-body" style="display:${state.secoesAbertas.fob ? 'block' : 'none'}; margin-top:0.45rem;">
+                                <div id="cos-secao-fob-body" style="display:block; margin-top:0.45rem;">
                                     <div style="display:grid; grid-template-columns:1fr 1fr 1.3fr 1fr 1.4fr; gap:0.5rem 0.65rem;">
                                         <div>
                                             <label class="prop-lbl">Data da Entrega (FOB) <span style="color:#dc2626;">*</span></label>
@@ -3015,16 +2999,12 @@
                         <!-- Quadro exclusivo para OS do tipo Compras: Informações Importantes em formato de texto -->
                         ${regrasPS.mostrarQuadroInfoCompras ? `
                             <div style="background:#fff7ed; border:1.5px solid #fdba74; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem; ${lockPorTipoStyle}" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
-                                <div onclick="window._comercialOS.toggleSecao('informacoes_compras', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; user-select:none;">
                                     <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important; color:#9a3412 !important;">
                                         <i class="ph ph-note-pencil" style="color:#ea580c;"></i> Informações Importantes <span style="color:#dc2626;">*</span>
                                     </h4>
-                                    <button type="button" onclick="window._comercialOS.toggleSecao('informacoes_compras', event)"
-                                        style="width:24px !important; padding:0 !important; border:1px solid #fdba74; background:#ffedd5; color:#9a3412;">
-                                        <i id="cos-caret-informacoes_compras" class="ph ph-caret-down" style="transition:transform 0.2s; transform:${state.secoesAbertas.informacoes_compras ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                                    </button>
                                 </div>
-                                <div id="cos-secao-informacoes_compras-body" style="display:${state.secoesAbertas.informacoes_compras ? 'block' : 'none'}; margin-top:0.45rem;">
+                                <div id="cos-secao-informacoes_compras-body" style="display:block; margin-top:0.45rem;">
                                     <textarea id="cos-info-importantes-compras" rows="4" ${!tipoOsPreenchido ? 'disabled' : ''}
                                         oninput="window._comercialOS.onChangeCampoDadosOs('informacoes_importantes', this.value)"
                                         placeholder="Descreva aqui as informações importantes referentes a esta OS de Compras..."
@@ -3066,17 +3046,13 @@
                         <!-- Seção: Produtos + Vínculo Fracionado por Endereço -->
                         ${regrasPS.mostrarQuadroProdutos ? `
                         <div style="background:#fefce8; border:1px solid #fde68a; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem; ${lockPorTipoStyle}" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
-                            <div onclick="window._comercialOS.toggleSecao('produtos', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; user-select:none;">
                                 <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important;">
                                     <i class="ph ph-package" style="color:#7048e8;"></i> ${regrasPS.ehSubstituicao ? 'Produtos a Entregar (Substituição)' : 'Produtos'} <span id="cos-produtos-obrig-ast" style="color:#dc2626; display:${regrasPS.produtoObrigatorio ? 'inline' : 'none'};">*</span>
                                     <span id="cos-produtos-count-badge" style="display:none; background:#fef9c3; color:#854d0e; border:1px solid #fde047; font-size:0.68rem; font-weight:800; padding:1px 8px; border-radius:999px;"></span>
                                 </h4>
-                                <button type="button" onclick="window._comercialOS.toggleSecao('produtos', event)"
-                                    style="width:24px !important; padding:0 !important; border:1px solid #fcd34d; background:#fef08a; color:#854d0e;">
-                                    <i id="cos-caret-produtos" class="ph ph-caret-down" style="transition:transform 0.2s; transform:${state.secoesAbertas.produtos ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                                </button>
                             </div>
-                            <div id="cos-secao-produtos-body" style="display:${state.secoesAbertas.produtos ? 'block' : 'none'}; margin-top:0.45rem;">
+                            <div id="cos-secao-produtos-body" style="display:block; margin-top:0.45rem;">
                                 ${!veioDeContrato ? `
                                     <div style="display:grid; grid-template-columns:2.1fr 1.8fr 0.6fr 0.85fr auto; gap:0.45rem; align-items:end; margin-bottom:0.5rem;">
                                         <div>
@@ -3187,17 +3163,13 @@
                         <!-- Seção: Serviços -->
                         ${regrasPS.mostrarQuadroServicos ? `
                         <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem; ${lockPorTipoStyle}" onclick="window._comercialOS.onClickCampoBloqueadoPorTipoOs(event)">
-                            <div onclick="window._comercialOS.toggleSecao('servicos', event)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; user-select:none;">
                                 <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important; color:#1e3a8a !important;">
                                     <i class="ph ph-wrench" style="color:#2563eb;"></i> Serviços <span id="cos-servicos-obrig-ast" style="color:#dc2626; display:${regrasPS.servicoObrigatorio ? 'inline' : 'none'};">*</span>
                                     <span id="cos-servicos-count-badge" style="display:none; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; font-size:0.68rem; font-weight:800; padding:1px 8px; border-radius:999px;"></span>
                                 </h4>
-                                <button type="button" onclick="window._comercialOS.toggleSecao('servicos', event)"
-                                    style="width:24px !important; padding:0 !important; border:1px solid #93c5fd; background:#dbeafe; color:#1e40af;">
-                                    <i id="cos-caret-servicos" class="ph ph-caret-down" style="transition:transform 0.2s; transform:${state.secoesAbertas.servicos ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                                </button>
                             </div>
-                            <div id="cos-secao-servicos-body" style="display:${state.secoesAbertas.servicos ? 'block' : 'none'}; margin-top:0.45rem;">
+                            <div id="cos-secao-servicos-body" style="display:block; margin-top:0.45rem;">
                                 ${permiteEditarServicosOs ? `
                                     <div style="display:grid; grid-template-columns:2.1fr 2fr ${ehObra ? 'auto' : ''} auto; gap:0.45rem; align-items:end; margin-bottom:0.5rem;">
                                         <div>
@@ -3260,19 +3232,15 @@
                         </div>
                         ` : ''}
 
-                        <!-- Seção: Anexos (Exclusivos da OS do Comercial) -->
+                        <!-- Seção: Anexos (Exclusivos da OS do Comercial — sempre aberta e sem seta de minimizar) -->
                         <div style="background:#fefce8; border:1.5px solid #fde047; border-radius:9px; padding:0.55rem 0.85rem; margin-bottom:0.55rem;">
-                            <div onclick="window._comercialOS.toggleSecao('anexos', event)" style="display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; user-select:none;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; user-select:none;">
                                 <h4 style="margin:0 !important; border-bottom:none !important; padding-bottom:0 !important; color:#854d0e !important;">
                                     <i class="ph ph-paperclip" style="color:#ca8a04;"></i> Anexos
                                     <span id="cos-anexos-count-badge" style="background:#fef08a; color:#854d0e; border:1px solid #facc15; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800;">${state.anexosAtuais.length} anexo(s)</span>
                                 </h4>
-                                <button type="button" onclick="window._comercialOS.toggleSecao('anexos', event)"
-                                    style="width:24px !important; padding:0 !important; border:1px solid #facc15; background:#fef08a; color:#854d0e;">
-                                    <i id="cos-caret-anexos" class="ph ph-caret-down" style="transition:transform 0.2s; transform:${state.secoesAbertas.anexos ? 'rotate(180deg)' : 'rotate(0deg)'};"></i>
-                                </button>
                             </div>
-                            <div id="cos-secao-anexos-body" style="display:${state.secoesAbertas.anexos ? 'block' : 'none'}; margin-top:0.5rem;">
+                            <div id="cos-secao-anexos-body" style="display:block; margin-top:0.5rem;">
                                 ${!isNovo ? `
                                     <div style="display:flex; gap:0.5rem; align-items:flex-end; margin-bottom:0.5rem; flex-wrap:wrap;">
                                         <div style="flex:1; min-width:200px;">
@@ -4067,13 +4035,9 @@
 
         toggleSecao(chave, event) {
             if (event) event.stopPropagation();
+            state.secoesAbertas[chave] = true;
             const body = document.getElementById(`cos-secao-${chave}-body`);
-            const caret = document.getElementById(`cos-caret-${chave}`);
-            if (!body) return;
-            const novo = body.style.display === 'none';
-            state.secoesAbertas[chave] = novo;
-            body.style.display = novo ? 'block' : 'none';
-            if (caret) caret.style.transform = novo ? 'rotate(180deg)' : 'rotate(0deg)';
+            if (body) body.style.display = 'block';
         },
 
         onClickCampoBloqueadoPorTipoOs(event) {

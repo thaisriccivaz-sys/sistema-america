@@ -113,7 +113,19 @@ const GRUPOS_NOTIFICACAO_POR_MENU = [
                 id: 'testes_candidatos',
                 nome: 'Candidatos (RH)',
                 icone: 'ph-clipboard-text',
-                descricao: 'Notificações sobre movimentações e atualizações em testes de candidatos de Logística/RH.'
+                descricao: 'Notificações e barra de pendências quando candidatos estiverem nas etapas Respondido (aguardando validação do RH) ou Teste Finalizado (aguardando decisão final).'
+            },
+            {
+                id: 'candidatos_aguardando_data_teste',
+                nome: 'Candidatos aguardando data de teste',
+                icone: 'ph-calendar-plus',
+                descricao: 'Notificações e barra de pendências quando houver candidatos na coluna Aguardando Data para definição dos dias de teste.'
+            },
+            {
+                id: 'ferias_vencer_sem_agendamento',
+                nome: 'Férias a vencer sem agendamento',
+                icone: 'ph-island',
+                descricao: 'Exibe barra de pendências quando houver colaborador ativo a 2 meses (60 dias) ou menos de vencer o prazo limite de concessão sem férias agendadas.'
             },
             {
                 id: 'rota_sucesso_formulario',

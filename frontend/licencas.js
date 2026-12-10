@@ -300,10 +300,20 @@ async function carregarEmailsCopiaLicencas() {
 
 function getListaEmailsCopia(empresa, nome) {
     const key = empresa + '|' + nome;
-    const raw = licencasEmailsCopia[key] !== undefined
-        ? licencasEmailsCopia[key]
-        : (empresa === 'attend-ambiental' && nome === 'Laudo de Monitoramento' ? DEFAULT_EMAILS_COPIA_LAUDO_ATTEND.join('; ') : '');
-    return String(raw || '').split(/[;,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+    const altKey = nome === 'PGR' ? (empresa + '|PRG') : (nome === 'PRG' ? (empresa + '|PGR') : key);
+    let raw = '';
+    if (licencasEmailsCopia[key] !== undefined) {
+        raw = licencasEmailsCopia[key];
+    } else if (licencasEmailsCopia[altKey] !== undefined) {
+        raw = licencasEmailsCopia[altKey];
+    } else {
+        const baseDefault = (empresa === 'attend-ambiental' && nome === 'Laudo de Monitoramento')
+            ? DEFAULT_EMAILS_COPIA_LAUDO_ATTEND.join('; ')
+            : '';
+        const notifRaw = licencasEmails[key] || licencasEmails[altKey] || '';
+        raw = [notifRaw, baseDefault].filter(Boolean).join('; ');
+    }
+    return [...new Set(String(raw || '').split(/[;,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean))];
 }
 
 // Botão (@) no card da licença → gerenciar (editar, incluir e excluir) e-mails que recebem cópia automática ao anexar

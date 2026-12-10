@@ -198,6 +198,9 @@ window.definirModoVisualizacaoThais = async function (novoModo) {
     if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
         try { window.verificarPendenciasBloqueioOsComercial(true); } catch (_) {}
     }
+    if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+        try { window.atualizarBarraPendenciasUnificada(true); } catch (_) {}
+    }
 
     // Re-renderizar a aba ativa para aplicar imediatamente travas/botões da tela aberta
     try {
@@ -586,6 +589,9 @@ if (formLogin) {
 
             showView('app-shell');
             window.navigateInitialPage();
+            if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                setTimeout(() => window.atualizarBarraPendenciasUnificada(true), 350);
+            }
         } catch (err) {
             console.error(err);
             if (errorMsg) errorMsg.textContent = err.message;
@@ -26474,3 +26480,552 @@ setInterval(() => {
         window.verificarRetornoFeriasEscala();
     }
 }, 60000);
+
+// ============================================================================
+// BARRA SUPERIOR UNIFICADA DE PENDÊNCIAS + MODAL VER PENDÊNCIAS POR SETOR
+// ============================================================================
+(function () {
+    const SETORES_ORDEM = [
+        { id: 'todas', label: 'Todas', icon: 'ph-squares-four' },
+        { id: 'comercial', label: 'Comercial', icon: 'ph-handshake' },
+        { id: 'sac', label: 'SAC', icon: 'ph-headset' },
+        { id: 'licencas', label: 'Licenças', icon: 'ph-certificate' },
+        { id: 'candidatos', label: 'Candidatos', icon: 'ph-identification-badge' },
+        { id: 'rh', label: 'RH', icon: 'ph-users' },
+        { id: 'logistica', label: 'Logística', icon: 'ph-truck' },
+        { id: 'estoque', label: 'Estoque', icon: 'ph-package' },
+        { id: 'administrativo', label: 'Administrativo', icon: 'ph-buildings' }
+    ];
+
+    const state = {
+        dados: null,
+        escopoModal: 'minhas', // 'minhas' | 'empresa'
+        abaSetorAtiva: 'todas',
+        buscaTexto: '',
+        carregando: false,
+        debounceTimer: null,
+        iniciado: false
+    };
+    window._barraPendenciasUnificadaState = state;
+
+    function escH(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function normBusca(str) {
+        return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    }
+
+    function montarAvatarHtml(nome, fotoUrl, sz = 38) {
+        if (typeof window._montarAvatarColaboradorPendenciaHtml === 'function') {
+            return window._montarAvatarColaboradorPendenciaHtml(nome, fotoUrl, sz);
+        }
+        const partes = String(nome || '').trim().split(/\s+/).filter(Boolean);
+        const ini = !partes.length ? 'AR' : (partes.length === 1 ? partes[0].slice(0, 2).toUpperCase() : (partes[0][0] + partes[partes.length - 1][0]).toUpperCase());
+        const urlLimpa = String(fotoUrl || '').trim();
+        const fSz = Math.max(11, Math.round(sz * 0.36));
+        if (!urlLimpa) {
+            return `<div style="width:${sz}px;height:${sz}px;border-radius:999px;background:linear-gradient(135deg,#1e3a8a,#3b82f6);color:#fff;font-size:${fSz}px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border:2px solid #dbeafe;">${escH(ini)}</div>`;
+        }
+        return `<div style="position:relative;width:${sz}px;height:${sz}px;border-radius:999px;overflow:hidden;flex-shrink:0;border:2px solid #93c5fd;background:linear-gradient(135deg,#1e3a8a,#3b82f6);display:inline-flex;align-items:center;justify-content:center;">
+            <span style="color:#fff;font-size:${fSz}px;font-weight:800;">${escH(ini)}</span>
+            <img src="${escH(urlLimpa)}" alt="${escH(nome || '')}" onload="this.style.opacity='1';" onerror="this.style.display='none';" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 0.15s;">
+        </div>`;
+    }
+
+    function ajustarOffsetTopo(alturaPx) {
+        if (typeof window._ajustarOffsetTopoBarraGestorComercial === 'function') {
+            window._ajustarOffsetTopoBarraGestorComercial(alturaPx);
+            return;
+        }
+        const h = Math.max(0, Number(alturaPx) || 0);
+        const topbar = document.querySelector('header.topbar');
+        const tabsBar = document.getElementById('app-tabs-container');
+        if (topbar) topbar.style.top = h > 0 ? `${h}px` : '';
+        if (tabsBar) tabsBar.style.top = h > 0 ? `calc(var(--topbar-height, 60px) + ${h}px)` : 'var(--topbar-height, 60px)';
+    }
+
+    function garantirHostBarra() {
+        if (typeof window._garantirStackBannersGestorComercial === 'function') {
+            return window._garantirStackBannersGestorComercial();
+        }
+        let stack = document.getElementById('stack-banners-gestor-comercial');
+        const host = document.querySelector('.main-wrapper') || document.body;
+        if (!stack) {
+            stack = document.createElement('div');
+            stack.id = 'stack-banners-gestor-comercial';
+            stack.style.cssText = 'position:sticky; top:0; left:0; right:0; z-index:1005; display:flex; flex-direction:column; width:100%; box-sizing:border-box;';
+            host.insertBefore(stack, host.firstChild);
+        }
+        return stack;
+    }
+
+    function removerBarraUnificadaDom() {
+        const bar = document.getElementById('barra-pendencias-unificada-topo');
+        if (bar) bar.remove();
+        const stack = document.getElementById('stack-banners-gestor-comercial');
+        if (!stack || !stack.children.length) {
+            if (stack) stack.remove();
+            ajustarOffsetTopo(0);
+        } else {
+            ajustarOffsetTopo(stack.offsetHeight || 40);
+        }
+    }
+
+    function renderizarBarraSuperiorDom() {
+        // Limpa eventuais banners legados do Comercial para nunca duplicar barras
+        const old1 = document.getElementById('banner-pendencias-gestor-comercial');
+        if (old1) old1.remove();
+        const old2 = document.getElementById('banner-pendencias-expiradas-gestor-comercial');
+        if (old2) old2.remove();
+
+        const appShell = document.getElementById('app-shell');
+        if (appShell && appShell.classList.contains('hidden')) {
+            removerBarraUnificadaDom();
+            return;
+        }
+
+        const dados = state.dados;
+        const resumo = dados && dados.resumo_minhas ? dados.resumo_minhas : null;
+        const total = resumo ? Number(resumo.total || 0) : 0;
+
+        if (!resumo || total <= 0) {
+            removerBarraUnificadaDom();
+            return;
+        }
+
+        const ehVerde = resumo.cor_barra === 'verde' && Boolean(resumo.todas_justificadas_no_prazo);
+        const bgGrad = ehVerde
+            ? 'linear-gradient(90deg, #166534 0%, #16a34a 50%, #15803d 100%)'
+            : 'linear-gradient(90deg, #991b1b 0%, #dc2626 50%, #991b1b 100%)';
+        const shadowCor = ehVerde ? 'rgba(22,101,52,0.32)' : 'rgba(153,27,27,0.34)';
+        const btnTextColor = ehVerde ? '#166534' : '#991b1b';
+        const iconeClasse = ehVerde ? 'ph-check-circle' : 'ph-warning-octagon';
+        const iconeCor = ehVerde ? '#bbf7d0' : '#fde047';
+        const textoAlerta = ehVerde
+            ? `${total} ${total === 1 ? 'alerta de pendência justificado no prazo (1h)' : 'alertas de pendências justificados no prazo (1h)'}`
+            : `${total} ${total === 1 ? 'alerta de pendência em aberto' : 'alertas de pendências em aberto'}`;
+
+        const stack = garantirHostBarra();
+        let bar = document.getElementById('barra-pendencias-unificada-topo');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'barra-pendencias-unificada-topo';
+            stack.insertBefore(bar, stack.firstChild);
+        }
+
+        bar.style.cssText = `background:${bgGrad}; color:#ffffff; padding:7px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:nowrap; font-family:'Inter',sans-serif; font-size:0.82rem; font-weight:700; box-shadow:0 3px 12px ${shadowCor}; border-bottom:1px solid rgba(255,255,255,0.2); box-sizing:border-box; min-height:40px;`;
+
+        bar.innerHTML = `
+            <div style="display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                <i class="ph ${iconeClasse}" style="font-size:1.15rem; color:${iconeCor}; flex-shrink:0;"></i>
+                <span style="overflow:hidden; text-overflow:ellipsis;">${escH(textoAlerta)}</span>
+            </div>
+            <button type="button" onclick="window.abrirModalPendenciasUnificadas()"
+                style="background:#ffffff; color:${btnTextColor}; border:none; border-radius:6px; padding:5px 14px; font-size:0.77rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:6px; box-shadow:0 1px 4px rgba(0,0,0,0.18); flex-shrink:0; text-transform:none;">
+                <i class="ph ph-list-magnifying-glass" style="font-size:0.96rem;"></i> Ver Pendências (${total})
+            </button>
+        `;
+
+        ajustarOffsetTopo(stack.offsetHeight || 40);
+    }
+
+    function obterListaAtivaModal() {
+        const dados = state.dados || {};
+        const podeEmpresa = Boolean(dados.pode_ver_todas_empresa);
+        if (!podeEmpresa && state.escopoModal === 'empresa') {
+            state.escopoModal = 'minhas';
+        }
+        if (state.escopoModal === 'empresa' && podeEmpresa) {
+            return Array.isArray(dados.todas_empresa) ? dados.todas_empresa : [];
+        }
+        return Array.isArray(dados.minhas_pendencias) ? dados.minhas_pendencias : [];
+    }
+
+    function montarCardPendenciaHtml(item) {
+        const temCliente = Boolean(item.cliente_nome && String(item.cliente_nome).trim());
+        const cliExib = temCliente
+            ? (typeof window.formatarNomeClienteComIcone === 'function'
+                ? window.formatarNomeClienteComIcone(item.cliente_nome, item.cliente_grupo || '')
+                : item.cliente_nome)
+            : '';
+
+        const avatarHtml = montarAvatarHtml(item.responsavel_nome || 'Responsável', item.responsavel_foto_url || '', 38);
+        const ehJustif1h = Boolean(item.justificada_ativa);
+        const qtdAdiam = Number(item.qtd_adiamentos || 0);
+        const horaLib = item.liberado_ate_br && String(item.liberado_ate_br).length >= 16 ? String(item.liberado_ate_br).slice(11, 16) : '';
+        const bordaCard = ehJustif1h ? '1.5px solid #86efac' : '1.5px solid #fecaca';
+        const bgCard = ehJustif1h ? '#f0fdf4' : '#ffffff';
+
+        const urgBg = item.urgencia_cor === 'roxo' ? '#7c3aed' : '#dc2626';
+        const badgeUrgHtml = item.urgencia_badge
+            ? `<span style="background:${urgBg}; color:#ffffff; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:800; display:inline-flex; align-items:center; gap:4px;">${escH(item.urgencia_badge)}</span>`
+            : '';
+
+        const badgeAdiamHtml = qtdAdiam > 0
+            ? `<span style="background:#ede9fe; color:#5b21b6; border:1px solid #c4b5fd; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:800;">🔁 Adiado ${qtdAdiam}x</span>`
+            : '';
+
+        const badgeLib1hHtml = ehJustif1h
+            ? `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 9px; border-radius:999px; font-size:0.71rem; font-weight:800;">✅ Justificado por 1h${horaLib ? ' (até ' + escH(horaLib) + ')' : ''}</span>`
+            : '';
+
+        const blocoJustificativaTexto = (item.justificativa_texto && String(item.justificativa_texto).trim())
+            ? `<div style="margin-top:6px; background:#fffbeb; border:1px solid #fde68a; border-left:3.5px solid #d97706; border-radius:6px; padding:6px 10px; font-size:0.77rem; color:#78350f;">
+                <strong>💬 ${escH(item.justificativa_motivo || 'Justificativa do atendente')}:</strong> ${escH(item.justificativa_texto)}
+               </div>`
+            : '';
+
+        const rotuloResponsavelPrefix = item.subtipo === 'comercial_contrato' ? 'Atendente' : 'Responsável';
+
+        return `
+            <div style="background:${bgCard}; border:${bordaCard}; border-radius:12px; padding:14px 16px; display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; box-shadow:0 2px 8px rgba(15,23,42,0.05);">
+                <div style="flex:1 1 420px; min-width:260px; display:flex; flex-direction:column; gap:5px;">
+                    <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                        <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 9px; border-radius:999px; font-size:0.7rem; font-weight:800;">
+                            <i class="ph ph-monitor"></i> ${escH(item.tela_origem || item.setor_label || 'Sistema')}
+                        </span>
+                        ${badgeUrgHtml}
+                        ${badgeAdiamHtml}
+                        ${badgeLib1hHtml}
+                    </div>
+
+                    ${cliExib ? `<div style="font-size:0.95rem; font-weight:900; color:#0f172a; line-height:1.28;">${escH(cliExib)}</div>` : ''}
+                    <div style="font-size:${cliExib ? '0.86rem' : '0.94rem'}; font-weight:800; color:${cliExib ? '#1e293b' : '#0f172a'}; line-height:1.3;">
+                        ${escH(item.titulo || 'Pendência')}
+                    </div>
+
+                    <div style="display:flex; align-items:center; gap:9px; margin-top:2px;">
+                        ${avatarHtml}
+                        <div style="min-width:0;">
+                            <div style="font-size:0.8rem; font-weight:800; color:#1e293b;">
+                                ${rotuloResponsavelPrefix}: <span style="color:#0f172a;">${escH(item.responsavel_nome || 'Não informado')}</span>
+                            </div>
+                            ${item.subtitulo ? `<div style="font-size:0.77rem; color:#475569; font-weight:600; margin-top:1px;">${escH(item.subtitulo)}</div>` : ''}
+                        </div>
+                    </div>
+                    ${blocoJustificativaTexto}
+                </div>
+
+                <div style="display:flex; flex-direction:column; align-items:flex-end; justify-content:center; gap:8px; flex-shrink:0; margin-left:auto; text-align:right;">
+                    ${item.detalhe_direita ? `<span style="background:#fff7ed; color:#9a3412; border:1px solid #fed7aa; padding:4px 11px; border-radius:999px; font-size:0.74rem; font-weight:800; max-width:340px; line-height:1.3;">${escH(item.detalhe_direita)}</span>` : ''}
+                    <button type="button" onclick="window.executarAcaoCardPendenciaUnificada('${escH(item.id_unico)}')"
+                        style="background:#16a34a; color:#ffffff; border:none; border-radius:8px; padding:9px 16px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; box-shadow:0 2px 6px rgba(22,163,74,0.28); text-transform:none;"
+                        onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
+                        <i class="ph ph-arrow-square-out" style="font-size:0.98rem;"></i> ${escH(item.acao_label || 'Abrir Tela')}
+                    </button>
+                </div>
+            </div>
+        `;
+    }
+
+    function atualizarConteudoModalPendencias(preservarScroll = false) {
+        const modal = document.getElementById('modal-pendencias-unificadas');
+        if (!modal) return;
+
+        const listaElAnt = document.getElementById('modal-pend-unif-cards-scroll');
+        const scrollTopSalvo = preservarScroll && listaElAnt ? listaElAnt.scrollTop : 0;
+
+        const dados = state.dados || {};
+        const podeEmpresa = Boolean(dados.pode_ver_todas_empresa);
+        const listaBase = obterListaAtivaModal();
+        const contPorSetor = { todas: listaBase.length };
+        SETORES_ORDEM.forEach(s => {
+            if (s.id !== 'todas') contPorSetor[s.id] = 0;
+        });
+        listaBase.forEach(it => {
+            const k = String(it.setor || '').trim().toLowerCase();
+            if (contPorSetor[k] !== undefined) contPorSetor[k]++;
+        });
+
+        if (state.abaSetorAtiva !== 'todas' && !contPorSetor[state.abaSetorAtiva]) {
+            state.abaSetorAtiva = 'todas';
+        }
+
+        const q = normBusca(state.buscaTexto);
+        const filtrados = listaBase.filter(it => {
+            if (state.abaSetorAtiva !== 'todas' && String(it.setor || '') !== state.abaSetorAtiva) return false;
+            if (!q) return true;
+            const alvo = normBusca(`${it.tela_origem || ''} ${it.setor_label || ''} ${it.cliente_nome || ''} ${it.titulo || ''} ${it.responsavel_nome || ''} ${it.subtitulo || ''} ${it.urgencia_badge || ''} ${it.detalhe_direita || ''} ${it.justificativa_texto || ''}`);
+            return alvo.includes(q);
+        });
+
+        const totalMinhas = Array.isArray(dados.minhas_pendencias) ? dados.minhas_pendencias.length : 0;
+        const totalEmpresa = Array.isArray(dados.todas_empresa) ? dados.todas_empresa.length : 0;
+
+        const toggleEscopoWrap = document.getElementById('modal-pend-unif-escopo-wrap');
+        if (toggleEscopoWrap) {
+            if (!podeEmpresa) {
+                toggleEscopoWrap.style.display = 'none';
+                toggleEscopoWrap.innerHTML = '';
+            } else {
+                toggleEscopoWrap.style.display = 'inline-flex';
+                const ativoMinhas = state.escopoModal !== 'empresa';
+                toggleEscopoWrap.innerHTML = `
+                    <button type="button" onclick="window._setEscopoModalPendenciasUnificadas('minhas')"
+                        style="border:none; border-radius:999px; padding:5px 13px; font-size:0.76rem; font-weight:800; cursor:pointer; background:${ativoMinhas ? '#ffffff' : 'transparent'}; color:${ativoMinhas ? '#991b1b' : 'rgba(255,255,255,0.88)'}; box-shadow:${ativoMinhas ? '0 1px 4px rgba(0,0,0,0.2)' : 'none'}; text-transform:none;">
+                        Minhas Pendências (${totalMinhas})
+                    </button>
+                    <button type="button" onclick="window._setEscopoModalPendenciasUnificadas('empresa')"
+                        style="border:none; border-radius:999px; padding:5px 13px; font-size:0.76rem; font-weight:800; cursor:pointer; background:${!ativoMinhas ? '#ffffff' : 'transparent'}; color:${!ativoMinhas ? '#991b1b' : 'rgba(255,255,255,0.88)'}; box-shadow:${!ativoMinhas ? '0 1px 4px rgba(0,0,0,0.2)' : 'none'}; text-transform:none;">
+                        Visão Geral da Empresa (${totalEmpresa})
+                    </button>
+                `;
+            }
+        }
+
+        const subHeaderCount = document.getElementById('modal-pend-unif-subcount');
+        if (subHeaderCount) {
+            subHeaderCount.textContent = `${listaBase.length} ${listaBase.length === 1 ? 'pendência em aberto' : 'pendências em aberto'}${state.escopoModal === 'empresa' && podeEmpresa ? ' (toda a empresa)' : ''}`;
+        }
+
+        const tabsWrap = document.getElementById('modal-pend-unif-tabs');
+        if (tabsWrap) {
+            const abasVisiveis = SETORES_ORDEM.filter(s => s.id === 'todas' || (contPorSetor[s.id] || 0) > 0);
+            tabsWrap.innerHTML = abasVisiveis.map(s => {
+                const ativo = state.abaSetorAtiva === s.id;
+                const qtd = contPorSetor[s.id] || 0;
+                return `
+                    <button type="button" onclick="window._setAbaSetorModalPendenciasUnificadas('${s.id}')"
+                        style="border:1.5px solid ${ativo ? '#dc2626' : '#cbd5e1'}; background:${ativo ? '#dc2626' : '#ffffff'}; color:${ativo ? '#ffffff' : '#334155'}; border-radius:999px; padding:6px 13px; font-size:0.78rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; transition:all 0.15s; text-transform:none;">
+                        <i class="ph ${s.icon}"></i>
+                        <span>${escH(s.label)}</span>
+                        <span style="background:${ativo ? 'rgba(255,255,255,0.22)' : '#f1f5f9'}; color:${ativo ? '#ffffff' : '#0f172a'}; padding:1px 7px; border-radius:999px; font-size:0.72rem; font-weight:900;">${qtd}</span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        const cardsBox = document.getElementById('modal-pend-unif-cards-scroll');
+        if (cardsBox) {
+            if (!filtrados.length) {
+                cardsBox.innerHTML = `
+                    <div style="padding:42px 20px; text-align:center; color:#64748b; background:#ffffff; border:1.5px dashed #cbd5e1; border-radius:12px;">
+                        <i class="ph ph-check-circle" style="font-size:2.4rem; color:#16a34a; display:block; margin-bottom:8px;"></i>
+                        <div style="font-size:0.95rem; font-weight:800; color:#0f172a;">Nenhuma pendência encontrada neste filtro</div>
+                        <div style="font-size:0.81rem; margin-top:4px;">Todas as pendências desta visualização foram resolvidas ou não correspondem à pesquisa.</div>
+                    </div>
+                `;
+            } else {
+                cardsBox.innerHTML = filtrados.map(montarCardPendenciaHtml).join('');
+                if (preservarScroll) cardsBox.scrollTop = scrollTopSalvo;
+            }
+        }
+    }
+
+    window._setEscopoModalPendenciasUnificadas = function (novoEscopo) {
+        state.escopoModal = novoEscopo === 'empresa' ? 'empresa' : 'minhas';
+        state.abaSetorAtiva = 'todas';
+        atualizarConteudoModalPendencias(false);
+    };
+
+    window._setAbaSetorModalPendenciasUnificadas = function (setorId) {
+        state.abaSetorAtiva = setorId || 'todas';
+        atualizarConteudoModalPendencias(false);
+    };
+
+    window._filtrarBuscaModalPendenciasUnificadas = function (val) {
+        state.buscaTexto = String(val || '');
+        atualizarConteudoModalPendencias(false);
+    };
+
+    window.fecharModalPendenciasUnificadas = function () {
+        const modal = document.getElementById('modal-pendencias-unificadas');
+        if (modal) modal.remove();
+    };
+
+    window.abrirModalPendenciasUnificadas = async function (setorInicial = null) {
+        if (setorInicial && typeof setorInicial === 'string') {
+            state.abaSetorAtiva = setorInicial;
+        }
+        if (!state.dados) {
+            await window.atualizarBarraPendenciasUnificada(true);
+        } else {
+            // Atualiza em background sem fechar o popup
+            window.atualizarBarraPendenciasUnificada(true);
+        }
+
+        let modal = document.getElementById('modal-pendencias-unificadas');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'modal-pendencias-unificadas';
+            // Não fecha sozinho nem ao clicar fora por acidente — fecha apenas no botão X ou ao abrir o item pendente
+            modal.style.cssText = 'position:fixed; inset:0; z-index:100015; background:rgba(15,23,42,0.74); backdrop-filter:blur(3px); display:flex; align-items:center; justify-content:center; padding:18px; font-family:Inter,sans-serif; box-sizing:border-box;';
+            modal.innerHTML = `
+                <div style="background:#f8fafc; color:#0f172a; width:100%; max-width:1080px; max-height:90vh; border-radius:16px; overflow:hidden; box-shadow:0 25px 65px rgba(0,0,0,0.45); display:flex; flex-direction:column; border:1px solid #cbd5e1;">
+                    <div style="padding:15px 22px; background:linear-gradient(90deg, #991b1b 0%, #dc2626 55%, #991b1b 100%); color:#ffffff; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;">
+                        <div style="display:flex; align-items:center; gap:11px;">
+                            <div style="width:38px; height:38px; border-radius:10px; background:rgba(255,255,255,0.16); display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+                                <i class="ph ph-warning-octagon" style="font-size:1.35rem; color:#fde047;"></i>
+                            </div>
+                            <div>
+                                <div style="font-size:1.05rem; font-weight:900; line-height:1.2;">Central de Alertas de Pendências</div>
+                                <div id="modal-pend-unif-subcount" style="font-size:0.77rem; opacity:0.92; font-weight:600; margin-top:2px;">Carregando pendências...</div>
+                            </div>
+                        </div>
+
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-left:auto;">
+                            <div id="modal-pend-unif-escopo-wrap" style="display:none; background:rgba(0,0,0,0.22); padding:3px; border-radius:999px; align-items:center; gap:3px;"></div>
+                            <button type="button" onclick="window.atualizarBarraPendenciasUnificada(true)" title="Atualizar lista agora"
+                                style="background:rgba(255,255,255,0.16); color:#ffffff; border:1px solid rgba(255,255,255,0.28); border-radius:8px; height:34px; padding:0 11px; font-size:0.76rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                                <i class="ph ph-arrows-clockwise" style="font-size:0.95rem;"></i> Atualizar
+                            </button>
+                            <button type="button" onclick="window.fecharModalPendenciasUnificadas()" title="Fechar"
+                                style="background:rgba(255,255,255,0.18); color:#ffffff; border:none; width:34px; height:34px; border-radius:8px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; font-size:1.15rem; font-weight:900;">
+                                <i class="ph ph-x"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div style="padding:12px 22px; background:#ffffff; border-bottom:1px solid #e2e8f0; display:flex; flex-direction:column; gap:10px;">
+                        <div id="modal-pend-unif-tabs" style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;"></div>
+                        <div style="position:relative;">
+                            <i class="ph ph-magnifying-glass" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:#64748b; font-size:0.98rem;"></i>
+                            <input type="text" id="modal-pend-unif-search" value="${escH(state.buscaTexto)}"
+                                oninput="window._filtrarBuscaModalPendenciasUnificadas(this.value)"
+                                placeholder="Filtrar pendências por cliente, responsável, setor, placa, protocolo ou documento..."
+                                style="width:100%; height:36px; padding:6px 12px 6px 36px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.83rem; outline:none; box-sizing:border-box; background:#f8fafc; text-transform:none !important;">
+                        </div>
+                    </div>
+
+                    <div id="modal-pend-unif-cards-scroll" style="padding:16px 22px; overflow-y:auto; display:flex; flex-direction:column; gap:11px; flex:1;"></div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+        }
+
+        atualizarConteudoModalPendencias(false);
+    };
+
+    window.executarAcaoCardPendenciaUnificada = function (idUnico) {
+        const lista = [
+            ...(Array.isArray(state.dados?.minhas_pendencias) ? state.dados.minhas_pendencias : []),
+            ...(Array.isArray(state.dados?.todas_empresa) ? state.dados.todas_empresa : [])
+        ];
+        const item = lista.find(it => it && String(it.id_unico) === String(idUnico));
+        if (!item) return;
+
+        window.fecharModalPendenciasUnificadas();
+        const pay = item.acao_payload || {};
+
+        if (item.acao_tipo === 'abrir_pendencia_comercial') {
+            if (typeof window.abrirItemPendenteBloqueioOs === 'function') {
+                window.abrirItemPendenteBloqueioOs(Number(pay.id), pay.categoria || 'contrato', Boolean(pay.temOsJaCriada));
+            } else if (typeof window.navigateTo === 'function') {
+                window.navigateTo('comercial-contratos');
+            }
+            return;
+        }
+
+        if (item.acao_tipo === 'abrir_proposta_plural') {
+            if (typeof window.abrirPropostaDiretoId === 'function') {
+                window.abrirPropostaDiretoId(Number(pay.id));
+            } else if (typeof window.navigateTo === 'function') {
+                window.navigateTo('comercial-propostas-nova');
+            }
+            return;
+        }
+
+        if (item.acao_tipo === 'abrir_sac') {
+            if (typeof window.navigateTo === 'function') {
+                window.navigateTo('sac');
+            }
+            let tentativas = 0;
+            const tentarAbrirSac = () => {
+                tentativas++;
+                if (window.SAC && typeof window.SAC.openDetail === 'function') {
+                    try {
+                        window.SAC.openDetail(String(pay.id));
+                        return;
+                    } catch (_) {}
+                }
+                if (tentativas < 12) setTimeout(tentarAbrirSac, 250);
+            };
+            setTimeout(tentarAbrirSac, 250);
+            return;
+        }
+
+        if (item.acao_tipo === 'abrir_licencas') {
+            if (typeof window.navigateTo === 'function') {
+                window.navigateTo('licencas');
+            }
+            if (pay.empresa) {
+                setTimeout(() => {
+                    if (typeof window.switchLicencaTab === 'function') {
+                        window.switchLicencaTab(pay.empresa);
+                    }
+                }, 320);
+            }
+            return;
+        }
+
+        if (item.acao_tipo === 'abrir_candidato') {
+            if (typeof window.navigateTo === 'function') {
+                window.navigateTo('testes-candidatos');
+            }
+            if (pay.id) {
+                setTimeout(() => {
+                    if (typeof window._tcDetalhes === 'function') {
+                        window._tcDetalhes(Number(pay.id));
+                    }
+                }, 420);
+            }
+            return;
+        }
+
+        if (pay.target && typeof window.navigateTo === 'function') {
+            window.navigateTo(pay.target);
+        }
+    };
+
+    window.atualizarBarraPendenciasUnificada = async function (forcar = false) {
+        if (state.carregando && !forcar) return;
+        const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+        if (!tk) {
+            removerBarraUnificadaDom();
+            return;
+        }
+        state.carregando = true;
+        try {
+            const resp = await fetch('/api/pendencias-barra-superior', {
+                headers: { 'Authorization': 'Bearer ' + tk },
+                cache: 'no-store'
+            });
+            if (!resp.ok) return;
+            const dados = await resp.json();
+            if (dados && dados.success) {
+                state.dados = dados;
+                renderizarBarraSuperiorDom();
+                if (document.getElementById('modal-pendencias-unificadas')) {
+                    atualizarConteudoModalPendencias(true);
+                }
+            }
+        } catch (_) {
+        } finally {
+            state.carregando = false;
+        }
+    };
+
+    window.agendarRecalculoBarraPendenciasUnificada = function (delayMs = 450) {
+        if (state.debounceTimer) clearTimeout(state.debounceTimer);
+        state.debounceTimer = setTimeout(() => {
+            state.debounceTimer = null;
+            window.atualizarBarraPendenciasUnificada(true);
+        }, Math.max(120, Number(delayMs) || 450));
+    };
+
+    function iniciarMonitorBarraUnificada() {
+        if (state.iniciado) return;
+        state.iniciado = true;
+        setTimeout(() => window.atualizarBarraPendenciasUnificada(), 1400);
+        setInterval(() => window.atualizarBarraPendenciasUnificada(), 25000);
+        window.addEventListener('focus', () => window.atualizarBarraPendenciasUnificada());
+    }
+
+    iniciarMonitorBarraUnificada();
+})();
