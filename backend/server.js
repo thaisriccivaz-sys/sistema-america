@@ -59311,6 +59311,138 @@ db.run("ALTER TABLE clientes ADD COLUMN info_especifica_comercial TEXT DEFAULT '
   });
 });
 
+// ════════════════════════════════════════════════════════════════════════════
+// FORMATAÇÃO E VALIDAÇÃO PADRÃO OBRIGATÓRIA DE CPF (xxx.xxx.xxx-xx) E CNPJ (xx.xxx.xxx/xxxx-xx)
+// ════════════════════════════════════════════════════════════════════════════
+function _validarDvCpfServer(cpf11) {
+  const s = String(cpf11 || '').replace(/\D/g, '');
+  if (s.length !== 11 || /^(\d)\1{10}$/.test(s)) return false;
+  let soma = 0;
+  for (let i = 0; i < 9; i++) soma += Number(s[i]) * (10 - i);
+  let r1 = (soma * 10) % 11;
+  if (r1 === 10) r1 = 0;
+  if (r1 !== Number(s[9])) return false;
+  soma = 0;
+  for (let i = 0; i < 10; i++) soma += Number(s[i]) * (11 - i);
+  let r2 = (soma * 10) % 11;
+  if (r2 === 10) r2 = 0;
+  return r2 === Number(s[10]);
+}
+
+function _validarDvCnpjServer(cnpj14) {
+  const s = String(cnpj14 || '').replace(/\D/g, '');
+  if (s.length !== 14 || /^(\d)\1{13}$/.test(s)) return false;
+  const calc = (len) => {
+    let soma = 0;
+    let peso = len - 7;
+    for (let i = len; i >= 1; i--) {
+      soma += Number(s[len - i]) * peso--;
+      if (peso < 2) peso = 9;
+    }
+    const res = soma % 11;
+    return res < 2 ? 0 : 11 - res;
+  };
+  return calc(12) === Number(s[12]) && calc(13) === Number(s[13]);
+}
+
+global.formatarCpfCnpjPadraoServer = function formatarCpfCnpjPadraoServer(val, fallback = '', hintNome = '') {
+  const raw = String(val ?? '').trim();
+  if (!raw || raw === '—') return fallback;
+  const dig = raw.replace(/\D/g, '');
+  if (!dig) return fallback;
+  if (dig.length === 11) {
+    return `${dig.slice(0, 3)}.${dig.slice(3, 6)}.${dig.slice(6, 9)}-${dig.slice(9, 11)}`;
+  }
+  if (dig.length === 14) {
+    return `${dig.slice(0, 2)}.${dig.slice(2, 5)}.${dig.slice(5, 8)}/${dig.slice(8, 12)}-${dig.slice(12, 14)}`;
+  }
+  // Recuperação segura de zeros à esquerda suprimidos por importação legada de Excel quando os dígitos verificadores oficiais batem
+  if (dig.length === 12 || dig.length === 13) {
+    const p14 = dig.padStart(14, '0');
+    if (_validarDvCnpjServer(p14)) {
+      return `${p14.slice(0, 2)}.${p14.slice(2, 5)}.${p14.slice(5, 8)}/${p14.slice(8, 12)}-${p14.slice(12, 14)}`;
+    }
+  }
+  if (dig.length === 9 || dig.length === 10) {
+    const ehIndicioPj = /\b(LTDA|EIRELI|S\/A|S\.A|MEI|EPP|COMERCIO|ENGENHARIA|CONSTRUTORA|SERVICOS|EQUIPAMENTOS|INDUSTRIA|LOCACAO|EVENTOS)\b/i.test(String(hintNome || ''));
+    if (!ehIndicioPj) {
+      const p11 = dig.padStart(11, '0');
+      if (_validarDvCpfServer(p11)) {
+        return `${p11.slice(0, 3)}.${p11.slice(3, 6)}.${p11.slice(6, 9)}-${p11.slice(9, 11)}`;
+      }
+    }
+    const p14 = dig.padStart(14, '0');
+    if (_validarDvCnpjServer(p14)) {
+      return `${p14.slice(0, 2)}.${p14.slice(2, 5)}.${p14.slice(5, 8)}/${p14.slice(8, 12)}-${p14.slice(12, 14)}`;
+    }
+  }
+  return raw;
+};
+
+global.validarCpfCnpjPadraoServer = function validarCpfCnpjPadraoServer(val, modo = 'ambos') {
+  const dig = String(val ?? '').replace(/\D/g, '');
+  if (modo === 'cpf') {
+    if (dig.length !== 11) {
+      return { valido: false, digitos: dig, formatado: '', mensagem: 'Preencha o CPF completo com 11 números no formato xxx.xxx.xxx-xx.' };
+    }
+    return { valido: true, digitos: dig, tipo: 'cpf', formatado: global.formatarCpfCnpjPadraoServer(dig) };
+  }
+  if (modo === 'cnpj') {
+    if (dig.length !== 14) {
+      return { valido: false, digitos: dig, formatado: '', mensagem: 'Preencha o CNPJ completo com 14 números no formato xx.xxx.xxx/xxxx-xx.' };
+    }
+    return { valido: true, digitos: dig, tipo: 'cnpj', formatado: global.formatarCpfCnpjPadraoServer(dig) };
+  }
+  if (dig.length !== 11 && dig.length !== 14) {
+    return {
+      valido: false,
+      digitos: dig,
+      formatado: '',
+      mensagem: 'Preencha o CPF completo com 11 números (xxx.xxx.xxx-xx) ou o CNPJ completo com 14 números (xx.xxx.xxx/xxxx-xx).'
+    };
+  }
+  return {
+    valido: true,
+    digitos: dig,
+    tipo: dig.length === 11 ? 'cpf' : 'cnpj',
+    formatado: global.formatarCpfCnpjPadraoServer(dig)
+  };
+};
+
+// Backfill idempotente ao iniciar o servidor: padroniza todos os CPFs e CNPJs já cadastrados no banco
+setTimeout(() => {
+  db.all("SELECT id, cpf_cnpj, nome_razao_social FROM clientes WHERE cpf_cnpj IS NOT NULL AND TRIM(cpf_cnpj) != ''", [], (errCli, rowsCli) => {
+    if (!errCli && Array.isArray(rowsCli)) {
+      rowsCli.forEach((r) => {
+        const fmt = global.formatarCpfCnpjPadraoServer(r.cpf_cnpj, '', r.nome_razao_social);
+        if (fmt && fmt !== r.cpf_cnpj) {
+          db.run('UPDATE clientes SET cpf_cnpj = ? WHERE id = ?', [fmt, r.id], () => {});
+        }
+      });
+    }
+  });
+  db.all("SELECT id, cpf_cnpj, razao_social FROM clientes_enderecos_entrega WHERE cpf_cnpj IS NOT NULL AND TRIM(cpf_cnpj) != ''", [], (errEnd, rowsEnd) => {
+    if (!errEnd && Array.isArray(rowsEnd)) {
+      rowsEnd.forEach((r) => {
+        const fmt = global.formatarCpfCnpjPadraoServer(r.cpf_cnpj, '', r.razao_social);
+        if (fmt && fmt !== r.cpf_cnpj) {
+          db.run('UPDATE clientes_enderecos_entrega SET cpf_cnpj = ? WHERE id = ?', [fmt, r.id], () => {});
+        }
+      });
+    }
+  });
+  db.all("SELECT id, cpf FROM colaboradores WHERE cpf IS NOT NULL AND TRIM(cpf) != ''", [], (errCol, rowsCol) => {
+    if (!errCol && Array.isArray(rowsCol)) {
+      rowsCol.forEach((r) => {
+        const fmt = global.formatarCpfCnpjPadraoServer(r.cpf, '');
+        if (fmt && fmt !== r.cpf) {
+          db.run('UPDATE colaboradores SET cpf = ? WHERE id = ?', [fmt, r.id], () => {});
+        }
+      });
+    }
+  });
+}, 2200);
+
 // GET /api/clientes - Listar todos os clientes (otimizado com LEFT JOIN indexado)
 app.get('/api/clientes', authenticateToken, (req, res) => {
   db.all(`
@@ -59326,7 +59458,11 @@ app.get('/api/clientes', authenticateToken, (req, res) => {
     ORDER BY CAST(clientes.codigo AS INTEGER) DESC, clientes.id DESC
   `, [], (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
-    res.json(rows || []);
+    const formatados = (rows || []).map(r => ({
+      ...r,
+      cpf_cnpj: global.formatarCpfCnpjPadraoServer(r.cpf_cnpj, '', r.nome_razao_social)
+    }));
+    res.json(formatados);
   });
 });
 
@@ -59353,7 +59489,13 @@ app.get('/api/clientes/:id', authenticateToken, (req, res) => {
                 'SELECT * FROM clientes_enderecos_entrega WHERE cliente_id = ? ORDER BY sequencia ASC, id ASC',
                 [row.id],
                 (errEnd, endRows) => {
-                  row.enderecos_tabela = (!errEnd && Array.isArray(endRows)) ? endRows : [];
+                  row.cpf_cnpj = global.formatarCpfCnpjPadraoServer(row.cpf_cnpj, '', row.nome_razao_social);
+                  row.enderecos_tabela = (!errEnd && Array.isArray(endRows))
+                    ? endRows.map(e => ({
+                        ...e,
+                        cpf_cnpj: global.formatarCpfCnpjPadraoServer(e.cpf_cnpj, '', e.razao_social || row.nome_razao_social)
+                      }))
+                    : [];
                   res.json(row);
                 }
               );
@@ -60335,7 +60477,13 @@ app.get('/api/clientes/:clienteId/enderecos', authenticateToken, (req, res) => {
         [],
         (err, rows) => {
           if (err) return res.status(500).json({ error: err.message });
-          res.json(rows || []);
+          const listFmt = (rows || []).map(e => ({
+            ...e,
+            cpf_cnpj: global.formatarCpfCnpjPadraoServer(e.cpf_cnpj, '', e.razao_social || e.cli_razao),
+            cpf_cnpj_local: e.cpf_cnpj_local !== undefined ? global.formatarCpfCnpjPadraoServer(e.cpf_cnpj_local, '', e.razao_social || e.cli_razao) : undefined,
+            cli_cnpj: e.cli_cnpj !== undefined ? global.formatarCpfCnpjPadraoServer(e.cli_cnpj, '', e.cli_razao) : undefined
+          }));
+          res.json(listFmt);
         }
       );
     });
@@ -60350,7 +60498,12 @@ app.get('/api/clientes/:clienteId/enderecos', authenticateToken, (req, res) => {
           [targetCid],
           (err, rows) => {
             if (err) return res.status(500).json({ error: err.message });
-            const list = Array.isArray(rows) ? rows : [];
+            const list = (Array.isArray(rows) ? rows : []).map(e => ({
+              ...e,
+              cpf_cnpj: global.formatarCpfCnpjPadraoServer(e.cpf_cnpj, '', e.razao_social || e.cli_razao),
+              cpf_cnpj_local: e.cpf_cnpj_local !== undefined ? global.formatarCpfCnpjPadraoServer(e.cpf_cnpj_local, '', e.razao_social || e.cli_razao) : undefined,
+              cli_cnpj: e.cli_cnpj !== undefined ? global.formatarCpfCnpjPadraoServer(e.cli_cnpj, '', e.cli_razao) : undefined
+            }));
             res.json(list);
           }
         );
@@ -60376,6 +60529,15 @@ app.post('/api/clientes/:clienteId/enderecos', authenticateToken, (req, res) => 
   d.contato = upEndField(d.contato);
   d.razao_social = global.normalizarNomeClienteMaiusculoServer ? global.normalizarNomeClienteMaiusculoServer(d.razao_social) : upEndField(d.razao_social);
   d.nome_fantasia = global.normalizarNomeClienteMaiusculoServer ? global.normalizarNomeClienteMaiusculoServer(d.nome_fantasia) : upEndField(d.nome_fantasia);
+  if (d.cpf_cnpj && String(d.cpf_cnpj).trim()) {
+    const chkEndDoc = global.validarCpfCnpjPadraoServer(d.cpf_cnpj, 'ambos');
+    if (!chkEndDoc.valido) {
+      return res.status(400).json({ error: chkEndDoc.mensagem });
+    }
+    d.cpf_cnpj = chkEndDoc.formatado;
+  } else {
+    d.cpf_cnpj = '';
+  }
   const editId = d.id ? Number(d.id) : 0;
 
   const finishSave = (savedId) => {
@@ -61324,7 +61486,12 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
   if (dupCtCreate.duplicado) {
     return res.status(400).json({ error: dupCtCreate.mensagem });
   }
-  const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
+  const chkDocCreate = global.validarCpfCnpjPadraoServer(d.cpf_cnpj, 'ambos');
+  if (!chkDocCreate.valido) {
+    return res.status(400).json({ error: chkDocCreate.mensagem });
+  }
+  d.cpf_cnpj = chkDocCreate.formatado;
+  const docLimpo = chkDocCreate.digitos;
 
   const proceedCreate = () => {
     const insertClient = (codigo) => {
@@ -61817,7 +61984,12 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
   if (dupCtCreate.duplicado) {
     return res.status(400).json({ error: dupCtCreate.mensagem });
   }
-  const docLimpo = String(d.cpf_cnpj || '').replace(/\D/g, '');
+  const chkDocUpdate = global.validarCpfCnpjPadraoServer(d.cpf_cnpj, 'ambos');
+  if (!chkDocUpdate.valido) {
+    return res.status(400).json({ error: chkDocUpdate.mensagem });
+  }
+  d.cpf_cnpj = chkDocUpdate.formatado;
+  const docLimpo = chkDocUpdate.digitos;
 
   db.get(
     'SELECT id, codigo, cpf_cnpj, nome_razao_social, grupo_clientes, ramo_atividade, tipo_vinculo_grupo, atendente, origem_prospeccao, origem_tela_propostas, info_especifica_comercial FROM clientes WHERE id = ? OR codigo = ? ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END LIMIT 1',
@@ -64376,6 +64548,7 @@ app.get('/api/comercial/relatorios/clientes', authenticateToken, (req, res) => {
           const stat = mapaContratos.get(kRaz) || (kFan ? mapaContratos.get(kFan) : null) || { ativos: 0, inativos: 0 };
           return {
             ...c,
+            cpf_cnpj: global.formatarCpfCnpjPadraoServer(c.cpf_cnpj, '', c.nome_razao_social),
             contratos_ativos: stat.ativos,
             contratos_inativos: stat.inativos
           };
@@ -64415,7 +64588,11 @@ app.get('/api/comercial/clientes-basico', authenticateToken, (req, res) => {
     [],
     (err, rows) => {
       if (err) return res.status(500).json({ error: err.message });
-      res.json(rows || []);
+      const listFmt = (rows || []).map(r => ({
+        ...r,
+        cpf_cnpj: global.formatarCpfCnpjPadraoServer(r.cpf_cnpj, '', r.nome_razao_social)
+      }));
+      res.json(listFmt);
     }
   );
 });

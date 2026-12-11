@@ -521,7 +521,7 @@
         dd.innerHTML = lista.length
             ? lista.map(c => `<div data-id="${esc(c.id)}" class="ev-cli-item" style="padding:8px 12px; border-bottom:1px solid #f1f5f9; cursor:pointer; font-size:0.84rem;" onmouseover="this.style.background='#f5f3ff'" onmouseout="this.style.background=''">
                     <b style="color:#7048e8;">${esc(c.codigo || '')}</b> ${esc(window.formatarNomeClienteComIcone ? window.formatarNomeClienteComIcone(c, c.grupo_clientes, est.clientes) : (c.nome_razao_social || c.nome_fantasia || ''))}
-                    <span style="color:#94a3b8; font-size:0.74rem; margin-left:6px;">${esc(c.cpf_cnpj || '')}</span></div>`).join('')
+                    <span style="color:#94a3b8; font-size:0.74rem; margin-left:6px; white-space:nowrap;">${esc(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '', c.nome_razao_social) : (c.cpf_cnpj || ''))}</span></div>`).join('')
             : '<div style="padding:10px 12px; font-size:0.8rem; color:#94a3b8;">Nenhum cliente encontrado.</div>';
         dd.style.display = 'block';
         dd.querySelectorAll('.ev-cli-item').forEach(el => el.addEventListener('mousedown', (ev) => {

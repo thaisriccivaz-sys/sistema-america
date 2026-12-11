@@ -18127,7 +18127,7 @@ async function checkUserNotificacoes() {
                         </div>
                         <div style="color:#334155;font-size:0.82rem;font-weight:600;margin-bottom:6px;">Prospecção encaminhada ao Comercial para entrar em contato:</div>
                         <div style="color:#0f172a;font-size:0.9rem;margin-bottom:3px;"><b>Cliente:</b> ${_escPop(_cliNomeComIcone)}</div>
-                        ${dados.cpf_cnpj ? `<div style="color:#0f172a;font-size:0.84rem;margin-bottom:3px;"><b>CPF / CNPJ:</b> ${_escPop(dados.cpf_cnpj)}</div>` : ''}
+                        ${dados.cpf_cnpj ? `<div style="color:#0f172a;font-size:0.84rem;margin-bottom:3px;"><b>CPF / CNPJ:</b> ${_escPop(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(dados.cpf_cnpj, dados.cpf_cnpj, dados.nome_razao_social || dados.cliente_nome) : dados.cpf_cnpj)}</div>` : ''}
                         ${dados.cidade_uf ? `<div style="color:#0f172a;font-size:0.84rem;margin-bottom:6px;"><b>Cidade / UF:</b> ${_escPop(dados.cidade_uf)}</div>` : ''}
                         ${_ctNome ? `
                             <div style="background:#dcfce7;border:1px solid #86efac;border-left:4px solid #16a34a;border-radius:6px;padding:7px 10px;margin:6px 0;font-size:0.84rem;color:#14532d;line-height:1.45;">

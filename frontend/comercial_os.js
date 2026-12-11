@@ -3356,7 +3356,10 @@
         (clientes || []).forEach(c => {
             if (c.nome_razao_social) {
                 const k = c.nome_razao_social.toLowerCase().trim();
-                if (c.cpf_cnpj || !clientCnpjMap[k]) clientCnpjMap[k] = c.cpf_cnpj || '';
+                const docFmtMap = typeof window.formatarCpfCnpjPadrao === 'function'
+                    ? window.formatarCpfCnpjPadrao(c.cpf_cnpj || '', '', c.nome_razao_social)
+                    : (c.cpf_cnpj || '');
+                if (docFmtMap || !clientCnpjMap[k]) clientCnpjMap[k] = docFmtMap;
                 const ico = typeof window.obterIconeApenasGrupoCliente === 'function' ? window.obterIconeApenasGrupoCliente(c.grupo_clientes) : '';
                 if (ico || !clientIconMap[k]) clientIconMap[k] = ico;
             }
@@ -3418,7 +3421,7 @@
                         <td style="padding:10px 12px; text-align:center; white-space:nowrap;" onclick="event.stopPropagation();">${btnCtrAmarelo}</td>
                         <td style="padding:10px 12px; font-weight:600; color:#334155;">${esc(p.titulo_contrato ? String(p.titulo_contrato).toUpperCase() : '—')}</td>
                         <td style="padding:10px 12px; font-weight:600; color:#1e293b;">${p.cliente_icone ? p.cliente_icone + ' ' : ''}${esc(p.cliente_nome_limpo || '—')}</td>
-                        <td style="padding:10px 12px; color:#475569; white-space:nowrap;">${esc(p.cliente_cnpj || '—')}</td>
+                        <td style="padding:10px 12px; color:#475569; white-space:nowrap;">${esc(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(p.cliente_cnpj, '—', p.cliente_nome_limpo) : (p.cliente_cnpj || '—'))}</td>
                         <td style="padding:10px 12px; font-weight:700; color:#15803d; text-align:center; white-space:nowrap;">${esc(p.tipo_os_label)}</td>
                         <td style="padding:10px 12px; color:#475569; text-align:center; white-space:nowrap;">${esc(dataFmt)}</td>
                         <td style="padding:10px 12px; text-align:center; white-space:nowrap;">${window.renderBadgeStatusOsComercialHtml(p.status_os || 'EM ELABORAÇÃO')}</td>
@@ -3515,7 +3518,7 @@
 
                     const filtradas = osEnriquecidas.filter(p => {
                         const nOs = normStr(p.numero_os);
-                        const nCli = normStr(p.cliente_nome_limpo + ' ' + (p.titulo_contrato || ''));
+                        const nCli = normStr(p.cliente_nome_limpo + ' ' + (p.titulo_contrato || '') + ' ' + (p.cliente_cnpj || '') + ' ' + String(p.cliente_cnpj || '').replace(/\D/g, ''));
                         const nCtr = normStr(p.contrato);
                         const nProp = normStr(p.codigo);
 
@@ -3564,7 +3567,11 @@
             const grupo = String(c.grupo_clientes || c.classificacao || c.grupo || '').trim();
             const icone = resolverIcoGrupoOs(grupo);
             const nomeExib = icone ? `${icone} ${nomeLimpo}` : nomeLimpo;
-            const doc = String(c.cpf_cnpj || c.cnpj || '').trim();
+            const docRaw = String(c.cpf_cnpj || c.cnpj || '').trim();
+            const doc = typeof window.formatarCpfCnpjPadrao === 'function'
+                ? window.formatarCpfCnpjPadrao(docRaw, '', nomeLimpo)
+                : docRaw;
+            const docDigits = doc.replace(/\D/g, '');
             return {
                 id: c.id || null,
                 codigo: c.codigo || '',
@@ -3573,7 +3580,7 @@
                 icone,
                 nome_exib: nomeExib,
                 cpf_cnpj: doc,
-                search_norm: normStr(`${c.codigo || ''} ${nomeLimpo} ${c.nome_fantasia || ''} ${doc}`)
+                search_norm: normStr(`${c.codigo || ''} ${nomeLimpo} ${c.nome_fantasia || ''} ${doc} ${docDigits}`)
             };
         }).filter(c => Boolean(c.nome_limpo));
         arr.sort((a, b) => (a.nome_limpo < b.nome_limpo ? -1 : (a.nome_limpo > b.nome_limpo ? 1 : 0)));
@@ -3659,7 +3666,7 @@
                     style="cursor:pointer; border-bottom:1px solid #e2e8f0; transition:background 0.15s;"
                     onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background=''">
                     <td style="padding:10px 12px; font-weight:600; color:#1e293b; overflow-wrap:break-word;">${esc(c.nome_exib)}</td>
-                    <td style="padding:10px 12px; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.cpf_cnpj || '—')}</td>
+                    <td style="padding:10px 12px; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '—', c.nome_limpo) : (c.cpf_cnpj || '—'))}</td>
                 </tr>
             `).join('');
         };

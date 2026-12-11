@@ -550,7 +550,7 @@
                     codigo: c.codigo || c.id || '',
                     razao_social: razaoFant,
                     grupo: c.grupo_clientes || c.classificacao || 'Sem Grupo',
-                    cpf_cnpj: c.cpf_cnpj || '',
+                    cpf_cnpj: window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '', razao) : (c.cpf_cnpj || ''),
                     atendente: c._atendExib || '—',
                     contratos_ativos: c._contratosAtivos || 0,
                     contratos_inativos: c._contratosInativos || 0,
@@ -805,7 +805,7 @@
                         ${mostrarFantasiaAbaixo ? `<div style="margin-top:2px; font-size:0.73rem; font-weight:500; color:#64748b; overflow-wrap:break-word;">${esc(fantTxt)}</div>` : ''}
                     </td>
                     <td style="padding:7px 10px; white-space:nowrap;">${grupo ? `<span style="background:#f3f0ff; color:#5f3dc4; border:1px solid #d0bfff; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:700;">${esc(grupo)}</span>` : '<span style="color:#94a3b8;">—</span>'}</td>
-                    <td style="padding:7px 10px; white-space:nowrap; color:#334155; overflow:hidden; text-overflow:ellipsis;" title="${esc(c.cpf_cnpj || '')}">${esc(c.cpf_cnpj || '—')}</td>
+                    <td style="padding:7px 10px; white-space:nowrap; color:#334155; overflow:hidden; text-overflow:ellipsis;" title="${esc(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '', c.nome_razao_social) : (c.cpf_cnpj || ''))}">${esc(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '—', c.nome_razao_social) : (c.cpf_cnpj || '—'))}</td>
                     <td style="padding:7px 10px; color:#334155; overflow-wrap:break-word;">${esc(c._atendExib || '—')}</td>
                     <td style="padding:7px 10px; text-align:center; white-space:nowrap;">
                         <span style="background:${cAtivos > 0 ? '#dcfce7' : '#f1f5f9'}; color:${cAtivos > 0 ? '#15803d' : '#64748b'}; border:1px solid ${cAtivos > 0 ? '#86efac' : '#cbd5e1'}; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">${cAtivos}</span>
@@ -2384,7 +2384,7 @@
                                     ${grupoFinal ? `<span style="background:#f3f0ff; color:#5f3dc4; border:1px solid #d0bfff; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:700;">${esc(grupoFinal)}</span>` : ''}
                                 </div>
                                 <div style="margin-top:4px; font-size:0.78rem; color:#64748b; display:flex; gap:14px; flex-wrap:wrap;">
-                                    <span><b>CNPJ/CPF:</b> ${esc(cli.cpf_cnpj || '—')}</span>
+                                    <span><b>CNPJ/CPF:</b> ${esc(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(cli.cpf_cnpj, '—', cli.nome_razao_social) : (cli.cpf_cnpj || '—'))}</span>
                                     ${cidadeUf ? `<span><b>Cidade/UF:</b> ${esc(cidadeUf)}</span>` : ''}
                                     <span>Histórico de movimentações comerciais e financeiras do cliente</span>
                                 </div>

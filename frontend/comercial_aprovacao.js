@@ -1167,7 +1167,7 @@
                         onmouseover="this.style.background='#f5f3ff'" onmouseout="this.style.background='#ffffff'">
                         <td style="padding:7px 10px; font-weight:800; color:#7c3aed;">${esc(c.codigo || c.id || '')}</td>
                         <td style="padding:7px 10px; font-weight:700; color:#0f172a;">${esc(nomeFmt)}</td>
-                        <td style="padding:7px 10px; color:#475569;">${esc(c.cpf_cnpj || '—')}</td>
+                        <td style="padding:7px 10px; color:#475569; white-space:nowrap;">${esc(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '—', c.nome_razao_social) : (c.cpf_cnpj || '—'))}</td>
                     </tr>
                 `;
             }).join('');
@@ -1747,7 +1747,7 @@
                             style="padding:7px 10px; font-size:0.79rem; cursor:pointer; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between; gap:8px;"
                             onmouseover="this.style.background='#f5f3ff'" onmouseout="this.style.background='#ffffff'">
                             <span style="font-weight:700; color:#0f172a;">${esc(fmt)}</span>
-                            <span style="font-size:0.71rem; color:#64748b;">${esc(c.cpf_cnpj || '')}</span>
+                            <span style="font-size:0.71rem; color:#64748b; white-space:nowrap;">${esc(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '', c.nome_razao_social) : (c.cpf_cnpj || ''))}</span>
                         </div>
                     `;
                 }).join('');

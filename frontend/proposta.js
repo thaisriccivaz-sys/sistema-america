@@ -10234,7 +10234,7 @@ window.verClienteProposta = async function(id) {
                     <div style="text-align:left; font-family:'Inter', sans-serif; font-size:0.85rem; display:flex; flex-direction:column; gap:0.5rem; line-height:1.4;">
                         <p><b>Código:</b> ${cliente.codigo}</p>
                         <p><b>Razão Social:</b> ${cliente.nome_razao_social}</p>
-                        <p><b>CPF/CNPJ:</b> ${cliente.cpf_cnpj || '—'}</p>
+                        <p><b>CPF/CNPJ:</b> ${window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(cliente.cpf_cnpj, '—', cliente.nome_razao_social) : (cliente.cpf_cnpj || '—')}</p>
                         <p><b>Telefone:</b> ${cliente.telefone || '—'}</p>
                         <p><b>E-mail:</b> ${cliente.email || '—'}</p>
                         <p><b>Endereço:</b> ${cliente.endereco || '—'}, ${cliente.numero || ''} - ${cliente.bairro || ''}</p>
@@ -10609,7 +10609,7 @@ window.pesquisarClienteProposta = async function(btnEl = null) {
                 <tr onclick="window.selecionarClienteGrid('${String(c.nome_razao_social || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')" style="cursor:pointer; border-bottom:1px solid #e2e8f0;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background=''">
                     <td style="padding:0.5rem; text-align:left; font-weight:bold; color:#7048e8;">${c.codigo || ''}</td>
                     <td style="padding:0.5rem; text-align:left; font-weight:600; color:#1e293b;">${iconeCli ? iconeCli + ' ' : ''}${c.nome_razao_social || ''}</td>
-                    <td style="padding:0.5rem; text-align:left; color:#475569;">${c.cpf_cnpj || '—'}</td>
+                    <td style="padding:0.5rem; text-align:left; color:#475569; white-space:nowrap;">${window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '—', c.nome_razao_social) : (c.cpf_cnpj || '—')}</td>
                 </tr>
                 `;
             }).join('');
@@ -11006,7 +11006,7 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                             <div class="mcli-field">
                                 <label>CPF / CNPJ *</label>
                                 <div class="mcli-input-group">
-                                    <input type="text" id="modal-cli-cpf-cnpj" oninput="if(typeof window.renderPainelDocumentosPfCliente === 'function') window.renderPainelDocumentosPfCliente('modal');" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.modalBuscarCNPJ();}" value="${client ? (client.cpf_cnpj || '') : ''}" placeholder="Apenas números" class="mcli-input">
+                                    <input type="text" id="modal-cli-cpf-cnpj" data-mask-cpf-cnpj="ambos" maxlength="18" oninput="if(typeof window.aplicarMascaraCpfCnpjInput === 'function') window.aplicarMascaraCpfCnpjInput(this, 'ambos'); if(typeof window.renderPainelDocumentosPfCliente === 'function') window.renderPainelDocumentosPfCliente('modal');" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); window.modalBuscarCNPJ();}" value="${client ? _escHtmlProp(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(client.cpf_cnpj, '', client.nome_razao_social) : (client.cpf_cnpj || '')) : ''}" placeholder="000.000.000-00 ou 00.000.000/0000-00" class="mcli-input">
                                     <button type="button" onclick="window.modalBuscarCNPJ()" id="modal-btn-busca-cnpj" class="mcli-btn-addon" title="Buscar CNPJ">
                                         <i class="ph ph-magnifying-glass"></i>
                                     </button>
@@ -11731,7 +11731,7 @@ window.modalAbrirPesquisaCliente = async function(initialQuery = '') {
                 <tr onclick="window.modalSelectClientePesquisa(${c.id})" style="cursor:pointer; border-bottom:1px solid #e2e8f0;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background=''">
                     <td style="padding:0.5rem; text-align:left; font-weight:bold; color:#7048e8;">${c.codigo}</td>
                     <td style="padding:0.5rem; text-align:left; font-weight:600; color:#1e293b;">${_escHtmlProp(window.formatarNomeClienteComIcone(c, c.grupo_clientes, lista))}</td>
-                    <td style="padding:0.5rem; text-align:left;">${c.cpf_cnpj || ''}</td>
+                    <td style="padding:0.5rem; text-align:left; white-space:nowrap;">${window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '—', c.nome_razao_social) : (c.cpf_cnpj || '')}</td>
                 </tr>
             `).join('');
         };
@@ -11882,7 +11882,7 @@ window.modalBuscarCNPJ = async function() {
                 return;
             }
             if (ehApenasDocumentoNumericoModal) {
-                window.mostrarAvisoSemFecharModal('Cadastro não localizado', `Não foi localizado nenhum cadastro com o número informado (${cnpjRaw}). Para CPF digite 11 números ou para CNPJ digite 14 números.`, 'warning');
+                window.mostrarAvisoSemFecharModal('CPF / CNPJ Incompleto', `O número informado (${cnpjRaw}) está incompleto. Preencha o CPF completo com 11 números (xxx.xxx.xxx-xx) ou o CNPJ completo com 14 números (xx.xxx.xxx/xxxx-xx).`, 'warning');
                 return;
             }
         } catch (e) {
@@ -12134,6 +12134,13 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
         window.mostrarAvisoSemFecharModal('Telefone Incompleto', 'Preencha o Telefone completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
     }
+    const chkDocModal = typeof window.validarCpfCnpjQuantidadeDigitos === 'function'
+        ? window.validarCpfCnpjQuantidadeDigitos(cpfCnpj, 'ambos')
+        : { valido: [11, 14].includes(cpfCnpj.replace(/\D/g, '').length), formatado: cpfCnpj, mensagem: 'Preencha o CPF completo (xxx.xxx.xxx-xx) ou o CNPJ completo (xx.xxx.xxx/xxxx-xx).' };
+    if (!chkDocModal.valido) {
+        window.mostrarAvisoSemFecharModal('CPF / CNPJ Incompleto', chkDocModal.mensagem, 'warning');
+        return;
+    }
     if (celular && !window.telefoneCompletoValido(celular)) {
         window.mostrarAvisoSemFecharModal('Celular / WhatsApp Incompleto', 'Preencha o Celular / WhatsApp completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
@@ -12197,7 +12204,7 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
         codigo: clientId ? (document.getElementById('modal-cli-codigo')?.getAttribute('data-codigo-real') || null) : null,
         data_cadastro: document.getElementById('modal-cli-data-cadastro')?.value || '',
         inativo: document.getElementById('modal-cli-inativo')?.checked ? 1 : 0,
-        cpf_cnpj: cpfCnpj,
+        cpf_cnpj: chkDocModal.formatado || cpfCnpj,
         inscricao_estadual: (document.getElementById('modal-cli-ie')?.value || '').trim() || 'ISENTO',
         inscricao_municipal: document.getElementById('modal-cli-im')?.value || '',
         rg: '',
@@ -18048,7 +18055,7 @@ function _renderCadastroClienteInt() {
                             <div>
                                 <label class="prop-lbl">CPF / CNPJ *</label>
                                 <div style="display:flex; gap:3px;">
-                                    <input type="text" id="cli-cpf-cnpj" oninput="if(typeof window.renderPainelDocumentosPfCliente === 'function') window.renderPainelDocumentosPfCliente('main');" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); buscarCNPJ();}" placeholder="Apenas números" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
+                                    <input type="text" id="cli-cpf-cnpj" data-mask-cpf-cnpj="ambos" maxlength="18" oninput="if(typeof window.aplicarMascaraCpfCnpjInput === 'function') window.aplicarMascaraCpfCnpjInput(this, 'ambos'); if(typeof window.renderPainelDocumentosPfCliente === 'function') window.renderPainelDocumentosPfCliente('main');" onkeydown="if(event.key==='Enter'){event.preventDefault(); event.stopPropagation(); buscarCNPJ();}" placeholder="000.000.000-00 ou 00.000.000/0000-00" style="width:100%;padding:0.45rem;border:1px solid #cbd5e1;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">
                                     <button type="button" onclick="buscarCNPJ()" id="btn-busca-cnpj" title="Buscar CNPJ" style="background:#2563eb;color:white;border:none;padding:0.45rem 0.6rem;border-radius:4px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-weight:bold;gap:3px;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'"><i class="ph ph-magnifying-glass"></i></button>
                                 </div>
                             </div>
@@ -18990,7 +18997,7 @@ window.buscarCNPJ = async function() {
                 return;
             }
             if (ehApenasDocumentoNumericoMain) {
-                window.mostrarAvisoSemFecharModal('Cadastro não localizado', `Não foi localizado nenhum cadastro com o número informado (${cnpjRaw}). Para CPF digite 11 números ou para CNPJ digite 14 números.`, 'warning');
+                window.mostrarAvisoSemFecharModal('CPF / CNPJ Incompleto', `O número informado (${cnpjRaw}) está incompleto. Preencha o CPF completo com 11 números (xxx.xxx.xxx-xx) ou o CNPJ completo com 14 números (xx.xxx.xxx/xxxx-xx).`, 'warning');
                 return;
             }
             if (_clienteEditandoId) {
@@ -19218,7 +19225,7 @@ window.abrirModalPesquisaCliente = async function(initialQuery = '') {
                 <tr onclick="selectClientePesquisa(${c.id})" style="cursor:pointer; border-bottom:1px solid #e2e8f0;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background=''">
                     <td style="padding:0.5rem; text-align:left; font-weight:bold; color:#7048e8;">${c.codigo}</td>
                     <td style="padding:0.5rem; text-align:left; font-weight:600; color:#1e293b;">${_escHtmlProp(window.formatarNomeClienteComIcone(c, c.grupo_clientes, lista))}</td>
-                    <td style="padding:0.5rem; text-align:left;">${c.cpf_cnpj || ''}</td>
+                    <td style="padding:0.5rem; text-align:left; white-space:nowrap;">${window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '—', c.nome_razao_social) : (c.cpf_cnpj || '')}</td>
                 </tr>
             `).join('');
         };
@@ -19277,7 +19284,7 @@ window.carregarClienteParaEdicao = async function(id, silentToast = false) {
         }
         document.getElementById('cli-data-cadastro').value = c.data_cadastro || '';
         document.getElementById('cli-inativo').checked = c.inativo === 1;
-        document.getElementById('cli-cpf-cnpj').value = c.cpf_cnpj || '';
+        document.getElementById('cli-cpf-cnpj').value = window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj || '', '', c.nome_razao_social) : (c.cpf_cnpj || '');
         document.getElementById('cli-ie').value = String(c.inscricao_estadual || '').trim() || 'ISENTO';
         document.getElementById('cli-im').value = c.inscricao_municipal || '';
         document.getElementById('cli-razao-social').value = c.nome_razao_social || '';
@@ -21238,6 +21245,13 @@ window.salvarCliente = async function(btnEl = null) {
         window.mostrarAvisoSemFecharModal('Telefone Incompleto', 'Preencha o Telefone completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
     }
+    const chkDocMain = typeof window.validarCpfCnpjQuantidadeDigitos === 'function'
+        ? window.validarCpfCnpjQuantidadeDigitos(cpfCnpj, 'ambos')
+        : { valido: [11, 14].includes(cpfCnpj.replace(/\D/g, '').length), formatado: cpfCnpj, mensagem: 'Preencha o CPF completo (xxx.xxx.xxx-xx) ou o CNPJ completo (xx.xxx.xxx/xxxx-xx).' };
+    if (!chkDocMain.valido) {
+        window.mostrarAvisoSemFecharModal('CPF / CNPJ Incompleto', chkDocMain.mensagem, 'warning');
+        return;
+    }
     if (celular && !window.telefoneCompletoValido(celular)) {
         window.mostrarAvisoSemFecharModal('Celular / WhatsApp Incompleto', 'Preencha o Celular / WhatsApp completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
@@ -21308,7 +21322,7 @@ window.salvarCliente = async function(btnEl = null) {
         codigo: _clienteEditandoId ? (document.getElementById('cli-codigo')?.getAttribute('data-codigo-real') || null) : null,
         data_cadastro: document.getElementById('cli-data-cadastro')?.value || '',
         inativo: document.getElementById('cli-inativo')?.checked ? 1 : 0,
-        cpf_cnpj: cpfCnpj,
+        cpf_cnpj: chkDocMain.formatado || cpfCnpj,
         inscricao_estadual: (document.getElementById('cli-ie')?.value || '').trim() || 'ISENTO',
         inscricao_municipal: document.getElementById('cli-im')?.value || '',
         rg: '',
@@ -23770,11 +23784,16 @@ window.modalSalvarEndereco = async function(btnEl = null) {
         ? window.limparPrefixoGrupoCliente(s || '')
         : String(s || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
 
+    const rawEndDocModal = (document.getElementById('modal-end-cnpj')?.value || '').trim();
+    if (rawEndDocModal && typeof window.validarCpfCnpjQuantidadeDigitos === 'function') {
+        const chkEndModal = window.validarCpfCnpjQuantidadeDigitos(rawEndDocModal, 'ambos');
+        if (!chkEndModal.valido) { alert(chkEndModal.mensagem); return; }
+    }
     const payload = {
         id: window._modalEnderecoEditandoId,
         sequencia: seqVal,
         nome_local: nomeVal,
-        cpf_cnpj: (document.getElementById('modal-end-cnpj')?.value || '').trim(),
+        cpf_cnpj: rawEndDocModal ? (window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(rawEndDocModal) : rawEndDocModal) : '',
         inscricao_estadual: (document.getElementById('modal-end-ie')?.value || '').trim(),
         cep: cepVal,
         endereco: ruaVal,
@@ -24576,11 +24595,16 @@ window.pageSalvarEndereco = async function() {
         return;
     }
 
+    const rawEndDocPage = (document.getElementById('page-end-cnpj')?.value || '').trim();
+    if (rawEndDocPage && typeof window.validarCpfCnpjQuantidadeDigitos === 'function') {
+        const chkEndPage = window.validarCpfCnpjQuantidadeDigitos(rawEndDocPage, 'ambos');
+        if (!chkEndPage.valido) { alert(chkEndPage.mensagem); return; }
+    }
     const payload = {
         id: window._pageEnderecoEditandoId,
         sequencia: seqVal,
         nome_local: nomeVal,
-        cpf_cnpj: (document.getElementById('page-end-cnpj')?.value || '').trim(),
+        cpf_cnpj: rawEndDocPage ? (window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(rawEndDocPage) : rawEndDocPage) : '',
         inscricao_estadual: (document.getElementById('page-end-ie')?.value || '').trim(),
         cep: cepVal,
         endereco: ruaVal,
@@ -28484,7 +28508,7 @@ window.abrirModalPesquisaPropostas = async function(filtroCodigoInicial = '') {
                         ${ehModalPropostasNova ? '' : `<td style="padding:10px 12px; font-weight:700; color:#0f172a; text-align:center; white-space:nowrap;" ondblclick="event.stopPropagation();">${btnContratoAmareloHtml}</td>`}
                         ${isModoContratoModal ? `<td style="padding:10px 12px; font-weight:600; color:#334155;">${_escHtmlProp(tituloContratoExib)}</td>` : ''}
                         <td style="padding:10px 12px; font-weight:600; color:#1e293b;">${p.cliente_icone ? p.cliente_icone + ' ' : ''}${_escHtmlProp(String(p.cliente_nome || '—').toUpperCase())}</td>
-                        <td style="padding:10px 12px; color:#475569; white-space:nowrap;">${p.cliente_cnpj || '—'}</td>
+                        <td style="padding:10px 12px; color:#475569; white-space:nowrap;">${window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(p.cliente_cnpj, '—', p.cliente_nome) : (p.cliente_cnpj || '—')}</td>
                         <td style="padding:10px 12px; font-weight:600; color:#334155; text-align:center; white-space:nowrap;">${tipoExib}</td>
                         <td style="padding:10px 12px; color:#475569; text-align:center; white-space:nowrap;">${dataFmt}</td>
                         <td style="padding:10px 12px; font-weight:700; color:#16a34a; text-align:right; white-space:nowrap;">${totalFmt}</td>
@@ -32736,6 +32760,7 @@ window.filtrarEquipamentosBasePorTipoProposta = function(produtos, tipoPropostaR
 };
 
 window.formatarDocumentoCnpjCpfProposta = function(val) {
+    if (typeof window.formatarCpfCnpjPadrao === 'function') return window.formatarCpfCnpjPadrao(val, '—');
     if (typeof window.formatarCnpjCpfProposta === 'function') return window.formatarCnpjCpfProposta(val);
     const raw = String(val || '').trim();
     if (!raw || raw === '—') return '—';
@@ -36930,7 +36955,7 @@ window.renderTabelaClientesGrupoIntervenientes = async function(escopo = 'main',
                 <td style="padding:0.75rem 1rem; font-weight:700; color:#7048e8; white-space:nowrap;">${_escHtmlProp(v.codigo || '—')}</td>
                 <td style="padding:0.75rem 1rem; font-weight:600; color:#2563eb; text-decoration:underline;">${_escHtmlProp(nomeExib)}</td>
                 <td style="padding:0.75rem 1rem; white-space:nowrap;">${badgeTipoHtml}</td>
-                <td style="padding:0.75rem 1rem; color:#475569; white-space:nowrap;">${_escHtmlProp(v.cpf_cnpj || '—')}</td>
+                <td style="padding:0.75rem 1rem; color:#475569; white-space:nowrap;">${_escHtmlProp(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(v.cpf_cnpj, '—', v.nome_razao_social) : (v.cpf_cnpj || '—'))}</td>
                 <td style="padding:0.75rem 1rem; color:#475569; white-space:nowrap;">${_escHtmlProp(v.celular || v.telefone || '—')}</td>
                 <td style="padding:0.75rem 1rem; color:#475569; word-break:break-all;">${_escHtmlProp(v.email || '—')}</td>
                 <td style="padding:0.75rem 1rem; text-align:center; white-space:nowrap;">
@@ -37060,7 +37085,7 @@ window.abrirModalVincularClienteGrupoInterveniente = async function(escopo = 'ma
                 <tr style="border-bottom:1px solid #f1f5f9;">
                     <td style="padding:8px 10px;font-weight:700;color:#7048e8;">${_escHtmlProp(c.codigo || '—')}</td>
                     <td style="padding:8px 10px;font-weight:600;color:#0f172a;">${_escHtmlProp(nomeIcone)}</td>
-                    <td style="padding:8px 10px;color:#475569;">${_escHtmlProp(c.cpf_cnpj || '—')}</td>
+                    <td style="padding:8px 10px;color:#475569;white-space:nowrap;">${_escHtmlProp(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '—', c.nome_razao_social) : (c.cpf_cnpj || '—'))}</td>
                     <td style="padding:8px 10px;text-align:center;">
                         <button type="button" data-vinc-id="${c.id}" style="background:#16a34a;color:#fff;border:none;padding:5px 12px;border-radius:6px;font-size:0.76rem;font-weight:700;cursor:pointer;">
                             Vincular
@@ -37697,7 +37722,7 @@ window.filtrarDropdownIntervenienteContrato = async function(termo = '', abrir =
             style="padding:7px 10px; cursor:pointer; border-bottom:1px solid #f1f5f9; font-size:0.82rem; display:flex; justify-content:space-between; gap:8px;"
             onmouseover="this.style.background='#f5f3ff'" onmouseout="this.style.background='#fff'">
             <span style="font-weight:700; color:#1e293b;">${_escHtmlProp(razaoComIcone)}</span>
-            <span style="color:#64748b; font-size:0.75rem;">${_escHtmlProp(c.cpf_cnpj || '')}</span>
+            <span style="color:#64748b; font-size:0.75rem; white-space:nowrap;">${_escHtmlProp(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '', c.nome_razao_social) : (c.cpf_cnpj || ''))}</span>
         </div>`;
     }).join('');
     drop.style.display = 'block';
@@ -37779,7 +37804,7 @@ window.abrirModalPesquisaIntervenienteContrato = async function(btnEl = null) {
                 <tr onclick="window.selecionarClienteIntervenienteDropdown(${Number(c.id) || 'null'}, '${razaoEsc}'); Swal.close();" style="cursor:pointer; border-bottom:1px solid #e2e8f0;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background=''">
                     <td style="padding:0.5rem; text-align:left; font-weight:bold; color:#7048e8;">${_escHtmlProp(c.codigo || '')}</td>
                     <td style="padding:0.5rem; text-align:left; font-weight:600; color:#1e293b;">${_escHtmlProp(razaoComIcone)}</td>
-                    <td style="padding:0.5rem; text-align:left; color:#475569;">${_escHtmlProp(c.cpf_cnpj || '—')}</td>
+                    <td style="padding:0.5rem; text-align:left; color:#475569; white-space:nowrap;">${_escHtmlProp(window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(c.cpf_cnpj, '—', c.nome_razao_social) : (c.cpf_cnpj || '—'))}</td>
                 </tr>
                 `;
             }).join('');
@@ -41269,7 +41294,7 @@ window.montarContextoMnemonicosContrato = function(pRaw, clientObj, contatoObj, 
         '{{CLIENTE_RAZAO}}': clienteRazao,
         '{{CLIENTE_NOME}}': clienteRazao,
         '{{CLIENTE_NOME_FANTASIA}}': limparIcone(cli.nome_fantasia || clienteRazao),
-        '{{CLIENTE_CNPJ}}': String(cli.cpf_cnpj || p.cliente_cnpj || '00.000.000/0001-00').trim(),
+        '{{CLIENTE_CNPJ}}': String((window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(cli.cpf_cnpj || p.cliente_cnpj, '', cli.nome_razao_social) : '') || cli.cpf_cnpj || p.cliente_cnpj || '00.000.000/0001-00').trim(),
         '{{CLIENTE_IE}}': String(cli.inscricao_estadual || p.cliente_ie || 'ISENTO').trim(),
         '{{CLIENTE_ENDERECO}}': String(cli.endereco || p.cliente_endereco || 'Rua Exemplo').trim(),
         '{{CLIENTE_NUMERO}}': String(cli.numero || p.cliente_numero || '100').trim(),
@@ -41309,7 +41334,7 @@ window.montarContextoMnemonicosContrato = function(pRaw, clientObj, contatoObj, 
         })(),
 
         '{{INTERVENIENTE_RAZAO_SOCIAL}}': interRazao,
-        '{{INTERVENIENTE_CNPJ}}': String(inter.cpf_cnpj || '00.000.000/0001-00').trim(),
+        '{{INTERVENIENTE_CNPJ}}': String((window.formatarCpfCnpjPadrao ? window.formatarCpfCnpjPadrao(inter.cpf_cnpj, '', inter.nome_razao_social) : '') || inter.cpf_cnpj || '00.000.000/0001-00').trim(),
         '{{INTERVENIENTE_IE}}': String(inter.inscricao_estadual || 'ISENTO').trim(),
         '{{INTERVENIENTE_ENDERECO}}': String(inter.endereco || '—').trim(),
         '{{INTERVENIENTE_NUMERO}}': String(inter.numero || 'S/N').trim(),
