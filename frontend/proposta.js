@@ -16735,9 +16735,12 @@ window.abrirLogsAlteracao = async function(id, opcoes = {}) {
             const ant = log.conteudo_anterior || '';
             const atu = log.conteudo_atual || '';
             const campoRaw = log.campo === 'fase_negociacao' ? 'Fase de Negociação' : (log.campo || '');
-            const descEdicao = (campoRaw === 'Criação' || campoRaw === 'Criação da OS' || campoRaw === 'Geração da OS' || campoRaw === 'OS Gerada do Contrato' || campoRaw === 'Envio de E-mail' || (!ant && atu))
-                ? `<span style="font-weight:700; color:#7048e8;">${_escHtmlProp(campoRaw)}:</span> <span style="color:#16a34a; font-weight:600;">${_escHtmlProp(atu || '—')}</span>`
-                : `<span style="font-weight:700; color:#7048e8;">${_escHtmlProp(campoRaw)}:</span> de <span style="color:#dc2626; font-weight:600;">"${_escHtmlProp(ant || 'vazio')}"</span> para <span style="color:#16a34a; font-weight:600;">"${_escHtmlProp(atu || 'vazio')}"</span>`;
+            const ehJustificativaHist = /^Justificativa\b/i.test(String(campoRaw || '').trim());
+            const descEdicao = ehJustificativaHist
+                ? `<span style="font-weight:800; color:#b45309;"><i class="ph ph-chat-centered-text" style="vertical-align:-1px;"></i> ${_escHtmlProp(campoRaw)}:</span> <span style="color:#92400e; font-weight:600; background:#fef3c7; border:1px solid #fde68a; padding:1px 7px; border-radius:5px;">${_escHtmlProp(atu || '—')}</span>`
+                : ((campoRaw === 'Criação' || campoRaw === 'Criação da OS' || campoRaw === 'Geração da OS' || campoRaw === 'OS Gerada do Contrato' || campoRaw === 'Envio de E-mail' || (!ant && atu))
+                    ? `<span style="font-weight:700; color:#7048e8;">${_escHtmlProp(campoRaw)}:</span> <span style="color:#16a34a; font-weight:600;">${_escHtmlProp(atu || '—')}</span>`
+                    : `<span style="font-weight:700; color:#7048e8;">${_escHtmlProp(campoRaw)}:</span> de <span style="color:#dc2626; font-weight:600;">"${_escHtmlProp(ant || 'vazio')}"</span> para <span style="color:#16a34a; font-weight:600;">"${_escHtmlProp(atu || 'vazio')}"</span>`);
 
             const cNorm = normHistTxt(campoRaw);
             const atuNorm = normHistTxt(atu);

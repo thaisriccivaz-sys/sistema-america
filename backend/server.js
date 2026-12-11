@@ -45359,9 +45359,107 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
       const idsBusca = [propId, ...Array.from(aditivosMap.keys())];
       const placeholders = idsBusca.map(() => '?').join(',');
 
-      db.all(`SELECT * FROM auditoria WHERE programa = 'Proposta' AND registro_id IN (${placeholders}) ORDER BY id ASC`, idsBusca, (err, rows) => {
+      db.all(`SELECT * FROM auditoria WHERE programa = 'Proposta' AND registro_id IN (${placeholders}) ORDER BY id ASC`, idsBusca, async (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
-        const lista = Array.isArray(rows) ? rows : [];
+        const lista = Array.isArray(rows) ? [...rows] : [];
+
+        // Mescla retroativamente justificativas já registradas em comercial_os_bloqueio_justificativas e pendencias_barra_justificativas
+        // que ainda não possuam linha dedicada em auditoria, direcionando para Histórico da OS ou Histórico do Contrato conforme o tipo de atraso
+        try {
+          const [justBloqHist, justBarraHist] = await Promise.all([
+            new Promise((resolve) => db.all(`SELECT * FROM comercial_os_bloqueio_justificativas WHERE proposta_id IN (${placeholders}) ORDER BY id ASC`, idsBusca, (e2, r2) => resolve(Array.isArray(r2) ? r2 : []))),
+            new Promise((resolve) => db.all(`SELECT * FROM pendencias_barra_justificativas WHERE proposta_id IN (${placeholders}) ORDER BY id ASC`, idsBusca, (e3, r3) => resolve(Array.isArray(r3) ? r3 : [])))
+          ]);
+
+          const idsBloqJaNaAuditoria = new Set();
+          const idsBarraJaNaAuditoria = new Set();
+          lista.forEach(r => {
+            if (!r || !r.snapshot_json) return;
+            try {
+              const sp = JSON.parse(r.snapshot_json);
+              if (sp && sp._justif_bloq_id) idsBloqJaNaAuditoria.add(Number(sp._justif_bloq_id));
+              if (sp && sp._justif_barra_id) idsBarraJaNaAuditoria.add(Number(sp._justif_barra_id));
+            } catch (_) {}
+          });
+
+          const brSqlParaUtcSql = (dtBrStr) => {
+            const s = String(dtBrStr || '').trim();
+            if (!/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s)) return s || new Date().toISOString().replace('T', ' ').substring(0, 19);
+            const msBrAsUtc = Date.parse(s.replace(' ', 'T') + 'Z');
+            if (isNaN(msBrAsUtc)) return s;
+            return new Date(msBrAsUtc + 3 * 3600 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+          };
+
+          const ehMotivoAtrasoOs = (motivoRaw) => {
+            const m = String(motivoRaw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+            // OS já gerada e pendente de envio para a Logística (ex.: "OS Nº 01 gerada mas não enviada à Logística" / "OS Nº 01 não enviada à Logística")
+            return /os\s*n[º°o]?\s*\d+/.test(m) || m.includes('gerada mas nao enviada');
+          };
+
+          justBloqHist.forEach(jb => {
+            if (!jb || idsBloqJaNaAuditoria.has(Number(jb.id))) return;
+            const motivoTxt = String(jb.motivo || 'Pendência Comercial').trim();
+            const vaiParaOs = ehMotivoAtrasoOs(motivoTxt);
+            const horaAte = String(jb.liberado_ate_br || '').slice(11, 16);
+            const sufixoAte = horaAte ? ` (adiado por 1h até ${horaAte})` : ' (adiado por 1h)';
+            lista.push({
+              id: 900000000 + Number(jb.id),
+              _ja_utc_sintetico: true,
+              usuario: String(jb.usuario_nome || jb.usuario_username || 'Usuário').trim(),
+              programa: 'Proposta',
+              registro_id: Number(jb.proposta_id),
+              campo: `Justificativa de Pendência (${motivoTxt})`,
+              conteudo_anterior: '',
+              conteudo_atual: `${String(jb.justificativa || '').trim()}${sufixoAte}`,
+              data_hora: brSqlParaUtcSql(jb.criado_em),
+              snapshot_json: JSON.stringify({
+                _origem_log: vaiParaOs ? 'os_comercial' : 'contrato',
+                _justif_bloq_id: Number(jb.id)
+              })
+            });
+          });
+
+          justBarraHist.forEach(jbr => {
+            if (!jbr || !jbr.proposta_id || idsBarraJaNaAuditoria.has(Number(jbr.id))) return;
+            const idUn = String(jbr.id_unico || '').trim();
+            const subT = String(jbr.subtipo || '').trim();
+            // Evita duplicar caso já exista texto de auditoria legado sem _justif_barra_id para Pós-Venda no mesmo minuto
+            const jaTemPosVendaLegado = idUn.startsWith('com_posvenda_') && lista.some(r =>
+              Number(r.registro_id) === Number(jbr.proposta_id) &&
+              String(r.campo || '').includes('Justificativa Gestor') &&
+              String(r.conteudo_atual || '').includes(String(jbr.justificativa || '').trim())
+            );
+            if (jaTemPosVendaLegado) return;
+            const origemLogBarra = idUn.startsWith('com_posvenda_')
+              ? 'proposta'
+              : (ehMotivoAtrasoOs(jbr.motivo) ? 'os_comercial' : 'contrato');
+            const rotuloMotivoBarra = idUn.startsWith('com_end_cli_')
+              ? 'Cliente sem endereço cadastrado'
+              : (idUn.startsWith('com_posvenda_')
+                  ? 'Pendente Pós-Venda'
+                  : (String(jbr.motivo || subT || 'Justificativa do Gestor').trim()));
+            const horaAte = String(jbr.liberado_ate_br || '').slice(11, 16);
+            const sufixoAte = horaAte ? ` (adiado por 1h até ${horaAte})` : ' (adiado por 1h)';
+            lista.push({
+              id: 950000000 + Number(jbr.id),
+              _ja_utc_sintetico: true,
+              usuario: String(jbr.usuario_nome || jbr.usuario_username || 'Gestor').trim(),
+              programa: 'Proposta',
+              registro_id: Number(jbr.proposta_id),
+              campo: `Justificativa de Pendência (${rotuloMotivoBarra})`,
+              conteudo_anterior: '',
+              conteudo_atual: `${String(jbr.justificativa || '').trim()}${sufixoAte}`,
+              data_hora: brSqlParaUtcSql(jbr.criado_em),
+              snapshot_json: JSON.stringify({
+                _origem_log: origemLogBarra,
+                _justif_barra_id: Number(jbr.id)
+              })
+            });
+          });
+        } catch (errJustHist) {
+          console.warn('[LOGS-JUSTIFICATIVAS] Aviso ao mesclar justificativas no histórico:', errJustHist.message);
+        }
+
         if (lista.length === 0) return res.json([]);
 
         const parseUtcMs = (dtStr) => {
@@ -45374,7 +45472,7 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
 
         // Corrige registros legados gravados com fuso -3h em vez de UTC por registro_id
         idsBusca.forEach(idRef => {
-          const subLista = lista.filter(r => Number(r.registro_id) === Number(idRef));
+          const subLista = lista.filter(r => Number(r.registro_id) === Number(idRef) && !r._ja_utc_sintetico);
           if (!subLista.length) return;
           const rowCriacao = subLista.find(r => r.campo === 'Criação') || subLista[0];
           const msCriacao = rowCriacao ? parseUtcMs(rowCriacao.data_hora) : NaN;
@@ -45511,7 +45609,7 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
             'ENVIO POR WHATSAPP',
             'ASSINATURA / ACEITE',
             'ESTORNO DA OS'
-          ].includes(cNorm);
+          ].includes(cNorm) || cNorm.startsWith('JUSTIFICATIVA');
           const ehAcaoDocumentoContrato = (item.origem_registro === 'contrato' || item.origem_registro === 'aditivo') && (
             cNorm.includes('ENVIO DE E-MAIL') ||
             cNorm.includes('ENVIO POR WHATSAPP') ||
@@ -45531,6 +45629,7 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
           item.tem_documento = ehLogAssinado || ehAcaoDocumentoContrato || (!ehEventoApenasLinkOuAcao && Boolean(item.snapshot_json || cNorm === 'CRIACAO' || ehTransicaoDoc));
           item.tem_assinatura = ehLogAssinado;
           delete item.snapshot_json;
+          delete item._ja_utc_sintetico;
           return item;
         }).filter(Boolean);
 
@@ -45541,18 +45640,25 @@ app.get('/api/propostas/:id/logs', authenticateToken, (req, res) => {
           return res.json(arrFinal);
         };
 
+        const ordenarPorDataHoraDesc = (a, b) => {
+          const msA = parseUtcMs(a && a.data_hora);
+          const msB = parseUtcMs(b && b.data_hora);
+          if (!isNaN(msA) && !isNaN(msB) && msB !== msA) return msB - msA;
+          return Number(b?.id || 0) - Number(a?.id || 0);
+        };
+
         if (apenasOsQuery) {
           // Na OS, se já houver 'Geração da OS', evita duplicar com 'OS Gerada do Contrato' do mesmo instante
           const temGeracaoOsDedicada = enriquecidos.some(r => normTxt(r.campo) === 'GERACAO DA OS');
           const listaOsFinal = temGeracaoOsDedicada
             ? enriquecidos.filter(r => normTxt(r.campo) !== 'OS GERADA DO CONTRATO')
             : enriquecidos;
-          return responderComNomesColab15(listaOsFinal.sort((a, b) => b.id - a.id));
+          return responderComNomesColab15(listaOsFinal.sort(ordenarPorDataHoraDesc));
         }
 
-        // Ordena do mais recente para o mais antigo (id DESC), mantendo a Criação da proposta base como primeiro evento histórico (última linha)
-        const semCriacaoBase = enriquecidos.filter(r => !(r.campo === 'Criação' && !r.eh_aditivo_vinculado)).sort((a, b) => b.id - a.id);
-        const apenasCriacaoBase = enriquecidos.filter(r => r.campo === 'Criação' && !r.eh_aditivo_vinculado).sort((a, b) => b.id - a.id);
+        // Ordena do mais recente para o mais antigo, mantendo a Criação da proposta base como primeiro evento histórico (última linha)
+        const semCriacaoBase = enriquecidos.filter(r => !(r.campo === 'Criação' && !r.eh_aditivo_vinculado)).sort(ordenarPorDataHoraDesc);
+        const apenasCriacaoBase = enriquecidos.filter(r => r.campo === 'Criação' && !r.eh_aditivo_vinculado).sort(ordenarPorDataHoraDesc);
         responderComNomesColab15([...semCriacaoBase, ...apenasCriacaoBase]);
       });
     });
@@ -51900,9 +52006,9 @@ app.post('/api/pendencias-barra-superior/justificar', authenticateToken, async (
     const agoraSql = agoraBr.toISOString().replace('T', ' ').substring(0, 19);
     const horaBr = agoraBr.getUTCHours();
 
-    // Se for pendência operacional/expirada do Comercial (com_op_<id> ou com_exp_<id>),
-    // grava também em comercial_contratos_comentarios e comercial_os_bloqueio_justificativas para liberar o bloqueio de 1h do atendente
-    const matchComCtr = idUnico.match(/^com_(op|exp)_(\d+)$/);
+    // Se for pendência operacional/expirada/sem-endereço do Comercial (com_op_<id>, com_exp_<id> ou com_end_cli_<id>),
+    // grava no Histórico e nos Comentários de Contratos OU de OS do Comercial conforme o tipo de atraso
+    const matchComCtr = idUnico.match(/^com_(op|exp|end_cli)_(\d+)$/);
     if (matchComCtr) {
       const tipoMatch = matchComCtr[1];
       const propId = Number(matchComCtr[2]);
@@ -51912,7 +52018,10 @@ app.post('/api/pendencias-barra-superior/justificar', authenticateToken, async (
       ]);
 
       let motivoValido = 'Justificativa do Gestor';
-      if (tipoMatch === 'exp' || (propRow && Number(propRow.contrato_expirado_sem_assinatura) === 1 && !contratoJaEstaAssinadoServer(propRow))) {
+      let ehAtrasoDeOs = false;
+      if (tipoMatch === 'end_cli') {
+        motivoValido = 'Justificativa Gestor — Cliente sem endereço cadastrado';
+      } else if (tipoMatch === 'exp' || (propRow && Number(propRow.contrato_expirado_sem_assinatura) === 1 && !contratoJaEstaAssinadoServer(propRow))) {
         motivoValido = 'Justificativa Gestor — Contrato expirado sem assinatura';
       } else if (propRow) {
         const infoPixJust = avaliarComprovantePagamentoObrigatorioServer(propRow, anexosRows);
@@ -51924,6 +52033,7 @@ app.post('/api/pendencias-barra-superior/justificar', authenticateToken, async (
           motivoValido = 'Justificativa Gestor — Comprovante PIX pendente';
         } else if (osEmElabJust) {
           motivoValido = `Justificativa Gestor — OS Nº ${numOsJust} não enviada à Logística`;
+          ehAtrasoDeOs = true;
         } else {
           motivoValido = 'Justificativa Gestor — Falta gerar e enviar OS à Logística';
         }
@@ -51931,9 +52041,10 @@ app.post('/api/pendencias-barra-superior/justificar', authenticateToken, async (
 
       const janelaHora = obterJanelaHoraBloqueioOsComercial(horaBr, true) || 16;
       const textoComentario = `[${motivoValido} — 1h]: ${textoJustif}`;
+      const tabelaComentariosAlvo = ehAtrasoDeOs ? 'comercial_os_comentarios' : 'comercial_contratos_comentarios';
       const comentarioId = await new Promise((resolve, reject) => {
         db.run(
-          `INSERT INTO comercial_contratos_comentarios (
+          `INSERT INTO ${tabelaComentariosAlvo} (
              proposta_id, parent_id, usuario_id, usuario_username, colaborador_id,
              autor_nome, autor_departamento, autor_foto_url, comentario, anexos_json, criado_em
            ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, '[]', ?)`,
@@ -51945,14 +52056,51 @@ app.post('/api/pendencias-barra-superior/justificar', authenticateToken, async (
         );
       });
 
-      await new Promise((resolve, reject) => {
-        db.run(
-          `INSERT INTO comercial_os_bloqueio_justificativas (proposta_id, data_ref, janela_hora, usuario_username, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, comentario_id, criado_em)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [propId, hojeIso, janelaHora, autorUsername, autorNome, motivoValido, textoJustif, liberadoAteTs, liberadoAteBr, comentarioId, agoraSql],
-          (errJ) => errJ ? reject(errJ) : resolve()
-        );
-      });
+      let justifBloqId = null;
+      let justifBarraId = null;
+      if (tipoMatch === 'end_cli') {
+        justifBarraId = await new Promise((resolve, reject) => {
+          db.run(
+            `INSERT INTO pendencias_barra_justificativas (
+               id_unico, setor, subtipo, proposta_id, data_ref, usuario_id, usuario_username, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [idUnico, setorVal || 'comercial', subtipoVal || 'comercial_contrato_sem_endereco', propId, hojeIso, myUserId, autorUsername, autorNome, motivoValido, textoJustif, liberadoAteTs, liberadoAteBr, agoraSql],
+            function (errInsB) {
+              if (errInsB) return reject(errInsB);
+              resolve(this.lastID);
+            }
+          );
+        });
+      } else {
+        justifBloqId = await new Promise((resolve, reject) => {
+          db.run(
+            `INSERT INTO comercial_os_bloqueio_justificativas (proposta_id, data_ref, janela_hora, usuario_username, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, comentario_id, criado_em)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [propId, hojeIso, janelaHora, autorUsername, autorNome, motivoValido, textoJustif, liberadoAteTs, liberadoAteBr, comentarioId, agoraSql],
+            function (errJ) {
+              if (errJ) return reject(errJ);
+              resolve(this.lastID);
+            }
+          );
+        });
+      }
+
+      const snapJustifGestor = JSON.stringify(Object.assign(
+        { _origem_log: ehAtrasoDeOs ? 'os_comercial' : 'contrato' },
+        justifBloqId ? { _justif_bloq_id: justifBloqId } : {},
+        justifBarraId ? { _justif_barra_id: justifBarraId } : {}
+      ));
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+         VALUES (?, 'Proposta', ?, '', ?, ?, ?)`,
+        [
+          autorNome,
+          `Justificativa de Pendência (${motivoValido})`,
+          `${textoJustif} (adiado por 1h até ${liberadoAteBr.slice(11, 16)})`,
+          propId,
+          snapJustifGestor
+        ]
+      );
 
       return res.json({
         success: true,
@@ -51966,23 +52114,31 @@ app.post('/api/pendencias-barra-superior/justificar', authenticateToken, async (
     // Demais pendências da barra (qualquer setor + propostas aprovadas Pós-Venda)
     const matchPosVenda = idUnico.match(/^com_posvenda_(\d+)$/);
     const propIdRef = matchPosVenda ? Number(matchPosVenda[1]) : null;
-    const motivoFinal = String(req.body?.motivo || '').trim() || 'Justificativa do Gestor';
+    const motivoFinal = String(req.body?.motivo || '').trim() || (matchPosVenda ? 'Pendente Pós-Venda' : 'Justificativa do Gestor');
 
-    await new Promise((resolve, reject) => {
+    const barraJustId = await new Promise((resolve, reject) => {
       db.run(
         `INSERT INTO pendencias_barra_justificativas (
            id_unico, setor, subtipo, proposta_id, data_ref, usuario_id, usuario_username, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [idUnico, setorVal, subtipoVal, propIdRef, hojeIso, myUserId, autorUsername, autorNome, motivoFinal, textoJustif, liberadoAteTs, liberadoAteBr, agoraSql],
-        (errIns) => errIns ? reject(errIns) : resolve()
+        function (errIns) {
+          if (errIns) return reject(errIns);
+          resolve(this.lastID);
+        }
       );
     });
 
     if (propIdRef) {
       db.run(
-        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
-         VALUES (?, 'Proposta', 'Justificativa Gestor (1h)', 'Pendente Pós-Venda', ?, ?)`,
-        [autorNome, `${textoJustif} (liberado por 1h até ${liberadoAteBr.slice(11, 16)})`, propIdRef]
+        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+         VALUES (?, 'Proposta', 'Justificativa de Pendência (Pendente Pós-Venda)', '', ?, ?, ?)`,
+        [
+          autorNome,
+          `${textoJustif} (adiado por 1h até ${liberadoAteBr.slice(11, 16)})`,
+          propIdRef,
+          JSON.stringify({ _origem_log: 'proposta', _justif_barra_id: barraJustId })
+        ]
       );
     }
 
@@ -52016,6 +52172,7 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
     let ehAdiamentoExpiracao = ehExpBanco || mNorm.includes('expir') || mNorm.includes('assinatura') || mNorm.includes('nova data');
     let motivoValido = '';
 
+    let ehAtrasoDeOsAtend = false;
     if (ehAdiamentoExpiracao) {
       motivoValido = 'Contrato expirado sem assinatura';
     } else if (propRow) {
@@ -52029,6 +52186,7 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
         motivoValido = 'Aguardando comprovante PIX do cliente';
       } else if (osEmElabJust) {
         motivoValido = `OS Nº ${numOsJust} gerada mas não enviada à Logística`;
+        ehAtrasoDeOsAtend = true;
       } else {
         motivoValido = 'Falta gerar e enviar OS à Logística';
       }
@@ -52064,9 +52222,10 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
       ? `[Adiamento 1h — Contrato Expirado sem Assinatura]`
       : `[Adiamento 1h — ${motivoValido}]`;
     const textoComentario = `${prefixoComent}: ${textoJustif}`;
+    const tabelaComentariosAtend = ehAtrasoDeOsAtend ? 'comercial_os_comentarios' : 'comercial_contratos_comentarios';
     const comentarioId = await new Promise((resolve, reject) => {
       db.run(
-        `INSERT INTO comercial_contratos_comentarios (
+        `INSERT INTO ${tabelaComentariosAtend} (
            proposta_id, parent_id, usuario_id, usuario_username, colaborador_id,
            autor_nome, autor_departamento, autor_foto_url, comentario, anexos_json, criado_em
          ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, '[]', ?)`,
@@ -52078,14 +52237,32 @@ app.post('/api/comercial/pendencias-bloqueio-os/:id/justificar', authenticateTok
       );
     });
 
-    await new Promise((resolve, reject) => {
+    const justifAtendId = await new Promise((resolve, reject) => {
       db.run(
         `INSERT INTO comercial_os_bloqueio_justificativas (proposta_id, data_ref, janela_hora, usuario_username, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, comentario_id, criado_em)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [propId, hojeIso, janelaHora, autorUsername, autorNome, motivoValido, textoJustif, liberadoAteTs, liberadoAteBr, comentarioId, agoraSql],
-        (errJ) => errJ ? reject(errJ) : resolve()
+        function (errJ) {
+          if (errJ) return reject(errJ);
+          resolve(this.lastID);
+        }
       );
     });
+
+    db.run(
+      `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+       VALUES (?, 'Proposta', ?, '', ?, ?, ?)`,
+      [
+        autorNome,
+        `Justificativa de Pendência (${motivoValido})`,
+        `${textoJustif} (adiado por 1h até ${liberadoAteBr.slice(11, 16)})`,
+        propId,
+        JSON.stringify({
+          _origem_log: ehAtrasoDeOsAtend ? 'os_comercial' : 'contrato',
+          _justif_bloq_id: justifAtendId
+        })
+      ]
+    );
 
     res.json({
       success: true,
