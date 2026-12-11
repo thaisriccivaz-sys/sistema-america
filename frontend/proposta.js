@@ -335,6 +335,10 @@ const PROP_STATUS_CORES = {
     'Proposta Assinada':            { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', icon: 'ph-seal-check' },
     'ADITIVO DIGITAL ASSINADO':     { bg: '#d1fae5', text: '#047857', border: '#6ee7b7', icon: 'ph-seal-check' },
     'APROVADO - ADITIVO ASSINADO':  { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', icon: 'ph-check-circle' },
+    'Contrato Enviado':             { bg: '#ccfbf1', text: '#0f766e', border: '#5eead4', icon: 'ph-paper-plane-tilt' },
+    'Entrega Realizada':            { bg: '#dbeafe', text: '#1d4ed8', border: '#93c5fd', icon: 'ph-truck' },
+    'Contrato Assinado':            { bg: '#dcfce7', text: '#15803d', border: '#86efac', icon: 'ph-signature' },
+    'Contrato Cancelado':           { bg: '#fee2e2', text: '#b91c1c', border: '#fca5a5', icon: 'ph-x-circle' },
 };
 
 window.obterConfigFaseNegociacao = function(faseRaw) {
@@ -381,6 +385,18 @@ window.obterConfigFaseNegociacao = function(faseRaw) {
     }
     if (f === 'CONVERTIDA EM OS') {
         return { nome: 'Convertida em OS', ...PROP_STATUS_CORES['Convertida em OS'] };
+    }
+    if (f === 'CONTRATO ENVIADO') {
+        return { nome: 'Contrato Enviado', ...PROP_STATUS_CORES['Contrato Enviado'] };
+    }
+    if (f === 'ENTREGA REALIZADA') {
+        return { nome: 'Entrega Realizada', ...PROP_STATUS_CORES['Entrega Realizada'] };
+    }
+    if (f === 'CONTRATO ASSINADO') {
+        return { nome: 'Contrato Assinado', ...PROP_STATUS_CORES['Contrato Assinado'] };
+    }
+    if (f === 'CONTRATO CANCELADO') {
+        return { nome: 'Contrato Cancelado', ...PROP_STATUS_CORES['Contrato Cancelado'] };
     }
     return { nome: String(faseRaw || 'Em Elaboração'), bg: '#e2e8f0', text: '#475569', border: '#cbd5e1', icon: 'ph-circle' };
 };
@@ -4021,7 +4037,8 @@ window.propostaEstaAssinadaOuAprovada = function(p) {
         faseUp === 'ADITIVO DIGITAL ASSINADO' ||
         faseUp === 'PROPOSTA ASSINADA' ||
         faseUp === 'APROVADO - ADITIVO ASSINADO' ||
-        faseUp === 'ENVIADO PARA ASSINATURA'
+        faseUp === 'ENVIADO PARA ASSINATURA' ||
+        (String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && ['CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseUp))
     );
 };
 
@@ -5161,7 +5178,28 @@ function renderTelaPropostas() {
                 <div style="text-align:center; font-size:0.75rem; color:#94a3b8; font-weight:600; margin-top:2rem; letter-spacing:0.02em;">
                     Monitoramento de Ativos & Performance Comercial - Relatório Gerencial
                 </div>
-            </div>            <!-- VIEW: FORMULÁRIO -->
+            </div>            <!-- BARRA DE ABAS EXCLUSIVA DA TELA PROPOSTAS (Proposta | Controle) -->
+            <div id="bar-abas-propostas-plural" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:6px 12px; margin-bottom:10px; box-shadow:0 1px 3px rgba(15,23,42,0.04); font-family:'Inter', sans-serif; flex-wrap:wrap;">
+                <div style="display:inline-flex; align-items:center; gap:6px;">
+                    <button type="button" id="btn-aba-propostas-form" onclick="window.alternarAbaInternaTelaPropostas('proposta')"
+                        style="height:34px; padding:0 16px; border-radius:8px; border:1px solid #5b21b6; background:#7048e8; color:#ffffff; font-size:0.83rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:all 0.15s;">
+                        <i class="ph ph-file-text" style="font-size:1rem;"></i> Proposta
+                    </button>
+                    <button type="button" id="btn-aba-propostas-controle" onclick="window.alternarAbaInternaTelaPropostas('controle')"
+                        style="height:34px; padding:0 16px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; color:#334155; font-size:0.83rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:all 0.15s;">
+                        <i class="ph ph-table" style="font-size:1rem;"></i> Controle
+                        <span id="badge-count-propostas-controle" style="background:#e2e8f0; color:#334155; padding:1px 7px; border-radius:999px; font-size:0.72rem; font-weight:800;">0</span>
+                    </button>
+                </div>
+                <div id="info-aba-propostas-controle-dir" style="font-size:0.76rem; color:#64748b; font-weight:600; display:none;">
+                    <i class="ph ph-shield-check" style="color:#7048e8;"></i> As situações alteradas em <strong>Controle</strong> aplicam-se exclusivamente à tela <strong>Propostas</strong>.
+                </div>
+            </div>
+
+            <!-- VIEW: ABA CONTROLE (EXCLUSIVA DA TELA PROPOSTAS) -->
+            <div id="propostas-controle-aba-view" style="display:none; font-family:'Inter', sans-serif;"></div>
+
+            <!-- VIEW: FORMULÁRIO -->
             <div id="prop-view-form" style="display:${_currentPropostaTab === 'form' ? 'block' : 'none'};"></div>
 
             <!-- VIEW: CADASTRO CLIENTE -->
@@ -5214,6 +5252,10 @@ function renderTelaPropostas() {
         window._renderTabelaPrecosInt();
     } else if (_currentPropostaTab === 'valores-avarias') {
         window._renderValoresAvariasInt();
+    }
+
+    if (typeof window.sincronizarAbasInternasTelaPropostas === 'function') {
+        window.sincronizarAbasInternasTelaPropostas(_currentPropostaTab);
     }
 
     setTimeout(() => {
@@ -5862,6 +5904,9 @@ window.switchPropostaTab = function(tab) {
         viewModelosPropostas.style.display = tab === 'modelos-propostas' ? 'block' : 'none';
         viewTabelaPrecos.style.display = tab === 'tabela-precos' ? 'block' : 'none';
         if (viewValoresAvarias) viewValoresAvarias.style.display = tab === 'valores-avarias' ? 'block' : 'none';
+        if (typeof window.sincronizarAbasInternasTelaPropostas === 'function') {
+            window.sincronizarAbasInternasTelaPropostas(tab);
+        }
 
         // Update active class in SaaS Header
         document.querySelectorAll('.saas-nav-item, .saas-dropdown-item').forEach(item => {
@@ -6587,6 +6632,9 @@ async function abrirFormProposta(id, rascunhoDuplicado = null) {
         window._contratoSecoesAbertas = { periodo: true, produtos: true, servicos: true, assinatura_digital: true, anexos: true, os_contrato: true, comentarios: true };
     } else if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()) {
         window._propostasEditandoId_propostas_nova = id;
+        if (typeof window._definirAbaInternaPropostasAtiva === 'function') {
+            window._definirAbaInternaPropostasAtiva('proposta');
+        }
     } else {
         window._propostasEditandoId_proposta = id;
     }
@@ -7636,7 +7684,7 @@ function _renderFormPropostaInt() {
                         const foiAssBtn = Boolean(window.propostaFoiAssinadaViaAssinafy && window.propostaFoiAssinadaViaAssinafy(prop));
                         if (isNovo || window._modoTelaComercial === 'contrato') return 'none';
                         if (ehAditBtn) return (foiAssBtn && !['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(fUpBtn)) ? 'inline-flex' : 'none';
-                        return ((window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(v('tipo'))) || foiAssBtn || ['', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'APROVADA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'ENVIADO PARA ASSINATURA'].includes(fUpBtn)) ? 'none' : 'inline-flex';
+                        return ((window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(v('tipo'))) || foiAssBtn || ['', 'EM ELABORAÇÃO', 'EM ELABORACAO', 'APROVADA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', 'ENVIADO PARA ASSINATURA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO', 'CONTRATO CANCELADO'].includes(fUpBtn)) ? 'none' : 'inline-flex';
                     })()}; background:#1b358f; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="if(!this.disabled) this.style.background='#172554'" onmouseout="if(!this.disabled) this.style.background='#1b358f'" onfocus="this.blur()"><i class="ph ph-check-circle" style="font-size:1rem;"></i> Aprovar</button>
                     <button type="button" id="btn-prop-enviar-assinafy" onclick="window.enviarContratoParaAssinaturaPeloQuadro()" title="Enviar documento para assinatura via Assinafy" style="display:none !important;"><i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> Enviar para Assinatura</button>
                     <button type="button" id="btn-prop-reenviar-assinafy" onclick="window.enviarContratoParaAssinaturaPeloQuadro()" title="Reenviar documento para assinatura via Assinafy" style="display:none !important;">
@@ -7871,8 +7919,8 @@ function _renderFormPropostaInt() {
                                                         ? 'Disponível apenas mediante assinatura do cliente pelo link da proposta'
                                                         : (isApBloq ? 'Utilize o botão Aprovar no topo para aprovar a proposta' : ''))));
                                         return `<option value="${f}" ${isSel ? 'selected' : ''} ${isDisabled ? `disabled title="${disabledTitle}"` : ''}>${f.toUpperCase()}</option>`;
-                                    }).join('') + (['ENVIADO PARA ASSINATURA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(String(v('fase_negociacao') || '').trim().toUpperCase())
-                                        ? `<option value="${_escHtmlProp(String(v('fase_negociacao')).trim())}" selected disabled>${_escHtmlProp(String(v('fase_negociacao')).trim().toUpperCase())}</option>`
+                                    }).join('') + (['ENVIADO PARA ASSINATURA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', ...(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop) ? ['CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO', 'CONTRATO CANCELADO'] : [])].includes(String(v('fase_negociacao') || '').trim().toUpperCase())
+                                        ? `<option value="${_escHtmlProp(String(v('fase_negociacao')).trim())}" selected>${_escHtmlProp(String(v('fase_negociacao')).trim().toUpperCase())}</option>`
                                         : ''))}
                             </select>
                             <div id="prop-fase-custom-wrap" style="position:relative; width:100%;">
@@ -7937,7 +7985,16 @@ function _renderFormPropostaInt() {
                                                 onmouseover="if(!${isDisabled}) this.style.background='#f1f5f9'" onmouseout="this.style.background='transparent'">
                                                 ${window.renderBadgeFaseNegociacaoHtml(f)}
                                             </div>`;
-                                        }).join('')}
+                                        }).join('') + ((window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop))
+                                            ? ['Contrato Enviado', 'Entrega Realizada', 'Contrato Assinado', 'Contrato Cancelado'].map(fc => {
+                                                const fcEsc = fc.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                                                return `<div onclick="window.selecionarFasePropostaCustom('${fcEsc}', false, event)"
+                                                    style="padding:6px 8px; border-radius:6px; cursor:pointer; display:flex; align-items:center; justify-content:flex-start; transition:background 0.12s;"
+                                                    onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='transparent'">
+                                                    ${window.renderBadgeFaseNegociacaoHtml(fc)}
+                                                </div>`;
+                                            }).join('')
+                                            : '')}
                                 </div>
                             </div>
                         </div>
@@ -49366,6 +49423,971 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         Swal.fire('Erro', err.message || 'Erro ao marcar como enviado para o cliente.', 'error');
     }
 };
+
+// ════════════════════════════════════════════════════════════════════════════
+// ABA "CONTROLE" EXCLUSIVA DA TELA COMERCIAL → PROPOSTAS (origem_tela = 'propostas')
+// ════════════════════════════════════════════════════════════════════════════
+(function inicializarModuloAbaControlePropostas() {
+    if (window._moduloAbaControlePropostasInstalado) return;
+    window._moduloAbaControlePropostasInstalado = true;
+
+    const SITUACOES_CONTROLE_OPCOES = [
+        { valor: 'Em Elaboração',      grupo: 'Proposta' },
+        { valor: 'Proposta Enviada',   grupo: 'Proposta' },
+        { valor: 'Pré aprovada',       grupo: 'Proposta' },
+        { valor: 'Aprovada',           grupo: 'Proposta' },
+        { valor: 'Contrato Enviado',   grupo: 'Pós-Aprovação (Propostas)' },
+        { valor: 'Entrega Realizada',  grupo: 'Pós-Aprovação (Propostas)' },
+        { valor: 'Contrato Assinado',  grupo: 'Pós-Aprovação (Propostas)' },
+        { valor: 'Contrato Cancelado', grupo: 'Pós-Aprovação (Propostas)' },
+        { valor: 'Reprovada',          grupo: 'Proposta' },
+        { valor: 'Sem Resposta',       grupo: 'Proposta' }
+    ];
+
+    const OPCOES_FILTRO_APROVADO = [
+        { valor: '',                 label: 'Todos (Aprovados e Não Aprovados)' },
+        { valor: 'sim',              label: 'Já aprovado (Proposta Aprovada)' },
+        { valor: 'nao',              label: 'Ainda não aprovado' },
+        { valor: 'entrega_liberada', label: 'Entrega aprovada pela Logística' }
+    ];
+
+    const stateCtrl = {
+        abaPorTabKey: {},
+        propostas: [],
+        carregando: false,
+        buscaTexto: '',
+        situacaoFiltro: '',
+        buscaSituacaoInput: '',
+        aprovadoFiltro: '',
+        buscaAprovadoInput: '',
+        tipoDataFiltro: 'cadastro', // 'cadastro' | 'entrega'
+        dataDe: '',
+        dataAte: '',
+        rascunhoObs: {},
+        rascunhoSit: {},
+        linhaMenuAbertoId: null,
+        buscaMenuLinha: ''
+    };
+
+    const norm = (s) => String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const esc = (s) => String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const fmtIsoBr = (iso) => {
+        const s = String(iso || '').trim().slice(0, 10);
+        return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split('-').reverse().join('/') : '—';
+    };
+
+    const fmtMoeda = (v) => {
+        const n = Number(v || 0);
+        return (isNaN(n) ? 0 : n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    };
+
+    const obterChaveTabAtual = () => {
+        if (typeof window._obterChaveSnapshotComercial === 'function') {
+            return window._obterChaveSnapshotComercial('proposta') || 'comercial-propostas-nova';
+        }
+        return window._activePropostasNovaTabId || 'comercial-propostas-nova';
+    };
+
+    window._obterAbaInternaPropostasAtiva = function () {
+        const k = obterChaveTabAtual();
+        return stateCtrl.abaPorTabKey[k] === 'controle' ? 'controle' : 'proposta';
+    };
+
+    window._definirAbaInternaPropostasAtiva = function (aba) {
+        const k = obterChaveTabAtual();
+        stateCtrl.abaPorTabKey[k] = aba === 'controle' ? 'controle' : 'proposta';
+    };
+
+    function propostaJaEstaAprovadaControle(p) {
+        if (!p) return false;
+        const f = norm(p.fase_negociacao || '');
+        if (['aprovada', 'aprovado', 'proposta assinada', 'contrato enviado', 'entrega realizada', 'contrato assinado'].includes(f)) {
+            return true;
+        }
+        if (f.includes('reprovad') || f.includes('cancelad') || f === 'sem resposta' || f === 'em elaboracao' || f === 'proposta enviada' || f === 'pre aprovada') {
+            return false;
+        }
+        return Boolean(p.aprovado_em && String(p.aprovado_em).trim());
+    }
+
+    function propostaTemEntregaLiberadaControle(p) {
+        return Boolean(p && Number(p.aprov_entrega_liberada || 0) === 1);
+    }
+
+    function obterSituacaoExibicaoControle(p) {
+        if (!p) return 'Em Elaboração';
+        const rasc = stateCtrl.rascunhoSit[p.id];
+        if (rasc) return rasc;
+        const cfg = typeof window.obterConfigFaseNegociacao === 'function'
+            ? window.obterConfigFaseNegociacao(p.fase_negociacao || p.controle_situacao || 'Em Elaboração')
+            : { nome: p.fase_negociacao || 'Em Elaboração' };
+        return cfg.nome || 'Em Elaboração';
+    }
+
+    function atualizarContadorBadgeAbaControle() {
+        const badge = document.getElementById('badge-count-propostas-controle');
+        if (!badge) return;
+        const totalMemoria = stateCtrl.propostas.length || (Array.isArray(window._propostasData)
+            ? window._propostasData.filter(p => String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && String(p.status || 'Ativa') !== 'Excluída').length
+            : 0);
+        badge.textContent = String(totalMemoria);
+    }
+
+    window.sincronizarAbasInternasTelaPropostas = function (tabComercialAtual) {
+        const bar = document.getElementById('bar-abas-propostas-plural');
+        const viewCtrl = document.getElementById('propostas-controle-aba-view');
+        const viewForm = document.getElementById('prop-view-form');
+        if (!bar || !viewCtrl || !viewForm) return;
+
+        const tabEfetiva = tabComercialAtual || (typeof _currentPropostaTab !== 'undefined' ? _currentPropostaTab : 'form');
+        const ehTelaPropostas = Boolean(
+            window._modoTelaComercial !== 'contrato' &&
+            typeof window.ehTelaPropostasPluralAtiva === 'function' &&
+            window.ehTelaPropostasPluralAtiva() &&
+            tabEfetiva === 'form'
+        );
+
+        if (!ehTelaPropostas) {
+            bar.style.display = 'none';
+            viewCtrl.style.display = 'none';
+            window._fecharMenuSituacaoLinhaControleFlutuante();
+            return;
+        }
+
+        bar.style.display = 'flex';
+        const abaAtiva = window._obterAbaInternaPropostasAtiva();
+        const btnForm = document.getElementById('btn-aba-propostas-form');
+        const btnCtrl = document.getElementById('btn-aba-propostas-controle');
+        const badgeCount = document.getElementById('badge-count-propostas-controle');
+        const infoDir = document.getElementById('info-aba-propostas-controle-dir');
+
+        if (abaAtiva === 'controle') {
+            viewForm.style.display = 'none';
+            viewCtrl.style.display = 'block';
+            if (infoDir) infoDir.style.display = 'block';
+            if (btnForm) {
+                btnForm.style.background = '#f8fafc';
+                btnForm.style.color = '#334155';
+                btnForm.style.borderColor = '#cbd5e1';
+            }
+            if (btnCtrl) {
+                btnCtrl.style.background = '#7048e8';
+                btnCtrl.style.color = '#ffffff';
+                btnCtrl.style.borderColor = '#5b21b6';
+            }
+            if (badgeCount) {
+                badgeCount.style.background = 'rgba(255,255,255,0.22)';
+                badgeCount.style.color = '#ffffff';
+            }
+            if (!viewCtrl.dataset.initialized || !viewCtrl.innerHTML.trim()) {
+                montarShellAbaControlePropostas(viewCtrl);
+            }
+            window.carregarDadosAbaControlePropostas(false);
+        } else {
+            viewCtrl.style.display = 'none';
+            viewForm.style.display = 'block';
+            if (infoDir) infoDir.style.display = 'none';
+            window._fecharMenuSituacaoLinhaControleFlutuante();
+            if (btnForm) {
+                btnForm.style.background = '#7048e8';
+                btnForm.style.color = '#ffffff';
+                btnForm.style.borderColor = '#5b21b6';
+            }
+            if (btnCtrl) {
+                btnCtrl.style.background = '#f8fafc';
+                btnCtrl.style.color = '#334155';
+                btnCtrl.style.borderColor = '#cbd5e1';
+            }
+            if (badgeCount) {
+                badgeCount.style.background = '#e2e8f0';
+                badgeCount.style.color = '#334155';
+            }
+            atualizarContadorBadgeAbaControle();
+            if (!stateCtrl.propostas.length && !stateCtrl.carregando) {
+                window.carregarDadosAbaControlePropostas(true);
+            }
+        }
+    };
+
+    window.alternarAbaInternaTelaPropostas = function (novaAba) {
+        const alvo = novaAba === 'controle' ? 'controle' : 'proposta';
+        if (alvo === 'controle' && typeof window.salvarSnapshotEstadoFormComercial === 'function') {
+            window.salvarSnapshotEstadoFormComercial('proposta');
+        }
+        window._definirAbaInternaPropostasAtiva(alvo);
+        window.sincronizarAbasInternasTelaPropostas('form');
+    };
+
+    function montarShellAbaControlePropostas(root) {
+        root.dataset.initialized = '1';
+        root.innerHTML = `
+            <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:14px; padding:14px 16px; box-shadow:0 4px 16px rgba(15,23,42,0.04); display:flex; flex-direction:column; gap:12px;">
+                <!-- Cabeçalho + Resumo -->
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-bottom:1px solid #f1f5f9; padding-bottom:10px;">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <div style="width:34px; height:34px; border-radius:9px; background:#f3e8ff; border:1px solid #d8b4fe; color:#7048e8; display:inline-flex; align-items:center; justify-content:center;">
+                            <i class="ph ph-table" style="font-size:1.2rem;"></i>
+                        </div>
+                        <div>
+                            <div style="font-size:0.98rem; font-weight:800; color:#0f172a;">Controle de Propostas</div>
+                            <div style="font-size:0.75rem; color:#64748b;">Acompanhamento de todas as propostas geradas na tela Propostas (Contrato Enviado, Entrega Realizada, Contrato Assinado, Contrato Cancelado e Observações).</div>
+                        </div>
+                    </div>
+                    <div id="ctrl-prop-kpis-chips" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"></div>
+                </div>
+
+                <!-- Barra de Filtros -->
+                <div style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px;">
+                    <!-- Pesquisa rápida -->
+                    <div style="flex:1 1 220px; min-width:200px;">
+                        <label style="display:block; font-size:0.72rem; font-weight:700; color:#475569; margin-bottom:3px;">Pesquisar</label>
+                        <div style="position:relative;">
+                            <i class="ph ph-magnifying-glass" style="position:absolute; left:9px; top:50%; transform:translateY(-50%); color:#94a3b8; font-size:0.9rem;"></i>
+                            <input type="text" id="ctrl-prop-busca-input" placeholder="Nº, cliente, contato, atendente, tipo ou observação..."
+                                oninput="window._onFiltroBuscaControlePropostas(this.value)"
+                                style="width:100%; height:34px; padding:4px 10px 4px 29px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.81rem; color:#0f172a; background:#ffffff; box-sizing:border-box; text-transform:none;">
+                        </div>
+                    </div>
+
+                    <!-- Filtro Situação da Proposta (Digitável em tempo real) -->
+                    <div id="ctrl-prop-sit-wrap" style="position:relative; width:215px; flex:0 0 auto;">
+                        <label style="display:block; font-size:0.72rem; font-weight:700; color:#475569; margin-bottom:3px;">Situação da Proposta</label>
+                        <div style="position:relative; display:flex; align-items:center;">
+                            <input type="text" id="ctrl-prop-sit-input" placeholder="Todas as situações" autocomplete="off"
+                                onfocus="window._onFocusFiltroSitControlePropostas(this)"
+                                oninput="window._onInputFiltroSitControlePropostas(this.value)"
+                                style="width:100%; height:34px; padding:4px 48px 4px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.81rem; color:#0f172a; background:#ffffff; box-sizing:border-box; text-transform:none;">
+                            <button type="button" id="ctrl-prop-sit-clear" onclick="window._selecionarFiltroSitControlePropostas('')" title="Limpar situação"
+                                style="display:none; position:absolute; right:24px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#94a3b8; cursor:pointer; padding:2px; font-size:0.85rem;">✕</button>
+                            <button type="button" tabindex="-1" onclick="window._toggleDropFiltroSitControlePropostas(event)"
+                                style="position:absolute; right:5px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; cursor:pointer; padding:2px;">
+                                <i class="ph ph-caret-down" style="font-size:0.85rem;"></i>
+                            </button>
+                        </div>
+                        <div id="ctrl-prop-sit-drop" style="display:none; position:absolute; top:calc(100% + 4px); left:0; right:0; max-height:260px; overflow-y:auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 12px 28px rgba(15,23,42,0.16); z-index:1200;"></div>
+                    </div>
+
+                    <!-- Filtro Aprovado? (Digitável em tempo real) -->
+                    <div id="ctrl-prop-aprov-wrap" style="position:relative; width:210px; flex:0 0 auto;">
+                        <label style="display:block; font-size:0.72rem; font-weight:700; color:#475569; margin-bottom:3px;">Já está aprovado?</label>
+                        <div style="position:relative; display:flex; align-items:center;">
+                            <input type="text" id="ctrl-prop-aprov-input" placeholder="Todos" autocomplete="off"
+                                onfocus="window._onFocusFiltroAprovControlePropostas(this)"
+                                oninput="window._onInputFiltroAprovControlePropostas(this.value)"
+                                style="width:100%; height:34px; padding:4px 48px 4px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.81rem; color:#0f172a; background:#ffffff; box-sizing:border-box; text-transform:none;">
+                            <button type="button" id="ctrl-prop-aprov-clear" onclick="window._selecionarFiltroAprovControlePropostas('')" title="Limpar filtro aprovado"
+                                style="display:none; position:absolute; right:24px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#94a3b8; cursor:pointer; padding:2px; font-size:0.85rem;">✕</button>
+                            <button type="button" tabindex="-1" onclick="window._toggleDropFiltroAprovControlePropostas(event)"
+                                style="position:absolute; right:5px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; cursor:pointer; padding:2px;">
+                                <i class="ph ph-caret-down" style="font-size:0.85rem;"></i>
+                            </button>
+                        </div>
+                        <div id="ctrl-prop-aprov-drop" style="display:none; position:absolute; top:calc(100% + 4px); left:0; right:0; max-height:220px; overflow-y:auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 12px 28px rgba(15,23,42,0.16); z-index:1200;"></div>
+                    </div>
+
+                    <!-- Filtro Data -->
+                    <div style="display:flex; align-items:flex-end; gap:6px; flex-wrap:wrap;">
+                        <div>
+                            <label style="display:block; font-size:0.72rem; font-weight:700; color:#475569; margin-bottom:3px;">Tipo de Data</label>
+                            <select id="ctrl-prop-tipo-data" onchange="window._onFiltroDataControlePropostas()"
+                                style="height:34px; padding:4px 8px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.8rem; color:#0f172a; background:#ffffff; text-transform:none;">
+                                <option value="cadastro">Data Cadastro</option>
+                                <option value="entrega">Data Entrega / Início</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.72rem; font-weight:700; color:#475569; margin-bottom:3px;">De</label>
+                            <input type="date" id="ctrl-prop-data-de" onchange="window._onFiltroDataControlePropostas()"
+                                style="height:34px; padding:4px 8px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.8rem; color:#0f172a; background:#ffffff; box-sizing:border-box; text-transform:none;">
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.72rem; font-weight:700; color:#475569; margin-bottom:3px;">Até</label>
+                            <input type="date" id="ctrl-prop-data-ate" onchange="window._onFiltroDataControlePropostas()"
+                                style="height:34px; padding:4px 8px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.8rem; color:#0f172a; background:#ffffff; box-sizing:border-box; text-transform:none;">
+                        </div>
+                    </div>
+
+                    <div style="display:inline-flex; align-items:center; gap:6px;">
+                        <button type="button" onclick="window._limparFiltrosAbaControlePropostas()"
+                            style="height:34px; padding:0 12px; background:#e2e8f0; color:#334155; border:none; border-radius:7px; font-size:0.79rem; font-weight:700; cursor:pointer; white-space:nowrap;">
+                            ✕ Limpar
+                        </button>
+                        <button type="button" onclick="window.carregarDadosAbaControlePropostas(false)"
+                            style="height:34px; padding:0 12px; background:#ffffff; color:#334155; border:1px solid #cbd5e1; border-radius:7px; font-size:0.79rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
+                            <i class="ph ph-arrows-clockwise"></i> Atualizar
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Tabela com Largura Fixa Obrigatória -->
+                <div style="border:1px solid #e2e8f0; border-radius:10px; overflow:hidden; background:#ffffff;">
+                    <div style="overflow-x:auto;">
+                        <table style="table-layout:fixed; width:1470px; min-width:100%; border-collapse:collapse; font-size:0.8rem; text-align:left;">
+                            <colgroup>
+                                <col style="width:70px;">
+                                <col style="width:130px;">
+                                <col style="width:240px;">
+                                <col style="width:150px;">
+                                <col style="width:135px;">
+                                <col style="width:140px;">
+                                <col style="width:215px;">
+                                <col style="width:260px;">
+                                <col style="width:130px;">
+                            </colgroup>
+                            <thead>
+                                <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0; color:#475569; font-size:0.73rem; text-transform:uppercase;">
+                                    <th style="padding:9px 8px; font-weight:800;">Nº</th>
+                                    <th style="padding:9px 8px; font-weight:800;">Datas</th>
+                                    <th style="padding:9px 8px; font-weight:800;">Cliente / Contato</th>
+                                    <th style="padding:9px 8px; font-weight:800;">Tipo / Valor</th>
+                                    <th style="padding:9px 8px; font-weight:800;">Atendente</th>
+                                    <th style="padding:9px 8px; font-weight:800;">Aprovado?</th>
+                                    <th style="padding:9px 8px; font-weight:800;">Situação (Propostas)</th>
+                                    <th style="padding:9px 8px; font-weight:800;">Observação</th>
+                                    <th style="padding:9px 8px; font-weight:800; text-align:center;">Ações</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ctrl-prop-tbody" style="color:#1e293b;">
+                                <tr><td colspan="9" style="padding:24px; text-align:center; color:#64748b;">Carregando propostas...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.76rem; color:#64748b; flex-wrap:wrap; gap:8px;">
+                    <span>* Altere a situação (Contrato Enviado, Entrega Realizada, Contrato Assinado, Contrato Cancelado) ou preencha a observação e clique em Salvar.</span>
+                    <strong id="ctrl-prop-count-footer">0 proposta(s) exibida(s)</strong>
+                </div>
+            </div>
+        `;
+    }
+
+    window.carregarDadosAbaControlePropostas = async function (silencioso = false) {
+        if (stateCtrl.carregando) return;
+        stateCtrl.carregando = true;
+        const tbody = document.getElementById('ctrl-prop-tbody');
+        if (!silencioso && tbody && !stateCtrl.propostas.length) {
+            tbody.innerHTML = `<tr><td colspan="9" style="padding:24px; text-align:center; color:#64748b;"><i class="ph ph-circle-notch ph-spin"></i> Carregando propostas...</td></tr>`;
+        }
+        try {
+            if ((!Array.isArray(window._clientesCache) || !window._clientesCache.length) && typeof apiGet === 'function') {
+                apiGet('/clientes').then(clis => { if (Array.isArray(clis)) window._clientesCache = clis; }).catch(() => {});
+            }
+            const lista = await apiGet('/propostas?origem_tela=propostas');
+            stateCtrl.propostas = (Array.isArray(lista) ? lista : [])
+                .filter(p => String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && String(p.status || 'Ativa') !== 'Excluída')
+                .sort((a, b) => Number(b.numero_propostas_tela || b.codigo || b.id || 0) - Number(a.numero_propostas_tela || a.codigo || a.id || 0));
+            atualizarContadorBadgeAbaControle();
+            if (!silencioso || document.getElementById('propostas-controle-aba-view')?.style.display === 'block') {
+                renderTabelaAbaControlePropostas();
+            }
+        } catch (err) {
+            console.error('[CONTROLE-PROPOSTAS] Erro ao carregar:', err);
+            if (!silencioso && tbody) {
+                tbody.innerHTML = `<tr><td colspan="9" style="padding:24px; text-align:center; color:#dc2626;">Erro ao carregar propostas: ${esc(err.message || 'Falha de conexão')}</td></tr>`;
+            }
+        } finally {
+            stateCtrl.carregando = false;
+        }
+    };
+
+    function renderTabelaAbaControlePropostas() {
+        const tbody = document.getElementById('ctrl-prop-tbody');
+        const kpisEl = document.getElementById('ctrl-prop-kpis-chips');
+        const countFooter = document.getElementById('ctrl-prop-count-footer');
+        if (!tbody) return;
+
+        const todas = stateCtrl.propostas || [];
+        const q = norm(stateCtrl.buscaTexto);
+        const sitFiltroNorm = norm(stateCtrl.situacaoFiltro);
+        const aprovFiltro = stateCtrl.aprovadoFiltro;
+        const tipoData = stateCtrl.tipoDataFiltro || 'cadastro';
+        const dtDe = String(stateCtrl.dataDe || '').trim().slice(0, 10);
+        const dtAte = String(stateCtrl.dataAte || '').trim().slice(0, 10);
+
+        const filtradas = todas.filter(p => {
+            const sitAtual = obterSituacaoExibicaoControle(p);
+            if (sitFiltroNorm && norm(sitAtual) !== sitFiltroNorm) return false;
+
+            const jaAprov = propostaJaEstaAprovadaControle({ ...p, fase_negociacao: sitAtual });
+            const entLib = propostaTemEntregaLiberadaControle(p);
+            if (aprovFiltro === 'sim' && !jaAprov) return false;
+            if (aprovFiltro === 'nao' && jaAprov) return false;
+            if (aprovFiltro === 'entrega_liberada' && !entLib) return false;
+
+            if (dtDe || dtAte) {
+                const rawDt = tipoData === 'entrega'
+                    ? String(p.periodo_inicio || '').trim().slice(0, 10)
+                    : String(p.data_cadastro || p.criado_em || '').trim().slice(0, 10);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDt)) return false;
+                if (dtDe && rawDt < dtDe) return false;
+                if (dtAte && rawDt > dtAte) return false;
+            }
+
+            if (q) {
+                const cod = String(p.numero_propostas_tela || p.codigo || p.id || '').padStart(2, '0');
+                const obsAtual = stateCtrl.rascunhoObs[p.id] !== undefined ? stateCtrl.rascunhoObs[p.id] : (p.controle_observacao || '');
+                const blob = norm([
+                    cod,
+                    p.cliente_nome,
+                    p.contato_nome,
+                    p.tipo,
+                    p.atendente_nome || p.atendente || p.criado_por,
+                    sitAtual,
+                    obsAtual,
+                    p.endereco_instalacao
+                ].join(' '));
+                if (!blob.includes(q)) return false;
+            }
+            return true;
+        });
+
+        if (kpisEl) {
+            const qtdAprov = todas.filter(p => propostaJaEstaAprovadaControle(p)).length;
+            const qtdCtrEnv = todas.filter(p => norm(obterSituacaoExibicaoControle(p)) === 'contrato enviado').length;
+            const qtdEntReal = todas.filter(p => norm(obterSituacaoExibicaoControle(p)) === 'entrega realizada').length;
+            const qtdCtrAss = todas.filter(p => norm(obterSituacaoExibicaoControle(p)) === 'contrato assinado').length;
+            const qtdCtrCanc = todas.filter(p => norm(obterSituacaoExibicaoControle(p)) === 'contrato cancelado').length;
+            kpisEl.innerHTML = `
+                <span style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Total: ${todas.length}</span>
+                <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Aprovadas: ${qtdAprov}</span>
+                <span style="background:#ccfbf1; color:#0f766e; border:1px solid #5eead4; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Contrato Enviado: ${qtdCtrEnv}</span>
+                <span style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Entrega Realizada: ${qtdEntReal}</span>
+                <span style="background:#d1fae5; color:#047857; border:1px solid #6ee7b7; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Contrato Assinado: ${qtdCtrAss}</span>
+                <span style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Cancelados: ${qtdCtrCanc}</span>
+            `;
+        }
+
+        if (countFooter) {
+            countFooter.textContent = `${filtradas.length} de ${todas.length} proposta(s) exibida(s)`;
+        }
+
+        if (!filtradas.length) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="9" style="padding:28px; text-align:center; color:#64748b;">
+                        Nenhuma proposta encontrada na tela Propostas para os filtros selecionados.
+                    </td>
+                </tr>
+            `;
+            return;
+        }
+
+        tbody.innerHTML = filtradas.map(p => {
+            const pid = Number(p.id);
+            const cod = String(p.numero_propostas_tela || p.codigo || p.id || '').padStart(2, '0');
+            const dtCad = fmtIsoBr(p.data_cadastro || p.criado_em);
+            const dtEnt = fmtIsoBr(p.periodo_inicio);
+            const nomeCliFmt = typeof window.formatarNomeClienteComIcone === 'function'
+                ? window.formatarNomeClienteComIcone(p.cliente_nome || '—')
+                : (p.cliente_nome || '—');
+            const sitAtual = obterSituacaoExibicaoControle(p);
+            const badgeSitHtml = typeof window.renderBadgeFaseNegociacaoHtml === 'function'
+                ? window.renderBadgeFaseNegociacaoHtml(sitAtual)
+                : `<span>${esc(sitAtual)}</span>`;
+            const jaAprov = propostaJaEstaAprovadaControle({ ...p, fase_negociacao: sitAtual });
+            const entLib = propostaTemEntregaLiberadaControle(p);
+            const stEnt = String(p.aprov_entrega_status || '').trim().toLowerCase();
+            const obsVal = stateCtrl.rascunhoObs[pid] !== undefined
+                ? stateCtrl.rascunhoObs[pid]
+                : String(p.controle_observacao || '');
+            const obsSalva = String(p.controle_observacao || '');
+            const sitSalvaCfg = typeof window.obterConfigFaseNegociacao === 'function'
+                ? window.obterConfigFaseNegociacao(p.fase_negociacao || 'Em Elaboração').nome
+                : (p.fase_negociacao || 'Em Elaboração');
+            const temEdicaoPendente = (obsVal.trim() !== obsSalva.trim()) || (norm(sitAtual) !== norm(sitSalvaCfg));
+
+            const atendenteRaw = p.atendente_nome || p.atendente || p.criado_por || '—';
+            const atendenteHtml = typeof window.montarHtmlNomeUsuarioColaborador15 === 'function'
+                ? window.montarHtmlNomeUsuarioColaborador15(atendenteRaw)
+                : esc(atendenteRaw);
+
+            let subBadgeEnt = '';
+            if (entLib) {
+                subBadgeEnt = `<span style="font-size:0.67rem; color:#0f766e; font-weight:700;"><i class="ph ph-truck"></i> Entrega liberada</span>`;
+            } else if (stEnt === 'aguardando_aprovador') {
+                subBadgeEnt = `<span style="font-size:0.67rem; color:#d97706; font-weight:700;"><i class="ph ph-hourglass"></i> Aguard. aprovação</span>`;
+            } else if (stEnt === 'aguardando_solicitante') {
+                subBadgeEnt = `<span style="font-size:0.67rem; color:#2563eb; font-weight:700;"><i class="ph ph-chat-circle-text"></i> Entrega respondida</span>`;
+            } else if (stEnt === 'encerrada_negada') {
+                subBadgeEnt = `<span style="font-size:0.67rem; color:#dc2626; font-weight:700;"><i class="ph ph-x-circle"></i> Entrega negada</span>`;
+            }
+
+            return `
+                <tr style="border-bottom:1px solid #e2e8f0; background:${temEdicaoPendente ? '#fffbeb' : '#ffffff'}; vertical-align:middle;">
+                    <td style="padding:8px; font-weight:800; color:#7048e8; overflow-wrap:break-word;">
+                        <a href="#" onclick="event.preventDefault(); window._abrirPropostaPelaAbaControle(${pid});" title="Abrir Proposta Nº ${esc(cod)}"
+                            style="color:#7048e8; text-decoration:none; font-weight:800;">Nº ${esc(cod)}</a>
+                        ${p.numero_aprovacao ? `<div style="font-size:0.67rem; color:#ea580c; font-weight:700; margin-top:2px;">Aprv. Nº ${esc(String(p.numero_aprovacao).padStart(2, '0'))}</div>` : ''}
+                    </td>
+                    <td style="padding:8px; font-size:0.75rem; color:#334155; overflow-wrap:break-word;">
+                        <div><span style="color:#64748b;">Cad.:</span> <strong>${esc(dtCad)}</strong></div>
+                        <div style="margin-top:2px;"><span style="color:#64748b;">Ent.:</span> <strong>${esc(dtEnt)}</strong></div>
+                    </td>
+                    <td style="padding:8px; overflow-wrap:break-word; word-break:break-word;">
+                        <div style="font-weight:800; color:#0f172a; line-height:1.25;">${esc(nomeCliFmt)}</div>
+                        ${p.contato_nome ? `<div style="font-size:0.72rem; color:#64748b; margin-top:2px;">Contato: ${esc(p.contato_nome)}</div>` : ''}
+                    </td>
+                    <td style="padding:8px; overflow-wrap:break-word;">
+                        <div style="font-weight:700; color:#1e293b; font-size:0.75rem;">${esc(p.tipo || '—')}</div>
+                        <div style="font-weight:800; color:#15803d; font-size:0.78rem; margin-top:2px;">${esc(fmtMoeda(p.valor_total))}</div>
+                    </td>
+                    <td style="padding:8px; font-size:0.77rem; font-weight:700; color:#334155; overflow-wrap:break-word;">
+                        ${atendenteHtml}
+                    </td>
+                    <td style="padding:8px; overflow-wrap:break-word;">
+                        <div style="display:flex; flex-direction:column; gap:3px; align-items:flex-start;">
+                            ${jaAprov
+                                ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:800; white-space:nowrap;"><i class="ph ph-check-circle"></i> Sim (Aprovado)</span>`
+                                : `<span style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:700; white-space:nowrap;"><i class="ph ph-clock"></i> Não aprovado</span>`
+                            }
+                            ${subBadgeEnt}
+                        </div>
+                    </td>
+                    <td style="padding:8px;">
+                        <button type="button" class="btn-sit-linha-controle" onclick="window._abrirMenuSituacaoLinhaControle(event, ${pid}, this)"
+                            title="Clique para alterar a situação desta proposta na tela Propostas"
+                            style="width:100%; min-height:34px; padding:4px 8px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:6px; text-align:left;">
+                            <span style="overflow:hidden; text-overflow:ellipsis;">${badgeSitHtml}</span>
+                            <i class="ph ph-caret-down" style="color:#64748b; font-size:0.85rem; flex-shrink:0;"></i>
+                        </button>
+                    </td>
+                    <td style="padding:8px;">
+                        <textarea id="ctrl-prop-obs-${pid}" rows="2" placeholder="Adicionar observação..."
+                            oninput="window._onInputObsLinhaControlePropostas(${pid}, this.value)"
+                            style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.78rem; color:#0f172a; background:#ffffff; resize:vertical; font-family:'Inter', sans-serif; text-transform:none;">${esc(obsVal)}</textarea>
+                    </td>
+                    <td style="padding:8px; text-align:center;">
+                        <div style="display:flex; flex-direction:column; gap:5px; align-items:stretch;">
+                            <button type="button" id="btn-salvar-ctrl-prop-${pid}" onclick="window._salvarLinhaControlePropostas(${pid}, this)"
+                                style="height:29px; padding:0 10px; background:${temEdicaoPendente ? '#16a34a' : '#0f172a'}; color:#ffffff; border:none; border-radius:6px; font-size:0.75rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:5px;">
+                                <i class="ph ph-floppy-disk"></i> Salvar
+                            </button>
+                            <button type="button" onclick="window._abrirPropostaPelaAbaControle(${pid})"
+                                style="height:27px; padding:0 10px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; border-radius:6px; font-size:0.73rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px;">
+                                <i class="ph ph-arrow-square-out"></i> Abrir
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    // ── Filtros e Dropdowns Pesquisáveis em Tempo Real ─────────────────────
+    window._onFiltroBuscaControlePropostas = function (val) {
+        stateCtrl.buscaTexto = String(val || '');
+        renderTabelaAbaControlePropostas();
+    };
+
+    window._onFiltroDataControlePropostas = function () {
+        const selTipo = document.getElementById('ctrl-prop-tipo-data');
+        const inpDe = document.getElementById('ctrl-prop-data-de');
+        const inpAte = document.getElementById('ctrl-prop-data-ate');
+        stateCtrl.tipoDataFiltro = selTipo ? selTipo.value : 'cadastro';
+        stateCtrl.dataDe = inpDe ? String(inpDe.value || '').trim() : '';
+        if (inpAte) {
+            if (stateCtrl.dataDe) {
+                inpAte.min = stateCtrl.dataDe;
+                if (inpAte.value && inpAte.value < stateCtrl.dataDe) {
+                    inpAte.value = stateCtrl.dataDe;
+                }
+            } else {
+                inpAte.removeAttribute('min');
+            }
+            stateCtrl.dataAte = String(inpAte.value || '').trim();
+        }
+        renderTabelaAbaControlePropostas();
+    };
+
+    window._limparFiltrosAbaControlePropostas = function () {
+        stateCtrl.buscaTexto = '';
+        stateCtrl.situacaoFiltro = '';
+        stateCtrl.buscaSituacaoInput = '';
+        stateCtrl.aprovadoFiltro = '';
+        stateCtrl.buscaAprovadoInput = '';
+        stateCtrl.tipoDataFiltro = 'cadastro';
+        stateCtrl.dataDe = '';
+        stateCtrl.dataAte = '';
+        const idsLimpar = ['ctrl-prop-busca-input', 'ctrl-prop-sit-input', 'ctrl-prop-aprov-input', 'ctrl-prop-data-de', 'ctrl-prop-data-ate'];
+        idsLimpar.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.value = '';
+                if (id === 'ctrl-prop-data-ate') el.removeAttribute('min');
+            }
+        });
+        const selTipo = document.getElementById('ctrl-prop-tipo-data');
+        if (selTipo) selTipo.value = 'cadastro';
+        const btnCSit = document.getElementById('ctrl-prop-sit-clear');
+        if (btnCSit) btnCSit.style.display = 'none';
+        const btnCApr = document.getElementById('ctrl-prop-aprov-clear');
+        if (btnCApr) btnCApr.style.display = 'none';
+        renderTabelaAbaControlePropostas();
+    };
+
+    function renderDropFiltroSituacao(termo = '', abrir = false) {
+        const drop = document.getElementById('ctrl-prop-sit-drop');
+        if (!drop) return;
+        const q = norm(termo);
+        const filtradas = q
+            ? SITUACOES_CONTROLE_OPCOES.filter(o => norm(o.valor).includes(q) || norm(o.grupo).includes(q))
+            : SITUACOES_CONTROLE_OPCOES;
+        const selNorm = norm(stateCtrl.situacaoFiltro);
+
+        let html = `
+            <div onmousedown="event.preventDefault(); window._selecionarFiltroSitControlePropostas('')"
+                style="padding:7px 10px; font-size:0.79rem; font-weight:800; cursor:pointer; color:${!selNorm ? '#7048e8' : '#0f172a'}; background:${!selNorm ? '#f5f3ff' : '#ffffff'}; border-bottom:1px solid #f1f5f9;">
+                Todas as situações
+            </div>
+        `;
+        if (!filtradas.length) {
+            html += `<div style="padding:9px 10px; font-size:0.78rem; color:#94a3b8; text-align:center;">Nenhuma situação encontrada.</div>`;
+        } else {
+            html += filtradas.map(o => {
+                const ativo = selNorm === norm(o.valor);
+                const valJs = o.valor.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                return `
+                    <div onmousedown="event.preventDefault(); window._selecionarFiltroSitControlePropostas('${valJs}')"
+                        style="padding:6px 10px; cursor:pointer; background:${ativo ? '#f5f3ff' : '#ffffff'}; border-bottom:1px solid #f8fafc; display:flex; align-items:center; justify-content:space-between; gap:6px;"
+                        onmouseover="if(!${ativo}) this.style.background='#f8fafc'" onmouseout="if(!${ativo}) this.style.background='#ffffff'">
+                        ${typeof window.renderBadgeFaseNegociacaoHtml === 'function' ? window.renderBadgeFaseNegociacaoHtml(o.valor) : esc(o.valor)}
+                    </div>
+                `;
+            }).join('');
+        }
+        drop.innerHTML = html;
+        if (abrir) drop.style.display = 'block';
+    }
+
+    window._onFocusFiltroSitControlePropostas = function (inp) {
+        stateCtrl.buscaSituacaoInput = '';
+        if (inp) inp.select();
+        renderDropFiltroSituacao('', true);
+    };
+    window._onInputFiltroSitControlePropostas = function (val) {
+        stateCtrl.buscaSituacaoInput = String(val || '');
+        if (!stateCtrl.buscaSituacaoInput.trim() && stateCtrl.situacaoFiltro) {
+            stateCtrl.situacaoFiltro = '';
+            const btnC = document.getElementById('ctrl-prop-sit-clear');
+            if (btnC) btnC.style.display = 'none';
+            renderTabelaAbaControlePropostas();
+        }
+        renderDropFiltroSituacao(stateCtrl.buscaSituacaoInput, true);
+    };
+    window._toggleDropFiltroSitControlePropostas = function (ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        const drop = document.getElementById('ctrl-prop-sit-drop');
+        const inp = document.getElementById('ctrl-prop-sit-input');
+        if (!drop) return;
+        if (drop.style.display === 'block') {
+            drop.style.display = 'none';
+        } else {
+            renderDropFiltroSituacao('', true);
+            if (inp) inp.focus();
+        }
+    };
+    window._selecionarFiltroSitControlePropostas = function (valor) {
+        stateCtrl.situacaoFiltro = String(valor || '').trim();
+        stateCtrl.buscaSituacaoInput = '';
+        const inp = document.getElementById('ctrl-prop-sit-input');
+        const drop = document.getElementById('ctrl-prop-sit-drop');
+        const btnC = document.getElementById('ctrl-prop-sit-clear');
+        if (inp) {
+            inp.value = stateCtrl.situacaoFiltro;
+            inp.blur();
+        }
+        if (btnC) btnC.style.display = stateCtrl.situacaoFiltro ? 'inline-flex' : 'none';
+        if (drop) drop.style.display = 'none';
+        renderTabelaAbaControlePropostas();
+    };
+
+    function renderDropFiltroAprovado(termo = '', abrir = false) {
+        const drop = document.getElementById('ctrl-prop-aprov-drop');
+        if (!drop) return;
+        const q = norm(termo);
+        const filtradas = q
+            ? OPCOES_FILTRO_APROVADO.filter(o => norm(o.label).includes(q))
+            : OPCOES_FILTRO_APROVADO;
+        drop.innerHTML = filtradas.length
+            ? filtradas.map(o => {
+                const ativo = stateCtrl.aprovadoFiltro === o.valor;
+                return `
+                    <div onmousedown="event.preventDefault(); window._selecionarFiltroAprovControlePropostas('${o.valor}')"
+                        style="padding:7px 10px; font-size:0.79rem; font-weight:${ativo ? '800' : '600'}; color:${ativo ? '#7048e8' : '#1e293b'}; background:${ativo ? '#f5f3ff' : '#ffffff'}; cursor:pointer; border-bottom:1px solid #f8fafc;"
+                        onmouseover="if(!${ativo}) this.style.background='#f8fafc'" onmouseout="if(!${ativo}) this.style.background='#ffffff'">
+                        ${esc(o.label)}
+                    </div>
+                `;
+            }).join('')
+            : `<div style="padding:9px 10px; font-size:0.78rem; color:#94a3b8; text-align:center;">Nenhuma opção encontrada.</div>`;
+        if (abrir) drop.style.display = 'block';
+    }
+
+    window._onFocusFiltroAprovControlePropostas = function (inp) {
+        stateCtrl.buscaAprovadoInput = '';
+        if (inp) inp.select();
+        renderDropFiltroAprovado('', true);
+    };
+    window._onInputFiltroAprovControlePropostas = function (val) {
+        stateCtrl.buscaAprovadoInput = String(val || '');
+        if (!stateCtrl.buscaAprovadoInput.trim() && stateCtrl.aprovadoFiltro) {
+            stateCtrl.aprovadoFiltro = '';
+            const btnC = document.getElementById('ctrl-prop-aprov-clear');
+            if (btnC) btnC.style.display = 'none';
+            renderTabelaAbaControlePropostas();
+        }
+        renderDropFiltroAprovado(stateCtrl.buscaAprovadoInput, true);
+    };
+    window._toggleDropFiltroAprovControlePropostas = function (ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        const drop = document.getElementById('ctrl-prop-aprov-drop');
+        const inp = document.getElementById('ctrl-prop-aprov-input');
+        if (!drop) return;
+        if (drop.style.display === 'block') {
+            drop.style.display = 'none';
+        } else {
+            renderDropFiltroAprovado('', true);
+            if (inp) inp.focus();
+        }
+    };
+    window._selecionarFiltroAprovControlePropostas = function (valor) {
+        stateCtrl.aprovadoFiltro = String(valor || '');
+        stateCtrl.buscaAprovadoInput = '';
+        const op = OPCOES_FILTRO_APROVADO.find(o => o.valor === stateCtrl.aprovadoFiltro);
+        const inp = document.getElementById('ctrl-prop-aprov-input');
+        const drop = document.getElementById('ctrl-prop-aprov-drop');
+        const btnC = document.getElementById('ctrl-prop-aprov-clear');
+        if (inp) {
+            inp.value = stateCtrl.aprovadoFiltro && op ? op.label : '';
+            inp.blur();
+        }
+        if (btnC) btnC.style.display = stateCtrl.aprovadoFiltro ? 'inline-flex' : 'none';
+        if (drop) drop.style.display = 'none';
+        renderTabelaAbaControlePropostas();
+    };
+
+    // ── Menu Flutuante Pesquisável de Situação da Linha ────────────────────
+    window._fecharMenuSituacaoLinhaControleFlutuante = function () {
+        const el = document.getElementById('ctrl-prop-floating-sit-menu');
+        if (el) el.remove();
+        stateCtrl.linhaMenuAbertoId = null;
+    };
+
+    window._abrirMenuSituacaoLinhaControle = function (ev, propostaId, btnAnchor) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        if (stateCtrl.linhaMenuAbertoId === propostaId && document.getElementById('ctrl-prop-floating-sit-menu')) {
+            window._fecharMenuSituacaoLinhaControleFlutuante();
+            return;
+        }
+        window._fecharMenuSituacaoLinhaControleFlutuante();
+        stateCtrl.linhaMenuAbertoId = propostaId;
+        stateCtrl.buscaMenuLinha = '';
+
+        const rect = btnAnchor.getBoundingClientRect();
+        const menu = document.createElement('div');
+        menu.id = 'ctrl-prop-floating-sit-menu';
+        const topPos = Math.min(window.innerHeight - 310, rect.bottom + 4);
+        const leftPos = Math.min(window.innerWidth - 255, Math.max(8, rect.left));
+        menu.style.cssText = `position:fixed; top:${Math.max(8, topPos)}px; left:${leftPos}px; width:245px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 16px 35px rgba(15,23,42,0.22); z-index:9500; overflow:hidden; font-family:'Inter', sans-serif;`;
+        menu.innerHTML = `
+            <div style="padding:7px 8px; border-bottom:1px solid #e2e8f0; background:#f8fafc;">
+                <input type="text" id="ctrl-prop-floating-sit-search" placeholder="Filtrar situação..." autocomplete="off"
+                    style="width:100%; height:29px; padding:3px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.77rem; color:#0f172a; background:#ffffff; box-sizing:border-box; text-transform:none;">
+            </div>
+            <div id="ctrl-prop-floating-sit-list" style="max-height:245px; overflow-y:auto; padding:4px;"></div>
+        `;
+        document.body.appendChild(menu);
+
+        const renderOpcoes = (termo = '') => {
+            const listEl = document.getElementById('ctrl-prop-floating-sit-list');
+            if (!listEl) return;
+            const q = norm(termo);
+            const pObj = stateCtrl.propostas.find(x => Number(x.id) === Number(propostaId));
+            const sitAtuNorm = norm(obterSituacaoExibicaoControle(pObj));
+            const fil = q
+                ? SITUACOES_CONTROLE_OPCOES.filter(o => norm(o.valor).includes(q) || norm(o.grupo).includes(q))
+                : SITUACOES_CONTROLE_OPCOES;
+            if (!fil.length) {
+                listEl.innerHTML = `<div style="padding:10px; font-size:0.76rem; color:#94a3b8; text-align:center;">Nenhuma situação encontrada.</div>`;
+                return;
+            }
+            let ultimoGrupo = '';
+            listEl.innerHTML = fil.map(o => {
+                let headerGrp = '';
+                if (o.grupo !== ultimoGrupo) {
+                    ultimoGrupo = o.grupo;
+                    headerGrp = `<div style="padding:4px 8px 2px; font-size:0.66rem; font-weight:800; color:#64748b; text-transform:uppercase; letter-spacing:0.03em;">${esc(o.grupo)}</div>`;
+                }
+                const ativo = sitAtuNorm === norm(o.valor);
+                const valJs = o.valor.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                return `
+                    ${headerGrp}
+                    <div onmousedown="event.preventDefault(); window._selecionarSituacaoLinhaControle(${propostaId}, '${valJs}')"
+                        style="padding:5px 8px; border-radius:6px; cursor:pointer; background:${ativo ? '#f5f3ff' : 'transparent'}; display:flex; align-items:center; justify-content:space-between; gap:6px;"
+                        onmouseover="if(!${ativo}) this.style.background='#f1f5f9'" onmouseout="if(!${ativo}) this.style.background='transparent'">
+                        ${typeof window.renderBadgeFaseNegociacaoHtml === 'function' ? window.renderBadgeFaseNegociacaoHtml(o.valor) : esc(o.valor)}
+                        ${ativo ? `<i class="ph ph-check-bold" style="color:#7048e8; font-size:0.8rem;"></i>` : ''}
+                    </div>
+                `;
+            }).join('');
+        };
+
+        renderOpcoes('');
+        const inpS = document.getElementById('ctrl-prop-floating-sit-search');
+        if (inpS) {
+            inpS.addEventListener('input', () => renderOpcoes(inpS.value));
+            setTimeout(() => inpS.focus(), 10);
+        }
+    };
+
+    window._selecionarSituacaoLinhaControle = async function (propostaId, novaSituacao) {
+        window._fecharMenuSituacaoLinhaControleFlutuante();
+        stateCtrl.rascunhoSit[propostaId] = novaSituacao;
+        renderTabelaAbaControlePropostas();
+        const btnSalvar = document.getElementById(`btn-salvar-ctrl-prop-${propostaId}`);
+        await window._salvarLinhaControlePropostas(propostaId, btnSalvar);
+    };
+
+    window._onInputObsLinhaControlePropostas = function (propostaId, valor) {
+        stateCtrl.rascunhoObs[propostaId] = String(valor ?? '');
+        const btn = document.getElementById(`btn-salvar-ctrl-prop-${propostaId}`);
+        if (btn) btn.style.background = '#16a34a';
+    };
+
+    window._salvarLinhaControlePropostas = async function (propostaId, btnEl) {
+        const pid = Number(propostaId);
+        const pObj = stateCtrl.propostas.find(x => Number(x.id) === pid);
+        if (!pObj) return;
+
+        const sitEnviar = stateCtrl.rascunhoSit[pid] || obterSituacaoExibicaoControle(pObj);
+        const txtEl = document.getElementById(`ctrl-prop-obs-${pid}`);
+        const obsEnviar = txtEl
+            ? String(txtEl.value || '').trim()
+            : (stateCtrl.rascunhoObs[pid] !== undefined ? String(stateCtrl.rascunhoObs[pid]).trim() : String(pObj.controle_observacao || '').trim());
+
+        const executar = async () => {
+            const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+            const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+            const r = await fetch(`${apiBase}/propostas/${pid}/controle`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(tk ? { 'Authorization': 'Bearer ' + tk } : {})
+                },
+                body: JSON.stringify({
+                    situacao: sitEnviar,
+                    observacao: obsEnviar
+                })
+            });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok || !data.success) {
+                throw new Error(data.error || 'Não foi possível salvar o controle da proposta.');
+            }
+            pObj.fase_negociacao = data.fase_negociacao;
+            pObj.controle_situacao = data.controle_situacao;
+            pObj.controle_observacao = data.controle_observacao;
+            pObj.controle_atualizado_em = data.controle_atualizado_em;
+            pObj.controle_atualizado_por = data.controle_atualizado_por;
+            delete stateCtrl.rascunhoSit[pid];
+            delete stateCtrl.rascunhoObs[pid];
+
+            if (Array.isArray(window._propostasData)) {
+                const mem = window._propostasData.find(x => Number(x.id) === pid && String(x.origem_tela || '').trim().toLowerCase() === 'propostas');
+                if (mem) {
+                    mem.fase_negociacao = data.fase_negociacao;
+                    mem.controle_situacao = data.controle_situacao;
+                    mem.controle_observacao = data.controle_observacao;
+                }
+            }
+            if (Number(window._propostasEditandoId_propostas_nova) === pid) {
+                const selFase = document.getElementById('prop-fase');
+                if (selFase && typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva()) {
+                    if (!Array.from(selFase.options).some(opt => norm(opt.value) === norm(data.fase_negociacao))) {
+                        const opt = document.createElement('option');
+                        opt.value = data.fase_negociacao;
+                        opt.textContent = String(data.fase_negociacao).toUpperCase();
+                        selFase.appendChild(opt);
+                    }
+                    selFase.value = data.fase_negociacao;
+                    if (typeof window.atualizarBadgeSituacaoContratoForm === 'function') {
+                        window.atualizarBadgeSituacaoContratoForm(data.fase_negociacao);
+                    }
+                }
+            }
+
+            renderTabelaAbaControlePropostas();
+            if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                window.atualizarBarraPendenciasUnificada(true);
+            }
+            if (typeof mostrarToastSucesso === 'function') {
+                mostrarToastSucesso('Controle da proposta salvo com sucesso!');
+            }
+        };
+
+        try {
+            if (typeof window.executarComLoadingBotao === 'function' && btnEl) {
+                await window.executarComLoadingBotao(btnEl, 'Salvando...', executar);
+            } else {
+                await executar();
+            }
+        } catch (err) {
+            Swal.fire('Erro', err.message || 'Erro ao salvar controle da proposta.', 'error');
+        }
+    };
+
+    window._abrirPropostaPelaAbaControle = async function (propostaId) {
+        const pid = Number(propostaId);
+        if (!pid) return;
+        window._definirAbaInternaPropostasAtiva('proposta');
+        if (typeof window.abrirPropostaDiretoId === 'function') {
+            await window.abrirPropostaDiretoId(pid);
+        } else if (typeof window.editarProposta === 'function') {
+            await window.editarProposta(pid);
+        }
+        window.sincronizarAbasInternasTelaPropostas('form');
+    };
+
+    // Fechar automaticamente todos os dropdowns da aba Controle ao clicar fora ou focar em outro campo (fase de captura = true)
+    if (typeof document !== 'undefined') {
+        const fecharDropdownsControleFora = (ev) => {
+            const t = ev.target;
+            const wrapSit = document.getElementById('ctrl-prop-sit-wrap');
+            const dropSit = document.getElementById('ctrl-prop-sit-drop');
+            if (dropSit && dropSit.style.display === 'block' && wrapSit && !wrapSit.contains(t)) {
+                dropSit.style.display = 'none';
+                const inpSit = document.getElementById('ctrl-prop-sit-input');
+                if (inpSit) inpSit.value = stateCtrl.situacaoFiltro || '';
+            }
+            const wrapApr = document.getElementById('ctrl-prop-aprov-wrap');
+            const dropApr = document.getElementById('ctrl-prop-aprov-drop');
+            if (dropApr && dropApr.style.display === 'block' && wrapApr && !wrapApr.contains(t)) {
+                dropApr.style.display = 'none';
+                const op = OPCOES_FILTRO_APROVADO.find(o => o.valor === stateCtrl.aprovadoFiltro);
+                const inpApr = document.getElementById('ctrl-prop-aprov-input');
+                if (inpApr) inpApr.value = stateCtrl.aprovadoFiltro && op ? op.label : '';
+            }
+            const menuFlut = document.getElementById('ctrl-prop-floating-sit-menu');
+            if (menuFlut && !menuFlut.contains(t) && !(t && t.closest && t.closest('.btn-sit-linha-controle'))) {
+                menuFlut.remove();
+                stateCtrl.linhaMenuAbertoId = null;
+            }
+        };
+        document.addEventListener('mousedown', fecharDropdownsControleFora, true);
+        document.addEventListener('focusin', fecharDropdownsControleFora, true);
+    }
+})();
 
 
 

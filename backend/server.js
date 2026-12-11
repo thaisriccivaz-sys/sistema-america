@@ -50623,7 +50623,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           }, ehGestorComercial, true);
         }
 
-        if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('CANCELAD')) {
+        if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('CANCELAD')) {
           const stAprovEnt = String(p.aprov_entrega_status || '').trim().toLowerCase();
           const numAprovBadgeTxt = p.numero_aprovacao ? `Aprovação Nº ${String(p.numero_aprovacao).trim().padStart(2, '0')} · ` : '';
           if (stAprovEnt === 'aguardando_aprovador') {
@@ -55379,7 +55379,7 @@ app.post('/api/propostas/:id/enviar-pos-venda', authenticateToken, async (req, r
       return res.status(400).json({ error: 'Esta ação é exclusiva para propostas da tela Propostas.' });
     }
     const faseUp = String(row.fase_negociacao || '').trim().toUpperCase();
-    if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseUp)) {
+    if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseUp)) {
       return res.status(400).json({ error: 'Apenas propostas aprovadas podem ser marcadas como Enviado Pós-Venda.' });
     }
 
@@ -55468,7 +55468,11 @@ db.serialize(() => {
     'aprov_entrega_respondido_em TEXT',
     'aprov_entrega_ultima_obs TEXT',
     'aprov_entrega_adiado_ate_ms INTEGER',
-    'aprov_entrega_enviado_cliente_em TEXT'
+    'aprov_entrega_enviado_cliente_em TEXT',
+    'controle_situacao TEXT',
+    'controle_observacao TEXT',
+    'controle_atualizado_em TEXT',
+    'controle_atualizado_por TEXT'
   ];
   colsAprovEntrega.forEach((colDef) => {
     db.run(`ALTER TABLE propostas ADD COLUMN ${colDef}`, () => {});
@@ -55519,7 +55523,7 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
   const stEnt = String(row.aprov_entrega_status || '').trim().toLowerCase();
   const faseNorm = String(row.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
   let colunaAlvo = 'Solicitação';
-  if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseNorm) || stEnt === 'encerrada_aprovada') {
+  if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) || stEnt === 'encerrada_aprovada') {
     colunaAlvo = 'Aprovado';
   } else if (stEnt === 'encerrada_negada' || faseNorm.includes('REPROVAD') || faseNorm.includes('CANCELAD')) {
     colunaAlvo = 'Reprovado';
@@ -56847,6 +56851,111 @@ app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateTok
   } catch (err) {
     console.error('[PROPOSTAS] Erro em POST /api/propostas/:id/aprovacao-entrega/enviado-cliente:', err);
     res.status(500).json({ error: err.message || 'Erro ao marcar como enviado para o cliente.' });
+  }
+});
+
+// PUT /api/propostas/:id/controle - Atualiza Situação e Observação na aba Controle exclusiva da tela Propostas (sem afetar Proposta singular nem Contratos)
+app.put('/api/propostas/:id/controle', authenticateToken, async (req, res) => {
+  try {
+    const proposalId = Number(req.params.id);
+    if (!proposalId) return res.status(400).json({ error: 'ID da proposta inválido.' });
+
+    const row = await new Promise((resolve, reject) => {
+      db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
+    });
+    if (!row) return res.status(404).json({ error: 'Proposta não encontrada.' });
+
+    if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
+      return res.status(400).json({ error: 'A aba Controle é exclusiva para registros da tela Propostas.' });
+    }
+
+    const normSit = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const MAPA_SITUACOES_PERMITIDAS = {
+      'EM ELABORACAO': 'Em Elaboração',
+      'PROPOSTA ENVIADA': 'Proposta Enviada',
+      'PRE APROVADA': 'Pré aprovada',
+      'APROVADA': 'Aprovada',
+      'CONTRATO ENVIADO': 'Contrato Enviado',
+      'ENTREGA REALIZADA': 'Entrega Realizada',
+      'CONTRATO ASSINADO': 'Contrato Assinado',
+      'CONTRATO CANCELADO': 'Contrato Cancelado',
+      'REPROVADA': 'Reprovada',
+      'SEM RESPOSTA': 'Sem Resposta'
+    };
+
+    const sitReqRaw = req.body && req.body.situacao !== undefined ? String(req.body.situacao || '').trim() : null;
+    let novaFase = String(row.fase_negociacao || 'Em Elaboração').trim();
+    if (sitReqRaw !== null && sitReqRaw !== '') {
+      const chaveSit = normSit(sitReqRaw);
+      if (!MAPA_SITUACOES_PERMITIDAS[chaveSit]) {
+        return res.status(400).json({ error: 'Situação inválida para o Controle de Propostas.' });
+      }
+      novaFase = MAPA_SITUACOES_PERMITIDAS[chaveSit];
+    }
+
+    const SITUACOES_EXCLUSIVAS_CONTROLE = new Set(['CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO', 'CONTRATO CANCELADO']);
+    const novoControleSit = SITUACOES_EXCLUSIVAS_CONTROLE.has(normSit(novaFase)) ? novaFase : null;
+    const novaObs = req.body && req.body.observacao !== undefined
+      ? String(req.body.observacao || '').trim()
+      : String(row.controle_observacao || '').trim();
+
+    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+    const autorNome = String(ctxUser?.nome_colaborador || req.user?.nome || req.user?.username || 'Usuário').trim();
+    const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+
+    await new Promise((resolve, reject) => {
+      db.run(
+        `UPDATE propostas
+         SET fase_negociacao = ?,
+             controle_situacao = ?,
+             controle_observacao = ?,
+             controle_atualizado_em = ?,
+             controle_atualizado_por = ?,
+             atualizado_em = ?
+         WHERE id = ?
+           AND LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'`,
+        [novaFase, novoControleSit, novaObs || null, agoraBr, autorNome, agoraBr, proposalId],
+        (err) => err ? reject(err) : resolve()
+      );
+    });
+
+    const faseAntiga = String(row.fase_negociacao || 'Em Elaboração').trim();
+    const obsAntiga = String(row.controle_observacao || '').trim();
+    const snapLog = JSON.stringify({ _origem_log: 'controle_propostas', proposta_id: proposalId, fase_negociacao: novaFase, controle_observacao: novaObs });
+
+    if (faseAntiga !== novaFase) {
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+         VALUES (?, 'Proposta', 'Situação (Controle Propostas)', ?, ?, ?, ?)`,
+        [autorNome, faseAntiga || '—', novaFase, proposalId, snapLog],
+        () => {}
+      );
+    }
+    if (obsAntiga !== novaObs) {
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+         VALUES (?, 'Proposta', 'Observação (Controle Propostas)', ?, ?, ?, ?)`,
+        [autorNome, obsAntiga || '—', novaObs || '—', proposalId, snapLog],
+        () => {}
+      );
+    }
+
+    if (row.aprovacao_id || row.aprov_entrega_status) {
+      sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
+    }
+
+    res.json({
+      success: true,
+      id: proposalId,
+      fase_negociacao: novaFase,
+      controle_situacao: novoControleSit,
+      controle_observacao: novaObs,
+      controle_atualizado_em: agoraBr,
+      controle_atualizado_por: autorNome
+    });
+  } catch (err) {
+    console.error('[PROPOSTAS-CONTROLE] Erro em PUT /api/propostas/:id/controle:', err);
+    res.status(500).json({ error: err.message || 'Erro ao salvar controle da proposta.' });
   }
 });
 
