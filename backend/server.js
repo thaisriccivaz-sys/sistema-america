@@ -50201,7 +50201,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
                 contrato_fisico_assinado_em, contrato_fisico_assinado_r2_key,
                 contrato_expirado_sem_assinatura, contrato_expirado_em, contrato_expirado_periodo_anterior,
                 enviado_pos_venda, enviado_pos_venda_em, enviado_pos_venda_por,
-                aprov_entrega_status, aprov_entrega_resultado, aprov_entrega_liberada, aprov_entrega_data_sugerida,
+                aprov_entrega_status, aprov_entrega_resultado, aprov_entrega_liberada, aprov_entrega_data_sugerida, aprov_entrega_datas_sugeridas_json,
                 aprov_entrega_horario_solicitado, aprov_entrega_horario_resposta, aprov_entrega_solicitante_id,
                 aprov_entrega_solicitante_nome, aprov_entrega_solicitado_em, aprov_entrega_aprovador_nome,
                 aprov_entrega_respondido_em, aprov_entrega_ultima_obs,
@@ -50637,7 +50637,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
               setor: 'comercial',
               setor_label: 'Comercial',
               subtipo: 'propostas_aprovacao_entrega',
-              tela_origem: 'Comercial → Propostas',
+              tela_origem: 'Comercial → Aprovação',
               responsavel_nome: respQuadroAprov.nome,
               responsavel_foto_url: respQuadroAprov.foto_url,
               responsaveis_lista: respQuadroAprov.lista,
@@ -50665,25 +50665,45 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
                 meusNomesNorm.has(normTxt(p.aprov_entrega_solicitante_nome)) ||
                 meusNomesNorm.has(normExato(p.aprov_entrega_solicitante_nome))
               )) ||
-              (!p.aprov_entrega_solicitante_id && !p.aprov_entrega_solicitante_nome && usuarioEhDonoProp(p))
+              usuarioEhDonoProp(p)
             );
             const resTipo = String(p.aprov_entrega_resultado || '').trim().toLowerCase();
+            const ehSolicMaisInfo = resTipo === 'solicitar_mais_informacoes';
             let badgeRet = '💬 RETORNO DA APROVAÇÃO DE ENTREGA';
             let detalheRet = 'Verifique a resposta da entrega para encerrar ou responder';
             if (resTipo === 'sim_data_proposta') {
               badgeRet = '✅ ENTREGA APROVADA NA DATA DA PROPOSTA';
               detalheRet = '✅ Possível entregar na data da proposta — confirme retorno';
             } else if (resTipo === 'nao_outra_data') {
-              const dtSugBr = fmtIsoBr(p.aprov_entrega_data_sugerida);
-              badgeRet = `📅 NOVA DATA DE ENTREGA SUGERIDA (${dtSugBr})`;
-              detalheRet = `📅 Não disponível na data original — nova data: ${dtSugBr}`;
+              const datasSugLista = parseDatasSugeridasAprovEntrega(p.aprov_entrega_datas_sugeridas_json, p.aprov_entrega_data_sugerida);
+              const datasBr = datasSugLista.map(fmtIsoBr).filter(Boolean);
+              const dtSugJoin = datasBr.length ? datasBr.join(', ') : fmtIsoBr(p.aprov_entrega_data_sugerida);
+              badgeRet = datasBr.length > 1
+                ? `📅 NOVAS DATAS DE ENTREGA SUGERIDAS (${dtSugJoin})`
+                : `📅 NOVA DATA DE ENTREGA SUGERIDA (${dtSugJoin})`;
+              detalheRet = datasBr.length > 1
+                ? `📅 Não disponível na data original — opções: ${dtSugJoin}`
+                : `📅 Não disponível na data original — nova data: ${dtSugJoin}`;
             } else if (resTipo === 'regiao_apenas_hidraulicos') {
               badgeRet = '⚠️ REGIÃO ATENDIDA APENAS COM HIDRÁULICOS';
               detalheRet = '⚠️ Não atendemos a região com químicos, apenas hidráulicos';
             } else if (resTipo === 'regiao_nao_atendida') {
               badgeRet = '❌ REGIÃO NÃO ATENDIDA';
               detalheRet = '❌ Não atendemos a região com nenhum tipo de equipamento';
+            } else if (ehSolicMaisInfo) {
+              badgeRet = '❓ MAIS INFORMAÇÕES SOLICITADAS';
+              detalheRet = '❓ Aguardando mais informações do responsável / gestor';
             }
+            const listaRespRet = [respSolic];
+            if (ehSolicMaisInfo && colabGestorComercial && colabGestorComercial.nome_completo) {
+              listaRespRet.push({
+                nome: colabGestorComercial.nome_completo,
+                foto_url: fotoDeColab(colabGestorComercial) || ''
+              });
+            }
+            const paraMimRet = ehSolicMaisInfo
+              ? Boolean(souSolicitante || ehGestorComercial)
+              : souSolicitante;
             const respAprov = resolverRespComercial(p.aprov_entrega_aprovador_nome || 'Aprovador');
             const horRespTxt = p.aprov_entrega_horario_resposta ? ` · Horário: ${p.aprov_entrega_horario_resposta}` : '';
             const obsRespTxt = p.aprov_entrega_ultima_obs ? ` · Obs: ${String(p.aprov_entrega_ultima_obs).slice(0, 90)}` : '';
@@ -50692,9 +50712,10 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
               setor: 'comercial',
               setor_label: 'Comercial',
               subtipo: 'propostas_aprovacao_entrega_retorno',
-              tela_origem: 'Comercial → Propostas',
+              tela_origem: 'Comercial → Aprovação',
               responsavel_nome: respSolic.nome,
               responsavel_foto_url: respSolic.foto_url,
+              responsaveis_lista: listaRespRet,
               cliente_nome: p.cliente_nome || '',
               cliente_grupo: resolverGrupoCli(p.cliente_nome),
               titulo: `${numAprovBadgeTxt}Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
@@ -50703,10 +50724,10 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
               subtitulo: `Respondido por: ${respAprov.nome}${horRespTxt}${obsRespTxt}`,
               detalhe_direita: detalheRet,
               justificada_ativa: false,
-              acao_label: 'Ver Resposta da Entrega',
+              acao_label: ehSolicMaisInfo ? 'Responder Informações Solicitadas' : 'Ver Resposta da Entrega',
               acao_tipo: 'abrir_aprovacao_entrega_propostas',
               acao_payload: { id: Number(p.id) }
-            }, souSolicitante, true);
+            }, paraMimRet, true);
           }
         }
         continue;
@@ -52206,6 +52227,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       success: true,
       pode_ver_todas_empresa: ehThaisAdminReal,
       pode_justificar_na_barra: podeJustificarNaBarra,
+      pode_filtrar_responsavel: podeJustificarNaBarra,
       resumo_minhas: montarResumo(minhasPendencias),
       resumo_empresa: ehThaisAdminReal ? montarResumo(todasEmpresa) : null,
       minhas_pendencias: minhasPendencias,
@@ -55314,17 +55336,20 @@ db.serialize(() => {
       resultado TEXT,
       data_proposta_ref TEXT,
       data_sugerida TEXT,
+      datas_sugeridas_json TEXT,
       horario_periodo TEXT,
       observacao TEXT,
       criado_em TEXT
     )
   `, () => {});
+  db.run('ALTER TABLE propostas_aprovacao_entrega_eventos ADD COLUMN datas_sugeridas_json TEXT', () => {});
 
   const colsAprovEntrega = [
     'aprov_entrega_status TEXT',
     'aprov_entrega_resultado TEXT',
     'aprov_entrega_liberada INTEGER DEFAULT 0',
     'aprov_entrega_data_sugerida TEXT',
+    'aprov_entrega_datas_sugeridas_json TEXT',
     'aprov_entrega_horario_solicitado TEXT',
     'aprov_entrega_horario_resposta TEXT',
     'aprov_entrega_solicitante_id INTEGER',
@@ -55397,7 +55422,7 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
   }
 
   const labelRes = row.aprov_entrega_resultado
-    ? formatarResultadoAprovacaoEntregaLabel(row.aprov_entrega_resultado, row.aprov_entrega_data_sugerida)
+    ? formatarResultadoAprovacaoEntregaLabel(row.aprov_entrega_resultado, row.aprov_entrega_data_sugerida, row.aprov_entrega_datas_sugeridas_json)
     : '';
   const respostaSetorTxt = labelRes
     ? `${labelRes}${row.aprov_entrega_horario_resposta ? ' (' + row.aprov_entrega_horario_resposta + ')' : ''}${row.aprov_entrega_ultima_obs && stEnt !== 'aguardando_aprovador' ? ' — ' + row.aprov_entrega_ultima_obs : ''}`
@@ -55534,13 +55559,41 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
   return { id: existente.id, numero_aprovacao: existente.numero_aprovacao, coluna: colunaAlvo };
 }
 
-function formatarResultadoAprovacaoEntregaLabel(resultado, dataSugeridaIso) {
+function parseDatasSugeridasAprovEntrega(datasJsonOuArr, dataUnicaFallback = null) {
+  const out = [];
+  const pushDt = (v) => {
+    const s = String(v || '').trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s) && !out.includes(s)) out.push(s);
+  };
+  if (Array.isArray(datasJsonOuArr)) {
+    datasJsonOuArr.forEach(pushDt);
+  } else if (typeof datasJsonOuArr === 'string' && datasJsonOuArr.trim()) {
+    try {
+      const parsed = JSON.parse(datasJsonOuArr);
+      if (Array.isArray(parsed)) parsed.forEach(pushDt);
+      else pushDt(datasJsonOuArr);
+    } catch (_) {
+      datasJsonOuArr.split(/[,;|]+/).forEach(pushDt);
+    }
+  }
+  if (dataUnicaFallback) pushDt(dataUnicaFallback);
+  return out;
+}
+
+function formatarResultadoAprovacaoEntregaLabel(resultado, dataSugeridaIso, datasSugeridasJsonOuArr = null) {
   const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : String(iso || '—'));
   const r = String(resultado || '').trim().toLowerCase();
   if (r === 'sim_data_proposta') return 'Sim, é possível entregar na data da proposta';
-  if (r === 'nao_outra_data') return `Não é possível nessa data — Nova data disponível: ${fmtIso(dataSugeridaIso)}`;
+  if (r === 'nao_outra_data') {
+    const lista = parseDatasSugeridasAprovEntrega(datasSugeridasJsonOuArr, dataSugeridaIso);
+    if (lista.length > 1) {
+      return `Não é possível nessa data — Novas datas disponíveis: ${lista.map(fmtIso).join(', ')}`;
+    }
+    return `Não é possível nessa data — Nova data disponível: ${fmtIso(lista[0] || dataSugeridaIso)}`;
+  }
   if (r === 'regiao_apenas_hidraulicos') return 'Não atendemos a região com banheiros químicos, apenas com hidráulicos';
   if (r === 'regiao_nao_atendida') return 'Não atendemos a região com nenhum tipo de equipamento';
+  if (r === 'solicitar_mais_informacoes') return 'Solicitação de mais informações para avaliar a entrega';
   return String(resultado || '—');
 }
 
@@ -55845,6 +55898,8 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
       } catch (_) {}
     }
 
+    const datasSugeridasAtuais = parseDatasSugeridasAprovEntrega(row.aprov_entrega_datas_sugeridas_json, row.aprov_entrega_data_sugerida);
+
     res.json({
       success: true,
       proposta_id: proposalId,
@@ -55854,9 +55909,10 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
         aprovacao_id: row.aprovacao_id ? Number(row.aprovacao_id) : null,
         status: row.aprov_entrega_status || null,
         resultado: row.aprov_entrega_resultado || null,
-        resultado_label: row.aprov_entrega_resultado ? formatarResultadoAprovacaoEntregaLabel(row.aprov_entrega_resultado, row.aprov_entrega_data_sugerida) : '',
+        resultado_label: row.aprov_entrega_resultado ? formatarResultadoAprovacaoEntregaLabel(row.aprov_entrega_resultado, row.aprov_entrega_data_sugerida, datasSugeridasAtuais) : '',
         liberada: Number(row.aprov_entrega_liberada || 0) === 1,
-        data_sugerida: row.aprov_entrega_data_sugerida || null,
+        data_sugerida: datasSugeridasAtuais[0] || row.aprov_entrega_data_sugerida || null,
+        datas_sugeridas: datasSugeridasAtuais,
         horario_solicitado: row.aprov_entrega_horario_solicitado || '',
         horario_resposta: row.aprov_entrega_horario_resposta || '',
         solicitante_id: row.aprov_entrega_solicitante_id ? Number(row.aprov_entrega_solicitante_id) : null,
@@ -55872,7 +55928,10 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
         pode_responder_aprovador: perm.pode_responder_aprovador,
         pode_agir_solicitante: perm.pode_agir_solicitante
       },
-      eventos
+      eventos: eventos.map(ev => ({
+        ...ev,
+        datas_sugeridas: parseDatasSugeridasAprovEntrega(ev.datas_sugeridas_json, ev.data_sugerida)
+      }))
     });
   } catch (err) {
     console.error('[PROPOSTAS] Erro em GET /api/propostas/:id/aprovacao-entrega:', err);
@@ -56163,22 +56222,27 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
     }
 
     const resultado = String((req.body && req.body.resultado) || '').trim().toLowerCase();
-    const opcoesValidas = ['sim_data_proposta', 'nao_outra_data', 'regiao_apenas_hidraulicos', 'regiao_nao_atendida'];
+    const opcoesValidas = ['sim_data_proposta', 'nao_outra_data', 'regiao_apenas_hidraulicos', 'regiao_nao_atendida', 'solicitar_mais_informacoes'];
     if (!opcoesValidas.includes(resultado)) {
       return res.status(400).json({ error: 'Selecione uma das opções de resposta de entrega.' });
     }
 
-    const dataSugerida = resultado === 'nao_outra_data'
-      ? String((req.body && req.body.data_sugerida) || '').trim().slice(0, 10)
-      : null;
-    if (resultado === 'nao_outra_data' && !/^\d{4}-\d{2}-\d{2}$/.test(dataSugerida || '')) {
-      return res.status(400).json({ error: 'Informe obrigatoriamente qual data é possível realizar a entrega (Nova Data Disponível).' });
+    const datasSugeridasLista = resultado === 'nao_outra_data'
+      ? parseDatasSugeridasAprovEntrega(req.body && req.body.datas_sugeridas, req.body && req.body.data_sugerida)
+      : [];
+    const dataSugerida = datasSugeridasLista[0] || null;
+    const datasSugeridasJson = datasSugeridasLista.length ? JSON.stringify(datasSugeridasLista) : null;
+    if (resultado === 'nao_outra_data' && !datasSugeridasLista.length) {
+      return res.status(400).json({ error: 'Informe obrigatoriamente pelo menos uma data possível para realizar a entrega.' });
     }
 
     const horarioResposta = (resultado === 'sim_data_proposta' || resultado === 'nao_outra_data')
       ? (String((req.body && req.body.horario_periodo) || row.aprov_entrega_horario_solicitado || 'Horário Comercial').trim() || 'Horário Comercial')
       : '';
     const observacao = String((req.body && req.body.observacao) || '').trim();
+    if (resultado === 'solicitar_mais_informacoes' && !observacao) {
+      return res.status(400).json({ error: 'Digite quais informações adicionais são necessárias para avaliar a entrega.' });
+    }
     const liberadaImediato = resultado === 'sim_data_proposta' ? 1 : 0;
     const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
     const codProp = String(row.numero_propostas_tela || row.codigo || row.id).padStart(2, '0');
@@ -56192,6 +56256,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
              aprov_entrega_resultado = ?,
              aprov_entrega_liberada = ?,
              aprov_entrega_data_sugerida = ?,
+             aprov_entrega_datas_sugeridas_json = ?,
              aprov_entrega_horario_resposta = ?,
              aprov_entrega_aprovador_id = ?,
              aprov_entrega_aprovador_nome = ?,
@@ -56203,6 +56268,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
           resultado,
           liberadaImediato,
           dataSugerida,
+          datasSugeridasJson,
           horarioResposta || null,
           perm.myUserId,
           perm.autorNome,
@@ -56219,8 +56285,8 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       db.run(
         `INSERT INTO propostas_aprovacao_entrega_eventos (
           proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
-          resultado, data_proposta_ref, data_sugerida, horario_periodo, observacao, criado_em
-        ) VALUES (?, 'resposta_aprovador', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          resultado, data_proposta_ref, data_sugerida, datas_sugeridas_json, horario_periodo, observacao, criado_em
+        ) VALUES (?, 'resposta_aprovador', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           proposalId,
           perm.myUserId,
@@ -56229,6 +56295,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
           resultado,
           dataPropRef,
           dataSugerida,
+          datasSugeridasJson,
           horarioResposta || null,
           observacao || null,
           agoraBr
@@ -56237,7 +56304,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       );
     });
 
-    const labelResp = formatarResultadoAprovacaoEntregaLabel(resultado, dataSugerida);
+    const labelResp = formatarResultadoAprovacaoEntregaLabel(resultado, dataSugerida, datasSugeridasLista);
     const snapLog = JSON.stringify({ _origem_log: 'aprovacao_entrega', proposta_id: proposalId, tipo_evento: 'resposta_aprovador', resultado });
     const atuAud = `${labelResp}${horarioResposta ? ' (' + horarioResposta + ')' : ''}${observacao ? ' — Obs: ' + observacao : ''}`;
     db.run(
@@ -56247,10 +56314,42 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       () => {}
     );
 
-    // Notificar popup para o usuário que fez a solicitação
-    if (row.aprov_entrega_solicitante_id) {
+    // Notificar popup para o usuário responsável / solicitante (e também para o Gestor Comercial quando solicitar mais informações)
+    const destUserIds = new Set();
+    if (row.aprov_entrega_solicitante_id) destUserIds.add(Number(row.aprov_entrega_solicitante_id));
+    if (row.atendente) {
+      const uAtendRows = await new Promise((resolve) => {
+        db.all(
+          `SELECT u.id
+           FROM usuarios u
+           LEFT JOIN colaboradores c ON c.id = u.colaborador_id
+           WHERE COALESCE(u.ativo, 1) = 1
+             AND (UPPER(TRIM(COALESCE(c.nome_completo, ''))) = UPPER(TRIM(?)) OR UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?)))`,
+          [String(row.atendente), String(row.atendente)],
+          (e, r) => resolve(e || !Array.isArray(r) ? [] : r)
+        );
+      });
+      uAtendRows.forEach(u => { if (u && u.id) destUserIds.add(Number(u.id)); });
+    }
+    if (resultado === 'solicitar_mais_informacoes') {
+      const gestoresComRows = await new Promise((resolve) => {
+        db.all(
+          `SELECT DISTINCT u.id
+           FROM departamentos d
+           JOIN usuarios u ON u.colaborador_id = d.responsavel_id
+           WHERE LOWER(TRIM(COALESCE(d.nome, ''))) LIKE '%comercial%'
+             AND COALESCE(u.ativo, 1) = 1`,
+          [],
+          (e, r) => resolve(e || !Array.isArray(r) ? [] : r)
+        );
+      });
+      gestoresComRows.forEach(u => { if (u && u.id) destUserIds.add(Number(u.id)); });
+    }
+    if (destUserIds.size > 0) {
       const cliLimpo = String(row.cliente_nome || 'Cliente').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
-      const msgRet = `Retorno da Aprovação de Entrega — Proposta Nº ${codProp} (${cliLimpo}): ${labelResp}${observacao ? ' — "' + observacao + '"' : ''}`;
+      const msgRet = resultado === 'solicitar_mais_informacoes'
+        ? `Mais informações solicitadas na Aprovação de Entrega — Proposta Nº ${codProp} (${cliLimpo}): "${observacao}"`
+        : `Retorno da Aprovação de Entrega — Proposta Nº ${codProp} (${cliLimpo}): ${labelResp}${observacao ? ' — "' + observacao + '"' : ''}`;
       const dadosJson = JSON.stringify({
         proposta_id: proposalId,
         numero_proposta: codProp,
@@ -56258,15 +56357,19 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
         resultado,
         resultado_label: labelResp,
         data_sugerida: dataSugerida,
+        datas_sugeridas: datasSugeridasLista,
         respondido_por: perm.autorNome,
         observacao
       });
-      db.run(
-        `INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados, lida, criado_em)
-         VALUES (?, 'aprovacao_tela_propostas_retorno', ?, ?, 0, ?)`,
-        [Number(row.aprov_entrega_solicitante_id), msgRet, dadosJson, agoraBr],
-        () => {}
-      );
+      for (const uidDest of destUserIds) {
+        if (!uidDest) continue;
+        db.run(
+          `INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados, lida, criado_em)
+           VALUES (?, 'aprovacao_tela_propostas_retorno', ?, ?, 0, ?)`,
+          [uidDest, msgRet, dadosJson, agoraBr],
+          () => {}
+        );
+      }
     }
 
     const syncResp = await sincronizarAprovacaoComercialDaProposta(proposalId, {
@@ -56284,6 +56387,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       aprov_entrega_resultado: resultado,
       aprov_entrega_liberada: liberadaImediato,
       aprov_entrega_data_sugerida: dataSugerida,
+      aprov_entrega_datas_sugeridas: datasSugeridasLista,
       numero_aprovacao: syncResp ? syncResp.numero_aprovacao : (row.numero_aprovacao || null)
     });
   } catch (err) {
@@ -56316,7 +56420,11 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
     const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : String(iso || '—'));
 
     if (acao === 'aceitar_nova_data') {
-      const novaData = String(row.aprov_entrega_data_sugerida || '').trim().slice(0, 10);
+      const listaDatasValidas = parseDatasSugeridasAprovEntrega(row.aprov_entrega_datas_sugeridas_json, row.aprov_entrega_data_sugerida);
+      const dataEscolhidaReq = String((req.body && req.body.data_escolhida) || '').trim().slice(0, 10);
+      const novaData = (dataEscolhidaReq && listaDatasValidas.includes(dataEscolhidaReq))
+        ? dataEscolhidaReq
+        : (listaDatasValidas[0] || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(novaData)) {
         return res.status(400).json({ error: 'Não há nova data sugerida válida para aplicar na proposta.' });
       }

@@ -26705,6 +26705,8 @@ setInterval(() => {
         escopoModal: 'minhas', // 'minhas' | 'empresa'
         abaSetorAtiva: 'todas',
         buscaTexto: '',
+        responsavelSelecionado: '',
+        buscaResponsavelInput: '',
         justificativasAbertasIds: new Set(),
         rascunhosJustificativa: {},
         carregando: false,
@@ -27019,9 +27021,69 @@ setInterval(() => {
             state.abaSetorAtiva = 'todas';
         }
 
+        const podeFiltrarResp = Boolean(podeEmpresa || dados.pode_filtrar_responsavel || dados.pode_justificar_na_barra);
+        if (!podeFiltrarResp && state.responsavelSelecionado) {
+            state.responsavelSelecionado = '';
+            state.buscaResponsavelInput = '';
+        }
+
+        const extrairRespsItem = (it) => {
+            const arr = (Array.isArray(it?.responsaveis_lista) ? it.responsaveis_lista : [])
+                .filter(r => r && String(r.nome || '').trim())
+                .map(r => ({ nome: String(r.nome).trim(), foto_url: String(r.foto_url || '').trim() }));
+            if (!arr.length && it?.responsavel_nome) {
+                String(it.responsavel_nome).split(',').forEach(nm => {
+                    const limpo = String(nm || '').trim();
+                    if (limpo) arr.push({ nome: limpo, foto_url: String(it.responsavel_foto_url || '').trim() });
+                });
+            }
+            return arr;
+        };
+
+        const listaSetorAtivo = listaBase.filter(it => state.abaSetorAtiva === 'todas' || String(it.setor || '') === state.abaSetorAtiva);
+        const mapaResponsaveisOpcoes = new Map();
+        listaSetorAtivo.forEach(it => {
+            extrairRespsItem(it).forEach(r => {
+                const chave = normBusca(r.nome);
+                if (!chave) return;
+                if (!mapaResponsaveisOpcoes.has(chave)) {
+                    mapaResponsaveisOpcoes.set(chave, { chave, nome: r.nome, foto_url: r.foto_url || '', qtd: 0 });
+                } else if (!mapaResponsaveisOpcoes.get(chave).foto_url && r.foto_url) {
+                    mapaResponsaveisOpcoes.get(chave).foto_url = r.foto_url;
+                }
+                mapaResponsaveisOpcoes.get(chave).qtd++;
+            });
+        });
+        const opcoesResponsaveis = Array.from(mapaResponsaveisOpcoes.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+        state._opcoesResponsaveisAtuais = opcoesResponsaveis;
+
+        if (state.responsavelSelecionado && !mapaResponsaveisOpcoes.has(normBusca(state.responsavelSelecionado))) {
+            state.responsavelSelecionado = '';
+            state.buscaResponsavelInput = '';
+        }
+
+        const respWrap = document.getElementById('modal-pend-unif-resp-wrap');
+        if (respWrap) {
+            respWrap.style.display = podeFiltrarResp ? 'block' : 'none';
+            const inpResp = document.getElementById('modal-pend-unif-resp-input');
+            const btnClearResp = document.getElementById('modal-pend-unif-resp-clear');
+            if (inpResp && document.activeElement !== inpResp) {
+                inpResp.value = state.responsavelSelecionado || '';
+            }
+            if (btnClearResp) {
+                btnClearResp.style.display = state.responsavelSelecionado ? 'inline-flex' : 'none';
+            }
+            window._renderDropdownResponsavelPendencias(inpResp && document.activeElement === inpResp ? state.buscaResponsavelInput : '', false);
+        }
+
+        const respSelNorm = normBusca(state.responsavelSelecionado);
         const q = normBusca(state.buscaTexto);
         const filtrados = listaBase.filter(it => {
             if (state.abaSetorAtiva !== 'todas' && String(it.setor || '') !== state.abaSetorAtiva) return false;
+            if (respSelNorm) {
+                const bateResp = extrairRespsItem(it).some(r => normBusca(r.nome) === respSelNorm);
+                if (!bateResp) return false;
+            }
             if (!q) return true;
             const alvo = normBusca(`${it.tela_origem || ''} ${it.setor_label || ''} ${it.cliente_nome || ''} ${it.titulo || ''} ${it.responsavel_nome || ''} ${it.subtitulo || ''} ${it.urgencia_badge || ''} ${it.detalhe_direita || ''} ${it.justificativa_texto || ''}`);
             return alvo.includes(q);
@@ -27093,6 +27155,8 @@ setInterval(() => {
     window._setEscopoModalPendenciasUnificadas = function (novoEscopo) {
         state.escopoModal = novoEscopo === 'empresa' ? 'empresa' : 'minhas';
         state.abaSetorAtiva = 'todas';
+        state.responsavelSelecionado = '';
+        state.buscaResponsavelInput = '';
         atualizarConteudoModalPendencias(false);
     };
 
@@ -27105,6 +27169,105 @@ setInterval(() => {
         state.buscaTexto = String(val || '');
         atualizarConteudoModalPendencias(false);
     };
+
+    window._renderDropdownResponsavelPendencias = function (termo = '', abrir = false) {
+        const drop = document.getElementById('modal-pend-unif-resp-drop');
+        if (!drop) return;
+        const lista = Array.isArray(state._opcoesResponsaveisAtuais) ? state._opcoesResponsaveisAtuais : [];
+        const q = normBusca(termo);
+        const filtrada = q ? lista.filter(r => normBusca(r.nome).includes(q)) : lista;
+        const totalTodos = lista.reduce((acc, r) => acc + Number(r.qtd || 0), 0);
+        const selNorm = normBusca(state.responsavelSelecionado);
+
+        let html = `
+            <div onmousedown="event.preventDefault(); window._selecionarResponsavelPendencias('')"
+                style="padding:8px 12px; display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; font-size:0.81rem; font-weight:800; color:${!selNorm ? '#dc2626' : '#0f172a'}; background:${!selNorm ? '#fef2f2' : '#ffffff'}; border-bottom:1px solid #f1f5f9;">
+                <span style="display:inline-flex; align-items:center; gap:7px;"><i class="ph ph-users" style="font-size:1rem;"></i> Todos os responsáveis</span>
+                <span style="background:#f1f5f9; color:#334155; padding:1px 8px; border-radius:999px; font-size:0.72rem; font-weight:800;">${lista.length}</span>
+            </div>
+        `;
+        if (!filtrada.length) {
+            html += `<div style="padding:10px 12px; font-size:0.79rem; color:#64748b; text-align:center;">Nenhum responsável encontrado.</div>`;
+        } else {
+            html += filtrada.map(r => {
+                const ativo = selNorm === r.chave;
+                const nomeSafeJs = typeof window.escaparJsEmAtributoHtml === 'function'
+                    ? window.escaparJsEmAtributoHtml(r.nome || '')
+                    : String(r.nome || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                return `
+                    <div onmousedown="event.preventDefault(); window._selecionarResponsavelPendencias('${nomeSafeJs}')"
+                        style="padding:7px 12px; display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; font-size:0.8rem; font-weight:${ativo ? '800' : '600'}; color:${ativo ? '#991b1b' : '#1e293b'}; background:${ativo ? '#fef2f2' : '#ffffff'}; border-bottom:1px solid #f8fafc;"
+                        onmouseover="if(!${ativo}) this.style.background='#f8fafc'" onmouseout="if(!${ativo}) this.style.background='#ffffff'">
+                        <span style="display:inline-flex; align-items:center; gap:8px; min-width:0;">
+                            ${montarAvatarHtml(r.nome, r.foto_url, 24)}
+                            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escH(r.nome)}</span>
+                        </span>
+                        <span style="background:${ativo ? '#dc2626' : '#f1f5f9'}; color:${ativo ? '#ffffff' : '#0f172a'}; padding:1px 8px; border-radius:999px; font-size:0.72rem; font-weight:800; flex-shrink:0;">${r.qtd}</span>
+                    </div>
+                `;
+            }).join('');
+        }
+        drop.innerHTML = html;
+        if (abrir) drop.style.display = 'block';
+    };
+
+    window._onFocusInputResponsavelPendencias = function (inp) {
+        state.buscaResponsavelInput = '';
+        if (inp) inp.select();
+        window._renderDropdownResponsavelPendencias('', true);
+    };
+
+    window._onInputResponsavelPendencias = function (val) {
+        state.buscaResponsavelInput = String(val || '');
+        if (!state.buscaResponsavelInput.trim() && state.responsavelSelecionado) {
+            state.responsavelSelecionado = '';
+            const btnClear = document.getElementById('modal-pend-unif-resp-clear');
+            if (btnClear) btnClear.style.display = 'none';
+            atualizarConteudoModalPendencias(false);
+        }
+        window._renderDropdownResponsavelPendencias(state.buscaResponsavelInput, true);
+    };
+
+    window._toggleDropdownResponsavelPendencias = function (ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        const drop = document.getElementById('modal-pend-unif-resp-drop');
+        const inp = document.getElementById('modal-pend-unif-resp-input');
+        if (!drop) return;
+        if (drop.style.display === 'block') {
+            drop.style.display = 'none';
+        } else {
+            window._renderDropdownResponsavelPendencias('', true);
+            if (inp) inp.focus();
+        }
+    };
+
+    window._selecionarResponsavelPendencias = function (nome) {
+        state.responsavelSelecionado = String(nome || '').trim();
+        state.buscaResponsavelInput = '';
+        const inp = document.getElementById('modal-pend-unif-resp-input');
+        const drop = document.getElementById('modal-pend-unif-resp-drop');
+        if (inp) {
+            inp.value = state.responsavelSelecionado;
+            inp.blur();
+        }
+        if (drop) drop.style.display = 'none';
+        atualizarConteudoModalPendencias(false);
+    };
+
+    if (!window._listenerOutsideRespPendenciasBound && typeof document !== 'undefined') {
+        window._listenerOutsideRespPendenciasBound = true;
+        const fecharForaRespPend = (ev) => {
+            const wrap = document.getElementById('modal-pend-unif-resp-wrap');
+            const drop = document.getElementById('modal-pend-unif-resp-drop');
+            if (drop && drop.style.display === 'block' && wrap && !wrap.contains(ev.target)) {
+                drop.style.display = 'none';
+                const inp = document.getElementById('modal-pend-unif-resp-input');
+                if (inp) inp.value = state.responsavelSelecionado || '';
+            }
+        };
+        document.addEventListener('mousedown', fecharForaRespPend, true);
+        document.addEventListener('focusin', fecharForaRespPend, true);
+    }
 
     window._salvarRascunhoJustifBarra = function (idUnico, val) {
         state.rascunhosJustificativa[String(idUnico || '')] = String(val ?? '');
@@ -27243,12 +27406,36 @@ setInterval(() => {
 
                     <div style="padding:12px 22px; background:#ffffff; border-bottom:1px solid #e2e8f0; display:flex; flex-direction:column; gap:10px;">
                         <div id="modal-pend-unif-tabs" style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;"></div>
-                        <div style="position:relative;">
-                            <i class="ph ph-magnifying-glass" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:#64748b; font-size:0.98rem;"></i>
-                            <input type="text" id="modal-pend-unif-search" value="${escH(state.buscaTexto)}"
-                                oninput="window._filtrarBuscaModalPendenciasUnificadas(this.value)"
-                                placeholder="Filtrar pendências por cliente, responsável, setor, placa, protocolo ou documento..."
-                                style="width:100%; height:36px; padding:6px 12px 6px 36px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.83rem; outline:none; box-sizing:border-box; background:#f8fafc; text-transform:none !important;">
+                        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                            <div style="position:relative; flex:1 1 320px; min-width:220px;">
+                                <i class="ph ph-magnifying-glass" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); color:#64748b; font-size:0.98rem;"></i>
+                                <input type="text" id="modal-pend-unif-search" value="${escH(state.buscaTexto)}"
+                                    oninput="window._filtrarBuscaModalPendenciasUnificadas(this.value)"
+                                    placeholder="Filtrar pendências por cliente, responsável, setor, placa, protocolo ou documento..."
+                                    style="width:100%; height:36px; padding:6px 12px 6px 36px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.83rem; outline:none; box-sizing:border-box; background:#f8fafc; text-transform:none !important;">
+                            </div>
+                            <div id="modal-pend-unif-resp-wrap" style="position:relative; flex:0 1 290px; min-width:235px; display:none;">
+                                <i class="ph ph-user-focus" style="position:absolute; left:11px; top:50%; transform:translateY(-50%); color:#dc2626; font-size:1rem; pointer-events:none;"></i>
+                                <input type="text" id="modal-pend-unif-resp-input" data-no-autofill-wipe="1" autocomplete="off"
+                                    value="${escH(state.responsavelSelecionado)}"
+                                    onfocus="window._onFocusInputResponsavelPendencias(this)"
+                                    oninput="window._onInputResponsavelPendencias(this.value)"
+                                    placeholder="Selecionar colaborador responsável..."
+                                    style="width:100%; height:36px; padding:6px 52px 6px 34px; border:1.5px solid #fca5a5; border-radius:8px; font-size:0.81rem; font-weight:700; color:#0f172a; outline:none; box-sizing:border-box; background:#fff5f5; text-transform:none !important;">
+                                <button type="button" id="modal-pend-unif-resp-clear"
+                                    onclick="window._selecionarResponsavelPendencias('')"
+                                    title="Limpar filtro de responsável"
+                                    style="display:${state.responsavelSelecionado ? 'inline-flex' : 'none'}; position:absolute; right:26px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#dc2626; cursor:pointer; width:22px; height:22px; align-items:center; justify-content:center; padding:0; font-size:0.9rem;">
+                                    <i class="ph ph-x-circle"></i>
+                                </button>
+                                <button type="button" tabindex="-1"
+                                    onclick="window._toggleDropdownResponsavelPendencias(event)"
+                                    title="Abrir lista de colaboradores responsáveis"
+                                    style="position:absolute; right:5px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; cursor:pointer; width:22px; height:22px; display:inline-flex; align-items:center; justify-content:center; padding:0;">
+                                    <i class="ph ph-caret-down"></i>
+                                </button>
+                                <div id="modal-pend-unif-resp-drop" style="display:none; position:absolute; top:calc(100% + 4px); left:0; right:0; max-height:280px; overflow-y:auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 14px 32px rgba(15,23,42,0.18); z-index:100030;"></div>
+                            </div>
                         </div>
                     </div>
 

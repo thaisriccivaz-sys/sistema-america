@@ -48800,7 +48800,13 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                         corBorda = '#16a34a';
                         bgCard = '#f0fdf4';
                     } else if (resEv === 'nao_outra_data') {
-                        tituloEv = `📅 Resposta: Não é possível nessa data — Nova data disponível: ${fmtIsoBr(ev.data_sugerida)}`;
+                        const listaDtEv = (Array.isArray(ev.datas_sugeridas) && ev.datas_sugeridas.length)
+                            ? ev.datas_sugeridas
+                            : (ev.data_sugerida ? [ev.data_sugerida] : []);
+                        const txtDtEv = listaDtEv.map(fmtIsoBr).filter(Boolean).join(', ') || fmtIsoBr(ev.data_sugerida);
+                        tituloEv = listaDtEv.length > 1
+                            ? `📅 Resposta: Não é possível nessa data — Novas datas disponíveis: ${txtDtEv}`
+                            : `📅 Resposta: Não é possível nessa data — Nova data disponível: ${txtDtEv}`;
                         corBorda = '#0284c7';
                         bgCard = '#f0f9ff';
                     } else if (resEv === 'regiao_apenas_hidraulicos') {
@@ -48811,6 +48817,10 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                         tituloEv = '❌ Resposta: Não atendemos a região com nenhum tipo de equipamento';
                         corBorda = '#dc2626';
                         bgCard = '#fef2f2';
+                    } else if (resEv === 'solicitar_mais_informacoes') {
+                        tituloEv = '❓ Resposta: Solicitação de mais informações';
+                        corBorda = '#7c3aed';
+                        bgCard = '#f5f3ff';
                     } else {
                         tituloEv = 'Resposta da Aprovação de Entrega';
                     }
@@ -48889,11 +48899,24 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                             <input type="radio" name="rad-resp-aprov-entrega" value="regiao_nao_atendida" onchange="window._atualizarCamposRespostaAprovEntrega()">
                             <span>Não atendemos a região com nenhum tipo de equipamento</span>
                         </label>
+                        <label style="display:flex; align-items:center; gap:9px; padding:9px 12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; font-size:0.84rem; font-weight:700; color:#6d28d9;">
+                            <input type="radio" name="rad-resp-aprov-entrega" value="solicitar_mais_informacoes" onchange="window._atualizarCamposRespostaAprovEntrega()">
+                            <span>Solicitar mais informações</span>
+                        </label>
                     </div>
 
                     <div id="wrap-resp-aprov-nova-data" style="display:none; margin-bottom:12px; padding:10px 12px; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px;">
-                        <label style="display:block; font-size:0.79rem; font-weight:800; color:#1e40af; margin-bottom:5px;">Nova Data Disponível para Entrega *</label>
-                        <input type="date" id="inp-resp-aprov-nova-data" style="padding:8px 10px; border:1px solid #60a5fa; border-radius:7px; font-size:0.86rem; color:#0f172a; background:#ffffff; text-transform:none;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                            <label style="display:block; font-size:0.79rem; font-weight:800; color:#1e40af;">Opções de Data Disponível para Entrega *</label>
+                            <button type="button" onclick="window._adicionarCampoDataSugeridaAprovEntrega()" style="background:#2563eb; color:#ffffff; border:none; padding:5px 11px; border-radius:6px; cursor:pointer; font-size:0.76rem; font-weight:700; display:inline-flex; align-items:center; gap:4px;">
+                                <i class="ph ph-plus-bold"></i> Adicionar outra opção de data
+                            </button>
+                        </div>
+                        <div id="lista-inputs-resp-aprov-datas" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                            <div class="item-data-sug-aprov" style="display:inline-flex; align-items:center; gap:4px;">
+                                <input type="date" id="inp-resp-aprov-nova-data" class="inp-resp-aprov-data-item" style="padding:8px 10px; border:1px solid #60a5fa; border-radius:7px; font-size:0.86rem; color:#0f172a; background:#ffffff; text-transform:none;">
+                            </div>
+                        </div>
                     </div>
 
                     <div id="wrap-resp-aprov-horario" style="margin-bottom:12px;">
@@ -48902,7 +48925,7 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                     </div>
 
                     <div style="margin-bottom:12px;">
-                        <label style="display:block; font-size:0.79rem; font-weight:700; color:#334155; margin-bottom:5px;">Observação (opcional)</label>
+                        <label id="lbl-txt-resp-aprov-obs" style="display:block; font-size:0.79rem; font-weight:700; color:#334155; margin-bottom:5px;">Observação (opcional)</label>
                         <textarea id="txt-resp-aprov-obs" rows="2" placeholder="Observação opcional sobre rota, acesso ou disponibilidade..." style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; color:#0f172a; resize:vertical; text-transform:none;"></textarea>
                     </div>
 
@@ -48914,41 +48937,61 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                 </div>
             `;
         } else if (st === 'aguardando_solicitante' && perm.pode_agir_solicitante) {
-            const ehOutraData = String(ap.resultado || '').toLowerCase() === 'nao_outra_data' && Boolean(ap.data_sugerida);
-            const dtSugFmt = fmtIsoBr(ap.data_sugerida);
+            const resLower = String(ap.resultado || '').toLowerCase();
+            const listaDatasSug = (Array.isArray(ap.datas_sugeridas) && ap.datas_sugeridas.length)
+                ? ap.datas_sugeridas
+                : (ap.data_sugerida ? [ap.data_sugerida] : []);
+            const ehOutraData = resLower === 'nao_outra_data' && listaDatasSug.length > 0;
+            const ehSolicMaisInfo = resLower === 'solicitar_mais_informacoes';
+            const datasSugFmtJoin = listaDatasSug.map(fmtIsoBr).filter(Boolean).join(', ');
             acaoPanelHtml = `
-                <div style="padding:15px; background:#fffbeb; border:2px solid #f59e0b; border-radius:10px; display:flex; flex-direction:column; gap:12px;">
+                <div style="padding:15px; background:${ehSolicMaisInfo ? '#f5f3ff' : '#fffbeb'}; border:2px solid ${ehSolicMaisInfo ? '#8b5cf6' : '#f59e0b'}; border-radius:10px; display:flex; flex-direction:column; gap:12px;">
                     <div>
-                        <div style="font-size:0.9rem; font-weight:800; color:#92400e; margin-bottom:4px;">
-                            💬 Retorno Recebido: ${_escHtmlProp(ap.resultado_label || 'Verifique a resposta acima')}
+                        <div style="font-size:0.9rem; font-weight:800; color:${ehSolicMaisInfo ? '#5b21b6' : '#92400e'}; margin-bottom:4px;">
+                            ${ehSolicMaisInfo ? '❓' : '💬'} Retorno Recebido: ${_escHtmlProp(ap.resultado_label || 'Verifique a resposta acima')}
                         </div>
+                        ${ehSolicMaisInfo && ap.ultima_obs ? `
+                            <div style="margin:6px 0 8px; padding:8px 10px; background:#ffffff; border:1px solid #c4b5fd; border-radius:7px; font-size:0.83rem; color:#1e293b; font-weight:600; white-space:pre-wrap;">${_escHtmlProp(ap.ultima_obs)}</div>
+                        ` : ''}
                         <div style="font-size:0.8rem; color:#475569;">
                             ${ap.liberada
                                 ? 'A entrega foi aprovada! Você já pode clicar em <strong>Encerrar como OK</strong> (o botão <strong>Aprovar</strong> da proposta já está liberado).'
                                 : (ehOutraData
-                                    ? `Você pode aceitar a nova data sugerida (<strong>${_escHtmlProp(dtSugFmt)}</strong>) para atualizar a proposta e liberar o botão <strong>Aprovar</strong>, encerrar como OK sem aprovar, ou enviar uma nova observação.`
-                                    : 'Caso o cliente desista, clique em <strong>Encerrar como OK</strong> para retirar o alerta da barra superior (o botão Aprovar continuará bloqueado), ou envie uma nova observação abaixo para reavaliação.')}
+                                    ? (listaDatasSug.length > 1
+                                        ? `Foram sugeridas as seguintes opções de data (<strong>${_escHtmlProp(datasSugFmtJoin)}</strong>). Clique na opção combinada com o cliente para atualizar a proposta e liberar o botão <strong>Aprovar</strong>, encerre como OK sem aprovar, ou envie uma nova observação.`
+                                        : `Você pode aceitar a nova data sugerida (<strong>${_escHtmlProp(datasSugFmtJoin)}</strong>) para atualizar a proposta e liberar o botão <strong>Aprovar</strong>, encerrar como OK sem aprovar, ou enviar uma nova observação.`)
+                                    : (ehSolicMaisInfo
+                                        ? 'Responda abaixo com as informações solicitadas para reenviar aos aprovadores e retirar esta pendência.'
+                                        : 'Caso o cliente desista, clique em <strong>Encerrar como OK</strong> para retirar o alerta da barra superior (o botão Aprovar continuará bloqueado), ou envie uma nova observação abaixo para reavaliação.'))}
                         </div>
                     </div>
 
                     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                        ${ehOutraData ? `
-                            <button type="button" onclick="window._confirmarRetornoSolicitanteAprovEntrega(${pid}, 'aceitar_nova_data', this)" style="background:#16a34a; color:#ffffff; border:none; padding:10px 16px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;">
-                                <i class="ph ph-calendar-check"></i> Aceitar data sugerida (${_escHtmlProp(dtSugFmt)}) e atualizar proposta
-                            </button>
-                        ` : ''}
+                        ${ehOutraData ? listaDatasSug.map((dtIso) => {
+                            const dtBr = fmtIsoBr(dtIso);
+                            const rotuloBtn = listaDatasSug.length > 1
+                                ? `Aceitar ${_escHtmlProp(dtBr)} e atualizar proposta`
+                                : `Aceitar data sugerida (${_escHtmlProp(dtBr)}) e atualizar proposta`;
+                            return `
+                                <button type="button" onclick="window._confirmarRetornoSolicitanteAprovEntrega(${pid}, 'aceitar_nova_data', this, '${_escHtmlProp(dtIso)}')" style="background:#16a34a; color:#ffffff; border:none; padding:10px 16px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;">
+                                    <i class="ph ph-calendar-check"></i> ${rotuloBtn}
+                                </button>
+                            `;
+                        }).join('') : ''}
                         <button type="button" onclick="window._confirmarRetornoSolicitanteAprovEntrega(${pid}, 'encerrar_ok', this)" style="background:${ap.liberada ? '#16a34a' : '#475569'}; color:#ffffff; border:none; padding:10px 16px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;">
                             <i class="ph ph-check"></i> Encerrar como OK
                         </button>
                     </div>
 
-                    <div style="padding-top:10px; border-top:1px dashed #fcd34d;">
-                        <div style="font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:6px;">Ou colocar outra observação (volta como pendência para os aprovadores):</div>
+                    <div style="padding-top:10px; border-top:1px dashed ${ehSolicMaisInfo ? '#c4b5fd' : '#fcd34d'};">
+                        <div style="font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:6px;">
+                            ${ehSolicMaisInfo ? 'Responder informações solicitadas (volta como pendência para os aprovadores): *' : 'Ou colocar outra observação (volta como pendência para os aprovadores):'}
+                        </div>
                         <div style="margin-bottom:8px;">
                             <label style="display:block; font-size:0.76rem; font-weight:700; color:#475569; margin-bottom:4px;">Horário / Período desejado na entrega</label>
                             ${window._montarSeletorHorarioAprovEntregaHtml('hor-nova-obs-sol-ent', ap.horario_resposta || ap.horario_solicitado || 'Horário Comercial')}
                         </div>
-                        <textarea id="txt-nova-obs-solicitante-ent" rows="2" placeholder="Digite uma nova observação ou alternativa combinada com o cliente..." style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; color:#0f172a; resize:vertical; margin-bottom:8px; text-transform:none;"></textarea>
+                        <textarea id="txt-nova-obs-solicitante-ent" rows="2" placeholder="${ehSolicMaisInfo ? 'Digite as informações solicitadas pelo aprovador...' : 'Digite uma nova observação ou alternativa combinada com o cliente...'}" style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; color:#0f172a; resize:vertical; margin-bottom:8px; text-transform:none;"></textarea>
                         ${(Number(ap.adiado_ate_ms || 0) > Date.now()) ? (() => {
                             const dtRet = new Date(Number(ap.adiado_ate_ms));
                             const hhmm = dtRet.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -48958,8 +49001,8 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                             <button type="button" onclick="window._marcarAprovEntregaEnviadoCliente(${pid}, this)" title="Oculta esta pendência da barra superior por 2 horas enquanto aguarda resposta do cliente" style="background:#2563eb; color:#ffffff; border:none; padding:8px 15px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
                                 <i class="ph ph-paper-plane-tilt"></i> Enviado para o Cliente
                             </button>
-                            <button type="button" onclick="window._enviarSolicitacaoAprovacaoEntrega(${pid}, true, this)" style="background:#d97706; color:#ffffff; border:none; padding:8px 15px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
-                                <i class="ph ph-chat-text"></i> Enviar Nova Observação para Aprovação
+                            <button type="button" onclick="window._enviarSolicitacaoAprovacaoEntrega(${pid}, true, this)" style="background:${ehSolicMaisInfo ? '#7c3aed' : '#d97706'}; color:#ffffff; border:none; padding:8px 15px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
+                                <i class="ph ph-chat-text"></i> ${ehSolicMaisInfo ? 'Enviar Informações Solicitadas' : 'Enviar Nova Observação para Aprovação'}
                             </button>
                         </div>
                     </div>
@@ -49103,13 +49146,44 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
     }
 };
 
+window._adicionarCampoDataSugeridaAprovEntrega = function() {
+    const lista = document.getElementById('lista-inputs-resp-aprov-datas');
+    if (!lista) return;
+    const item = document.createElement('div');
+    item.className = 'item-data-sug-aprov';
+    item.style.cssText = 'display:inline-flex; align-items:center; gap:4px;';
+    item.innerHTML = `
+        <input type="date" class="inp-resp-aprov-data-item" style="padding:8px 10px; border:1px solid #60a5fa; border-radius:7px; font-size:0.86rem; color:#0f172a; background:#ffffff; text-transform:none;">
+        <button type="button" onclick="this.parentElement.remove()" title="Remover opção de data" style="background:#fee2e2; color:#dc2626; border:1px solid #fca5a5; width:30px; height:34px; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.85rem; display:inline-flex; align-items:center; justify-content:center;">✕</button>
+    `;
+    lista.appendChild(item);
+    const inp = item.querySelector('input');
+    if (inp) inp.focus();
+};
+
 window._atualizarCamposRespostaAprovEntrega = function() {
     const sel = document.querySelector('input[name="rad-resp-aprov-entrega"]:checked');
     const val = sel ? sel.value : 'sim_data_proposta';
     const wrapData = document.getElementById('wrap-resp-aprov-nova-data');
     const wrapHor = document.getElementById('wrap-resp-aprov-horario');
+    const lblObs = document.getElementById('lbl-txt-resp-aprov-obs');
+    const txtObs = document.getElementById('txt-resp-aprov-obs');
     if (wrapData) wrapData.style.display = (val === 'nao_outra_data') ? 'block' : 'none';
     if (wrapHor) wrapHor.style.display = (val === 'sim_data_proposta' || val === 'nao_outra_data') ? 'block' : 'none';
+    if (lblObs) {
+        if (val === 'solicitar_mais_informacoes') {
+            lblObs.textContent = 'Informações solicitadas *';
+            lblObs.style.color = '#6d28d9';
+        } else {
+            lblObs.textContent = 'Observação (opcional)';
+            lblObs.style.color = '#334155';
+        }
+    }
+    if (txtObs) {
+        txtObs.placeholder = (val === 'solicitar_mais_informacoes')
+            ? 'Descreva quais informações o responsável / gestor precisa informar...'
+            : 'Observação opcional sobre rota, acesso ou disponibilidade...';
+    }
 };
 
 window._enviarSolicitacaoAprovacaoEntrega = async function(propostaId, ehNovaObservacao, btnEl) {
@@ -49169,13 +49243,24 @@ window._enviarRespostaAprovacaoEntrega = async function(propostaId, btnEl) {
     }
 
     let dataSugerida = null;
+    const datasSugeridas = [];
     if (resultado === 'nao_outra_data') {
-        dataSugerida = String(document.getElementById('inp-resp-aprov-nova-data')?.value || '').trim();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dataSugerida)) {
-            Swal.fire('Atenção', 'Informe obrigatoriamente a Nova Data Disponível para realizar a entrega.', 'warning');
-            document.getElementById('inp-resp-aprov-nova-data')?.focus();
+        const inputsDatas = Array.from(document.querySelectorAll('#lista-inputs-resp-aprov-datas .inp-resp-aprov-data-item'));
+        if (!inputsDatas.length && document.getElementById('inp-resp-aprov-nova-data')) {
+            inputsDatas.push(document.getElementById('inp-resp-aprov-nova-data'));
+        }
+        inputsDatas.forEach((el) => {
+            const v = String(el && el.value ? el.value : '').trim().slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !datasSugeridas.includes(v)) {
+                datasSugeridas.push(v);
+            }
+        });
+        if (!datasSugeridas.length) {
+            Swal.fire('Atenção', 'Informe obrigatoriamente pelo menos uma opção de Nova Data Disponível para realizar a entrega.', 'warning');
+            (inputsDatas[0] || document.getElementById('inp-resp-aprov-nova-data'))?.focus();
             return;
         }
+        dataSugerida = datasSugeridas[0];
     }
 
     let horarioPeriodo = '';
@@ -49188,11 +49273,17 @@ window._enviarRespostaAprovacaoEntrega = async function(propostaId, btnEl) {
     }
 
     const observacao = String(document.getElementById('txt-resp-aprov-obs')?.value || '').trim();
+    if (resultado === 'solicitar_mais_informacoes' && !observacao) {
+        Swal.fire('Atenção', 'Digite quais informações adicionais são necessárias para avaliar a entrega.', 'warning');
+        document.getElementById('txt-resp-aprov-obs')?.focus();
+        return;
+    }
 
     const executar = async () => {
         const resp = await apiPost(`/propostas/${propostaId}/aprovacao-entrega/responder`, {
             resultado,
             data_sugerida: dataSugerida,
+            datas_sugeridas: datasSugeridas,
             horario_periodo: horarioPeriodo,
             observacao
         });
@@ -49202,7 +49293,9 @@ window._enviarRespostaAprovacaoEntrega = async function(propostaId, btnEl) {
         await window._sincronizarPosAcaoAprovacaoEntrega(propostaId, false);
         window.fecharModalAprovacaoEntregaPropostas();
         if (typeof mostrarToastSucesso === 'function') {
-            mostrarToastSucesso('Resposta de entrega registrada e enviada como pendência para o solicitante!');
+            mostrarToastSucesso(resultado === 'solicitar_mais_informacoes'
+                ? 'Solicitação de informações enviada como pendência para o responsável e para o gestor!'
+                : 'Resposta de entrega registrada e enviada como pendência para o solicitante!');
         }
     };
 
@@ -49217,9 +49310,11 @@ window._enviarRespostaAprovacaoEntrega = async function(propostaId, btnEl) {
     }
 };
 
-window._confirmarRetornoSolicitanteAprovEntrega = async function(propostaId, acao, btnEl) {
+window._confirmarRetornoSolicitanteAprovEntrega = async function(propostaId, acao, btnEl, dataEscolhida = null) {
     const executar = async () => {
-        const resp = await apiPost(`/propostas/${propostaId}/aprovacao-entrega/retorno-solicitante`, { acao });
+        const payload = { acao };
+        if (dataEscolhida) payload.data_escolhida = dataEscolhida;
+        const resp = await apiPost(`/propostas/${propostaId}/aprovacao-entrega/retorno-solicitante`, payload);
         if (!resp || !resp.success) {
             throw new Error((resp && resp.error) || 'Não foi possível concluir a ação.');
         }
