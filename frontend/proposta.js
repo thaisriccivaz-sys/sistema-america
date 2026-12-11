@@ -3,12 +3,16 @@
    Gerenciamento completo de propostas de locação
    ═══════════════════════════════════════════════════════════════════ */
 
-/* ── Caixa Alta automática nos cadastros de Cliente, Contato, Endereço e Evento ── */
+/* ── Caixa Alta automática em Proposta, Propostas, Contratos, OS do Comercial e Cadastros ── */
 (function instalarCaixaAltaCadastrosComerciais() {
     if (typeof document === 'undefined' || window._caixaAltaCadastrosComerciaisInstalado) return;
     window._caixaAltaCadastrosComerciaisInstalado = true;
 
+    const SELETOR_ESCOPOS_TELAS_FORM_CAIXA_ALTA = '#prop-view-form, #view-comercial-os';
+
     const SELETOR_ESCOPOS_CAIXA_ALTA = [
+        '#prop-view-form',
+        '#view-comercial-os',
         '#form-cadastro-cliente',
         '#modal-cli-subview-cadastro',
         '.mcon-container',
@@ -35,11 +39,18 @@
         if (el.readOnly || el.disabled) return false;
         if (el.tagName === 'INPUT') {
             const tp = String(el.type || 'text').toLowerCase();
-            if (tp !== 'text' && tp !== '') return false;
+            if (tp !== 'text' && tp !== '' && tp !== 'search') return false;
         }
         const id = String(el.id || '').trim();
         const nm = String(el.name || '').trim();
-        if (/(?:email|website|site|busca|search|filtro|atendente|representante|coords)/i.test(id + ' ' + nm)) {
+        // Nunca converter links de mapa/site, e-mails, senhas ou coordenadas numéricas
+        if (/(?:email|website|site|maps-link|url|senha|password|coords)/i.test(id + ' ' + nm)) {
+            return false;
+        }
+        if (el.closest && el.closest(SELETOR_ESCOPOS_TELAS_FORM_CAIXA_ALTA)) {
+            return true;
+        }
+        if (/(?:busca|search|filtro|atendente|representante)/i.test(id + ' ' + nm)) {
             return false;
         }
         if (IDS_AVULSOS_CAIXA_ALTA.has(id) || /^mcon-/i.test(id)) return true;
@@ -51,6 +62,17 @@
         const st = document.createElement('style');
         st.id = 'style-caixa-alta-cadastros-comerciais';
         st.textContent = `
+            #prop-view-form input:not([type="checkbox"]):not([type="radio"]):not([type="email"]):not([type="url"]):not([type="password"]),
+            #prop-view-form select,
+            #prop-view-form select option,
+            #prop-view-form textarea,
+            #prop-view-form #prop-resumo-lateral-body,
+            #prop-view-form #prop-situacao-contrato-badge,
+            #view-comercial-os input:not([type="checkbox"]):not([type="radio"]):not([type="email"]):not([type="url"]):not([type="password"]):not([id^="cos-end-maps-link-"]),
+            #view-comercial-os select,
+            #view-comercial-os select option,
+            #view-comercial-os textarea,
+            #view-comercial-os #cos-resumo-lateral-body,
             #form-cadastro-cliente input[type="text"]:not([id*="email"]):not([id*="website"]):not([id*="site"]):not([id*="busca"]):not([id*="atendente"]),
             #form-cadastro-cliente textarea,
             #modal-cli-subview-cadastro input[type="text"]:not([id*="email"]):not([id*="website"]):not([id*="site"]):not([id*="busca"]):not([id*="atendente"]):not([id*="coords"]),
@@ -65,6 +87,10 @@
             #swal-contato-id, #swal-contato-nome, #swal-contato-depto, #swal-contato-dono, #swal-contato-cargo, #swal-contato-situacao, #swal-contato-origem {
                 text-transform: uppercase !important;
             }
+            #prop-view-form input::placeholder,
+            #prop-view-form textarea::placeholder,
+            #view-comercial-os input::placeholder,
+            #view-comercial-os textarea::placeholder,
             #form-cadastro-cliente input::placeholder,
             #form-cadastro-cliente textarea::placeholder,
             #modal-cli-subview-cadastro input::placeholder,
@@ -3493,7 +3519,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
             <div style="display:grid; grid-template-columns: 1.15fr 1.6fr 1.55fr auto; gap:8px; align-items:end;">
                 <div>
                     <label class="prop-lbl" style="margin-bottom:3px;">Tipo de Signatário *</label>
-                    <select id="prop-sig-add-tipo" onchange="window.onChangeTipoSignatarioQuadroContrato(this.value)" style="width:100%; height:36px; padding:0.45rem 0.55rem; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#0f172a; font-size:0.82rem; font-weight:600; box-sizing:border-box; text-transform:none !important;">
+                    <select id="prop-sig-add-tipo" onchange="window.onChangeTipoSignatarioQuadroContrato(this.value)" style="width:100%; height:36px; padding:0.45rem 0.55rem; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#0f172a; font-size:0.82rem; font-weight:600; box-sizing:border-box; text-transform:uppercase !important;">
                         ${tipos.map(t => `<option value="${_escHtmlProp(t)}">${_escHtmlProp(t)}</option>`).join('')}
                     </select>
                 </div>
@@ -3505,7 +3531,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                                 placeholder="Clique ou digite para selecionar contato do cliente..."
                                 onclick="window.abrirDropdownContatosSignatarioQuadro(true, event)"
                                 oninput="window.filtrarDropdownContatosSignatarioQuadro(this.value)"
-                                style="width:100%; height:36px; padding:0.45rem 1.8rem 0.45rem 0.55rem; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#0f172a; font-size:0.82rem; box-sizing:border-box; text-transform:none !important;">
+                                style="width:100%; height:36px; padding:0.45rem 1.8rem 0.45rem 0.55rem; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#0f172a; font-size:0.82rem; box-sizing:border-box; text-transform:uppercase !important;">
                             <button type="button" tabindex="-1" onclick="window.toggleDropdownContatosSignatarioQuadro(event)" title="Listar contatos do cliente" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; cursor:pointer; padding:4px; display:inline-flex; align-items:center; justify-content:center;">
                                 <i class="ph ph-caret-down" style="font-size:0.9rem;"></i>
                             </button>
@@ -3539,7 +3565,7 @@ window.renderQuadroAssinaturaDigitalContratoHtml = function(prop, usarDraft = fa
                 : `<span style="background:#fef9c3; color:#854d0e; border:1px solid #fde047; padding:2px 9px; border-radius:999px; font-size:0.72rem; font-weight:800; display:inline-flex; align-items:center; gap:4px;"><i class="ph ph-list-plus"></i> Na lista para envio</span>`);
         const ehAm = String(s.tipo || '').toUpperCase().includes('AMERICA RENTAL') || String(s.tipo || '').toUpperCase().includes('AMÉRICA RENTAL');
         const colTipoHtml = (!foiAssinadoGeral && !temOsAtivaQuadro)
-            ? `<select onchange="window.alterarTipoSignatarioLinhaQuadroContrato(${idx}, this.value)" style="padding:3px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#0f172a; font-size:0.76rem; font-weight:700; text-transform:none !important;">
+            ? `<select onchange="window.alterarTipoSignatarioLinhaQuadroContrato(${idx}, this.value)" style="padding:3px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#0f172a; font-size:0.76rem; font-weight:700; text-transform:uppercase !important;">
                 ${tipos.map(t => `<option value="${_escHtmlProp(t)}" ${(s.tipo || 'Responsável Legal') === t ? 'selected' : ''}>${_escHtmlProp(t)}</option>`).join('')}
                </select>`
             : `<span style="background:${ehAm ? '#ede9fe' : '#f1f5f9'}; color:${ehAm ? '#6d28d9' : '#334155'}; border:1px solid ${ehAm ? '#c4b5fd' : '#cbd5e1'}; padding:2px 9px; border-radius:6px; font-size:0.73rem; font-weight:800; white-space:nowrap;">${_escHtmlProp(s.tipo || 'Responsável Legal')}</span>`;
@@ -7673,7 +7699,7 @@ function _renderFormPropostaInt() {
                             <i id="ico-btn-prop-aditivo-operacao" class="ph ${window._propAditivoOperacao === 'substituir' ? 'ph-arrows-left-right' : (window._propAditivoOperacao === 'adicionar_manutencao' ? 'ph-wrench' : 'ph-plus-circle')}" style="font-size:1rem;"></i>
                             <span id="lbl-btn-prop-aditivo-operacao">${window._propAditivoOperacao === 'substituir' ? 'Substituir' : (window._propAditivoOperacao === 'adicionar_manutencao' ? 'Adicionar Manutenção' : 'Adicionar')}</span>
                         </button>
-                        <button type="button" id="btn-prop-aprovacao-comercial" onclick="window._comercialAprovacao && window._comercialAprovacao.acaoBotaoAprovacaoNaProposta(${id || 'null'})" title="${v('numero_aprovacao') ? `Abrir Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))}` : 'Solicitar ou vincular Aprovação'}" style="display:none !important; background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'" onfocus="this.blur()">
+                        <button type="button" id="btn-prop-aprovacao-comercial" onclick="if(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()){ window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId || ${id || 'null'}); } else if(window._comercialAprovacao){ window._comercialAprovacao.acaoBotaoAprovacaoNaProposta(${id || 'null'}); }" title="${v('numero_aprovacao') ? `Abrir Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação de Entrega'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && Boolean(v('numero_aprovacao') || v('aprov_entrega_status'))) ? 'inline-flex' : 'none'}; background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'" onfocus="this.blur()">
                             <i class="ph ph-seal-check" style="font-size:1rem;"></i> <span id="lbl-btn-prop-aprovacao-comercial">${v('numero_aprovacao') ? `Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))}` : 'Aprovação'}</span>
                         </button>
                         <button type="button" id="btn-prop-gerar-os-contrato" onclick="window.gerarOsComercialDoContrato(${id || 'null'})" title="Gerar OS Comercial vinculada a este contrato assinado" style="display:${(!isNovo && typeof window.contratoSalvoPermiteGerarOs === 'function' && window.contratoSalvoPermiteGerarOs(prop, v('situacao_contrato'))) ? 'inline-flex' : 'none'}; background:#16a34a; color:#ffffff; border:1px solid #15803d; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
@@ -7708,7 +7734,7 @@ function _renderFormPropostaInt() {
                             <h4 style="margin:0 0 0.35rem !important; color:#1e3a8a !important; border-bottom:1.5px solid #cbd5e1 !important;">
                                 <i class="ph ph-article" style="color:#2563eb;"></i> <span id="prop-resumo-lateral-titulo">${window._modoTelaComercial === 'contrato' ? 'Resumo do Contrato' : 'Resumo da Proposta'}</span>
                             </h4>
-                            <div id="prop-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:232px; padding-right:2px; text-transform:none;">
+                            <div id="prop-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:232px; padding-right:2px; text-transform:uppercase;">
                                 ${window.gerarConteudoResumoPropostaContratoHtml(prop, false)}
                             </div>
                             <div id="prop-resumo-lateral-footer" style="margin-top:6px; padding-top:6px; border-top:1.5px solid #cbd5e1; flex-shrink:0; background:#f8fafc;">
@@ -7763,7 +7789,7 @@ function _renderFormPropostaInt() {
                                     onfocus="if(!this.disabled && typeof window.filtrarDropdownAtendentesComercial === 'function') window.filtrarDropdownAtendentesComercial('', true);"
                                     onclick="if(!this.disabled && typeof window.filtrarDropdownAtendentesComercial === 'function') window.filtrarDropdownAtendentesComercial('', true);"
                                     oninput="if(typeof window.filtrarDropdownAtendentesComercial === 'function') window.filtrarDropdownAtendentesComercial(this.value, true);"
-                                    style="width:100%;padding:0.55rem 1.8rem 0.55rem 0.55rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#1e293b;font-size:0.85rem;box-sizing:border-box;height:36px;text-transform:none !important;">
+                                    style="width:100%;padding:0.55rem 1.8rem 0.55rem 0.55rem;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#1e293b;font-size:0.85rem;box-sizing:border-box;height:36px;text-transform:uppercase !important;">
                                 <button type="button" tabindex="-1" onclick="if(typeof window.toggleDropdownAtendentesComercial === 'function') window.toggleDropdownAtendentesComercial(event);" title="Selecionar atendente do departamento Comercial" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; cursor:pointer; padding:4px; display:inline-flex; align-items:center; justify-content:center;">
                                     <i class="ph ph-caret-down" style="font-size:0.9rem;"></i>
                                 </button>
@@ -8044,7 +8070,7 @@ function _renderFormPropostaInt() {
                                             onfocus="if(typeof window.filtrarDropdownIntervenienteContrato === 'function') window.filtrarDropdownIntervenienteContrato(this.value, true);"
                                             oninput="if(typeof window.filtrarDropdownIntervenienteContrato === 'function') window.filtrarDropdownIntervenienteContrato(this.value, true); if(typeof window.onChangeIntervenienteContratoInput === 'function') window.onChangeIntervenienteContratoInput(this.value); if(typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') window.atualizarQuadroAssinaturaDigitalDom();"
                                             onkeydown="if(event.key==='Enter'){ event.preventDefault(); event.stopPropagation(); if(typeof window.abrirModalPesquisaIntervenienteContrato === 'function') window.abrirModalPesquisaIntervenienteContrato(document.getElementById('btn-pesq-interveniente-prop')); }"
-                                            style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;text-transform:none !important;">
+                                            style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;text-transform:uppercase !important;">
                                         <div id="prop-interveniente-dropdown" style="display:none; position:absolute; top:calc(100% + 4px); left:0; right:0; max-height:220px; overflow-y:auto; background:#fff; border:1px solid #cbd5e1; border-radius:6px; box-shadow:0 8px 20px rgba(15,23,42,0.12); z-index:1060; font-family:'Inter',sans-serif;"></div>
                                     </div>
                                     <button type="button" id="btn-pesq-interveniente-prop" onclick="if(typeof window.abrirModalPesquisaIntervenienteContrato === 'function') window.abrirModalPesquisaIntervenienteContrato(this);" title="Pesquisar Cliente Interveniente" style="background:#2563eb; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
@@ -8063,7 +8089,7 @@ function _renderFormPropostaInt() {
                                             placeholder="Selecione ou digite o contato do interveniente..."
                                             onclick="if(typeof window.abrirDropdownContatosIntervenienteContrato === 'function') window.abrirDropdownContatosIntervenienteContrato(true, event);"
                                             oninput="if(typeof window.filtrarDropdownContatosIntervenienteContrato === 'function') window.filtrarDropdownContatosIntervenienteContrato(this.value); if(typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') window.atualizarQuadroAssinaturaDigitalDom();"
-                                            style="width:100%;padding:0.55rem 1.8rem 0.55rem 0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;text-transform:none !important;">
+                                            style="width:100%;padding:0.55rem 1.8rem 0.55rem 0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;text-transform:uppercase !important;">
                                         <button type="button" tabindex="-1" onclick="if(typeof window.toggleDropdownContatosIntervenienteContrato === 'function') window.toggleDropdownContatosIntervenienteContrato(event);" title="Selecionar contato vinculado ao interveniente" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; cursor:pointer; padding:4px; display:inline-flex; align-items:center; justify-content:center;">
                                             <i class="ph ph-caret-down" style="font-size:0.9rem;"></i>
                                         </button>
@@ -8641,7 +8667,7 @@ function _renderFormPropostaInt() {
                                     <div>
                                         <label class="prop-lbl" style="color:#713f12;">Título do Anexo</label>
                                         <input type="text" id="prop-anexo-contrato-titulo-inp" placeholder="Escreva o título do anexo..."
-                                            style="width:100%; padding:0.52rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box; background:#fff; height:36px; text-transform:none !important;">
+                                            style="width:100%; padding:0.52rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box; background:#fff; height:36px; text-transform:uppercase !important;">
                                     </div>
                                     <div>
                                         <input type="file" id="prop-anexo-contrato-files-inp" multiple style="display:none;" onchange="window.enviarArquivosAnexosContrato(this.files)">
@@ -8690,7 +8716,7 @@ function _renderFormPropostaInt() {
                     <!-- Observações -->
                     <div style="margin-bottom:0.5rem;">
                         <label class="prop-lbl">Observações</label>
-                        <textarea id="prop-obs" rows="3" style="width:100%;padding:0.6rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;resize:vertical;box-sizing:border-box;text-transform:none !important;" placeholder="${isModoContratoRender ? 'Informações adicionais sobre o contrato...' : 'Informações adicionais sobre a proposta...'}">${_escHtmlProp(isModoContratoRender ? ((prop && prop.observacoes_contrato !== null && prop.observacoes_contrato !== undefined) ? prop.observacoes_contrato : v('observacoes')) : v('observacoes'))}</textarea>
+                        <textarea id="prop-obs" rows="3" style="width:100%;padding:0.6rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;resize:vertical;box-sizing:border-box;text-transform:uppercase !important;" placeholder="${isModoContratoRender ? 'Informações adicionais sobre o contrato...' : 'Informações adicionais sobre a proposta...'}">${_escHtmlProp(isModoContratoRender ? ((prop && prop.observacoes_contrato !== null && prop.observacoes_contrato !== undefined) ? prop.observacoes_contrato : v('observacoes')) : v('observacoes'))}</textarea>
                     </div>
 
                     </div>
@@ -9375,7 +9401,25 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
 
     const btnAprovCom = document.getElementById('btn-prop-aprovacao-comercial');
     if (btnAprovCom) {
-        btnAprovCom.style.display = 'none';
+        const temAprovGeradaPlural = Boolean(
+            window._modoTelaComercial !== 'contrato' &&
+            _propostasEditandoId &&
+            ehTelaPropostasNovaAtu &&
+            prop &&
+            (String(prop.numero_aprovacao || '').trim() || String(prop.aprov_entrega_status || '').trim())
+        );
+        if (temAprovGeradaPlural) {
+            const numApFmt = prop.numero_aprovacao ? String(prop.numero_aprovacao).trim().padStart(2, '0') : '';
+            const lblAp = document.getElementById('lbl-btn-prop-aprovacao-comercial');
+            if (lblAp) lblAp.textContent = numApFmt ? `Aprovação Nº ${numApFmt}` : 'Aprovação';
+            btnAprovCom.title = numApFmt
+                ? `Abrir Aprovação Nº ${numApFmt} — visualizar histórico e responder a qualquer momento`
+                : 'Abrir Aprovação de Entrega — visualizar histórico e responder a qualquer momento';
+            btnAprovCom.setAttribute('onclick', `window.abrirModalAprovacaoEntregaPropostas(${Number(_propostasEditandoId)})`);
+            btnAprovCom.style.display = 'inline-flex';
+        } else {
+            btnAprovCom.style.display = 'none';
+        }
     }
 
     const tipoFormAtu = document.getElementById('prop-tipo')?.value || (prop && prop.tipo) || '';
@@ -16764,7 +16808,15 @@ window.copiarLinkProposta = async function(id) {
             if (resp.aprov_entrega_disparada || !p.aprov_entrega_status) {
                 p.aprov_entrega_status = 'aguardando_aprovador';
             }
-            if (typeof carregarPropostas === 'function') carregarPropostas().catch(() => {});
+            if (resp.numero_aprovacao) {
+                p.numero_aprovacao = resp.numero_aprovacao;
+            }
+            if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+                window.atualizarVisibilidadeBotoesPosSalvoProposta();
+            }
+            if (typeof carregarPropostas === 'function') carregarPropostas().then(() => {
+                if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') window.atualizarVisibilidadeBotoesPosSalvoProposta();
+            }).catch(() => {});
             if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
         }
         const ok = await window._copiarTextoClipboard(resp.url);
@@ -39162,7 +39214,7 @@ window.renderizarListaAnexosContrato = function(lista) {
                                             placeholder="Escreva o título deste anexo..."
                                             onblur="window.salvarTituloAnexoContrato('${idJsSafe}', this.value)"
                                             onkeydown="if(event.key==='Enter'){ event.preventDefault(); this.blur(); }"
-                                            style="flex:1; min-width:160px; padding:0.38rem 0.55rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem; font-weight:600; color:#0f172a; background:#fff; box-sizing:border-box; text-transform:none !important;">
+                                            style="flex:1; min-width:160px; padding:0.38rem 0.55rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem; font-weight:600; color:#0f172a; background:#fff; box-sizing:border-box; text-transform:uppercase !important;">
                                         <span id="prop-anexo-status-${a.id}" style="font-size:0.72rem; font-weight:700; color:#16a34a; white-space:nowrap; display:none;">Salvo ✓</span>`}
                                 </div>
                                 <div style="font-size:0.73rem; color:#64748b; margin-top:3px; word-break:break-all;">
@@ -48532,6 +48584,9 @@ window._sincronizarPosAcaoAprovacaoEntrega = async function(propostaId, recarreg
         if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
             window.atualizarBarraPendenciasUnificada(true);
         }
+        if (window._comercialAprovacao && typeof window._comercialAprovacao.recarregar === 'function' && document.getElementById('view-comercial-aprovacao')?.classList.contains('active')) {
+            window._comercialAprovacao.recarregar().catch(() => {});
+        }
     } catch (e) {
         console.warn('[APROV-ENTREGA] Aviso ao sincronizar tela:', e);
     }
@@ -48699,17 +48754,33 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
             `
             : '';
 
-        const cronogramaEquipHtml = (Array.isArray(r.datas_entrega_equipamentos) && r.datas_entrega_equipamentos.length > 0)
-            ? `
+        const cronogramaEquipHtml = (() => {
+            const listaCron = Array.isArray(r.datas_entrega_equipamentos) ? r.datas_entrega_equipamentos.filter(Boolean) : [];
+            if (!listaCron.length) return '';
+            const linhasCron = listaCron.map(de => {
+                if (typeof de === 'string') {
+                    const dtS = de.trim().slice(0, 10);
+                    return dtS ? `<div>• Entrega programada: <strong>${_escHtmlProp(fmtIsoBr(dtS))}</strong></div>` : '';
+                }
+                if (de && de.apenas_data) {
+                    return de.data_entrega ? `<div>• Entrega programada: <strong>${_escHtmlProp(fmtIsoBr(de.data_entrega))}</strong></div>` : '';
+                }
+                const temNomeReal = Boolean(de && (de.produto || de.descricao || de.nome || de.codigo) && String(de.produto || de.nome || '').toUpperCase() !== 'EQUIPAMENTO');
+                if (!temNomeReal && !de?.data_entrega) return '';
+                if (!temNomeReal) {
+                    return `<div>• Entrega programada: <strong>${_escHtmlProp(fmtIsoBr(de.data_entrega))}</strong></div>`;
+                }
+                const pLogDe = formatarItemPadraoOsLogistica(de);
+                return `<div>• ${_escHtmlProp(pLogDe.icone)} <strong>${_escHtmlProp(pLogDe.nome)}</strong> — Qtd: ${_escHtmlProp(String(de.quantidade || 1))} — Entrega: <strong>${_escHtmlProp(fmtIsoBr(de.data_entrega))}</strong></div>`;
+            }).filter(Boolean);
+            if (!linhasCron.length) return '';
+            return `
                 <div style="margin-top:10px; padding:8px 10px; background:#f0fdfa; border:1px solid #99f6e4; border-radius:7px; font-size:0.78rem; color:#115e59;">
                     <div style="font-weight:800; margin-bottom:4px;">Programação de Entregas (Equipamentos):</div>
-                    ${r.datas_entrega_equipamentos.map(de => {
-                        const pLogDe = formatarItemPadraoOsLogistica(de);
-                        return `<div>• ${_escHtmlProp(pLogDe.icone)} <strong>${_escHtmlProp(pLogDe.nome)}</strong> — Qtd: ${_escHtmlProp(String(de.quantidade || 1))} — Entrega: <strong>${_escHtmlProp(fmtIsoBr(de.data_entrega))}</strong></div>`;
-                    }).join('')}
+                    ${linhasCron.join('')}
                 </div>
-            `
-            : '';
+            `;
+        })();
 
         const timelineHtml = eventos.length === 0
             ? '<div style="padding:14px; text-align:center; color:#94a3b8; font-size:0.82rem; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px;">Nenhuma movimentação registrada ainda nesta aprovação de entrega.</div>'
@@ -48751,6 +48822,10 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                     tituloEv = '✔️ Retorno encerrado como OK pelo solicitante';
                     corBorda = '#64748b';
                     bgCard = '#f8fafc';
+                } else if (tEv === 'enviado_cliente') {
+                    tituloEv = '📨 Enviado para o Cliente (pendência pausada por 2h)';
+                    corBorda = '#2563eb';
+                    bgCard = '#eff6ff';
                 }
 
                 const avatarHtml = ev.autor_foto_url
@@ -48874,7 +48949,15 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                             ${window._montarSeletorHorarioAprovEntregaHtml('hor-nova-obs-sol-ent', ap.horario_resposta || ap.horario_solicitado || 'Horário Comercial')}
                         </div>
                         <textarea id="txt-nova-obs-solicitante-ent" rows="2" placeholder="Digite uma nova observação ou alternativa combinada com o cliente..." style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; color:#0f172a; resize:vertical; margin-bottom:8px; text-transform:none;"></textarea>
-                        <div style="display:flex; justify-content:flex-end;">
+                        ${(Number(ap.adiado_ate_ms || 0) > Date.now()) ? (() => {
+                            const dtRet = new Date(Number(ap.adiado_ate_ms));
+                            const hhmm = dtRet.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                            return `<div style="margin-bottom:8px; padding:6px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:0.78rem; color:#1d4ed8; font-weight:700;"><i class="ph ph-clock"></i> Pendência marcada como Enviado para o Cliente — oculta na barra até as ${_escHtmlProp(hhmm)}.</div>`;
+                        })() : ''}
+                        <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <button type="button" onclick="window._marcarAprovEntregaEnviadoCliente(${pid}, this)" title="Oculta esta pendência da barra superior por 2 horas enquanto aguarda resposta do cliente" style="background:#2563eb; color:#ffffff; border:none; padding:8px 15px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
+                                <i class="ph ph-paper-plane-tilt"></i> Enviado para o Cliente
+                            </button>
                             <button type="button" onclick="window._enviarSolicitacaoAprovacaoEntrega(${pid}, true, this)" style="background:#d97706; color:#ffffff; border:none; padding:8px 15px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
                                 <i class="ph ph-chat-text"></i> Enviar Nova Observação para Aprovação
                             </button>
@@ -48925,22 +49008,26 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
             `;
         }
 
+        const numAprovModalTxt = ap.numero_aprovacao
+            ? `Aprovação Nº ${_escHtmlProp(String(ap.numero_aprovacao).padStart(2, '0'))} — `
+            : 'Aprovação de Entrega — ';
+
         ov.innerHTML = `
             <div style="background:#ffffff; border-radius:14px; width:min(940px, 96vw); max-height:92vh; display:flex; flex-direction:column; box-shadow:0 24px 55px rgba(15,23,42,0.32); overflow:hidden; font-family:'Inter', sans-serif;">
-                <div style="padding:16px 22px; background:#0f172a; color:#ffffff; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
-                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                        <span style="font-weight:800; font-size:1.03rem; display:inline-flex; align-items:center; gap:7px;">
+                <div style="padding:16px 20px; background:#0f172a; color:#ffffff; display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:nowrap;">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1; min-width:0;">
+                        <span style="font-weight:800; font-size:1.02rem; display:inline-flex; align-items:center; gap:7px; flex-wrap:wrap;">
                             <i class="ph ph-truck" style="color:#2dd4bf; font-size:1.25rem;"></i>
-                            Aprovação de Entrega — Proposta Nº ${_escHtmlProp(r.numero_proposta || String(pid))}
+                            ${numAprovModalTxt}Proposta Nº ${_escHtmlProp(r.numero_proposta || String(pid))}
                             ${r.tipo ? `<span style="font-weight:600; color:#94a3b8; font-size:0.88rem;">(${_escHtmlProp(r.tipo)})</span>` : ''}
                         </span>
                         ${badgeStatusHtml}
                     </div>
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <button type="button" onclick="window.abrirPropostaAPartirDoModalAprovacaoEntrega(${pid})" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; padding:6px 12px; border-radius:7px; cursor:pointer; font-size:0.78rem; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-shrink:0; margin-left:auto;">
+                        <button type="button" onclick="window.abrirPropostaAPartirDoModalAprovacaoEntrega(${pid})" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; height:34px; padding:0 12px; border-radius:8px; cursor:pointer; font-size:0.78rem; font-weight:700; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
                             <i class="ph ph-arrow-square-out"></i> Abrir Proposta
                         </button>
-                        <button type="button" onclick="window.fecharModalAprovacaoEntregaPropostas()" style="background:rgba(255,255,255,0.14); color:#ffffff; border:none; width:32px; height:32px; border-radius:8px; cursor:pointer; font-size:1.05rem;">✕</button>
+                        <button type="button" onclick="window.fecharModalAprovacaoEntregaPropostas()" title="Fechar" style="background:rgba(255,255,255,0.18); color:#ffffff; border:1px solid rgba(255,255,255,0.24); width:34px; height:34px; border-radius:8px; cursor:pointer; font-size:1.12rem; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">✕</button>
                     </div>
                 </div>
 
@@ -49157,6 +49244,31 @@ window._confirmarRetornoSolicitanteAprovEntrega = async function(propostaId, aca
         }
     } catch (err) {
         Swal.fire('Erro', err.message || 'Erro ao processar retorno.', 'error');
+    }
+};
+
+window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
+    const executar = async () => {
+        const resp = await apiPost(`/propostas/${propostaId}/aprovacao-entrega/enviado-cliente`, {});
+        if (!resp || !resp.success) {
+            throw new Error((resp && resp.error) || 'Não foi possível marcar como enviado para o cliente.');
+        }
+        await window._sincronizarPosAcaoAprovacaoEntrega(propostaId, false);
+        window.fecharModalAprovacaoEntregaPropostas();
+        if (typeof mostrarToastSucesso === 'function') {
+            const hrTxt = resp.hora_retorno_br ? ` (volta às ${resp.hora_retorno_br})` : '';
+            mostrarToastSucesso(`Marcado como Enviado para o Cliente! Pendência pausada por 2 horas${hrTxt}.`);
+        }
+    };
+
+    try {
+        if (typeof window.executarComLoadingBotao === 'function' && btnEl) {
+            await window.executarComLoadingBotao(btnEl, 'Salvando...', executar);
+        } else {
+            await executar();
+        }
+    } catch (err) {
+        Swal.fire('Erro', err.message || 'Erro ao marcar como enviado para o cliente.', 'error');
     }
 };
 

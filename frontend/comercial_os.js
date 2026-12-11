@@ -2259,6 +2259,13 @@
                     font-family: 'Inter', sans-serif !important;
                     outline: none !important;
                     transition: all 0.2s !important;
+                    text-transform: uppercase !important;
+                }
+                #view-comercial-os input[type="url"],
+                #view-comercial-os input[type="email"],
+                #view-comercial-os input[type="password"],
+                #view-comercial-os input::placeholder,
+                #view-comercial-os textarea::placeholder {
                     text-transform: none !important;
                 }
                 #view-comercial-os input[readonly],
@@ -2289,7 +2296,7 @@
                     box-sizing: border-box !important;
                     font-family: 'Inter', sans-serif !important;
                     outline: none !important;
-                    text-transform: none !important;
+                    text-transform: uppercase !important;
                 }
                 #view-comercial-os button {
                     height: 26px !important;
@@ -2452,7 +2459,7 @@
                                 <h4 style="margin:0 0 0.35rem !important; color:#1e3a8a !important; border-bottom:1.5px solid #cbd5e1 !important;">
                                     <i class="ph ph-article" style="color:#2563eb;"></i> Resumo
                                 </h4>
-                                <div id="cos-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:315px; padding-right:2px; text-transform:none;">
+                                <div id="cos-resumo-lateral-body" style="flex:1; overflow-y:auto; max-height:315px; padding-right:2px; text-transform:uppercase;">
                                     ${gerarConteudoResumoOsHtml()}
                                 </div>
                             </aside>

@@ -210,7 +210,8 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                 ativo: st.ativo,
                 expira_em: st.expira_em || null,
                 motivo: st.motivo || null,
-                aprov_entrega_disparada: Boolean(aprovEntregaAuto && aprovEntregaAuto.disparado)
+                aprov_entrega_disparada: Boolean(aprovEntregaAuto && aprovEntregaAuto.disparado),
+                numero_aprovacao: (aprovEntregaAuto && aprovEntregaAuto.numero_aprovacao) || p.numero_aprovacao || null
             });
         } catch (e) {
             console.error('[PROPOSTA-PUBLICA] Erro ao gerar link:', e.message);

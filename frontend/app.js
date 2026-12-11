@@ -1389,6 +1389,7 @@ window.carregarPermissoesOnline = async function () {
             'comercial-padrao': true,
             'comercial-padrao-edicao': !simulandoSoLeituraThais,
             'comercial-padrao-visualizacao': true,
+            'comercial-aprovacao': true,
             'logistica-frota': true,
             'logistica-frota-manutencao': !simulandoSoLeituraThais,
             'estoque': true,
@@ -1547,7 +1548,6 @@ window.carregarPermissoesOnline = async function () {
             if (mapPerms['comercial-rel-contratos'] === undefined) mapPerms['comercial-rel-contratos'] = true;
             if (mapPerms['comercial-rel-os'] === undefined) mapPerms['comercial-rel-os'] = true;
             if (mapPerms['comercial-os'] === undefined) mapPerms['comercial-os'] = true;
-            if (mapPerms['comercial-aprovacao'] === undefined) mapPerms['comercial-aprovacao'] = true;
         }
         if (mapPerms['logistica-frota'] || mapPerms['logistica-rota-redonda'] || mapPerms['logistica-dashboard'] || mapPerms['logistica-credenciamento']) {
             if (mapPerms['logistica-estoque'] === undefined) mapPerms['logistica-estoque'] = true;
@@ -1775,7 +1775,7 @@ function updateBreadcrumb(key) {
     const starBtn = document.getElementById('btn-star-page');
     if (starBtn && entryObj) {
         starBtn.style.color = pageColor;
-        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-propostas-nova' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-prospeccao' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'comercial-padrao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
+        const isSimplePage = (!entryObj.path.includes('→') && !key.startsWith('tab:')) || key === 'usuarios-permissoes' || key === 'diretoria-senhas-exclusao' || key === 'form-usuario' || key === 'logistica-rota-redonda' || key === 'logistica-multas' || key === 'logistica-multas-monaco' || key === 'logistica-equipes' || key === 'logistica-pipeline' || key === 'logistica-frota' || key === 'logistica-credenciamento' || key === 'logistica-senhas' || key === 'comercial-credenciamento' || key === 'comercial-proposta' || key === 'comercial-propostas-nova' || key === 'comercial-contratos' || key === 'comercial-assinaturas' || key === 'comercial-enderecos' || key === 'comercial-clientes' || key === 'comercial-prospeccao' || key === 'comercial-contatos' || key === 'comercial-servicos-precificacao' || key === 'comercial-comissao' || key === 'comercial-aprovacao' || key === 'comercial-padrao' || key === 'departamentos' || key === 'logistica-agenda' || key === 'logistica-epi' || key === 'rh-agenda' || key === 'estoque' || key === 'licencas' || key === 'treinamento-presenca' || key === 'treinamento-materiais' || key === 'treinamento-materiais-terapia' || key === 'treinamento-presenca-terapia' || key === 'logistica-videos-os' || key === 'logistica-resumo-rota' || key === 'rh-logistica-sinistros' || key === 'rh-logistica-multas' || key === 'assinaturas-adm' || key === 'administrativo-senhas' || key === 'administrativo-protocolos' || key === 'satisfacao-rh' || key === 'desempenho-rh' || key === 'sac' || key === 'fechamento' || key === 'compras-gestao-frota' || key === 'compras-corretivas' || key === 'compras-revisao' || key === 'compras-estoque';
         if (isSimplePage) {
             starBtn.style.display = 'flex';
         } else {
@@ -27300,21 +27300,36 @@ setInterval(() => {
         }
 
         if (item.acao_tipo === 'abrir_sac') {
+            window._sacTicketPendenteAbrir = {
+                id: String(pay.id || ''),
+                protocol: String(pay.protocol || '')
+            };
             if (typeof window.navigateTo === 'function') {
                 window.navigateTo('sac');
             }
             let tentativas = 0;
             const tentarAbrirSac = () => {
                 tentativas++;
-                if (window.SAC && typeof window.SAC.openDetail === 'function') {
+                const ov = document.getElementById('sac-modal-overlay');
+                if (ov && ov.style.display === 'block') {
+                    window._sacTicketPendenteAbrir = null;
+                    return;
+                }
+                if (window.SAC && typeof window.SAC.openDetail === 'function' && !window._sacTicketPendenteAbrir) {
+                    return;
+                }
+                if (tentativas >= 4 && window.SAC && typeof window.SAC.openDetail === 'function') {
                     try {
-                        window.SAC.openDetail(String(pay.id));
-                        return;
+                        const abriu = window.SAC.openDetail(String(pay.id || ''), String(pay.protocol || ''));
+                        if (abriu) {
+                            window._sacTicketPendenteAbrir = null;
+                            return;
+                        }
                     } catch (_) {}
                 }
-                if (tentativas < 12) setTimeout(tentarAbrirSac, 250);
+                if (tentativas < 20) setTimeout(tentarAbrirSac, 250);
             };
-            setTimeout(tentarAbrirSac, 250);
+            setTimeout(tentarAbrirSac, 350);
             return;
         }
 

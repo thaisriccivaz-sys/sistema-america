@@ -702,6 +702,13 @@
 
     _wiz.protocol = nextProtocol();
     renderAll();
+    if (window._sacTicketPendenteAbrir) {
+      const pend = window._sacTicketPendenteAbrir;
+      window._sacTicketPendenteAbrir = null;
+      const idPend = typeof pend === 'object' ? (pend.id || pend.protocol) : pend;
+      const protoPend = typeof pend === 'object' ? pend.protocol : '';
+      setTimeout(() => { openDetail(idPend, protoPend); }, 40);
+    }
     
     // Auto-refresh a cada 5 minutos — protegido contra sobrescrever saves recentes
     let _lastSaveTime = 0;
@@ -2185,11 +2192,38 @@
   window._sacWiz = function(field, val) { _wiz[field] = val; if (field === 'typeKey') { _wiz.currentOcc = (OCCURRENCES_BY_TYPE[val]||[])[0]||''; } };
 
   // ── MODAL DETALHES ───────────────────────────────────────────
-  function openDetail(id) {
-    _selectedTicket = _tickets.find(t => t.id === id);
-    if (!_selectedTicket) return;
+  function openDetail(id, protocolFallback) {
+    const alvoStr = String(id ?? '').trim();
+    const protoLimpo = String(protocolFallback || '').trim().replace(/^0+/, '');
+    const idLimpo = alvoStr.replace(/^0+/, '');
+    _selectedTicket = (_tickets || []).find(t =>
+      String(t.id) === alvoStr ||
+      (protoLimpo && String(t.protocol || '').trim().replace(/^0+/, '') === protoLimpo) ||
+      (!alvoStr.includes('-') && idLimpo && String(t.protocol || '').trim().replace(/^0+/, '') === idLimpo)
+    ) || null;
+    if (!_selectedTicket) {
+      if (alvoStr && document.getElementById('sac-modal-overlay')) {
+        const tk = localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+        fetch('/api/sac/tickets/' + encodeURIComponent(alvoStr), {
+          headers: tk ? { 'Authorization': 'Bearer ' + tk } : {}
+        }).then(r => r.ok ? r.json() : null).then(tkObj => {
+          if (tkObj && tkObj.id) {
+            if (!Array.isArray(_tickets)) _tickets = [];
+            if (!_tickets.some(x => String(x.id) === String(tkObj.id))) _tickets.unshift(tkObj);
+            _selectedTicket = tkObj;
+            _modalTab = 'geral';
+            renderDetailModal();
+          }
+        }).catch(() => {});
+      }
+      return false;
+    }
+    if (!document.getElementById('sac-modal-overlay') || !document.getElementById('sac-modal-container')) {
+      return false;
+    }
     _modalTab = 'geral';
     renderDetailModal();
+    return true;
   }
 
   function renderDetailModal() {
@@ -3464,7 +3498,7 @@
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ph ph-check-circle"></i> Criar Chamado'; }
       }
     },
-    openDetail(id) { openDetail(id); },
+    openDetail(id, protocolFallback) { return openDetail(id, protocolFallback); },
     closeModal(e) {
       if (_selectedTicket) {
         const pendingTipo = localStorage.getItem('sac_pending_popup_' + _selectedTicket.id);

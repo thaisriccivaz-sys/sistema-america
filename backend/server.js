@@ -50205,6 +50205,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
                 aprov_entrega_horario_solicitado, aprov_entrega_horario_resposta, aprov_entrega_solicitante_id,
                 aprov_entrega_solicitante_nome, aprov_entrega_solicitado_em, aprov_entrega_aprovador_nome,
                 aprov_entrega_respondido_em, aprov_entrega_ultima_obs,
+                aprov_entrega_adiado_ate_ms, aprov_entrega_enviado_cliente_em, numero_aprovacao, aprovacao_id,
                 aprovado_por, aprovado_em, atualizado_em, data_cadastro
          FROM propostas
          WHERE COALESCE(status, 'Ativa') != 'Excluída'
@@ -50624,6 +50625,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
 
         if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('CANCELAD')) {
           const stAprovEnt = String(p.aprov_entrega_status || '').trim().toLowerCase();
+          const numAprovBadgeTxt = p.numero_aprovacao ? `Aprovação Nº ${String(p.numero_aprovacao).trim().padStart(2, '0')} · ` : '';
           if (stAprovEnt === 'aguardando_aprovador') {
             const respQuadroAprov = obterPrimeiroResponsavelQuadro('aprovacao_tela_propostas', 'Aprovação de Entrega', ['logistica', 'comercial']);
             const respSolic = resolverRespComercial(p.aprov_entrega_solicitante_nome || p.atendente || p.criado_por);
@@ -50641,7 +50643,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
               responsaveis_lista: respQuadroAprov.lista,
               cliente_nome: p.cliente_nome || '',
               cliente_grupo: resolverGrupoCli(p.cliente_nome),
-              titulo: `Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
+              titulo: `${numAprovBadgeTxt}Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
               urgencia_badge: '🚚 SOLICITAÇÃO DE APROVAÇÃO DE ENTREGA',
               urgencia_cor: 'vermelho',
               subtitulo: `Solicitado por: ${respSolic.nome} · ${iniTxt}${horTxt}${obsTxt}`,
@@ -50652,6 +50654,10 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
               acao_payload: { id: Number(p.id) }
             }, euEstouNoQuadro('aprovacao_tela_propostas'), true);
           } else if (stAprovEnt === 'aguardando_solicitante') {
+            const adiadoClienteAteMs = Number(p.aprov_entrega_adiado_ate_ms || 0);
+            if (adiadoClienteAteMs > agoraEpochMs) {
+              continue;
+            }
             const respSolic = resolverRespComercial(p.aprov_entrega_solicitante_nome || p.atendente || p.criado_por);
             const souSolicitante = Boolean(
               (myUserId && Number(p.aprov_entrega_solicitante_id || 0) === Number(myUserId)) ||
@@ -50691,7 +50697,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
               responsavel_foto_url: respSolic.foto_url,
               cliente_nome: p.cliente_nome || '',
               cliente_grupo: resolverGrupoCli(p.cliente_nome),
-              titulo: `Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
+              titulo: `${numAprovBadgeTxt}Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
               urgencia_badge: badgeRet,
               urgencia_cor: 'vermelho',
               subtitulo: `Respondido por: ${respAprov.nome}${horRespTxt}${obsRespTxt}`,
@@ -53180,7 +53186,16 @@ function gerarCodigoAprovacaoComercial(cb) {
 // GET /api/comercial/aprovacoes - Lista todas as aprovações do Kanban Comercial (com foto do atendente que abriu a solicitação e grupo do cliente)
 app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
   db.all(
-    `SELECT a.*, p.codigo AS prop_codigo_real, p.contrato AS prop_contrato_real, p.fase_negociacao AS prop_fase_real, p.tipo AS prop_tipo_real
+    `SELECT a.*,
+            CASE WHEN LOWER(TRIM(COALESCE(p.origem_tela, ''))) = 'propostas'
+                 THEN COALESCE(NULLIF(TRIM(p.numero_propostas_tela), ''), p.codigo)
+                 ELSE p.codigo
+            END AS prop_codigo_real,
+            p.origem_tela AS prop_origem_tela,
+            p.aprov_entrega_status AS prop_aprov_entrega_status,
+            p.contrato AS prop_contrato_real,
+            p.fase_negociacao AS prop_fase_real,
+            p.tipo AS prop_tipo_real
      FROM comercial_aprovacoes a
      LEFT JOIN propostas p ON p.id = a.proposta_id
      ORDER BY a.urgente DESC, a.id DESC`,
@@ -54340,6 +54355,9 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
   if (d && d.interveniente_nome !== undefined && d.interveniente_nome !== null && String(d.interveniente_nome).trim()) {
     d.interveniente_nome = String(d.interveniente_nome).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase();
   }
+  ['contato_nome', 'interveniente_contato_nome', 'nome_evento', 'endereco_instalacao', 'observacoes', 'motivo_reprovacao'].forEach((k) => {
+    if (d && typeof d[k] === 'string' && d[k].trim()) d[k] = d[k].toUpperCase();
+  });
   const ehOrigemPropostasPluralPost = String(d.origem_tela || '').trim().toLowerCase() === 'propostas';
   if (ehOrigemPropostasPluralPost && ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(String(d.fase_negociacao || '').trim().toUpperCase())) {
     return res.status(400).json({ error: 'Para aprovar uma proposta na tela Propostas, salve a proposta primeiro e solicite a Aprovação de Entrega.' });
@@ -54536,6 +54554,9 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
   if (d && d.interveniente_nome !== undefined && d.interveniente_nome !== null && String(d.interveniente_nome).trim()) {
     d.interveniente_nome = String(d.interveniente_nome).replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase();
   }
+  ['contato_nome', 'interveniente_contato_nome', 'nome_evento', 'endereco_instalacao', 'observacoes', 'observacoes_contrato', 'motivo_reprovacao'].forEach((k) => {
+    if (d && typeof d[k] === 'string' && d[k].trim()) d[k] = d[k].toUpperCase();
+  });
   const proposalId = req.params.id;
   const usuarioLog = req.user?.username || req.user?.nome || d.criado_por || 'unknown';
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
@@ -55162,7 +55183,21 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         }
         if (isNovaAprovacaoTelaPropostasPlural) {
           if (String(oldRow.aprov_entrega_status || '').trim().toLowerCase() === 'aguardando_solicitante' && Number(oldRow.aprov_entrega_liberada || 0) === 1) {
-            db.run("UPDATE propostas SET aprov_entrega_status = 'encerrada_aprovada' WHERE id = ?", [proposalId]);
+            db.run("UPDATE propostas SET aprov_entrega_status = 'encerrada_aprovada', aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
+              if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                sincronizarAprovacaoComercialDaProposta(proposalId, {
+                  usuario: nomeAutorAcao || usuarioLog,
+                  acao: 'Proposta Aprovada',
+                  detalhe: 'Proposta aprovada na tela Propostas — aprovação movida para Aprovado.'
+                }).catch(() => {});
+              }
+            });
+          } else if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+            sincronizarAprovacaoComercialDaProposta(proposalId, {
+              usuario: nomeAutorAcao || usuarioLog,
+              acao: 'Proposta Aprovada',
+              detalhe: 'Proposta aprovada na tela Propostas — aprovação movida para Aprovado.'
+            }).catch(() => {});
           }
           notificarGestorComercialPropostaAprovada(proposalId, nomeAutorAcao, agora);
         } else if (!d.acao_estornar && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
@@ -55298,12 +55333,206 @@ db.serialize(() => {
     'aprov_entrega_aprovador_id INTEGER',
     'aprov_entrega_aprovador_nome TEXT',
     'aprov_entrega_respondido_em TEXT',
-    'aprov_entrega_ultima_obs TEXT'
+    'aprov_entrega_ultima_obs TEXT',
+    'aprov_entrega_adiado_ate_ms INTEGER',
+    'aprov_entrega_enviado_cliente_em TEXT'
   ];
   colsAprovEntrega.forEach((colDef) => {
     db.run(`ALTER TABLE propostas ADD COLUMN ${colDef}`, () => {});
   });
+
+  // Backfill automático: propostas da tela Propostas que já têm solicitação de aprovação de entrega
+  // são sincronizadas para aparecerem em Comercial → Aprovação com número gerado automaticamente.
+  setTimeout(() => {
+    db.all(
+      `SELECT id FROM propostas
+       WHERE LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'
+         AND COALESCE(status, 'Ativa') != 'Excluída'
+         AND aprov_entrega_status IS NOT NULL
+         AND TRIM(aprov_entrega_status) != ''
+       ORDER BY id ASC`,
+      [],
+      async (errBf, rowsBf) => {
+        if (errBf || !Array.isArray(rowsBf) || !rowsBf.length) return;
+        for (const rBf of rowsBf) {
+          try {
+            await sincronizarAprovacaoComercialDaProposta(Number(rBf.id), null);
+          } catch (_) {}
+        }
+      }
+    );
+  }, 1800);
 });
+
+async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null) {
+  const pid = Number(propostaId);
+  if (!pid) return null;
+
+  const dbGetLoc = (sql, params = []) => new Promise((resolve) => db.get(sql, params, (e, r) => resolve(e ? null : r)));
+  const dbRunLoc = (sql, params = []) => new Promise((resolve, reject) => db.run(sql, params, function (e) { e ? reject(e) : resolve(this); }));
+
+  const row = await dbGetLoc('SELECT * FROM propostas WHERE id = ?', [pid]);
+  if (!row) return null;
+
+  const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+  const agoraMs = Date.now();
+  const codProp = String(row.numero_propostas_tela || row.codigo || row.id || '').trim().padStart(2, '0');
+  const tipoProp = String(row.tipo || 'OBRA MENSAL').trim().toUpperCase();
+  const cliLimpo = String(row.cliente_nome || '').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase() || 'CLIENTE';
+  const contatoNome = String(row.contato_nome || '').trim().toUpperCase();
+  const endInst = String(row.endereco_instalacao || '').trim().toUpperCase();
+  const equipsJson = typeof row.itens === 'string' && row.itens.trim() ? row.itens : '[]';
+
+  const stEnt = String(row.aprov_entrega_status || '').trim().toLowerCase();
+  const faseNorm = String(row.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  let colunaAlvo = 'Solicitação';
+  if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseNorm) || stEnt === 'encerrada_aprovada') {
+    colunaAlvo = 'Aprovado';
+  } else if (stEnt === 'encerrada_negada' || faseNorm.includes('REPROVAD') || faseNorm.includes('CANCELAD')) {
+    colunaAlvo = 'Reprovado';
+  } else if (stEnt === 'aguardando_solicitante') {
+    colunaAlvo = 'Respondida';
+  } else {
+    colunaAlvo = 'Solicitação';
+  }
+
+  const labelRes = row.aprov_entrega_resultado
+    ? formatarResultadoAprovacaoEntregaLabel(row.aprov_entrega_resultado, row.aprov_entrega_data_sugerida)
+    : '';
+  const respostaSetorTxt = labelRes
+    ? `${labelRes}${row.aprov_entrega_horario_resposta ? ' (' + row.aprov_entrega_horario_resposta + ')' : ''}${row.aprov_entrega_ultima_obs && stEnt !== 'aguardando_aprovador' ? ' — ' + row.aprov_entrega_ultima_obs : ''}`
+    : '';
+  const obsProp = [
+    row.periodo_inicio ? `Entrega/Início: ${String(row.periodo_inicio).slice(0, 10).split('-').reverse().join('/')}` : '',
+    row.aprov_entrega_horario_solicitado ? `Horário desejado: ${row.aprov_entrega_horario_solicitado}` : '',
+    row.observacoes ? String(row.observacoes).trim() : '',
+    (stEnt === 'aguardando_aprovador' && row.aprov_entrega_ultima_obs) ? `Obs. solicitação: ${row.aprov_entrega_ultima_obs}` : ''
+  ].filter(Boolean).join(' | ');
+
+  const autorCriacao = String(row.aprov_entrega_solicitante_nome || row.atendente || row.criado_por || (opcoes && opcoes.usuario) || 'Comercial').trim();
+
+  let existente = await dbGetLoc('SELECT * FROM comercial_aprovacoes WHERE proposta_id = ? ORDER BY id ASC LIMIT 1', [pid]);
+  if (!existente && row.aprovacao_id) {
+    existente = await dbGetLoc('SELECT * FROM comercial_aprovacoes WHERE id = ?', [Number(row.aprovacao_id)]);
+  }
+
+  if (!existente) {
+    const novoNum = await new Promise((resolve) => gerarCodigoAprovacaoComercial(resolve));
+    const criadoEm = row.aprov_entrega_solicitado_em || row.criado_em || agoraBr;
+    const isoParse = criadoEm.includes('T') ? criadoEm : (criadoEm.replace(' ', 'T') + '-03:00');
+    const slaMs = !isNaN(Date.parse(isoParse)) ? Date.parse(isoParse) : agoraMs;
+
+    const histIni = [
+      {
+        data_hora: criadoEm,
+        usuario: autorCriacao,
+        de_coluna: '—',
+        para_coluna: colunaAlvo,
+        acao: (opcoes && opcoes.acao) || 'Solicitação automática via tela Propostas',
+        detalhe: (opcoes && opcoes.detalhe) || `Solicitação de aprovação gerada pela Proposta Nº ${codProp}`
+      }
+    ];
+    const comsIni = [];
+    if (opcoes && opcoes.comentario) {
+      comsIni.push({
+        id: agoraMs,
+        texto: String(opcoes.comentario),
+        usuario_nome: String(opcoes.usuario || autorCriacao),
+        foto_url: String(opcoes.foto_url || ''),
+        departamento: String(opcoes.departamento || ''),
+        data_hora: agoraBr
+      });
+    } else if (respostaSetorTxt) {
+      comsIni.push({
+        id: agoraMs,
+        texto: respostaSetorTxt,
+        usuario_nome: String(row.aprov_entrega_aprovador_nome || 'Logística'),
+        foto_url: '',
+        departamento: 'Logística',
+        data_hora: row.aprov_entrega_respondido_em || agoraBr
+      });
+    }
+
+    const ins = await dbRunLoc(
+      `INSERT INTO comercial_aprovacoes (
+        numero_aprovacao, proposta_id, proposta_codigo, tipo_proposta, ainda_nao_e_cliente,
+        cliente_nome, contato_nome, endereco_instalacao, equipamentos_json, coluna,
+        urgente, observacoes, resposta_setor, criado_por, criado_por_colaborador_id, criado_por_foto_url,
+        historico_json, comentarios_json, sla_inicio_em, sla_inicio_ms, criado_em, atualizado_em
+      ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        novoNum, pid, codProp, tipoProp,
+        cliLimpo, contatoNome, endInst, equipsJson, colunaAlvo,
+        obsProp, respostaSetorTxt, autorCriacao, String((opcoes && opcoes.foto_url) || ''),
+        JSON.stringify(histIni), JSON.stringify(comsIni), criadoEm, slaMs, criadoEm, agoraBr
+      ]
+    );
+
+    await dbRunLoc(
+      'UPDATE propostas SET aprovacao_id = ?, numero_aprovacao = ? WHERE id = ?',
+      [ins.lastID, novoNum, pid]
+    );
+
+    return { id: ins.lastID, numero_aprovacao: novoNum, coluna: colunaAlvo };
+  }
+
+  let histArr = [];
+  try { histArr = JSON.parse(existente.historico_json || '[]'); if (!Array.isArray(histArr)) histArr = []; } catch (_) { histArr = []; }
+  let comArr = [];
+  try { comArr = JSON.parse(existente.comentarios_json || '[]'); if (!Array.isArray(comArr)) comArr = []; } catch (_) { comArr = []; }
+
+  const colAnt = String(existente.coluna || 'Solicitação').trim();
+  let slaEm = existente.sla_inicio_em || existente.criado_em || agoraBr;
+  let slaMs = Number(existente.sla_inicio_ms) || agoraMs;
+  if (colunaAlvo === 'Solicitação' && (colAnt !== 'Solicitação' || (opcoes && opcoes.reiniciar_sla))) {
+    slaEm = agoraBr;
+    slaMs = agoraMs;
+  }
+
+  if (opcoes && (opcoes.acao || opcoes.detalhe || colAnt !== colunaAlvo)) {
+    histArr.push({
+      data_hora: agoraBr,
+      usuario: String(opcoes.usuario || autorCriacao),
+      de_coluna: colAnt,
+      para_coluna: colunaAlvo,
+      acao: String(opcoes.acao || 'Atualização da Aprovação de Entrega'),
+      detalhe: String(opcoes.detalhe || `Movido para "${colunaAlvo}"`)
+    });
+  }
+  if (opcoes && opcoes.comentario) {
+    comArr.push({
+      id: agoraMs,
+      texto: String(opcoes.comentario),
+      usuario_nome: String(opcoes.usuario || autorCriacao),
+      foto_url: String(opcoes.foto_url || ''),
+      departamento: String(opcoes.departamento || ''),
+      data_hora: agoraBr
+    });
+  }
+
+  await dbRunLoc(
+    `UPDATE comercial_aprovacoes SET
+      proposta_id = ?, proposta_codigo = ?, tipo_proposta = ?, cliente_nome = ?, contato_nome = ?,
+      endereco_instalacao = ?, equipamentos_json = ?, coluna = ?, observacoes = ?, resposta_setor = ?,
+      historico_json = ?, comentarios_json = ?, sla_inicio_em = ?, sla_inicio_ms = ?, atualizado_em = ?
+     WHERE id = ?`,
+    [
+      pid, codProp, tipoProp, cliLimpo, contatoNome,
+      endInst, equipsJson, colunaAlvo, obsProp, respostaSetorTxt || existente.resposta_setor || '',
+      JSON.stringify(histArr), JSON.stringify(comArr), slaEm, slaMs, agoraBr,
+      existente.id
+    ]
+  );
+
+  if (Number(row.aprovacao_id || 0) !== Number(existente.id) || String(row.numero_aprovacao || '').trim() !== String(existente.numero_aprovacao || '').trim()) {
+    await dbRunLoc(
+      'UPDATE propostas SET aprovacao_id = ?, numero_aprovacao = ? WHERE id = ?',
+      [existente.id, existente.numero_aprovacao, pid]
+    );
+  }
+
+  return { id: existente.id, numero_aprovacao: existente.numero_aprovacao, coluna: colunaAlvo };
+}
 
 function formatarResultadoAprovacaoEntregaLabel(resultado, dataSugeridaIso) {
   const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : String(iso || '—'));
@@ -55466,26 +55695,44 @@ function montarResumoPropostaSemValores(row, clienteRow = null, contatoRow = nul
     hora_fim: String(row.hora_fim || '').trim(),
     dias_contrato: Number(row.dias_contrato || 0),
     dias_evento: diasEventoArr,
-    datas_entrega_equipamentos: datasEntregaEquip.map(de => {
-      const pLog = mapearProdutoPadraoOsLogistica(de || {});
+    datas_entrega_equipamentos: (tipoPropNormLog.includes('EQUIPAMENTO') ? datasEntregaEquip : []).map(de => {
+      if (typeof de === 'string') {
+        const dtStr = de.trim().slice(0, 10);
+        if (!dtStr || dtStr === String(row.periodo_inicio || '').trim().slice(0, 10)) return null;
+        return { apenas_data: true, data_entrega: dtStr };
+      }
+      if (!de || typeof de !== 'object') return null;
+      const dtEnt = String(de.data_entrega || de.data || '').trim().slice(0, 10);
+      const temProd = Boolean(de.produto || de.descricao || de.nome || de.codigo);
+      if (!temProd && (!dtEnt || dtEnt === String(row.periodo_inicio || '').trim().slice(0, 10))) return null;
+      if (!temProd) return { apenas_data: true, data_entrega: dtEnt };
+      const pLog = mapearProdutoPadraoOsLogistica(de);
       return {
         produto: pLog.nome,
         icone_logistica: pLog.icone,
         nome_logistica: pLog.nome,
-        quantidade: Number((de && de.quantidade) || 0),
-        data_entrega: String((de && (de.data_entrega || de.data)) || '').trim()
+        quantidade: Number(de.quantidade || 1),
+        data_entrega: dtEnt
       };
-    }),
-    datas_retirada_equipamentos: datasRetiradaEquip.map(dr => {
-      const pLog = mapearProdutoPadraoOsLogistica(dr || {});
+    }).filter(Boolean),
+    datas_retirada_equipamentos: (tipoPropNormLog.includes('EQUIPAMENTO') ? datasRetiradaEquip : []).map(dr => {
+      if (typeof dr === 'string') {
+        const dtStr = dr.trim().slice(0, 10);
+        return dtStr ? { apenas_data: true, data_retirada: dtStr } : null;
+      }
+      if (!dr || typeof dr !== 'object') return null;
+      const dtRet = String(dr.data_retirada || dr.data || '').trim().slice(0, 10);
+      const temProd = Boolean(dr.produto || dr.descricao || dr.nome || dr.codigo);
+      if (!temProd) return dtRet ? { apenas_data: true, data_retirada: dtRet } : null;
+      const pLog = mapearProdutoPadraoOsLogistica(dr);
       return {
         produto: pLog.nome,
         icone_logistica: pLog.icone,
         nome_logistica: pLog.nome,
-        quantidade: Number((dr && dr.quantidade) || 0),
-        data_retirada: String((dr && (dr.data_retirada || dr.data)) || '').trim()
+        quantidade: Number(dr.quantidade || 1),
+        data_retirada: dtRet
       };
-    }),
+    }).filter(Boolean),
     regiao: String(row.regiao || '').trim(),
     tipo_frete: String(row.tipo_frete || '').trim(),
     servico_frete_fob: Boolean(Number(row.servico_frete_fob || 0) === 1),
@@ -55588,11 +55835,23 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
     const perm = await resolverContextoAprovacaoEntrega(req, row);
     const resumoSemValores = montarResumoPropostaSemValores(row, clienteRow, contatoRow);
 
+    if (row.aprov_entrega_status && !row.numero_aprovacao) {
+      try {
+        const syncGet = await sincronizarAprovacaoComercialDaProposta(proposalId, null);
+        if (syncGet && syncGet.numero_aprovacao) {
+          row.numero_aprovacao = syncGet.numero_aprovacao;
+          row.aprovacao_id = syncGet.id;
+        }
+      } catch (_) {}
+    }
+
     res.json({
       success: true,
       proposta_id: proposalId,
       resumo: resumoSemValores,
       aprovacao: {
+        numero_aprovacao: row.numero_aprovacao ? String(row.numero_aprovacao).trim().padStart(2, '0') : '',
+        aprovacao_id: row.aprovacao_id ? Number(row.aprovacao_id) : null,
         status: row.aprov_entrega_status || null,
         resultado: row.aprov_entrega_resultado || null,
         resultado_label: row.aprov_entrega_resultado ? formatarResultadoAprovacaoEntregaLabel(row.aprov_entrega_resultado, row.aprov_entrega_data_sugerida) : '',
@@ -55605,7 +55864,9 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
         solicitado_em: row.aprov_entrega_solicitado_em || '',
         aprovador_nome: row.aprov_entrega_aprovador_nome || '',
         respondido_em: row.aprov_entrega_respondido_em || '',
-        ultima_obs: row.aprov_entrega_ultima_obs || ''
+        ultima_obs: row.aprov_entrega_ultima_obs || '',
+        adiado_ate_ms: row.aprov_entrega_adiado_ate_ms ? Number(row.aprov_entrega_adiado_ate_ms) : null,
+        enviado_cliente_em: row.aprov_entrega_enviado_cliente_em || ''
       },
       permissoes: {
         pode_responder_aprovador: perm.pode_responder_aprovador,
@@ -55668,6 +55929,7 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
       `UPDATE propostas
        SET aprov_entrega_status = 'aguardando_aprovador',
            aprov_entrega_liberada = 0,
+           aprov_entrega_adiado_ate_ms = NULL,
            aprov_entrega_horario_solicitado = ?,
            aprov_entrega_solicitante_id = ?,
            aprov_entrega_solicitante_nome = ?,
@@ -55727,7 +55989,22 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
     });
   }
 
-  return { disparado: true, aprov_entrega_status: 'aguardando_aprovador' };
+  const syncAuto = await sincronizarAprovacaoComercialDaProposta(pid, {
+    usuario: perm.autorNome,
+    foto_url: perm.autorFotoUrl,
+    departamento: 'Comercial',
+    acao: 'Solicitação Automática de Entrega (SLA 15 min)',
+    detalhe: `Solicitada automaticamente ao enviar Proposta Nº ${codProp} — Entrega em ${fmtIso(dataPropRef)} (${horarioPadrao})`,
+    comentario: `${obsAuto} (Entrega: ${fmtIso(dataPropRef)} · ${horarioPadrao})`,
+    reiniciar_sla: true
+  }).catch(() => null);
+
+  return {
+    disparado: true,
+    aprov_entrega_status: 'aguardando_aprovador',
+    numero_aprovacao: syncAuto ? syncAuto.numero_aprovacao : (row.numero_aprovacao || null),
+    aprovacao_id: syncAuto ? syncAuto.id : (row.aprovacao_id || null)
+  };
 };
 
 // POST /api/propostas/:id/aprovacao-entrega/solicitar - Envia solicitação inicial ou nova observação do solicitante
@@ -55769,6 +56046,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, as
         `UPDATE propostas
          SET aprov_entrega_status = 'aguardando_aprovador',
              aprov_entrega_liberada = 0,
+             aprov_entrega_adiado_ate_ms = NULL,
              aprov_entrega_horario_solicitado = ?,
              aprov_entrega_solicitante_id = ?,
              aprov_entrega_solicitante_nome = ?,
@@ -55841,11 +56119,23 @@ app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, as
       });
     }
 
+    const syncSolic = await sincronizarAprovacaoComercialDaProposta(proposalId, {
+      usuario: perm.autorNome,
+      foto_url: perm.autorFotoUrl,
+      departamento: 'Comercial',
+      acao: ehNovaObservacao ? 'Nova Observação do Solicitante (Novo SLA 15 min)' : 'Solicitação de Aprovação de Entrega (SLA 15 min)',
+      detalhe: atuAud,
+      comentario: observacao ? `${observacao} (Horário: ${horarioPeriodo})` : `Solicitação de entrega para ${fmtIso(dataPropRef)} (${horarioPeriodo})`,
+      reiniciar_sla: true
+    }).catch(() => null);
+
     res.json({
       success: true,
       aprov_entrega_status: 'aguardando_aprovador',
       aprov_entrega_liberada: 0,
-      aprov_entrega_horario_solicitado: horarioPeriodo
+      aprov_entrega_horario_solicitado: horarioPeriodo,
+      numero_aprovacao: syncSolic ? syncSolic.numero_aprovacao : (row.numero_aprovacao || null),
+      aprovacao_id: syncSolic ? syncSolic.id : (row.aprovacao_id || null)
     });
   } catch (err) {
     console.error('[PROPOSTAS] Erro em POST /api/propostas/:id/aprovacao-entrega/solicitar:', err);
@@ -55898,6 +56188,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       db.run(
         `UPDATE propostas
          SET aprov_entrega_status = 'aguardando_solicitante',
+             aprov_entrega_adiado_ate_ms = NULL,
              aprov_entrega_resultado = ?,
              aprov_entrega_liberada = ?,
              aprov_entrega_data_sugerida = ?,
@@ -55978,12 +56269,22 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       );
     }
 
+    const syncResp = await sincronizarAprovacaoComercialDaProposta(proposalId, {
+      usuario: perm.autorNome,
+      foto_url: perm.autorFotoUrl,
+      departamento: 'Logística',
+      acao: 'Resposta da Aprovação de Entrega',
+      detalhe: atuAud,
+      comentario: atuAud
+    }).catch(() => null);
+
     res.json({
       success: true,
       aprov_entrega_status: 'aguardando_solicitante',
       aprov_entrega_resultado: resultado,
       aprov_entrega_liberada: liberadaImediato,
-      aprov_entrega_data_sugerida: dataSugerida
+      aprov_entrega_data_sugerida: dataSugerida,
+      numero_aprovacao: syncResp ? syncResp.numero_aprovacao : (row.numero_aprovacao || null)
     });
   } catch (err) {
     console.error('[PROPOSTAS] Erro em POST /api/propostas/:id/aprovacao-entrega/responder:', err);
@@ -56039,6 +56340,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
                periodo_fim = ?,
                aprov_entrega_status = 'encerrada_aprovada',
                aprov_entrega_liberada = 1,
+               aprov_entrega_adiado_ate_ms = NULL,
                atualizado_em = ?
            WHERE id = ?`,
           [novaData, novoFim || novaData, agoraBr, proposalId],
@@ -56081,6 +56383,15 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
         () => {}
       );
 
+      await sincronizarAprovacaoComercialDaProposta(proposalId, {
+        usuario: perm.autorNome,
+        foto_url: perm.autorFotoUrl,
+        departamento: 'Comercial',
+        acao: 'Nova Data Aceita — Aprovado',
+        detalhe: `Data sugerida (${fmtIso(novaData)}) aceita e aplicada na proposta.`,
+        comentario: `Data sugerida (${fmtIso(novaData)}) aceita e aplicada no Período Início da proposta.`
+      }).catch(() => null);
+
       return res.json({
         success: true,
         aprov_entrega_status: 'encerrada_aprovada',
@@ -56098,6 +56409,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
       db.run(
         `UPDATE propostas
          SET aprov_entrega_status = ?,
+             aprov_entrega_adiado_ate_ms = NULL,
              atualizado_em = ?
          WHERE id = ?`,
         [novoStatus, agoraBr, proposalId],
@@ -56142,6 +56454,15 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
       () => {}
     );
 
+    await sincronizarAprovacaoComercialDaProposta(proposalId, {
+      usuario: perm.autorNome,
+      foto_url: perm.autorFotoUrl,
+      departamento: 'Comercial',
+      acao: jaLiberada ? 'Retorno Confirmado (Aprovado)' : 'Retorno Encerrado (Reprovado)',
+      detalhe: jaLiberada ? 'Retorno confirmado como OK (entrega aprovada).' : 'Retorno encerrado como OK (entrega não aprovada).',
+      comentario: jaLiberada ? 'Retorno confirmado como OK (entrega aprovada).' : 'Retorno encerrado como OK (entrega permanece não aprovada).'
+    }).catch(() => null);
+
     return res.json({
       success: true,
       aprov_entrega_status: novoStatus,
@@ -56150,6 +56471,95 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
   } catch (err) {
     console.error('[PROPOSTAS] Erro em POST /api/propostas/:id/aprovacao-entrega/retorno-solicitante:', err);
     res.status(500).json({ error: err.message || 'Erro ao processar retorno da aprovação de entrega.' });
+  }
+});
+
+// POST /api/propostas/:id/aprovacao-entrega/enviado-cliente - Pausa a pendência na barra superior por 2 horas enquanto aguarda retorno do cliente
+app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateToken, async (req, res) => {
+  try {
+    const proposalId = Number(req.params.id);
+    if (!proposalId) return res.status(400).json({ error: 'ID da proposta inválido.' });
+
+    const row = await new Promise((resolve, reject) => {
+      db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
+    });
+    if (!row) return res.status(404).json({ error: 'Proposta não encontrada.' });
+    if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
+      return res.status(400).json({ error: 'Esta funcionalidade é exclusiva da tela Propostas.' });
+    }
+
+    const perm = await resolverContextoAprovacaoEntrega(req, row);
+    if (!perm.pode_agir_solicitante) {
+      return res.status(403).json({ error: 'Sem permissão para marcar esta solicitação como enviada ao cliente.' });
+    }
+
+    const agoraMs = Date.now();
+    const adiadoAteMs = agoraMs + (2 * 60 * 60 * 1000); // 2 horas
+    const agoraBr = new Date(agoraMs - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+    const ateBr = new Date(adiadoAteMs - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 16);
+    const horaAteBr = ateBr.slice(11, 16);
+    const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
+    const horarioRef = row.aprov_entrega_horario_resposta || row.aprov_entrega_horario_solicitado || null;
+    const obsTexto = `Retorno enviado para o cliente — pendência pausada por 2 horas (volta às ${horaAteBr}).`;
+
+    await new Promise((resolve, reject) => {
+      db.run(
+        `UPDATE propostas
+         SET aprov_entrega_adiado_ate_ms = ?,
+             aprov_entrega_enviado_cliente_em = ?,
+             atualizado_em = ?
+         WHERE id = ?`,
+        [adiadoAteMs, agoraBr, agoraBr, proposalId],
+        (err) => err ? reject(err) : resolve()
+      );
+    });
+
+    await new Promise((resolve, reject) => {
+      db.run(
+        `INSERT INTO propostas_aprovacao_entrega_eventos (
+          proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
+          resultado, data_proposta_ref, data_sugerida, horario_periodo, observacao, criado_em
+        ) VALUES (?, 'enviado_cliente', ?, ?, ?, NULL, ?, NULL, ?, ?, ?)`,
+        [
+          proposalId,
+          perm.myUserId,
+          perm.autorNome,
+          perm.autorFotoUrl,
+          dataPropRef,
+          horarioRef,
+          obsTexto,
+          agoraBr
+        ],
+        (err) => err ? reject(err) : resolve()
+      );
+    });
+
+    const snapLog = JSON.stringify({ _origem_log: 'aprovacao_entrega', proposta_id: proposalId, tipo_evento: 'enviado_cliente', adiado_ate_ms: adiadoAteMs });
+    db.run(
+      `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+       VALUES (?, 'Proposta', 'Aprovação de Entrega (Enviado ao Cliente)', 'Aguardando ação do solicitante', ?, ?, ?)`,
+      [perm.autorNome, obsTexto, proposalId, snapLog],
+      () => {}
+    );
+
+    await sincronizarAprovacaoComercialDaProposta(proposalId, {
+      usuario: perm.autorNome,
+      foto_url: perm.autorFotoUrl,
+      departamento: 'Comercial',
+      acao: 'Enviado para o Cliente (Pausa 2h)',
+      detalhe: obsTexto,
+      comentario: obsTexto
+    }).catch(() => null);
+
+    return res.json({
+      success: true,
+      adiado_ate_ms: adiadoAteMs,
+      hora_retorno_br: horaAteBr,
+      enviado_cliente_em: agoraBr
+    });
+  } catch (err) {
+    console.error('[PROPOSTAS] Erro em POST /api/propostas/:id/aprovacao-entrega/enviado-cliente:', err);
+    res.status(500).json({ error: err.message || 'Erro ao marcar como enviado para o cliente.' });
   }
 });
 
