@@ -574,44 +574,44 @@
                 onmouseout="this.style.transform=''; this.style.boxShadow='0 2px 6px rgba(15,23,42,0.05)';">
 
                 <!-- Cabeçalho do Card -->
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
-                    <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                        <span style="background:#ea580c; color:#ffffff; font-weight:800; font-size:0.72rem; padding:2px 8px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; flex-wrap:nowrap; width:100%;">
+                    <div style="display:inline-flex; align-items:center; gap:5px; flex-wrap:nowrap; min-width:0;">
+                        <span style="background:#ea580c; color:#ffffff; font-weight:800; font-size:0.68rem; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:3px; white-space:nowrap; flex-shrink:0;">
                             <i class="ph ph-seal-check"></i> Aprovação Nº ${esc(numAprv)}
                         </span>
-                        ${ehUrgente ? `
-                            <span style="background:#fef2f2; color:#dc2626; border:1px solid #fca5a5; font-weight:800; font-size:0.68rem; padding:1px 7px; border-radius:999px; display:inline-flex; align-items:center; gap:3px;">
-                                <i class="ph ph-warning-circle"></i> URGENTE
-                            </span>
-                        ` : ''}
-                    </div>
-
-                    <div style="display:inline-flex; align-items:center; gap:4px;">
                         ${propId ? `
                             <button type="button"
                                 onclick="event.stopPropagation(); if(typeof window.abrirPropostaDiretoId === 'function') window.abrirPropostaDiretoId(${propId});"
                                 title="Abrir Proposta Nº ${esc(propCod)}"
-                                style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:2px 8px; border-radius:5px; font-size:0.7rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:3px;">
+                                style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:2px 7px; border-radius:5px; font-size:0.68rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:3px; white-space:nowrap; flex-shrink:0;">
                                 <i class="ph ph-file-text"></i> Proposta Nº ${esc(propCod)}
                             </button>
                         ` : `
                             <button type="button"
                                 onclick="event.stopPropagation(); window._comercialAprovacao.abrirModalVincularProposta(${Number(a.id)});"
                                 title="Vincular esta aprovação a uma proposta"
-                                style="background:#fff7ed; color:#ea580c; border:1px dashed #fdba74; padding:2px 8px; border-radius:5px; font-size:0.69rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:3px;">
+                                style="background:#fff7ed; color:#ea580c; border:1px dashed #fdba74; padding:2px 7px; border-radius:5px; font-size:0.67rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:3px; white-space:nowrap; flex-shrink:0;">
                                 <i class="ph ph-link"></i> Vincular Proposta
                             </button>
                         `}
-                        ${podeExcluir ? `
-                            <button type="button"
-                                onclick="event.stopPropagation(); window._comercialAprovacao.excluirAprovacao(${Number(a.id)});"
-                                title="Excluir Aprovação Nº ${esc(numAprv)}"
-                                style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; width:22px; height:22px; border-radius:5px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
-                                <i class="ph ph-trash" style="font-size:0.8rem;"></i>
-                            </button>
-                        ` : ''}
                     </div>
+
+                    ${podeExcluir ? `
+                        <button type="button"
+                            onclick="event.stopPropagation(); window._comercialAprovacao.excluirAprovacao(${Number(a.id)});"
+                            title="Excluir Aprovação Nº ${esc(numAprv)}"
+                            style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; width:21px; height:21px; border-radius:5px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+                            <i class="ph ph-trash" style="font-size:0.78rem;"></i>
+                        </button>
+                    ` : ''}
                 </div>
+                ${ehUrgente ? `
+                    <div>
+                        <span style="background:#fef2f2; color:#dc2626; border:1px solid #fca5a5; font-weight:800; font-size:0.67rem; padding:1px 7px; border-radius:999px; display:inline-flex; align-items:center; gap:3px;">
+                            <i class="ph ph-warning-circle"></i> URGENTE
+                        </span>
+                    </div>
+                ` : ''}
 
                 <!-- Nome do Cliente -->
                 <div style="font-size:0.82rem; font-weight:800; color:#0f172a; line-height:1.28;">

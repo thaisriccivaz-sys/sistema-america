@@ -50628,7 +50628,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           const numAprovBadgeTxt = p.numero_aprovacao ? `Aprovação Nº ${String(p.numero_aprovacao).trim().padStart(2, '0')} · ` : '';
           if (stAprovEnt === 'aguardando_aprovador') {
             const respQuadroAprov = obterPrimeiroResponsavelQuadro('aprovacao_tela_propostas', 'Aprovação de Entrega', ['logistica', 'comercial']);
-            const respSolic = resolverRespComercial(p.atendente || p.aprov_entrega_solicitante_nome || p.criado_por);
+            const respSolic = resolverRespComercial(p.atendente || p.criado_por || p.aprov_entrega_solicitante_nome);
             const iniTxt = p.periodo_inicio ? `Data entrega: ${fmtIsoBr(p.periodo_inicio)}` : 'Data a confirmar';
             const horTxt = p.aprov_entrega_horario_solicitado ? ` · Horário: ${p.aprov_entrega_horario_solicitado}` : '';
             const obsTxt = p.aprov_entrega_ultima_obs ? ` · Obs: ${String(p.aprov_entrega_ultima_obs).slice(0, 90)}` : '';
@@ -50658,7 +50658,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
             if (adiadoClienteAteMs > agoraEpochMs) {
               continue;
             }
-            const respSolic = resolverRespComercial(p.atendente || p.aprov_entrega_solicitante_nome || p.criado_por);
+            const respSolic = resolverRespComercial(p.atendente || p.criado_por || p.aprov_entrega_solicitante_nome);
             const souSolicitante = Boolean(
               (myUserId && Number(p.aprov_entrega_solicitante_id || 0) === Number(myUserId)) ||
               (p.aprov_entrega_solicitante_nome && (
@@ -53218,7 +53218,7 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
                  ELSE p.codigo
             END AS prop_codigo_real,
             p.origem_tela AS prop_origem_tela,
-            p.atendente AS prop_atendente_real,
+            COALESCE(NULLIF(TRIM(p.atendente), ''), NULLIF(TRIM(p.criado_por), '')) AS prop_atendente_real,
             p.aprov_entrega_status AS prop_aprov_entrega_status,
             p.contrato AS prop_contrato_real,
             p.fase_negociacao AS prop_fase_real,
@@ -53231,48 +53231,93 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
       if (err) return res.status(500).json({ error: err.message });
       const lista = Array.isArray(rows) ? rows : [];
       if (!lista.length) return res.json([]);
-      db.all('SELECT id, nome_completo, email, email_corporativo, departamento, cargo, foto_base64, foto_path FROM colaboradores', [], (errC, colabs) => {
-        db.all('SELECT nome_razao_social, nome_fantasia, grupo_clientes FROM clientes', [], (errCli, clientesRows) => {
-          const listaColabs = Array.isArray(colabs) ? colabs : [];
-          const listaClis = Array.isArray(clientesRows) ? clientesRows : [];
-          const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      db.all('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, foto_base64, foto_path FROM colaboradores', [], (errC, colabs) => {
+        db.all('SELECT id, username, nome, email, colaborador_id FROM usuarios', [], (errU, usuariosRows) => {
+          db.all('SELECT nome_razao_social, nome_fantasia, grupo_clientes FROM clientes', [], (errCli, clientesRows) => {
+            const listaColabs = Array.isArray(colabs) ? colabs : [];
+            const listaUsuarios = Array.isArray(usuariosRows) ? usuariosRows : [];
+            const listaClis = Array.isArray(clientesRows) ? clientesRows : [];
+            const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            const normEsp = (s) => norm(s).replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-          const enriquecidos = lista.map(item => {
-            const atendenteProp = String(item.prop_atendente_real || '').trim();
-            const autorRaw = atendenteProp || String(item.criado_por || '').trim();
-            const autorNorm = norm(autorRaw).replace(/[._-]+/g, ' ').trim();
-            const mudouPorAtendenteProp = Boolean(atendenteProp && norm(atendenteProp) !== norm(item.criado_por || ''));
-            let colab = (!mudouPorAtendenteProp && item.criado_por_colaborador_id)
-              ? listaColabs.find(c => Number(c.id) === Number(item.criado_por_colaborador_id))
-              : null;
-            if (!colab && autorNorm) {
-              colab = listaColabs.find(c => norm(c.nome_completo) === autorNorm)
-                || listaColabs.find(c => {
-                  const nC = norm(c.nome_completo);
-                  return nC && (nC.includes(autorNorm) || autorNorm.includes(nC));
-                })
-                || null;
-            }
-            const temFoto = Boolean(colab && ((colab.foto_base64 && String(colab.foto_base64).trim().length > 20) || (colab.foto_path && String(colab.foto_path).trim())));
-            const fotoUrl = (colab && colab.id && temFoto)
-              ? `/api/colaboradores/foto/${colab.id}`
-              : (mudouPorAtendenteProp ? '' : (item.criado_por_foto_url || ''));
-            const nomeAtendente = (colab && colab.nome_completo) ? String(colab.nome_completo).trim() : (autorRaw || 'Colaborador');
-
-            const cliLimpoNorm = norm(String(item.cliente_nome || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
-            const cliMatch = cliLimpoNorm
-              ? listaClis.find(cl => norm(cl.nome_razao_social) === cliLimpoNorm || norm(cl.nome_fantasia) === cliLimpoNorm)
-              : null;
-
-            return {
-              ...item,
-              criado_por: nomeAtendente,
-              criado_por_foto_url: fotoUrl,
-              criado_por_colaborador_id: colab ? Number(colab.id) : (item.criado_por_colaborador_id || null),
-              cliente_grupo: (cliMatch && cliMatch.grupo_clientes) ? cliMatch.grupo_clientes : ''
+            const resolverColabPorIdent = (rawVal) => {
+              const rawTrim = String(rawVal || '').trim();
+              if (!rawTrim) return { colab: null, uMatch: null };
+              const kNorm = norm(rawTrim);
+              const kEsp = normEsp(rawTrim);
+              const partes = kEsp.split(' ').filter(w => w.length >= 2);
+              const uMatch = listaUsuarios.find(u =>
+                norm(u.username) === kNorm ||
+                normEsp(u.username) === kEsp ||
+                normEsp(u.nome) === kEsp ||
+                (u.email && norm(u.email) === kNorm)
+              ) || null;
+              let colab = null;
+              if (uMatch && uMatch.colaborador_id) {
+                colab = listaColabs.find(c => Number(c.id) === Number(uMatch.colaborador_id)) || null;
+              }
+              if (!colab && uMatch && uMatch.email) {
+                const emU = norm(uMatch.email);
+                colab = listaColabs.find(c => norm(c.email_corporativo) === emU || norm(c.email) === emU) || null;
+              }
+              if (!colab) {
+                colab = listaColabs.find(c =>
+                  normEsp(c.nome_completo) === kEsp ||
+                  (c.email_corporativo && norm(c.email_corporativo) === kNorm) ||
+                  (c.email && norm(c.email) === kNorm)
+                ) || null;
+              }
+              if (!colab && partes.length >= 2) {
+                colab = listaColabs.find(c => {
+                  const pCol = normEsp(c.nome_completo).split(' ').filter(w => w.length >= 2);
+                  return partes.every(w => pCol.includes(w));
+                }) || null;
+              }
+              if (!colab && kEsp) {
+                colab = listaColabs.find(c => {
+                  const nC = normEsp(c.nome_completo);
+                  return nC && (nC.includes(kEsp) || kEsp.includes(nC));
+                }) || null;
+              }
+              return { colab, uMatch };
             };
+
+            const enriquecidos = lista.map(item => {
+              const atendenteProp = String(item.prop_atendente_real || '').trim();
+              const autorRaw = atendenteProp || String(item.criado_por || '').trim();
+              const mudouPorAtendenteProp = Boolean(atendenteProp && normEsp(atendenteProp) !== normEsp(item.criado_por || ''));
+              let colab = (!mudouPorAtendenteProp && item.criado_por_colaborador_id)
+                ? listaColabs.find(c => Number(c.id) === Number(item.criado_por_colaborador_id))
+                : null;
+              let uMatch = null;
+              if (!colab && autorRaw) {
+                const resId = resolverColabPorIdent(autorRaw);
+                colab = resId.colab;
+                uMatch = resId.uMatch;
+              }
+              const temFoto = Boolean(colab && ((colab.foto_base64 && String(colab.foto_base64).trim().length > 20) || (colab.foto_path && String(colab.foto_path).trim())));
+              const fotoUrl = (colab && colab.id && temFoto)
+                ? `/api/colaboradores/foto/${colab.id}`
+                : (mudouPorAtendenteProp ? '' : (item.criado_por_foto_url || ''));
+              const nomeAtendente = (colab && colab.nome_completo)
+                ? String(colab.nome_completo).trim()
+                : ((uMatch && uMatch.nome && !String(uMatch.nome).includes('.')) ? String(uMatch.nome).trim() : (autorRaw || 'Colaborador'));
+
+              const cliLimpoNorm = norm(String(item.cliente_nome || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
+              const cliMatch = cliLimpoNorm
+                ? listaClis.find(cl => norm(cl.nome_razao_social) === cliLimpoNorm || norm(cl.nome_fantasia) === cliLimpoNorm)
+                : null;
+
+              return {
+                ...item,
+                criado_por: nomeAtendente,
+                criado_por_foto_url: fotoUrl,
+                criado_por_colaborador_id: colab ? Number(colab.id) : (mudouPorAtendenteProp ? null : (item.criado_por_colaborador_id || null)),
+                cliente_grupo: (cliMatch && cliMatch.grupo_clientes) ? cliMatch.grupo_clientes : ''
+              };
+            });
+            res.json(enriquecidos);
           });
-          res.json(enriquecidos);
         });
       });
     }
@@ -55283,9 +55328,14 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
             (houveAlteracaoNaProposta && eraOuEstaEnviada && !isAgoraAprovada)
           ) {
             global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, 'Envio da proposta para assinatura do cliente').catch(() => {});
+          } else if ((oldRow.aprovacao_id || oldRow.aprov_entrega_status) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+            sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
           }
         }
       } else {
+        if (oldRow.aprovacao_id && d.atendente) {
+          db.run('UPDATE comercial_aprovacoes SET criado_por = ?, atualizado_em = ? WHERE id = ?', [String(d.atendente).trim(), agora, Number(oldRow.aprovacao_id)]);
+        }
         sincronizarContratoDaProposta(proposalId);
       }
       res.json({ success: true, contrato: contratoFinal, situacao_contrato: sitContratoFinal, origem_tela: ehOrigemPropostasPlural ? 'propostas' : 'proposta' });
@@ -55488,18 +55538,35 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
     (stEnt === 'aguardando_aprovador' && row.aprov_entrega_ultima_obs) ? `Obs. solicitação: ${row.aprov_entrega_ultima_obs}` : ''
   ].filter(Boolean).join(' | ');
 
-  const autorCriacao = String(row.atendente || row.aprov_entrega_solicitante_nome || row.criado_por || (opcoes && opcoes.usuario) || 'Comercial').trim();
+  const autorBruto = String(row.atendente || row.criado_por || row.aprov_entrega_solicitante_nome || (opcoes && opcoes.usuario) || 'Comercial').trim();
+  let autorCriacao = autorBruto;
   let colabAtendId = null;
   let colabAtendFoto = '';
-  if (autorCriacao) {
-    const colabRow = await dbGetLoc(
+  if (autorBruto) {
+    let colabRow = await dbGetLoc(
       '/* INCLUIR_SERVICO */ SELECT id, nome_completo, foto_base64, foto_path FROM colaboradores WHERE UPPER(TRIM(nome_completo)) = UPPER(TRIM(?)) LIMIT 1',
-      [autorCriacao]
+      [autorBruto]
     );
+    if (!colabRow) {
+      colabRow = await dbGetLoc(
+        `/* INCLUIR_SERVICO */ SELECT c.id, c.nome_completo, c.foto_base64, c.foto_path
+         FROM usuarios u
+         JOIN colaboradores c ON c.id = u.colaborador_id
+         WHERE UPPER(TRIM(COALESCE(u.username, ''))) = UPPER(TRIM(?))
+            OR UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?))
+            OR UPPER(TRIM(COALESCE(u.email, ''))) = UPPER(TRIM(?))
+         LIMIT 1`,
+        [autorBruto, autorBruto, autorBruto]
+      );
+    }
     if (colabRow && colabRow.id) {
       colabAtendId = Number(colabRow.id);
+      if (colabRow.nome_completo) autorCriacao = String(colabRow.nome_completo).trim();
       const temFoto = Boolean((colabRow.foto_base64 && String(colabRow.foto_base64).trim().length > 20) || (colabRow.foto_path && String(colabRow.foto_path).trim()));
       if (temFoto) colabAtendFoto = `/api/colaboradores/foto/${colabRow.id}`;
+      if (!String(row.atendente || '').trim() && autorCriacao) {
+        await dbRunLoc("UPDATE propostas SET atendente = ? WHERE id = ? AND (atendente IS NULL OR TRIM(atendente) = '')", [autorCriacao, pid]).catch(() => {});
+      }
     }
   }
 
