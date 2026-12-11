@@ -647,7 +647,7 @@
                     <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:2px;">
                         ${equips.slice(0, 4).map(eq => `
                             <span style="background:#eef2ff; color:#3730a3; border:1px solid #c7d2fe; font-size:0.68rem; font-weight:700; padding:2px 6px; border-radius:5px;">
-                                ${eq.qtd}x ${esc(eq.nome)}${eq.qtd_manutencao > 0 ? ` • ${eq.qtd_manutencao}x manut.` : ''}
+                                ${eq.qtd} ${esc(eq.nome)}${eq.qtd_manutencao > 0 ? ` ${eq.qtd_manutencao}x manut.` : ''}
                             </span>
                         `).join('')}
                         ${equips.length > 4 ? `<span style="font-size:0.68rem; color:#64748b; font-weight:700;">+${equips.length - 4} item(ns)</span>` : ''}
@@ -727,10 +727,10 @@
                 <div style="display:grid; grid-template-columns:repeat(4, minmax(240px, 1fr)); gap:0.75rem; overflow-x:auto; padding-bottom:0.5rem; align-items:start;">
                     ${COLUNAS_KANBAN.map(col => {
                         const cardsCol = filtradas.filter(a => normalizarColuna(a.coluna) === col.key);
-                        const permiteDrop = (col.key === 'Aprovado' || col.key === 'Reprovado');
+                        const permiteDropBase = (col.key === 'Aprovado' || col.key === 'Reprovado');
                         return `
                             <div class="caprv-coluna"
-                                ondragover="event.preventDefault(); this.style.outline='2px dashed ${permiteDrop ? col.cor : '#94a3b8'}';"
+                                ondragover="event.preventDefault(); this.style.outline='2px dashed ' + ((${permiteDropBase ? 'true' : 'false'} || (window._comercialAprovacao && window._comercialAprovacao.ehAdminLivre && window._comercialAprovacao.ehAdminLivre())) ? '${col.cor}' : '#94a3b8');"
                                 ondragleave="this.style.outline='';"
                                 ondrop="this.style.outline=''; window._comercialAprovacao.onDropColuna(event, '${esc(col.key)}')"
                                 style="background:${col.bg}; border:1px solid ${col.border}; border-radius:12px; display:flex; flex-direction:column; min-height:70vh; max-height:calc(100vh - 180px);">
@@ -1789,6 +1789,10 @@
             renderKanbanBoard();
         },
 
+        ehAdminLivre() {
+            return ehUsuarioThaisRicci();
+        },
+
         onDragStart(event, id) {
             state.draggingId = Number(id);
             if (event.dataTransfer) {
@@ -1808,8 +1812,8 @@
             const aprv = (state.aprovacoes || []).find(x => Number(x.id) === Number(id));
             if (!aprv || normalizarColuna(aprv.coluna) === novaColuna) return;
 
-            // Regra obrigatória: passar para a coluna de Respondida e de Solicitação não deve ser possível arrastando o Kanban, apenas pelo campo de Comentários
-            if (novaColuna === 'Solicitação' || novaColuna === 'Respondida') {
+            // Regra obrigatória: para usuário comum, passar para Respondida ou Solicitação não é permitido arrastando o Kanban (apenas na visualização Administrador de thais.ricci é livre)
+            if (!ehUsuarioThaisRicci() && (novaColuna === 'Solicitação' || novaColuna === 'Respondida')) {
                 Swal.fire({
                     icon: 'info',
                     title: 'Movimentação via Comentários',
@@ -1830,11 +1834,14 @@
                 });
                 const res = await r.json();
                 if (r.ok && res.success) {
-                    aprv.coluna = novaColuna;
-                    if (res.aprovacao && res.aprovacao.historico_json) {
-                        aprv.historico_json = res.aprovacao.historico_json;
+                    if (res.aprovacao && typeof res.aprovacao === 'object') {
+                        Object.assign(aprv, res.aprovacao);
                     }
+                    aprv.coluna = novaColuna;
                     renderKanbanBoard();
+                    if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                        window.atualizarBarraPendenciasUnificada();
+                    }
                     if (typeof mostrarToastSucesso === 'function') {
                         mostrarToastSucesso(`Aprovação Nº ${aprv.numero_aprovacao} movida para "${novaColuna}"!`);
                     }

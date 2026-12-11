@@ -50628,7 +50628,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           const numAprovBadgeTxt = p.numero_aprovacao ? `Aprovação Nº ${String(p.numero_aprovacao).trim().padStart(2, '0')} · ` : '';
           if (stAprovEnt === 'aguardando_aprovador') {
             const respQuadroAprov = obterPrimeiroResponsavelQuadro('aprovacao_tela_propostas', 'Aprovação de Entrega', ['logistica', 'comercial']);
-            const respSolic = resolverRespComercial(p.aprov_entrega_solicitante_nome || p.atendente || p.criado_por);
+            const respSolic = resolverRespComercial(p.atendente || p.aprov_entrega_solicitante_nome || p.criado_por);
             const iniTxt = p.periodo_inicio ? `Data entrega: ${fmtIsoBr(p.periodo_inicio)}` : 'Data a confirmar';
             const horTxt = p.aprov_entrega_horario_solicitado ? ` · Horário: ${p.aprov_entrega_horario_solicitado}` : '';
             const obsTxt = p.aprov_entrega_ultima_obs ? ` · Obs: ${String(p.aprov_entrega_ultima_obs).slice(0, 90)}` : '';
@@ -50658,7 +50658,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
             if (adiadoClienteAteMs > agoraEpochMs) {
               continue;
             }
-            const respSolic = resolverRespComercial(p.aprov_entrega_solicitante_nome || p.atendente || p.criado_por);
+            const respSolic = resolverRespComercial(p.atendente || p.aprov_entrega_solicitante_nome || p.criado_por);
             const souSolicitante = Boolean(
               (myUserId && Number(p.aprov_entrega_solicitante_id || 0) === Number(myUserId)) ||
               (p.aprov_entrega_solicitante_nome && (
@@ -53214,6 +53214,7 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
                  ELSE p.codigo
             END AS prop_codigo_real,
             p.origem_tela AS prop_origem_tela,
+            p.atendente AS prop_atendente_real,
             p.aprov_entrega_status AS prop_aprov_entrega_status,
             p.contrato AS prop_contrato_real,
             p.fase_negociacao AS prop_fase_real,
@@ -53233,9 +53234,11 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
           const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
           const enriquecidos = lista.map(item => {
-            const autorRaw = String(item.criado_por || '').trim();
+            const atendenteProp = String(item.prop_atendente_real || '').trim();
+            const autorRaw = atendenteProp || String(item.criado_por || '').trim();
             const autorNorm = norm(autorRaw).replace(/[._-]+/g, ' ').trim();
-            let colab = item.criado_por_colaborador_id
+            const mudouPorAtendenteProp = Boolean(atendenteProp && norm(atendenteProp) !== norm(item.criado_por || ''));
+            let colab = (!mudouPorAtendenteProp && item.criado_por_colaborador_id)
               ? listaColabs.find(c => Number(c.id) === Number(item.criado_por_colaborador_id))
               : null;
             if (!colab && autorNorm) {
@@ -53249,7 +53252,7 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
             const temFoto = Boolean(colab && ((colab.foto_base64 && String(colab.foto_base64).trim().length > 20) || (colab.foto_path && String(colab.foto_path).trim())));
             const fotoUrl = (colab && colab.id && temFoto)
               ? `/api/colaboradores/foto/${colab.id}`
-              : (item.criado_por_foto_url || '');
+              : (mudouPorAtendenteProp ? '' : (item.criado_por_foto_url || ''));
             const nomeAtendente = (colab && colab.nome_completo) ? String(colab.nome_completo).trim() : (autorRaw || 'Colaborador');
 
             const cliLimpoNorm = norm(String(item.cliente_nome || '').replace(/^[💎🥇🥈🥉]\s*/, ''));
@@ -53277,11 +53280,25 @@ app.post('/api/comercial/aprovacoes', authenticateToken, async (req, res) => {
   try {
     const b = req.body || {};
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
-    const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
-    const colabIdAutor = (ctxUser && ctxUser.colaborador_id) ? Number(ctxUser.colaborador_id) : null;
+    let autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
+    let colabIdAutor = (ctxUser && ctxUser.colaborador_id) ? Number(ctxUser.colaborador_id) : null;
     const agora = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
 
     const propId = b.proposta_id ? Number(b.proposta_id) : null;
+    if (propId) {
+      const propAtendRow = await new Promise((resolve) => {
+        db.get('SELECT atendente FROM propostas WHERE id = ?', [propId], (e, r) => resolve(e ? null : r));
+      });
+      const atendProp = String(propAtendRow?.atendente || '').trim();
+      if (atendProp) {
+        autor = atendProp;
+        const colAtend = await new Promise((resolve) => {
+          db.get('/* INCLUIR_SERVICO */ SELECT id, nome_completo FROM colaboradores WHERE UPPER(TRIM(nome_completo)) = UPPER(TRIM(?)) LIMIT 1', [atendProp], (e, r) => resolve(e ? null : r));
+        });
+        colabIdAutor = (colAtend && colAtend.id) ? Number(colAtend.id) : null;
+        if (colAtend && colAtend.nome_completo) autor = String(colAtend.nome_completo).trim();
+      }
+    }
     const propCodigo = String(b.proposta_codigo || '').trim();
     const tipoProposta = String(b.tipo_proposta || 'OBRA MENSAL').trim();
     const aindaNaoCliente = (Number(b.ainda_nao_e_cliente) === 1 || b.ainda_nao_e_cliente === true) ? 1 : 0;
@@ -53411,6 +53428,7 @@ app.put('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) => 
     if (!id) return res.status(400).json({ error: 'ID inválido.' });
     const b = req.body || {};
     const ctxUser = await resolverContextoUsuarioComercial(req.user);
+    const ehAdminLivre = Boolean(ctxUser && ctxUser.is_thais && !req.user?._simulando_usuario_normal);
     const autor = (ctxUser && ctxUser.nome_colaborador) || req.user?.nome || req.user?.username || 'Usuário';
     const agora = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
     const agoraMs = Date.now();
@@ -53458,11 +53476,15 @@ app.put('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) => 
         slaInicioEm = agora;
         slaInicioMs = agoraMs;
       } else if (!dadosSolicitacaoMudaram && b.coluna !== undefined && coluna !== colAnterior) {
-        // Regra obrigatória: passar para a coluna de Respondida ou Solicitação não deve ser possível arrastando o Kanban
-        if (coluna === 'Solicitação' || coluna === 'Respondida') {
+        // Regra obrigatória: para usuário comum, passar para Respondida ou Solicitação não é permitido arrastando o Kanban (livre apenas no modo Administrador de thais.ricci)
+        if (!ehAdminLivre && (coluna === 'Solicitação' || coluna === 'Respondida')) {
           return res.status(400).json({
             error: `A movimentação para a coluna "${coluna}" não pode ser feita arrastando o Kanban — ela ocorre automaticamente através do campo de Comentários.`
           });
+        }
+        if (coluna === 'Solicitação') {
+          slaInicioEm = agora;
+          slaInicioMs = agoraMs;
         }
       }
 
@@ -53538,6 +53560,30 @@ app.put('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) => 
           if (errUp) return res.status(500).json({ error: errUp.message });
           if (propId) {
             db.run('UPDATE propostas SET aprovacao_id = ?, numero_aprovacao = ? WHERE id = ?', [id, row.numero_aprovacao, propId]);
+            if (coluna !== colAnterior) {
+              let novoStEnt = 'aguardando_aprovador';
+              let novaLib = 0;
+              if (coluna === 'Aprovado') {
+                novoStEnt = 'encerrada_aprovada';
+                novaLib = 1;
+              } else if (coluna === 'Reprovado') {
+                novoStEnt = 'encerrada_negada';
+                novaLib = 0;
+              } else if (coluna === 'Respondida') {
+                novoStEnt = 'aguardando_solicitante';
+                novaLib = 0;
+              }
+              db.run(
+                `UPDATE propostas
+                 SET aprov_entrega_status = ?,
+                     aprov_entrega_liberada = ?,
+                     aprov_entrega_adiado_ate_ms = NULL,
+                     atualizado_em = ?
+                 WHERE id = ?
+                   AND LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'`,
+                [novoStEnt, novaLib, agora, propId]
+              );
+            }
           }
           db.get('SELECT * FROM comercial_aprovacoes WHERE id = ?', [id], (e2, updated) => {
             res.json({ success: true, retornou_para_solicitacao: retornouParaSolicitacao, aprovacao: updated });
@@ -53727,6 +53773,9 @@ app.post('/api/comercial/aprovacoes/:id/vincular-proposta', authenticateToken, a
           });
           const novoHistJson = JSON.stringify(histArr);
 
+          const atendPropVinc = String(prop.atendente || '').trim();
+          const criadoPorVinc = atendPropVinc || aprv.criado_por || autor;
+
           db.run(
             `UPDATE comercial_aprovacoes SET
               proposta_id = ?,
@@ -53735,10 +53784,11 @@ app.post('/api/comercial/aprovacoes/:id/vincular-proposta', authenticateToken, a
               contato_nome = ?,
               endereco_instalacao = ?,
               equipamentos_json = ?,
+              criado_por = ?,
               historico_json = ?,
               atualizado_em = ?
              WHERE id = ?`,
-            [prop.id, String(prop.codigo || ''), cliNome, contNome, endInst, equipJson, novoHistJson, agora, id],
+            [prop.id, String(prop.codigo || ''), cliNome, contNome, endInst, equipJson, criadoPorVinc, novoHistJson, agora, id],
             function(errUpA) {
               if (errUpA) return res.status(500).json({ error: errUpA.message });
               db.run(
@@ -55434,7 +55484,20 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
     (stEnt === 'aguardando_aprovador' && row.aprov_entrega_ultima_obs) ? `Obs. solicitação: ${row.aprov_entrega_ultima_obs}` : ''
   ].filter(Boolean).join(' | ');
 
-  const autorCriacao = String(row.aprov_entrega_solicitante_nome || row.atendente || row.criado_por || (opcoes && opcoes.usuario) || 'Comercial').trim();
+  const autorCriacao = String(row.atendente || row.aprov_entrega_solicitante_nome || row.criado_por || (opcoes && opcoes.usuario) || 'Comercial').trim();
+  let colabAtendId = null;
+  let colabAtendFoto = '';
+  if (autorCriacao) {
+    const colabRow = await dbGetLoc(
+      '/* INCLUIR_SERVICO */ SELECT id, nome_completo, foto_base64, foto_path FROM colaboradores WHERE UPPER(TRIM(nome_completo)) = UPPER(TRIM(?)) LIMIT 1',
+      [autorCriacao]
+    );
+    if (colabRow && colabRow.id) {
+      colabAtendId = Number(colabRow.id);
+      const temFoto = Boolean((colabRow.foto_base64 && String(colabRow.foto_base64).trim().length > 20) || (colabRow.foto_path && String(colabRow.foto_path).trim()));
+      if (temFoto) colabAtendFoto = `/api/colaboradores/foto/${colabRow.id}`;
+    }
+  }
 
   let existente = await dbGetLoc('SELECT * FROM comercial_aprovacoes WHERE proposta_id = ? ORDER BY id ASC LIMIT 1', [pid]);
   if (!existente && row.aprovacao_id) {
@@ -55484,11 +55547,11 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
         cliente_nome, contato_nome, endereco_instalacao, equipamentos_json, coluna,
         urgente, observacoes, resposta_setor, criado_por, criado_por_colaborador_id, criado_por_foto_url,
         historico_json, comentarios_json, sla_inicio_em, sla_inicio_ms, criado_em, atualizado_em
-      ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         novoNum, pid, codProp, tipoProp,
         cliLimpo, contatoNome, endInst, equipsJson, colunaAlvo,
-        obsProp, respostaSetorTxt, autorCriacao, String((opcoes && opcoes.foto_url) || ''),
+        obsProp, respostaSetorTxt, autorCriacao, colabAtendId, colabAtendFoto,
         JSON.stringify(histIni), JSON.stringify(comsIni), criadoEm, slaMs, criadoEm, agoraBr
       ]
     );
@@ -55539,11 +55602,13 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
     `UPDATE comercial_aprovacoes SET
       proposta_id = ?, proposta_codigo = ?, tipo_proposta = ?, cliente_nome = ?, contato_nome = ?,
       endereco_instalacao = ?, equipamentos_json = ?, coluna = ?, observacoes = ?, resposta_setor = ?,
+      criado_por = ?, criado_por_colaborador_id = ?, criado_por_foto_url = ?,
       historico_json = ?, comentarios_json = ?, sla_inicio_em = ?, sla_inicio_ms = ?, atualizado_em = ?
      WHERE id = ?`,
     [
       pid, codProp, tipoProp, cliLimpo, contatoNome,
       endInst, equipsJson, colunaAlvo, obsProp, respostaSetorTxt || existente.resposta_setor || '',
+      autorCriacao, colabAtendId, colabAtendFoto,
       JSON.stringify(histArr), JSON.stringify(comArr), slaEm, slaMs, agoraBr,
       existente.id
     ]
@@ -55983,6 +56048,27 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
     ? `Solicitação gerada automaticamente (${motivoDisparo}).`
     : 'Solicitação gerada automaticamente ao enviar a proposta ao cliente.';
 
+  let solicAutoId = perm.myUserId;
+  let solicAutoNome = String(row.atendente || perm.autorNome || '').trim() || perm.autorNome;
+  if (row.atendente) {
+    const uAtendAuto = await new Promise((resolve) => {
+      db.get(
+        `SELECT u.id, COALESCE(c.nome_completo, u.nome) AS nome_real
+         FROM usuarios u
+         LEFT JOIN colaboradores c ON c.id = u.colaborador_id
+         WHERE COALESCE(u.ativo, 1) = 1
+           AND (UPPER(TRIM(COALESCE(c.nome_completo, ''))) = UPPER(TRIM(?)) OR UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?)))
+         LIMIT 1`,
+        [String(row.atendente), String(row.atendente)],
+        (e, r) => resolve(e ? null : r)
+      );
+    });
+    if (uAtendAuto && uAtendAuto.id) {
+      solicAutoId = Number(uAtendAuto.id);
+      if (uAtendAuto.nome_real) solicAutoNome = String(uAtendAuto.nome_real).trim();
+    }
+  }
+
   await new Promise((resolve, reject) => {
     db.run(
       `UPDATE propostas
@@ -55996,7 +56082,7 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
            aprov_entrega_ultima_obs = NULL,
            atualizado_em = ?
        WHERE id = ?`,
-      [horarioPadrao, perm.myUserId, perm.autorNome, agoraBr, agoraBr, pid],
+      [horarioPadrao, solicAutoId, solicAutoNome, agoraBr, agoraBr, pid],
       (err) => err ? reject(err) : resolve()
     );
   });
@@ -56097,8 +56183,26 @@ app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, as
     const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : 'A definir');
     const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
 
-    const solicitanteIdFinal = (ehNovaObservacao && row.aprov_entrega_solicitante_id) ? Number(row.aprov_entrega_solicitante_id) : perm.myUserId;
-    const solicitanteNomeFinal = (ehNovaObservacao && row.aprov_entrega_solicitante_nome) ? String(row.aprov_entrega_solicitante_nome) : perm.autorNome;
+    let solicitanteIdFinal = (ehNovaObservacao && row.aprov_entrega_solicitante_id) ? Number(row.aprov_entrega_solicitante_id) : perm.myUserId;
+    let solicitanteNomeFinal = String(row.atendente || ((ehNovaObservacao && row.aprov_entrega_solicitante_nome) ? row.aprov_entrega_solicitante_nome : perm.autorNome) || '').trim() || perm.autorNome;
+    if (row.atendente) {
+      const uAtendSol = await new Promise((resolve) => {
+        db.get(
+          `SELECT u.id, COALESCE(c.nome_completo, u.nome) AS nome_real
+           FROM usuarios u
+           LEFT JOIN colaboradores c ON c.id = u.colaborador_id
+           WHERE COALESCE(u.ativo, 1) = 1
+             AND (UPPER(TRIM(COALESCE(c.nome_completo, ''))) = UPPER(TRIM(?)) OR UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?)))
+           LIMIT 1`,
+          [String(row.atendente), String(row.atendente)],
+          (e, r) => resolve(e ? null : r)
+        );
+      });
+      if (uAtendSol && uAtendSol.id) {
+        solicitanteIdFinal = Number(uAtendSol.id);
+        if (uAtendSol.nome_real) solicitanteNomeFinal = String(uAtendSol.nome_real).trim();
+      }
+    }
 
     await new Promise((resolve, reject) => {
       db.run(

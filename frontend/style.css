@@ -411,10 +411,10 @@ body {
     letter-spacing: normal;
     border-left: 3px solid transparent;
 }
-.dept-submenu .nav-item[data-target="comercial-aprovacao"],
-.dept-submenu .nav-item[data-target="comercial-aprovacao"] span,
-.dept-submenu .nav-item[data-target="comercial-aprovacao"] i {
-    color: #dc2626 !important;
+/* comercial-aprovacao segue a cor padrão do menu */
+
+.dept-submenu .nav-item[data-target="comercial-aprovacao-removed"] {
+    /* padrão do menu */
 }
 
 /* ── Grupos aninhados (Financeiro > Compras > Frota): o grupo interno so abre quando ele proprio estiver .open ── */
