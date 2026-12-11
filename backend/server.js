@@ -45305,6 +45305,9 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
             [autor, String(propRow.fase_negociacao || 'Em Elaboração'), faseDestinoEnvio, proposalId, snapEnv]
           );
         }
+        if (String(propRow.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
+          await global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, acao || 'Envio da proposta ao cliente').catch(() => {});
+        }
       }
     }
 
@@ -54447,7 +54450,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     );
     if (isNovaAprovacaoTelaPropostasPlural && Number(oldRow.aprov_entrega_liberada || 0) !== 1) {
       return res.status(400).json({
-        error: 'Para aprovar pela tela Propostas é obrigatório ter uma Aprovação de Entrega liberada. Clique em "Solicitar Aprovação de Entrega" (ou aceite a nova data sugerida) antes de aprovar.'
+        error: 'Para aprovar pela tela Propostas é obrigatório ter uma Aprovação de Entrega liberada (enviada automaticamente ao enviar a proposta ao cliente).'
       });
     }
     const isReaprovacaoContrato = !ehOrigemPropostasPlural && !d.modo_contrato && !ehFluxoAssinafyPut && reqFaseAfterCheck === 'APROVADA' && oldFaseUpper !== 'APROVADA';
@@ -54987,6 +54990,14 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
             db.run("UPDATE propostas SET aprov_entrega_status = 'encerrada_aprovada' WHERE id = ?", [proposalId]);
           }
           notificarGestorComercialPropostaAprovada(proposalId, nomeAutorAcao, agora);
+        } else if (!d.acao_estornar && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
+          const reqFaseNormEnv = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+          if (
+            ['PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA'].includes(reqFaseNormEnv) ||
+            (houveAlteracaoNaProposta && eraOuEstaEnviada && !isAgoraAprovada)
+          ) {
+            global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, 'Envio da proposta para assinatura do cliente').catch(() => {});
+          }
         }
       } else {
         sincronizarContratoDaProposta(proposalId);
@@ -55432,6 +55443,117 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
     res.status(500).json({ error: err.message || 'Erro ao carregar dados da aprovação de entrega.' });
   }
 });
+
+// Disparo automático e idempotente da Solicitação de Aprovação de Entrega ao enviar a proposta ao cliente (exclusivo tela Propostas)
+global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSolicitacaoAprovacaoEntregaAutomatica(propostaId, reqUser, motivoDisparo = '') {
+  const pid = Number(propostaId);
+  if (!pid) return { disparado: false };
+
+  const row = await new Promise((resolve) => {
+    db.get('SELECT * FROM propostas WHERE id = ?', [pid], (err, r) => resolve(err ? null : r));
+  });
+  if (!row) return { disparado: false };
+  if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
+    return { disparado: false };
+  }
+
+  const faseUp = String(row.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseUp) || faseUp.includes('REPROVAD') || faseUp.includes('CANCELAD')) {
+    return { disparado: false };
+  }
+
+  const stAtual = String(row.aprov_entrega_status || '').trim().toLowerCase();
+  if (Number(row.aprov_entrega_liberada || 0) === 1 || stAtual === 'aguardando_aprovador' || stAtual === 'aguardando_solicitante') {
+    return { disparado: false };
+  }
+
+  const perm = await resolverContextoAprovacaoEntrega({ user: reqUser || {} }, row);
+  const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+  const codProp = String(row.numero_propostas_tela || row.codigo || row.id).padStart(2, '0');
+  const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : 'A definir');
+  const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
+
+  let horarioPadrao = String(row.aprov_entrega_horario_solicitado || '').trim();
+  if (!horarioPadrao) {
+    const hIni = String(row.hora_inicio || '').trim();
+    const hFim = String(row.hora_fim || '').trim();
+    if (hIni && hIni !== '00:00') {
+      horarioPadrao = `Horário Específico: ${hIni}${hFim && hFim !== '00:00' ? ' às ' + hFim : ''}`;
+    } else {
+      horarioPadrao = 'Horário Comercial';
+    }
+  }
+
+  const obsAuto = motivoDisparo
+    ? `Solicitação gerada automaticamente (${motivoDisparo}).`
+    : 'Solicitação gerada automaticamente ao enviar a proposta ao cliente.';
+
+  await new Promise((resolve, reject) => {
+    db.run(
+      `UPDATE propostas
+       SET aprov_entrega_status = 'aguardando_aprovador',
+           aprov_entrega_liberada = 0,
+           aprov_entrega_horario_solicitado = ?,
+           aprov_entrega_solicitante_id = ?,
+           aprov_entrega_solicitante_nome = ?,
+           aprov_entrega_solicitado_em = ?,
+           aprov_entrega_ultima_obs = NULL,
+           atualizado_em = ?
+       WHERE id = ?`,
+      [horarioPadrao, perm.myUserId, perm.autorNome, agoraBr, agoraBr, pid],
+      (err) => err ? reject(err) : resolve()
+    );
+  });
+
+  await new Promise((resolve, reject) => {
+    db.run(
+      `INSERT INTO propostas_aprovacao_entrega_eventos (
+        proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
+        resultado, data_proposta_ref, data_sugerida, horario_periodo, observacao, criado_em
+      ) VALUES (?, 'solicitacao', ?, ?, ?, NULL, ?, NULL, ?, ?, ?)`,
+      [pid, perm.myUserId, perm.autorNome, perm.autorFotoUrl, dataPropRef, horarioPadrao, obsAuto, agoraBr],
+      (err) => err ? reject(err) : resolve()
+    );
+  });
+
+  const snapLog = JSON.stringify({ _origem_log: 'aprovacao_entrega', proposta_id: pid, tipo_evento: 'solicitacao', automatico: true });
+  db.run(
+    `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+     VALUES (?, 'Proposta', 'Aprovação de Entrega (Solicitação Automática)', ?, ?, ?, ?)`,
+    [
+      perm.autorNome,
+      stAtual || 'Não solicitada',
+      `Solicitada automaticamente ao enviar proposta ao cliente — Entrega em ${fmtIso(dataPropRef)} (${horarioPadrao})`,
+      pid,
+      snapLog
+    ],
+    () => {}
+  );
+
+  if (Array.isArray(perm.idsQuadro) && perm.idsQuadro.length > 0) {
+    const cliLimpo = String(row.cliente_nome || 'Cliente').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+    const msgNotif = `Nova Solicitação de Aprovação de Entrega — Proposta Nº ${codProp} (${cliLimpo}) para ${fmtIso(dataPropRef)} (${horarioPadrao}) enviada por ${perm.autorNome}.`;
+    const dadosJson = JSON.stringify({
+      proposta_id: pid,
+      numero_proposta: codProp,
+      cliente_nome: cliLimpo,
+      data_entrega: fmtIso(dataPropRef),
+      horario_periodo: horarioPadrao,
+      solicitante: perm.autorNome,
+      automatico: true
+    });
+    perm.idsQuadro.forEach(uid => {
+      db.run(
+        `INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados, lida, criado_em)
+         VALUES (?, 'aprovacao_tela_propostas', ?, ?, 0, ?)`,
+        [uid, msgNotif, dadosJson, agoraBr],
+        () => {}
+      );
+    });
+  }
+
+  return { disparado: true, aprov_entrega_status: 'aguardando_aprovador' };
+};
 
 // POST /api/propostas/:id/aprovacao-entrega/solicitar - Envia solicitação inicial ou nova observação do solicitante
 app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, async (req, res) => {
@@ -57281,6 +57403,8 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
 
       if (ehContratoAssinafy) {
         sincronizarContratoDaProposta(p.id);
+      } else if (String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
+        await global.dispararSolicitacaoAprovacaoEntregaAutomatica(p.id, req.user, 'Envio da proposta para assinatura digital (Assinafy)').catch(() => {});
       }
 
       const snapEnviado = JSON.stringify(Object.assign({}, p, {

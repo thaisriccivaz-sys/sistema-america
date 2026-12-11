@@ -198,6 +198,10 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                     [nomeColab, `Link público copiado (${urlLink})`, p.id]
                 ).catch(() => {});
             }
+            let aprovEntregaAuto = null;
+            if ((!req.body || req.body.registrar_historico !== false) && String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
+                aprovEntregaAuto = await global.dispararSolicitacaoAprovacaoEntregaAutomatica(p.id, req.user, 'Envio do link da proposta para assinatura do cliente').catch(() => null);
+            }
             const st = statusLink(p);
             res.set('Cache-Control', 'no-store');
             res.json({
@@ -205,7 +209,8 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                 url: urlLink,
                 ativo: st.ativo,
                 expira_em: st.expira_em || null,
-                motivo: st.motivo || null
+                motivo: st.motivo || null,
+                aprov_entrega_disparada: Boolean(aprovEntregaAuto && aprovEntregaAuto.disparado)
             });
         } catch (e) {
             console.error('[PROPOSTA-PUBLICA] Erro ao gerar link:', e.message);

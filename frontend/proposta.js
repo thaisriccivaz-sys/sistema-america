@@ -2902,6 +2902,9 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
             if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
                 window.verificarPendenciasBloqueioOsComercial(true);
             }
+            if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                window.atualizarBarraPendenciasUnificada(true);
+            }
             const descTipoPdfEnviado = ehModoContrato
                 ? (modoAssinEnvio === 'assinafy_pdf' ? 'PDF diferenciado anexado ao contrato' : 'PDF do contrato (modelo do sistema)')
                 : 'PDF da proposta';
@@ -7554,7 +7557,7 @@ function _renderFormPropostaInt() {
                     <span id="badge-prop-enviado-pos-venda" title="${_escHtmlProp(v('enviado_pos_venda_por') ? `Enviado Pós-Venda por ${v('enviado_pos_venda_por')}${v('enviado_pos_venda_em') ? ' em ' + v('enviado_pos_venda_em') : ''}` : 'Proposta já marcada como Enviado Pós-Venda')}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(String(v('fase_negociacao') || '').trim().toUpperCase()) && Number(v('enviado_pos_venda') || 0) === 1) ? 'inline-flex' : 'none'}; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:0.42rem 0.9rem; border-radius:6px; font-weight:800; font-size:0.8rem; align-items:center; gap:5px;">
                         <i class="ph ph-check-circle" style="font-size:1rem;"></i> Enviado Pós-Venda
                     </span>
-                    <button type="button" id="btn-prop-solicitar-aprovacao-entrega" onclick="window.clicarBotaoSolicitarAprovacaoEntregaTelaPropostas()" title="Solicitar ou acompanhar a aprovação de disponibilidade de entrega desta proposta" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop))) ? 'inline-flex' : 'none'}; background:#0d9488; color:#ffffff; border:1px solid #0f766e; padding:0.45rem 0.95rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:all 0.15s;" onfocus="this.blur()">
+                    <button type="button" id="btn-prop-solicitar-aprovacao-entrega" onclick="window.clicarBotaoSolicitarAprovacaoEntregaTelaPropostas()" title="Solicitação de aprovação de entrega enviada automaticamente ao enviar a proposta ao cliente" style="display:none !important; background:#0d9488; color:#ffffff; border:1px solid #0f766e; padding:0.45rem 0.95rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; align-items:center; gap:5px; transition:all 0.15s;" onfocus="this.blur()">
                         <i id="ico-btn-prop-aprov-entrega" class="ph ph-truck" style="font-size:1rem;"></i>
                         <span id="lbl-btn-prop-aprov-entrega">Solicitar Aprovação de Entrega</span>
                     </button>
@@ -9133,13 +9136,7 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
 
     const btnSolicAprovEnt = document.getElementById('btn-prop-solicitar-aprovacao-entrega');
     if (btnSolicAprovEnt) {
-        const mostrarBtnAprovEnt = window._modoTelaComercial !== 'contrato'
-            && Boolean(_propostasEditandoId)
-            && ehTelaPropostasNovaAtu;
-        btnSolicAprovEnt.style.display = mostrarBtnAprovEnt ? 'inline-flex' : 'none';
-        if (mostrarBtnAprovEnt && typeof window.aplicarVisualBotaoAprovacaoEntregaPropostas === 'function') {
-            window.aplicarVisualBotaoAprovacaoEntregaPropostas(btnSolicAprovEnt, prop);
-        }
+        btnSolicAprovEnt.style.setProperty('display', 'none', 'important');
     }
 
     const btnAbrirPropOrigem = document.getElementById('btn-prop-abrir-proposta-origem');
@@ -14380,6 +14377,9 @@ window.confirmarSalvarProposta = async function(shouldPrint = false) {
             if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
                 window.verificarPendenciasBloqueioOsComercial(true);
             }
+            if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                window.atualizarBarraPendenciasUnificada(true);
+            }
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso(ehModoContratoSalvar
                     ? 'Contrato atualizado com sucesso!'
@@ -14750,25 +14750,26 @@ window.aprovarPropostaEdicao = async function() {
             if (Number(propCheckAprovEnt?.aprov_entrega_liberada || 0) !== 1) {
                 const stEnt = String(propCheckAprovEnt?.aprov_entrega_status || '').trim().toLowerCase();
                 const resEnt = String(propCheckAprovEnt?.aprov_entrega_resultado || '').trim().toLowerCase();
-                let msgBloq = 'Para aprovar uma proposta na tela <strong>Propostas</strong>, é obrigatório solicitar e obter a <strong>Aprovação de Entrega</strong>.';
+                let msgBloq = 'Para aprovar uma proposta na tela <strong>Propostas</strong>, envie a proposta ao cliente para disparar automaticamente a <strong>Aprovação de Entrega</strong> e aguarde o retorno.';
                 if (stEnt === 'aguardando_aprovador') {
-                    msgBloq = 'Esta proposta já está <strong>aguardando resposta da Aprovação de Entrega</strong>. Aguarde o retorno antes de aprovar.';
+                    msgBloq = 'Esta proposta está <strong>aguardando resposta da Aprovação de Entrega</strong>. Aguarde o retorno antes de aprovar.';
                 } else if (stEnt === 'aguardando_solicitante' && resEnt === 'nao_outra_data') {
                     msgBloq = 'A equipe informou uma <strong>nova data disponível para entrega</strong>. Abra a resposta para aceitar a data sugerida (atualizando a proposta) antes de aprovar.';
                 } else if (stEnt === 'aguardando_solicitante' || stEnt === 'encerrada_negada') {
-                    msgBloq = 'A entrega solicitada para esta proposta <strong>não foi aprovada</strong>. Verifique o retorno ou envie uma nova solicitação de aprovação de entrega.';
+                    msgBloq = 'A entrega solicitada para esta proposta <strong>não foi aprovada</strong>. Verifique o retorno da aprovação de entrega.';
                 }
                 const rSwal = await Swal.fire({
                     icon: 'warning',
                     title: 'Aprovação de Entrega Obrigatória',
                     html: msgBloq,
-                    showCancelButton: true,
-                    confirmButtonColor: '#0d9488',
+                    showCancelButton: Boolean(stEnt),
+                    showConfirmButton: true,
+                    confirmButtonColor: stEnt ? '#0d9488' : '#64748b',
                     cancelButtonColor: '#64748b',
-                    confirmButtonText: stEnt ? 'Ver / Acompanhar Aprovação de Entrega' : 'Solicitar Aprovação de Entrega',
+                    confirmButtonText: stEnt ? 'Ver Acompanhamento da Entrega' : 'Fechar',
                     cancelButtonText: 'Fechar'
                 });
-                if (rSwal && rSwal.isConfirmed && typeof window.abrirModalAprovacaoEntregaPropostas === 'function') {
+                if (stEnt && rSwal && rSwal.isConfirmed && typeof window.abrirModalAprovacaoEntregaPropostas === 'function') {
                     window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId);
                 }
                 return;
@@ -16324,7 +16325,13 @@ window.baixarPdfProposta = async function(id = null) {
             apiPost('/propostas/' + propId + '/registrar-acao', {
                 acao: 'Download de PDF',
                 detalhe: 'PDF da proposta Nº ' + cod + ' baixado pelo usuário'
-            });
+            }).then(() => {
+                if (p && window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
+                    if (!p.aprov_entrega_status) p.aprov_entrega_status = 'aguardando_aprovador';
+                    if (typeof carregarPropostas === 'function') carregarPropostas().catch(() => {});
+                    if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
+                }
+            }).catch(() => {});
         } catch (_) {}
         window._marcarPropostaComoEnviadaAuto(propId, false);
         Swal.close();
@@ -16400,11 +16407,21 @@ window.copiarLinkProposta = async function(id) {
             return;
         }
         window._marcarPropostaComoEnviadaAuto(propId, false);
+        if (p && window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
+            if (resp.aprov_entrega_disparada || !p.aprov_entrega_status) {
+                p.aprov_entrega_status = 'aguardando_aprovador';
+            }
+            if (typeof carregarPropostas === 'function') carregarPropostas().catch(() => {});
+            if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
+        }
         const ok = await window._copiarTextoClipboard(resp.url);
         const validade = resp.expira_em ? String(resp.expira_em).split('-').reverse().join('/') : '';
-        const aviso = resp.ativo === false
+        const avisoAprovAuto = resp.aprov_entrega_disparada
+            ? '<div style="margin-top:8px;color:#0f766e;font-size:0.82rem;font-weight:700;">🚚 Solicitação de Aprovação de Entrega enviada automaticamente!</div>'
+            : '';
+        const aviso = (resp.ativo === false
             ? '<div style="margin-top:8px;color:#b91c1c;font-size:0.82rem;">Atenção: pela Validade da Proposta, este link já está expirado' + (validade ? ' (' + validade + ')' : '') + '. Ajuste a validade e salve para reativá-lo.</div>'
-            : (validade ? '<div style="margin-top:8px;color:#475569;font-size:0.82rem;">Link válido até <b>' + validade + '</b>. Mostra sempre a proposta atualizada (salve as alterações antes de enviar).</div>' : '');
+            : (validade ? '<div style="margin-top:8px;color:#475569;font-size:0.82rem;">Link válido até <b>' + validade + '</b>. Mostra sempre a proposta atualizada (salve as alterações antes de enviar).</div>' : '')) + avisoAprovAuto;
         Swal.fire({
             icon: ok ? 'success' : 'info',
             title: ok ? 'Link copiado!' : 'Copie o link abaixo',
