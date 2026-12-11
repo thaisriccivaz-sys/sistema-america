@@ -59392,7 +59392,19 @@ app.get('/api/clientes/:clienteId/enderecos', authenticateToken, (req, res) => {
 app.post('/api/clientes/:clienteId/enderecos', authenticateToken, (req, res) => {
   const rawCliId = req.params.clienteId;
   const clienteId = (!rawCliId || rawCliId === 'null' || rawCliId === 'undefined') ? 0 : (Number(rawCliId) || 0);
-  const d = req.body;
+  const d = req.body || {};
+  const upEndField = (v) => (v === undefined || v === null) ? '' : String(v).trim().toUpperCase();
+  d.nome_local = upEndField(d.nome_local);
+  d.inscricao_estadual = upEndField(d.inscricao_estadual);
+  d.endereco = upEndField(d.endereco);
+  d.numero = upEndField(d.numero);
+  d.complemento = upEndField(d.complemento);
+  d.bairro = upEndField(d.bairro);
+  d.uf = upEndField(d.uf);
+  d.municipio = upEndField(d.municipio);
+  d.contato = upEndField(d.contato);
+  d.razao_social = global.normalizarNomeClienteMaiusculoServer ? global.normalizarNomeClienteMaiusculoServer(d.razao_social) : upEndField(d.razao_social);
+  d.nome_fantasia = global.normalizarNomeClienteMaiusculoServer ? global.normalizarNomeClienteMaiusculoServer(d.nome_fantasia) : upEndField(d.nome_fantasia);
   const editId = d.id ? Number(d.id) : 0;
 
   const finishSave = (savedId) => {
@@ -60322,8 +60334,21 @@ app.post('/api/clientes', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Preencha o Telefone 2 completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
+  const upCliField = (v) => (v === undefined || v === null) ? '' : String(v).trim().toUpperCase();
   d.nome_razao_social = global.normalizarNomeClienteMaiusculoServer(d.nome_razao_social);
   d.nome_fantasia = global.normalizarNomeClienteMaiusculoServer(d.nome_fantasia);
+  if (d.inscricao_estadual !== undefined) d.inscricao_estadual = upCliField(d.inscricao_estadual);
+  if (d.inscricao_municipal !== undefined) d.inscricao_municipal = upCliField(d.inscricao_municipal);
+  if (d.cliente_centralizador !== undefined) d.cliente_centralizador = upCliField(d.cliente_centralizador);
+  if (d.endereco !== undefined) d.endereco = upCliField(d.endereco);
+  if (d.numero !== undefined) d.numero = upCliField(d.numero);
+  if (d.complemento !== undefined) d.complemento = upCliField(d.complemento);
+  if (d.bairro !== undefined) d.bairro = upCliField(d.bairro);
+  if (d.uf !== undefined) d.uf = upCliField(d.uf);
+  if (d.municipio !== undefined) d.municipio = upCliField(d.municipio);
+  if (d.pais !== undefined) d.pais = upCliField(d.pais);
+  if (d.observacoes !== undefined) d.observacoes = upCliField(d.observacoes);
+  if (d.info_especifica_comercial !== undefined) d.info_especifica_comercial = upCliField(d.info_especifica_comercial);
   const dupCtCreate = validarListaContatosJsonSemDuplicados(d.contatos);
   if (dupCtCreate.duplicado) {
     return res.status(400).json({ error: dupCtCreate.mensagem });
@@ -60802,8 +60827,21 @@ app.put('/api/clientes/:id', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Preencha o Telefone 2 completo do cliente no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
+  const upCliField = (v) => (v === undefined || v === null) ? '' : String(v).trim().toUpperCase();
   d.nome_razao_social = global.normalizarNomeClienteMaiusculoServer(d.nome_razao_social);
   d.nome_fantasia = global.normalizarNomeClienteMaiusculoServer(d.nome_fantasia);
+  if (d.inscricao_estadual !== undefined) d.inscricao_estadual = upCliField(d.inscricao_estadual);
+  if (d.inscricao_municipal !== undefined) d.inscricao_municipal = upCliField(d.inscricao_municipal);
+  if (d.cliente_centralizador !== undefined) d.cliente_centralizador = upCliField(d.cliente_centralizador);
+  if (d.endereco !== undefined) d.endereco = upCliField(d.endereco);
+  if (d.numero !== undefined) d.numero = upCliField(d.numero);
+  if (d.complemento !== undefined) d.complemento = upCliField(d.complemento);
+  if (d.bairro !== undefined) d.bairro = upCliField(d.bairro);
+  if (d.uf !== undefined) d.uf = upCliField(d.uf);
+  if (d.municipio !== undefined) d.municipio = upCliField(d.municipio);
+  if (d.pais !== undefined) d.pais = upCliField(d.pais);
+  if (d.observacoes !== undefined) d.observacoes = upCliField(d.observacoes);
+  if (d.info_especifica_comercial !== undefined) d.info_especifica_comercial = upCliField(d.info_especifica_comercial);
   const dupCtCreate = validarListaContatosJsonSemDuplicados(d.contatos);
   if (dupCtCreate.duplicado) {
     return res.status(400).json({ error: dupCtCreate.mensagem });
@@ -61491,6 +61529,13 @@ app.post('/api/contatos', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Preencha o Telefone completo do contato no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
+  const upConField = (v) => (v === undefined || v === null) ? '' : String(v).trim().toUpperCase();
+  d.nome = upConField(d.nome);
+  if (d.departamento !== undefined) d.departamento = upConField(d.departamento);
+  if (d.cargo !== undefined) d.cargo = upConField(d.cargo);
+  if (d.origem !== undefined) d.origem = upConField(d.origem);
+  if (d.influenciador !== undefined) d.influenciador = upConField(d.influenciador);
+  if (d.regiao !== undefined) d.regiao = upConField(d.regiao);
 
   salvarOuAtualizarEmpresa(d.empresa_cliente, (err, clienteId) => {
     if (err) return res.status(500).json({ error: 'Erro ao salvar empresa cliente: ' + err.message });
@@ -61549,6 +61594,13 @@ app.put('/api/contatos/:id', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Preencha o Telefone completo do contato no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.' });
   }
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
+  const upConField = (v) => (v === undefined || v === null) ? '' : String(v).trim().toUpperCase();
+  d.nome = upConField(d.nome);
+  if (d.departamento !== undefined) d.departamento = upConField(d.departamento);
+  if (d.cargo !== undefined) d.cargo = upConField(d.cargo);
+  if (d.origem !== undefined) d.origem = upConField(d.origem);
+  if (d.influenciador !== undefined) d.influenciador = upConField(d.influenciador);
+  if (d.regiao !== undefined) d.regiao = upConField(d.regiao);
 
   salvarOuAtualizarEmpresa(d.empresa_cliente, (err, clienteId) => {
     if (err) return res.status(500).json({ error: 'Erro ao salvar empresa cliente: ' + err.message });
@@ -63216,12 +63268,13 @@ app.get('/api/comercial/eventos', authenticateToken, (req, res) => {
 // POST /api/comercial/eventos { cliente_id?, cliente_nome, nome, periodo_inicio?, periodo_fim? }
 app.post('/api/comercial/eventos', authenticateToken, (req, res) => {
   const d = req.body || {};
-  const nome = String(d.nome || '').trim();
+  const nome = String(d.nome || '').trim().toUpperCase();
   if (!nome) return res.status(400).json({ error: 'Informe o nome do evento.' });
   if (!d.cliente_id && !String(d.cliente_nome || '').trim()) return res.status(400).json({ error: 'Informe o cliente do evento.' });
   const usuario = req.user?.username || req.user?.nome || 'unknown';
   const ini = evNormalizarDataIso(d.periodo_inicio);
   const fim = evNormalizarDataIso(d.periodo_fim) || ini;
+  if (ini && fim && fim < ini) return res.status(400).json({ error: 'A data final (Até) não pode ser anterior à data de Período Início.' });
   const novaData = (ini || fim) ? [{ periodo_inicio: ini || fim, periodo_fim: fim || ini }] : [];
 
   evResolverCliente(d.cliente_id, d.cliente_nome, (cli) => {
@@ -63268,7 +63321,7 @@ app.post('/api/comercial/eventos', authenticateToken, (req, res) => {
 app.put('/api/comercial/eventos/:id', authenticateToken, (req, res) => {
   const d = req.body || {};
   const id = Number(req.params.id);
-  const nome = String(d.nome || '').trim();
+  const nome = String(d.nome || '').trim().toUpperCase();
   if (!id) return res.status(400).json({ error: 'ID inválido.' });
   if (!nome) return res.status(400).json({ error: 'Informe o nome do evento.' });
   db.get('SELECT * FROM comercial_eventos WHERE id = ?', [id], (err, row) => {

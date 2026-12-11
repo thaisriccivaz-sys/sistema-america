@@ -3,6 +3,109 @@
    Gerenciamento completo de propostas de locação
    ═══════════════════════════════════════════════════════════════════ */
 
+/* ── Caixa Alta automática nos cadastros de Cliente, Contato, Endereço e Evento ── */
+(function instalarCaixaAltaCadastrosComerciais() {
+    if (typeof document === 'undefined' || window._caixaAltaCadastrosComerciaisInstalado) return;
+    window._caixaAltaCadastrosComerciaisInstalado = true;
+
+    const SELETOR_ESCOPOS_CAIXA_ALTA = [
+        '#form-cadastro-cliente',
+        '#modal-cli-subview-cadastro',
+        '.mcon-container',
+        '.cc-container-modal',
+        '.cc-container-end',
+        '#prop-view-enderecos',
+        '#prop-view-cadastro-eventos'
+    ].join(', ');
+
+    const IDS_AVULSOS_CAIXA_ALTA = new Set([
+        'prop-nome-evento',
+        'swal-novo-ev-nome',
+        'swal-contato-id',
+        'swal-contato-nome',
+        'swal-contato-depto',
+        'swal-contato-dono',
+        'swal-contato-cargo',
+        'swal-contato-situacao',
+        'swal-contato-origem'
+    ]);
+
+    const deveForcarCaixaAltaCampo = (el) => {
+        if (!el || !(el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return false;
+        if (el.readOnly || el.disabled) return false;
+        if (el.tagName === 'INPUT') {
+            const tp = String(el.type || 'text').toLowerCase();
+            if (tp !== 'text' && tp !== '') return false;
+        }
+        const id = String(el.id || '').trim();
+        const nm = String(el.name || '').trim();
+        if (/(?:email|website|site|busca|search|filtro|atendente|representante|coords)/i.test(id + ' ' + nm)) {
+            return false;
+        }
+        if (IDS_AVULSOS_CAIXA_ALTA.has(id) || /^mcon-/i.test(id)) return true;
+        return Boolean(el.closest && el.closest(SELETOR_ESCOPOS_CAIXA_ALTA));
+    };
+
+    const injetarCssCaixaAltaCadastros = () => {
+        if (document.getElementById('style-caixa-alta-cadastros-comerciais')) return;
+        const st = document.createElement('style');
+        st.id = 'style-caixa-alta-cadastros-comerciais';
+        st.textContent = `
+            #form-cadastro-cliente input[type="text"]:not([id*="email"]):not([id*="website"]):not([id*="site"]):not([id*="busca"]):not([id*="atendente"]),
+            #form-cadastro-cliente textarea,
+            #modal-cli-subview-cadastro input[type="text"]:not([id*="email"]):not([id*="website"]):not([id*="site"]):not([id*="busca"]):not([id*="atendente"]):not([id*="coords"]),
+            #modal-cli-subview-cadastro textarea,
+            .mcon-container input[type="text"]:not([id*="email"]):not([id*="site"]):not([id*="representante"]),
+            .mcon-container textarea,
+            .cc-container-modal input[type="text"]:not([id*="coords"]),
+            .cc-container-end input[type="text"]:not([id*="coords"]),
+            #prop-view-cadastro-eventos input[type="text"]:not([id*="busca"]),
+            #prop-nome-evento,
+            #swal-novo-ev-nome,
+            #swal-contato-id, #swal-contato-nome, #swal-contato-depto, #swal-contato-dono, #swal-contato-cargo, #swal-contato-situacao, #swal-contato-origem {
+                text-transform: uppercase !important;
+            }
+            #form-cadastro-cliente input::placeholder,
+            #form-cadastro-cliente textarea::placeholder,
+            #modal-cli-subview-cadastro input::placeholder,
+            #modal-cli-subview-cadastro textarea::placeholder,
+            .mcon-container input::placeholder,
+            .cc-container-modal input::placeholder,
+            .cc-container-end input::placeholder,
+            #prop-nome-evento::placeholder {
+                text-transform: none !important;
+            }
+        `;
+        (document.head || document.documentElement).appendChild(st);
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', injetarCssCaixaAltaCadastros, { once: true });
+    } else {
+        injetarCssCaixaAltaCadastros();
+    }
+
+    const handlerUpper = (ev) => {
+        const el = ev && ev.target;
+        if (!deveForcarCaixaAltaCampo(el)) return;
+        const val = String(el.value || '');
+        const up = val.toUpperCase();
+        if (val !== up) {
+            const s = el.selectionStart;
+            const e = el.selectionEnd;
+            el.value = up;
+            try {
+                if (typeof s === 'number' && typeof e === 'number') {
+                    el.setSelectionRange(s, e);
+                }
+            } catch (_) {}
+        }
+    };
+
+    document.addEventListener('input', handlerUpper, true);
+    document.addEventListener('change', handlerUpper, true);
+})();
+
 /* ── Utilitário global de identificação do usuário logado ───────────── */
 window.obterNomeUsuarioLogado = function() {
     if (window.currentUser && typeof window.currentUser === 'object') {
@@ -6782,16 +6885,17 @@ window.aoDigitarCepComZona = async function(inputEl, escopo) {
         const elUf = document.getElementById(cfg.uf);
         const elPais = cfg.pais ? document.getElementById(cfg.pais) : null;
         if (elRua && data.logradouro !== undefined) {
+            const logUp = String(data.logradouro || '').toUpperCase();
             if (cfg.mergeNumInRua) {
-                const numEx = String(document.getElementById(cfg.num)?.value || '').trim();
-                elRua.value = (data.logradouro || '') + (numEx ? ', ' + numEx : '');
+                const numEx = String(document.getElementById(cfg.num)?.value || '').trim().toUpperCase();
+                elRua.value = logUp + (numEx ? ', ' + numEx : '');
             } else {
-                elRua.value = data.logradouro || '';
+                elRua.value = logUp;
             }
         }
-        if (elBairro && data.bairro !== undefined) elBairro.value = data.bairro || '';
-        if (elUf && data.uf) elUf.value = data.uf;
-        if (elCidade && data.localidade !== undefined) elCidade.value = data.localidade || '';
+        if (elBairro && data.bairro !== undefined) elBairro.value = String(data.bairro || '').toUpperCase();
+        if (elUf && data.uf) elUf.value = String(data.uf || '').toUpperCase();
+        if (elCidade && data.localidade !== undefined) elCidade.value = String(data.localidade || '').toUpperCase();
         if (elPais) elPais.value = 'BRASIL';
 
         window.atualizarBadgeZonaCepFormulario(escopo);
@@ -7487,6 +7591,9 @@ function _renderFormPropostaInt() {
                     <div style="width: 4px;"></div>
 
                     <!-- Text Buttons -->
+                    <button type="button" id="btn-prop-preview-olho" onclick="window.visualizarPreviewPropostaAtual();" title="Visualizar como a proposta fica para o cliente (sem alterar a situação)" style="background:#64748b; color:white; border:none; padding:0.45rem 0.72rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${isModoContratoRender ? 'none' : 'inline-flex'}; align-items:center; justify-content:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#475569'" onmouseout="this.style.background='#64748b'" onfocus="this.blur()">
+                        <i class="ph ph-eye" style="font-size:1.05rem;"></i>
+                    </button>
                     <button type="button" id="btn-prop-novo" onclick="limparFormPropostaNovo();" style="background:#3b82f6; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${isModoContratoRender ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'" onfocus="this.blur()">
                         <i class="ph ph-plus-circle" style="font-size:1rem;"></i> Nova Proposta
                     </button>
@@ -7988,16 +8095,16 @@ function _renderFormPropostaInt() {
                                 <label class="prop-lbl" id="prop-lbl-periodo-ini">${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? 'Previsão de Entrega *' : 'Período Início *'}</label>
                                 <input type="date" id="prop-periodo-ini" value="${v('periodo_inicio')}"
                                     oninput="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);"
-                                    onchange="if(typeof window.onChangePeriodoInicioProposta === 'function'){ window.onChangePeriodoInicioProposta(); } else { if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(true); calcularDiasContrato(); calcularFimContrato(); }"
+                                    onchange="if(typeof window.onChangePeriodoInicioProposta === 'function'){ window.onChangePeriodoInicioProposta(); } else { if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false); calcularDiasContrato(); calcularFimContrato(); }"
+                                    onblur="if(typeof window.aoSairCampoPeriodoProposta === 'function') window.aoSairCampoPeriodoProposta('ini');"
                                     style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;">
                             </div>
                             <div id="prop-wrapper-periodo-fim" style="display:${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? 'none' : 'block'};">
                                 <label class="prop-lbl">Até *</label>
                                 <input type="date" id="prop-periodo-fim" value="${v('periodo_fim')}"
                                     ${/^\d{4}-\d{2}-\d{2}$/.test(String(v('periodo_inicio') || '').trim().slice(0, 10)) ? `min="${String(v('periodo_inicio')).trim().slice(0, 10)}"` : ''}
-                                    onfocus="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);"
-                                    onclick="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);"
-                                    onchange="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(true); calcularDiasContrato()"
+                                    onchange="if(typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false); calcularDiasContrato()"
+                                    onblur="if(typeof window.aoSairCampoPeriodoProposta === 'function') window.aoSairCampoPeriodoProposta('fim');"
                                     style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;">
                             </div>
                             <div id="prop-wrapper-dias-contrato" style="order:${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? '-1' : '0'};">
@@ -8182,7 +8289,8 @@ function _renderFormPropostaInt() {
                                 <label class="prop-lbl">Quantidade</label>
                                 <input type="number" id="prop-prod-quantidade" value="${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? '10' : '1'}" min="${window.tipoPropostaEhVenda && window.tipoPropostaEhVenda(v('tipo')) ? '10' : '1'}"
                                     oninput="window.recalcularPreviewProdutoProposta('qtd'); if(typeof window.atualizarPainelAddDiasLimpaFossa === 'function') window.atualizarPainelAddDiasLimpaFossa();"
-                                    onchange="if(typeof window.validarMinimoQuantidadeVendaInput === 'function') window.validarMinimoQuantidadeVendaInput(this); if(typeof window.atualizarPainelAddDiasLimpaFossa === 'function') window.atualizarPainelAddDiasLimpaFossa();"
+                                    onchange="if(typeof window.normalizarMinimoQuantidadeProdutoInput === 'function') window.normalizarMinimoQuantidadeProdutoInput(this); if(typeof window.validarMinimoQuantidadeVendaInput === 'function') window.validarMinimoQuantidadeVendaInput(this); if(typeof window.atualizarPainelAddDiasLimpaFossa === 'function') window.atualizarPainelAddDiasLimpaFossa();"
+                                    onblur="if(typeof window.normalizarMinimoQuantidadeProdutoInput === 'function') window.normalizarMinimoQuantidadeProdutoInput(this);"
                                     style="width:100%; padding:0.55rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; box-sizing:border-box; height:28px; background:#fff;">
                             </div>
                         </div>
@@ -9064,6 +9172,18 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
     const isApOuPreAp = foiAssinadaAssinafy || faseForm === 'APROVADA' || faseForm === 'PRÉ APROVADA' || faseForm === 'APROVADO - ADITIVO ASSINADO' || faseForm === 'ENVIADO PARA ASSINATURA';
     const infoContratoCompleta = window._modoTelaComercial !== 'contrato'
         || window.contratoTemCamposObrigatoriosEnvioPreenchidos(prop);
+
+    const btnPreviewOlho = document.getElementById('btn-prop-preview-olho');
+    if (btnPreviewOlho) {
+        if (window._modoTelaComercial === 'contrato') {
+            btnPreviewOlho.style.setProperty('display', 'none', 'important');
+        } else {
+            btnPreviewOlho.style.setProperty('display', 'inline-flex', 'important');
+            btnPreviewOlho.disabled = false;
+            btnPreviewOlho.style.pointerEvents = 'auto';
+            btnPreviewOlho.style.opacity = '1';
+        }
+    }
 
     const btnNovoProp = document.getElementById('btn-prop-novo');
     if (btnNovoProp) {
@@ -11851,11 +11971,11 @@ window.modalBuscarCEP = async function() {
         const data = await res.json();
         if (data.erro) throw new Error('CEP inexistente.');
         
-        const numExistModal = (document.getElementById('modal-cli-numero')?.value || '').trim();
-        document.getElementById('modal-cli-endereco').value = (data.logradouro || '') + (numExistModal ? ', ' + numExistModal : '');
-        document.getElementById('modal-cli-bairro').value = data.bairro || '';
-        document.getElementById('modal-cli-uf').value = data.uf || '';
-        document.getElementById('modal-cli-municipio').value = data.localidade || '';
+        const numExistModal = (document.getElementById('modal-cli-numero')?.value || '').trim().toUpperCase();
+        document.getElementById('modal-cli-endereco').value = String(data.logradouro || '').toUpperCase() + (numExistModal ? ', ' + numExistModal : '');
+        document.getElementById('modal-cli-bairro').value = String(data.bairro || '').toUpperCase();
+        document.getElementById('modal-cli-uf').value = String(data.uf || '').toUpperCase();
+        document.getElementById('modal-cli-municipio').value = String(data.localidade || '').toUpperCase();
         document.getElementById('modal-cli-pais').value = 'BRASIL';
         if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-cli');
         
@@ -12888,10 +13008,10 @@ window.buscarCEPModalContatoProposta = async function() {
         const res = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
         const data = await res.json();
         if (data && !data.erro) {
-            if (document.getElementById('mcon-emp-endereco')) document.getElementById('mcon-emp-endereco').value = data.logradouro || '';
-            if (document.getElementById('mcon-emp-bairro')) document.getElementById('mcon-emp-bairro').value = data.bairro || '';
-            if (document.getElementById('mcon-emp-cidade')) document.getElementById('mcon-emp-cidade').value = data.localidade || '';
-            if (document.getElementById('mcon-emp-uf')) document.getElementById('mcon-emp-uf').value = data.uf || '';
+            if (document.getElementById('mcon-emp-endereco')) document.getElementById('mcon-emp-endereco').value = String(data.logradouro || '').toUpperCase();
+            if (document.getElementById('mcon-emp-bairro')) document.getElementById('mcon-emp-bairro').value = String(data.bairro || '').toUpperCase();
+            if (document.getElementById('mcon-emp-cidade')) document.getElementById('mcon-emp-cidade').value = String(data.localidade || '').toUpperCase();
+            if (document.getElementById('mcon-emp-uf')) document.getElementById('mcon-emp-uf').value = String(data.uf || '').toUpperCase();
         }
     } catch (e) { console.error(e); }
 };
@@ -13327,23 +13447,58 @@ window.calcularPrevisaoFechamento = function() {
     }
 };
 
+window._dataIsoTemAnoCompleto = function(iso) {
+    const s = String(iso || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    const ano = parseInt(s.slice(0, 4), 10);
+    return ano >= 1900 && ano <= 2100;
+};
+
+window.aoSairCampoPeriodoProposta = function(qual) {
+    const iniEl = document.getElementById('prop-periodo-ini');
+    const fimEl = document.getElementById('prop-periodo-fim');
+    const iniVal = String(iniEl?.value || '').trim().slice(0, 10);
+    const fimVal = String(fimEl?.value || '').trim().slice(0, 10);
+    if (qual === 'ini' && window._dataIsoTemAnoCompleto(iniVal)) {
+        window.onChangePeriodoInicioProposta();
+        return;
+    }
+    if (window._dataIsoTemAnoCompleto(iniVal)) {
+        if (fimEl && fimEl.getAttribute('min') !== iniVal) {
+            fimEl.min = iniVal;
+            fimEl.setAttribute('min', iniVal);
+        }
+        if (fimEl && window._dataIsoTemAnoCompleto(fimVal) && fimVal < iniVal) {
+            fimEl.value = iniVal;
+        }
+    }
+    if (window._dataIsoTemAnoCompleto(iniVal) && (!fimVal || window._dataIsoTemAnoCompleto(fimVal))) {
+        window.calcularDiasContrato();
+    }
+};
+
 window.sincronizarMinPeriodoFimProposta = function(corrigirValorInvalido = true) {
     const iniEl = document.getElementById('prop-periodo-ini');
     const fimEl = document.getElementById('prop-periodo-fim');
     if (!fimEl) return;
     const iniVal = String(iniEl?.value || '').trim().slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(iniVal)) {
-        fimEl.min = iniVal;
-        fimEl.setAttribute('min', iniVal);
-        if (corrigirValorInvalido && fimEl.value) {
+    if (window._dataIsoTemAnoCompleto(iniVal)) {
+        const digitandoParcialNoFim = (typeof document !== 'undefined' && document.activeElement === fimEl && !fimEl.value);
+        if (!digitandoParcialNoFim && fimEl.getAttribute('min') !== iniVal) {
+            fimEl.min = iniVal;
+            fimEl.setAttribute('min', iniVal);
+        }
+        if (corrigirValorInvalido && fimEl.value && (typeof document === 'undefined' || document.activeElement !== fimEl)) {
             const fimVal = String(fimEl.value || '').trim().slice(0, 10);
-            if (/^\d{4}-\d{2}-\d{2}$/.test(fimVal) && fimVal < iniVal) {
+            if (window._dataIsoTemAnoCompleto(fimVal) && fimVal < iniVal) {
                 fimEl.value = iniVal;
             }
         }
-    } else {
-        fimEl.min = '';
-        fimEl.removeAttribute('min');
+    } else if (!iniVal) {
+        if (!(typeof document !== 'undefined' && document.activeElement === fimEl && !fimEl.value) && fimEl.hasAttribute('min')) {
+            fimEl.min = '';
+            fimEl.removeAttribute('min');
+        }
     }
 };
 
@@ -13382,6 +13537,9 @@ window.onChangePeriodoInicioProposta = function() {
     const diasEl = document.getElementById('prop-dias');
     const tipoAtual = document.getElementById('prop-tipo')?.value || '';
     const newIni = String(iniEl?.value || '').trim().slice(0, 10);
+    if (newIni && !window._dataIsoTemAnoCompleto(newIni)) {
+        return;
+    }
     const oldIni = String(window._ultimoPeriodoIniFormValor || '').trim().slice(0, 10);
     let deltaDiasCtr = 0;
     if (window._modoTelaComercial === 'contrato' && /^\d{4}-\d{2}-\d{2}$/.test(newIni) && /^\d{4}-\d{2}-\d{2}$/.test(oldIni) && newIni !== oldIni) {
@@ -13489,7 +13647,12 @@ window.onChangePeriodoInicioProposta = function() {
 };
 
 window.calcularDiasContrato = function() {
-    if (typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(true);
+    const iniRaw = String(document.getElementById('prop-periodo-ini')?.value || '').trim().slice(0, 10);
+    const fimRaw = String(document.getElementById('prop-periodo-fim')?.value || '').trim().slice(0, 10);
+    if ((iniRaw && !window._dataIsoTemAnoCompleto(iniRaw)) || (fimRaw && !window._dataIsoTemAnoCompleto(fimRaw))) {
+        return;
+    }
+    if (typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);
     const diasEl = document.getElementById('prop-dias');
     if (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) {
         const dataCad = document.getElementById('prop-data-cadastro')?.value;
@@ -13521,6 +13684,10 @@ window.calcularDiasContrato = function() {
 };
 
 window.calcularFimContrato = function() {
+    const iniCheck = String(document.getElementById('prop-periodo-ini')?.value || '').trim().slice(0, 10);
+    if (iniCheck && !window._dataIsoTemAnoCompleto(iniCheck)) {
+        return;
+    }
     if (typeof window.sincronizarMinPeriodoFimProposta === 'function') window.sincronizarMinPeriodoFimProposta(false);
     if (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) {
         const dataCad = document.getElementById('prop-data-cadastro')?.value;
@@ -16183,6 +16350,191 @@ window.obterDadosContatoPropostaAtual = async function(p = null, estritoContatoS
     };
 };
 
+window.visualizarPreviewPropostaAtual = async function() {
+    if (window._modoTelaComercial === 'contrato') return;
+    const btnOlho = document.getElementById('btn-prop-preview-olho');
+    const origHtml = btnOlho ? btnOlho.innerHTML : '';
+    if (btnOlho) {
+        btnOlho.disabled = true;
+        btnOlho.innerHTML = '<i class="ph ph-circle-notch ph-spin" style="font-size:1.05rem;"></i>';
+    }
+    try {
+        // Garante cache auxiliar para montar CNPJ, celular do contato, fotos/descrições dos equipamentos e endereço
+        if (!window._boxCacheDadosAux) {
+            window._boxCacheDadosAux = { clientes: [], contatos: [], enderecos: [], equipamentos: [], propostasEvento: [], propostasTodas: [] };
+        }
+        const cacheAux = window._boxCacheDadosAux;
+        const promAux = [];
+        if (!Array.isArray(cacheAux.clientes) || cacheAux.clientes.length === 0) {
+            promAux.push(apiGet('/clientes').then(r => { if (Array.isArray(r)) cacheAux.clientes = r; }).catch(() => {}));
+        }
+        if (!Array.isArray(cacheAux.contatos) || cacheAux.contatos.length === 0) {
+            promAux.push(apiGet('/contatos').then(r => { if (Array.isArray(r)) cacheAux.contatos = r; }).catch(() => {}));
+        }
+        if (!Array.isArray(cacheAux.enderecos) || cacheAux.enderecos.length === 0) {
+            promAux.push(apiGet('/enderecos-entrega').then(r => { if (Array.isArray(r)) cacheAux.enderecos = r; }).catch(() => {}));
+        }
+        if (!Array.isArray(cacheAux.equipamentos) || cacheAux.equipamentos.length === 0) {
+            if (Array.isArray(window._equipamentosEstoqueData) && window._equipamentosEstoqueData.length > 0) {
+                cacheAux.equipamentos = window._equipamentosEstoqueData;
+            } else {
+                promAux.push(apiGet('/estoque-equipamentos').then(r => {
+                    if (Array.isArray(r)) {
+                        cacheAux.equipamentos = r;
+                        window._equipamentosEstoqueData = r;
+                    }
+                }).catch(() => {}));
+            }
+        }
+        if (promAux.length > 0) await Promise.all(promAux);
+
+        const propSalva = (_propostasEditandoId && Array.isArray(_propostasData))
+            ? (_propostasData.find(x => Number(x.id) === Number(_propostasEditandoId)) || null)
+            : null;
+        const tipoForm = (document.getElementById('prop-tipo')?.value || (propSalva && propSalva.tipo) || 'EVENTO').trim();
+        const inpContratoAdt = document.getElementById('prop-contrato-aditivo');
+        const propLive = {
+            id: _propostasEditandoId || (propSalva && propSalva.id) || null,
+            tipo: tipoForm,
+            atendente: document.getElementById('prop-atendente')?.value || (propSalva && propSalva.atendente) || '',
+            tabela_precos: document.getElementById('prop-tabela')?.value || (propSalva && propSalva.tabela_precos) || '',
+            contrato_vinculado: typeof window.extrairNumeroContratoBaseLimpo === 'function'
+                ? window.extrairNumeroContratoBaseLimpo(inpContratoAdt?.value || (propSalva && propSalva.contrato_vinculado) || '')
+                : String(inpContratoAdt?.value || (propSalva && propSalva.contrato_vinculado) || '').split(/\s*-\s*/)[0].trim(),
+            contrato_vinculado_id: inpContratoAdt?.getAttribute('data-contrato-id') || (propSalva && propSalva.contrato_vinculado_id) || null,
+            contrato_vinculado_tipo: inpContratoAdt?.getAttribute('data-contrato-tipo') || (propSalva && propSalva.contrato_vinculado_tipo) || '',
+            codigo: document.getElementById('prop-codigo')?.value || (propSalva && propSalva.codigo) || '01',
+            contrato: (propSalva && propSalva.contrato) || '',
+            cliente_nome: document.getElementById('prop-cliente')?.value || (propSalva && propSalva.cliente_nome) || '',
+            contato_nome: document.getElementById('prop-contato')?.value || (propSalva && propSalva.contato_nome) || '',
+            nome_evento: document.getElementById('prop-nome-evento')?.value || (propSalva && propSalva.nome_evento) || '',
+            periodo_inicio: document.getElementById('prop-periodo-ini')?.value || (propSalva && propSalva.periodo_inicio) || '',
+            periodo_fim: document.getElementById('prop-periodo-fim')?.value || (propSalva && propSalva.periodo_fim) || '',
+            validade_proposta: document.getElementById('prop-validade-proposta')?.value || (propSalva && propSalva.validade_proposta) || '',
+            condicao_pagamento: document.getElementById('prop-cond-pag')?.value || (propSalva && propSalva.condicao_pagamento) || '',
+            dias_contrato: document.getElementById('prop-dias')?.value || (propSalva && propSalva.dias_contrato) || 0,
+            endereco_instalacao: document.getElementById('prop-endereco')?.value || (propSalva && propSalva.endereco_instalacao) || '',
+            observacoes: document.getElementById('prop-obs')?.value !== undefined ? document.getElementById('prop-obs').value : ((propSalva && propSalva.observacoes) || ''),
+            manutencao_diaria: Boolean(document.getElementById('prop-dias-manut-diarias')?.checked),
+            proposta_comparativa: Boolean(document.getElementById('prop-comparativa')?.checked),
+            produtos_aprovados: Array.isArray(window._propProdutosAprovadosAtual) ? window._propProdutosAprovadosAtual : ((propSalva && propSalva.produtos_aprovados) || []),
+            itens: Array.isArray(window._propProdutosAdicionados) ? window._propProdutosAdicionados : ((propSalva && propSalva.itens) || []),
+            itens_servicos: Array.isArray(window._propServicosAdicionados) ? window._propServicosAdicionados : ((propSalva && propSalva.itens_servicos) || [])
+        };
+
+        const dadosQuadro = typeof window.montarDadosQuadroEventoProposta === 'function'
+            ? window.montarDadosQuadroEventoProposta(propLive, tipoForm)
+            : propLive;
+        const modeloEfetivo = String((dadosQuadro && dadosQuadro.modelo_tipo) || (typeof window.normalizarModeloTipoBox === 'function' ? window.normalizarModeloTipoBox(tipoForm) : tipoForm) || 'EVENTO').trim().toUpperCase();
+        const ehAditivoPrev = Boolean(dadosQuadro && dadosQuadro.eh_aditivo);
+
+        let boxesAtivos = [];
+        try {
+            const listaBoxes = await apiGet('/comercial/boxes?modelo_tipo=' + encodeURIComponent(modeloEfetivo));
+            if (Array.isArray(listaBoxes)) {
+                boxesAtivos = listaBoxes.filter(b => b && Number(b.ativo ?? 1) !== 0);
+            }
+            if (ehAditivoPrev) {
+                const boxesAdt = await apiGet('/comercial/boxes?modelo_tipo=ADITIVO').catch(() => []);
+                const extrasAdt = Array.isArray(boxesAdt)
+                    ? boxesAdt.filter(b => b && Number(b.ativo ?? 1) !== 0 && b.tipo !== 'quadro_evento')
+                    : [];
+                if (extrasAdt.length > 0) {
+                    const idxQ = boxesAtivos.findIndex(b => b.tipo === 'quadro_evento');
+                    const pos = idxQ >= 0 ? idxQ + 1 : boxesAtivos.length;
+                    boxesAtivos.splice(pos, 0, ...extrasAdt);
+                }
+            }
+        } catch (_) {}
+
+        const renderHtmlVisao = (modoVisao) => {
+            if (boxesAtivos.length > 0 && typeof window.boxRenderHtml === 'function') {
+                return boxesAtivos.map(b => window.boxRenderHtml(b, modoVisao, { proposta: dadosQuadro, modelo_tipo: modeloEfetivo })).join('');
+            }
+            if (typeof window.renderBoxQuadroEventoHtml === 'function') {
+                return window.renderBoxQuadroEventoHtml(dadosQuadro, modoVisao, { modelo_tipo: modeloEfetivo });
+            }
+            return '<div style="padding:2rem; text-align:center; color:#64748b;">Não foi possível montar a pré-visualização.</div>';
+        };
+
+        const ant = document.getElementById('prop-preview-olho-overlay');
+        if (ant) ant.remove();
+        const ov = document.createElement('div');
+        ov.id = 'prop-preview-olho-overlay';
+        ov.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:200050; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:12px; font-family:Inter, sans-serif;';
+        const codTitulo = _escHtmlProp(String(propLive.codigo || 'Nova'));
+        const faseAtualTxt = _escHtmlProp(String(document.getElementById('prop-fase')?.value || (propSalva && propSalva.fase_negociacao) || 'Em Elaboração'));
+        ov.innerHTML = `
+            <div style="background:#f1f5f9; width:min(1120px, 98vw); height:94vh; border-radius:12px; box-shadow:0 25px 60px rgba(0,0,0,0.42); display:flex; flex-direction:column; overflow:hidden;">
+                <div style="background:#fff; border-bottom:1px solid #e2e8f0; padding:10px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <span style="font-size:0.95rem; font-weight:800; color:#1e293b; display:inline-flex; align-items:center; gap:6px;">
+                            <i class="ph ph-eye" style="color:#7048e8; font-size:1.15rem;"></i> Visualização da Proposta (${codTitulo})
+                        </span>
+                        <span style="font-size:0.73rem; font-weight:700; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 9px; border-radius:999px;">
+                            Situação mantida: ${faseAtualTxt}
+                        </span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:6px;">
+                        <button type="button" id="btn-prev-olho-desktop" style="background:#7048e8; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:0.78rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                            <i class="ph ph-desktop"></i> Computador
+                        </button>
+                        <button type="button" id="btn-prev-olho-mobile" style="background:#e2e8f0; color:#475569; border:none; padding:6px 12px; border-radius:6px; font-size:0.78rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                            <i class="ph ph-device-mobile"></i> Celular
+                        </button>
+                        <button type="button" id="btn-prev-olho-fechar" style="background:#475569; color:#fff; border:none; padding:6px 14px; border-radius:6px; font-size:0.78rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px; margin-left:6px;">
+                            <i class="ph ph-x"></i> Fechar
+                        </button>
+                    </div>
+                </div>
+                <div style="flex:1; overflow-y:auto; padding:16px; display:flex; justify-content:center; align-items:flex-start;">
+                    <div id="prop-preview-olho-canvas" style="width:100%; max-width:960px; background:#fff; box-shadow:0 8px 28px rgba(15,23,42,0.12); border-radius:4px; overflow:hidden;"></div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(ov);
+
+        const canvasEl = document.getElementById('prop-preview-olho-canvas');
+        const btnDesk = document.getElementById('btn-prev-olho-desktop');
+        const btnMob = document.getElementById('btn-prev-olho-mobile');
+        const btnClose = document.getElementById('btn-prev-olho-fechar');
+
+        const aplicarVisao = (modo) => {
+            if (!canvasEl) return;
+            canvasEl.style.maxWidth = modo === 'mobile' ? '430px' : '960px';
+            canvasEl.innerHTML = renderHtmlVisao(modo);
+            if (btnDesk) {
+                btnDesk.style.background = modo === 'desktop' ? '#7048e8' : '#e2e8f0';
+                btnDesk.style.color = modo === 'desktop' ? '#fff' : '#475569';
+            }
+            if (btnMob) {
+                btnMob.style.background = modo === 'mobile' ? '#7048e8' : '#e2e8f0';
+                btnMob.style.color = modo === 'mobile' ? '#fff' : '#475569';
+            }
+            if (typeof window.ajustarAlturaQuadroValoresBoxes === 'function') {
+                requestAnimationFrame(() => window.ajustarAlturaQuadroValoresBoxes(canvasEl));
+            }
+        };
+
+        aplicarVisao('desktop');
+        btnDesk?.addEventListener('click', () => aplicarVisao('desktop'));
+        btnMob?.addEventListener('click', () => aplicarVisao('mobile'));
+        const fecharModal = () => { ov.remove(); document.removeEventListener('keydown', onEscPrev); };
+        const onEscPrev = (e) => { if (e.key === 'Escape') fecharModal(); };
+        btnClose?.addEventListener('click', fecharModal);
+        ov.addEventListener('click', (e) => { if (e.target === ov) fecharModal(); });
+        document.addEventListener('keydown', onEscPrev);
+    } catch (err) {
+        console.error('[PROPOSTA] Erro ao visualizar preview da proposta:', err);
+        Swal.fire('Erro', 'Não foi possível gerar a visualização da proposta: ' + (err.message || err), 'error');
+    } finally {
+        if (btnOlho) {
+            btnOlho.disabled = false;
+            btnOlho.innerHTML = origHtml || '<i class="ph ph-eye" style="font-size:1.05rem;"></i>';
+        }
+    }
+};
+
 window.gerarHtmlImpressaoLinkProposta = async function(propId) {
     const resp = await apiGet('/propostas/' + propId + '/dados-documento-assinado');
     if (!resp || !resp.dados) throw new Error('Não foi possível carregar os dados da proposta.');
@@ -18662,11 +19014,11 @@ window.buscarCEP = async function() {
         const data = await res.json();
         if (data.erro) throw new Error('CEP inexistente.');
         
-        const numExistMain = (document.getElementById('cli-numero')?.value || '').trim();
-        document.getElementById('cli-endereco').value = (data.logradouro || '') + (numExistMain ? ', ' + numExistMain : '');
-        document.getElementById('cli-bairro').value = data.bairro || '';
-        document.getElementById('cli-uf').value = data.uf || '';
-        document.getElementById('cli-municipio').value = data.localidade || '';
+        const numExistMain = (document.getElementById('cli-numero')?.value || '').trim().toUpperCase();
+        document.getElementById('cli-endereco').value = String(data.logradouro || '').toUpperCase() + (numExistMain ? ', ' + numExistMain : '');
+        document.getElementById('cli-bairro').value = String(data.bairro || '').toUpperCase();
+        document.getElementById('cli-uf').value = String(data.uf || '').toUpperCase();
+        document.getElementById('cli-municipio').value = String(data.localidade || '').toUpperCase();
         document.getElementById('cli-pais').value = 'BRASIL';
         if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('cli');
         
@@ -21657,10 +22009,10 @@ window.buscarCEPContatos = async function() {
         const data = await res.json();
         if (data.erro) throw new Error('CEP inexistente.');
 
-        document.getElementById('emp-endereco').value = data.logradouro || '';
-        document.getElementById('emp-bairro').value = data.bairro || '';
-        document.getElementById('emp-uf').value = data.uf || '';
-        document.getElementById('emp-cidade').value = data.localidade || '';
+        document.getElementById('emp-endereco').value = String(data.logradouro || '').toUpperCase();
+        document.getElementById('emp-bairro').value = String(data.bairro || '').toUpperCase();
+        document.getElementById('emp-uf').value = String(data.uf || '').toUpperCase();
+        document.getElementById('emp-cidade').value = String(data.localidade || '').toUpperCase();
         if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('emp');
 
         if (typeof mostrarToastSucesso === 'function') {
@@ -22648,10 +23000,10 @@ window.modalBuscarCepEnderecoInline = async function() {
         const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
         const d = await r.json();
         if (d && !d.erro) {
-            if (d.logradouro) document.getElementById('modal-new-end-rua').value = d.logradouro;
-            if (d.bairro) document.getElementById('modal-new-end-bairro').value = d.bairro;
-            if (d.uf) document.getElementById('modal-new-end-uf').value = d.uf;
-            if (d.localidade) document.getElementById('modal-new-end-cidade').value = d.localidade;
+            if (d.logradouro) document.getElementById('modal-new-end-rua').value = String(d.logradouro).toUpperCase();
+            if (d.bairro) document.getElementById('modal-new-end-bairro').value = String(d.bairro).toUpperCase();
+            if (d.uf) document.getElementById('modal-new-end-uf').value = String(d.uf).toUpperCase();
+            if (d.localidade) document.getElementById('modal-new-end-cidade').value = String(d.localidade).toUpperCase();
             if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-new-end');
         }
     } catch (_) {}
@@ -23162,12 +23514,12 @@ window.modalRenderEnderecos = function() {
         return `
         <tr onclick="window.modalCarregarEnderecoForm(${idx})" ondblclick="window.modalSelecionarEndereco(${idx})" style="border-bottom:1px solid #f1f5f9; transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''">
             <td style="padding:5px 8px; text-align:center; color:#475569; font-weight:bold;">${e.sequencia}</td>
-            <td style="padding:5px 8px; color:#1e293b; font-weight:600;">
-                ${e.nome_local || '—'}
-                ${showCliSub ? `<div style="font-size:0.68rem; color:#64748b; font-weight:500;">${cliNome}</div>` : ''}
+            <td style="padding:5px 8px; color:#1e293b; font-weight:600; text-transform:uppercase;">
+                ${String(e.nome_local || '—').toUpperCase()}
+                ${showCliSub ? `<div style="font-size:0.68rem; color:#64748b; font-weight:500;">${String(cliNome).toUpperCase()}</div>` : ''}
             </td>
-            <td style="padding:5px 8px; color:#475569;">${e.endereco || ''}${e.numero ? ', ' + e.numero : ''}${e.bairro ? ' - ' + e.bairro : ''}</td>
-            <td style="padding:5px 8px; color:#475569;">${e.municipio || ''} / ${e.uf || ''}</td>
+            <td style="padding:5px 8px; color:#475569; text-transform:uppercase;">${String(e.endereco || '').toUpperCase()}${e.numero ? ', ' + String(e.numero).toUpperCase() : ''}${e.bairro ? ' - ' + String(e.bairro).toUpperCase() : ''}</td>
+            <td style="padding:5px 8px; color:#475569; text-transform:uppercase;">${String(e.municipio || '').toUpperCase()} / ${String(e.uf || '').toUpperCase()}</td>
             <td style="padding:5px 8px; text-align:center;">${infoZonaKm.badgeHtml}</td>
             <td style="padding:5px 8px; text-align:center; font-weight:700; color:#334155; white-space:nowrap;">${infoZonaKm.kmFmt}</td>
             <td style="padding:5px 8px; text-align:center;">
@@ -23444,10 +23796,10 @@ window.modalBuscarCEP = async function() {
         const data = await res.json();
         if (data.erro) throw new Error('CEP inexistente.');
 
-        document.getElementById('modal-end-rua').value = data.logradouro || '';
-        document.getElementById('modal-end-bairro').value = data.bairro || '';
-        document.getElementById('modal-end-uf').value = data.uf || '';
-        document.getElementById('modal-end-cidade').value = data.localidade || '';
+        document.getElementById('modal-end-rua').value = String(data.logradouro || '').toUpperCase();
+        document.getElementById('modal-end-bairro').value = String(data.bairro || '').toUpperCase();
+        document.getElementById('modal-end-uf').value = String(data.uf || '').toUpperCase();
+        document.getElementById('modal-end-cidade').value = String(data.localidade || '').toUpperCase();
 
         if (window.atualizarCoordsPorEnderecoENumero) {
             await window.atualizarCoordsPorEnderecoENumero('modal');
@@ -24161,10 +24513,10 @@ window.pageBuscarCEP = async function() {
         const data = await res.json();
         if (data.erro) throw new Error('CEP inexistente.');
 
-        document.getElementById('page-end-rua').value = data.logradouro || '';
-        document.getElementById('page-end-bairro').value = data.bairro || '';
-        document.getElementById('page-end-uf').value = data.uf || '';
-        document.getElementById('page-end-cidade').value = data.localidade || '';
+        document.getElementById('page-end-rua').value = String(data.logradouro || '').toUpperCase();
+        document.getElementById('page-end-bairro').value = String(data.bairro || '').toUpperCase();
+        document.getElementById('page-end-uf').value = String(data.uf || '').toUpperCase();
+        document.getElementById('page-end-cidade').value = String(data.localidade || '').toUpperCase();
 
         if (window.atualizarCoordsPorEnderecoENumero) {
             await window.atualizarCoordsPorEnderecoENumero('page');
@@ -28644,11 +28996,13 @@ window.atualizarPainelAddDiasLimpaFossa = function(tipoOverride) {
                     style="height:24px; padding:1px 5px; border:1px solid ${dataOk ? '#a78bfa' : '#ef4444'}; border-radius:5px; font-size:0.73rem; font-weight:700; background:#fff; color:#1e293b; width:auto !important;">
                 <span style="font-size:0.68rem; color:#6d28d9; font-weight:700;">de</span>
                 <input type="time" value="${_escHtmlProp(isCom ? '08:00' : (dObj.ini || ''))}" ${isCom ? 'disabled' : ''}
-                    onchange="window.atualizarCampoDraftDiaLimpaFossa(${i}, 'ini', this.value)"
+                    oninput="window.atualizarCampoDraftDiaLimpaFossa(${i}, 'ini', this.value, this)"
+                    onchange="window.atualizarCampoDraftDiaLimpaFossa(${i}, 'ini', this.value, this)"
                     style="height:24px; padding:0 4px; border:1px solid ${isCom ? '#6ee7b7' : (/^\d{2}:\d{2}$/.test(dObj.ini || '') ? '#a78bfa' : '#ef4444')}; border-radius:5px; font-size:0.72rem; font-weight:700; background:${isCom ? '#ecfdf5' : '#fff'}; color:#1e293b; width:auto !important;">
                 <span style="font-size:0.68rem; color:#6d28d9; font-weight:700;">até</span>
                 <input type="time" value="${_escHtmlProp(isCom ? '18:00' : (dObj.fim || ''))}" ${isCom ? 'disabled' : ''}
-                    onchange="window.atualizarCampoDraftDiaLimpaFossa(${i}, 'fim', this.value)"
+                    oninput="window.atualizarCampoDraftDiaLimpaFossa(${i}, 'fim', this.value, this)"
+                    onchange="window.atualizarCampoDraftDiaLimpaFossa(${i}, 'fim', this.value, this)"
                     style="height:24px; padding:0 4px; border:1px solid ${isCom ? '#6ee7b7' : (/^\d{2}:\d{2}$/.test(dObj.fim || '') ? '#a78bfa' : '#ef4444')}; border-radius:5px; font-size:0.72rem; font-weight:700; background:${isCom ? '#ecfdf5' : '#fff'}; color:#1e293b; width:auto !important;">
                 <label style="display:inline-flex; align-items:center; gap:3px; font-size:0.69rem; color:${isCom ? '#047857' : '#5b21b6'}; background:${isCom ? '#d1fae5' : '#f5f3ff'}; border:1px solid ${isCom ? '#6ee7b7' : '#ddd6fe'}; padding:2px 6px; border-radius:5px; cursor:pointer; font-weight:700; user-select:none;">
                     <input type="checkbox" ${isCom ? 'checked' : ''} onchange="window.atualizarCampoDraftDiaLimpaFossa(${i}, 'comercial', this.checked)" style="width:auto !important; height:auto !important; margin:0; accent-color:#059669; cursor:pointer;"> Horário comercial
@@ -28658,12 +29012,13 @@ window.atualizarPainelAddDiasLimpaFossa = function(tipoOverride) {
     }).join('');
 };
 
-window.atualizarCampoDraftDiaLimpaFossa = function(idx, campo, valor) {
+window.atualizarCampoDraftDiaLimpaFossa = function(idx, campo, valor, inputEl = null) {
     const qtd = parseInt(document.getElementById('prop-prod-quantidade')?.value || '1', 10) || 1;
     window._propDiasLimpaFossaDraft = window._garantirTamanhoArrayDiasLimpaFossa(window._propDiasLimpaFossaDraft, qtd);
     if (!window._propDiasLimpaFossaDraft[idx]) return;
     if (campo === 'data') {
         const iso = String(valor || '').trim();
+        if (iso && !window._dataIsoTemAnoCompleto(iso)) return;
         if (iso && typeof window.diaEstaDentroDoPeriodoProposta === 'function' && !window.diaEstaDentroDoPeriodoProposta(iso)) {
             const per = typeof window.obterIntervaloPeriodoProposta === 'function' ? window.obterIntervaloPeriodoProposta() : { ini: '', fim: '', valido: false };
             if (!per.valido) {
@@ -28682,8 +29037,13 @@ window.atualizarCampoDraftDiaLimpaFossa = function(idx, campo, valor) {
         window._propDiasLimpaFossaDraft[idx].ini = marcado ? '08:00' : '';
         window._propDiasLimpaFossaDraft[idx].fim = marcado ? '18:00' : '';
     } else if (campo === 'ini' || campo === 'fim') {
-        window._propDiasLimpaFossaDraft[idx][campo] = String(valor || '').trim();
+        const hVal = String(valor || '').trim();
+        window._propDiasLimpaFossaDraft[idx][campo] = hVal;
         window._propDiasLimpaFossaDraft[idx].comercial = false;
+        if (inputEl) {
+            inputEl.style.borderColor = /^\d{2}:\d{2}$/.test(hVal) ? '#a78bfa' : '#ef4444';
+            return;
+        }
     }
     window.atualizarPainelAddDiasLimpaFossa();
 };
@@ -28738,7 +29098,7 @@ window.toggleDetalhesDiasLimpaFossaGrid = function(pIdx) {
     window.renderizarProdutosPropostaGrid();
 };
 
-window.atualizarDiaLimpaFossaNoGrid = function(pIdx, dIdx, campo, valor) {
+window.atualizarDiaLimpaFossaNoGrid = function(pIdx, dIdx, campo, valor, inputEl = null) {
     const itens = window._propProdutosAdicionados || [];
     const p = itens[pIdx];
     if (!p) return;
@@ -28750,6 +29110,7 @@ window.atualizarDiaLimpaFossaNoGrid = function(pIdx, dIdx, campo, valor) {
     if (!listaObj[dIdx]) return;
     if (campo === 'data') {
         const iso = String(valor || '').trim();
+        if (iso && !window._dataIsoTemAnoCompleto(iso)) return;
         if (iso && typeof window.diaEstaDentroDoPeriodoProposta === 'function' && !window.diaEstaDentroDoPeriodoProposta(iso)) {
             const fmtBr = (s) => String(s || '').split('-').reverse().join('/');
             alert(per.valido ? `A data da Limpa Fossa deve estar dentro do Período (${fmtBr(per.ini)} até ${fmtBr(per.fim)}).` : 'Preencha primeiro Período Início * e Até *.');
@@ -28769,6 +29130,10 @@ window.atualizarDiaLimpaFossaNoGrid = function(pIdx, dIdx, campo, valor) {
     p.dias_limpa_fossa = listaObj.map(window._serializarItemDiaLimpaFossa);
     p.dias_evento = [...p.dias_limpa_fossa];
     if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
+    if ((campo === 'ini' || campo === 'fim') && inputEl) {
+        inputEl.style.borderColor = /^\d{2}:\d{2}$/.test(String(valor || '').trim()) ? '#a78bfa' : '#ef4444';
+        return;
+    }
     window.renderizarProdutosPropostaGrid();
 };
 
@@ -28816,11 +29181,13 @@ window.htmlDiasLimpaFossaGrid = function(p, idx) {
                         style="border:1px solid ${dOk ? '#a78bfa' : '#ef4444'}; background:#fff; color:#1e293b; border-radius:4px; padding:0 4px; font-size:0.7rem; font-weight:700; height:21px; width:auto !important;">
                     <span style="font-size:0.67rem; color:#6d28d9;">de</span>
                     <input type="time" value="${_escHtmlProp(isCom ? '08:00' : (dObj.ini || ''))}" ${isCom ? 'disabled' : ''}
-                        onchange="window.atualizarDiaLimpaFossaNoGrid(${idx}, ${dIdx}, 'ini', this.value)"
+                        oninput="window.atualizarDiaLimpaFossaNoGrid(${idx}, ${dIdx}, 'ini', this.value, this)"
+                        onchange="window.atualizarDiaLimpaFossaNoGrid(${idx}, ${dIdx}, 'ini', this.value, this)"
                         style="border:1px solid ${isCom ? '#6ee7b7' : (/^\d{2}:\d{2}$/.test(dObj.ini || '') ? '#a78bfa' : '#ef4444')}; background:${isCom ? '#ecfdf5' : '#fff'}; color:#1e293b; border-radius:4px; padding:0 3px; font-size:0.69rem; font-weight:700; height:21px; width:auto !important;">
                     <span style="font-size:0.67rem; color:#6d28d9;">até</span>
                     <input type="time" value="${_escHtmlProp(isCom ? '18:00' : (dObj.fim || ''))}" ${isCom ? 'disabled' : ''}
-                        onchange="window.atualizarDiaLimpaFossaNoGrid(${idx}, ${dIdx}, 'fim', this.value)"
+                        oninput="window.atualizarDiaLimpaFossaNoGrid(${idx}, ${dIdx}, 'fim', this.value, this)"
+                        onchange="window.atualizarDiaLimpaFossaNoGrid(${idx}, ${dIdx}, 'fim', this.value, this)"
                         style="border:1px solid ${isCom ? '#6ee7b7' : (/^\d{2}:\d{2}$/.test(dObj.fim || '') ? '#a78bfa' : '#ef4444')}; background:${isCom ? '#ecfdf5' : '#fff'}; color:#1e293b; border-radius:4px; padding:0 3px; font-size:0.69rem; font-weight:700; height:21px; width:auto !important;">
                     <label style="display:inline-flex; align-items:center; gap:3px; font-size:0.67rem; color:${isCom ? '#047857' : '#5b21b6'}; background:${isCom ? '#d1fae5' : '#f5f3ff'}; border:1px solid ${isCom ? '#6ee7b7' : '#ddd6fe'}; padding:1px 5px; border-radius:4px; cursor:pointer; font-weight:700;">
                         <input type="checkbox" ${isCom ? 'checked' : ''} onchange="window.atualizarDiaLimpaFossaNoGrid(${idx}, ${dIdx}, 'comercial', this.checked)" style="width:auto !important; height:auto !important; margin:0; accent-color:#059669;"> Comercial
@@ -29920,7 +30287,8 @@ window.onClickProdutoBloqueadoPorContratoBase = function(event) {
     const exigeContrato = Boolean(window.tipoPropostaUsaContratoBase && window.tipoPropostaUsaContratoBase(tipoVal));
     const inpContrato = document.getElementById('prop-contrato-aditivo');
     if (!exigeContrato || String(inpContrato?.value || '').trim()) {
-        if (typeof window.temEnderecoInstalacaoAdicionadoProposta === 'function' && !window.temEnderecoInstalacaoAdicionadoProposta()) {
+        const clicouDentroPeriodo = Boolean(event && event.target && event.target.closest && event.target.closest('#prop-secao-periodo'));
+        if (!clicouDentroPeriodo && typeof window.temEnderecoInstalacaoAdicionadoProposta === 'function' && !window.temEnderecoInstalacaoAdicionadoProposta()) {
             const clicouRemover = event && event.target && event.target.closest && event.target.closest('button[onclick*="remover"]');
             if (!clicouRemover) {
                 window.exigirEnderecoInstalacaoAntesDeProdutoOuServico(event, 'o produto ou serviço');
@@ -32259,6 +32627,27 @@ window.ordenarProdutosVacPorUltimo = function(lista) {
     return semVac.concat(comVac);
 };
 
+window.priorizarEquipamentoPcdPadrao = function(lista, termo = '') {
+    if (!Array.isArray(lista) || lista.length <= 1) return Array.isArray(lista) ? lista : [];
+    const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const q = normStr(termo);
+    if (!q || !q.includes('pcd')) return lista;
+    const ehModelo00218 = (p) => {
+        if (!p) return false;
+        const codLimpo = String(p.codigo || p.id || '').trim().replace(/^0+/, '');
+        if (codLimpo === '218') return true;
+        return normStr(p.nome || p.produto || p.descricao) === 'banheiro quimico pcd';
+    };
+    const prioritarios = [];
+    const demais = [];
+    for (let i = 0; i < lista.length; i++) {
+        const it = lista[i];
+        if (ehModelo00218(it)) prioritarios.push(it);
+        else demais.push(it);
+    }
+    return prioritarios.length > 0 ? prioritarios.concat(demais) : lista;
+};
+
 window.filtrarListaEquipamentosProposta = function(produtos, { termo = '', grupo = '', fonte = '', tipoProposta = null } = {}) {
     const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     const qVal = normStr(termo);
@@ -32281,7 +32670,8 @@ window.filtrarListaEquipamentosProposta = function(produtos, { termo = '', grupo
         return matchTermo && matchGrupo && matchFonte;
     });
 
-    return window.ordenarProdutosVacPorUltimo(filtrados);
+    const ordVac = window.ordenarProdutosVacPorUltimo(filtrados);
+    return window.priorizarEquipamentoPcdPadrao(ordVac, termo);
 };
 
 window.pesquisarOuAbrirBuscaProdutoProposta = async function() {
@@ -32507,7 +32897,10 @@ window.abrirModalBuscaProdutos = async function(termoInicial = '', produtosPreCa
                 });
 
                 const listaZona = typeof window.ordenarPorDestaqueZona === 'function' ? window.ordenarPorDestaqueZona(filtered) : filtered;
-                const listaFinal = typeof window.ordenarProdutosVacPorUltimo === 'function' ? window.ordenarProdutosVacPorUltimo(listaZona) : listaZona;
+                const listaVac = typeof window.ordenarProdutosVacPorUltimo === 'function' ? window.ordenarProdutosVacPorUltimo(listaZona) : listaZona;
+                const listaFinal = typeof window.priorizarEquipamentoPcdPadrao === 'function'
+                    ? window.priorizarEquipamentoPcdPadrao(listaVac, inputTermo?.value || '')
+                    : listaVac;
                 if (tbody) tbody.innerHTML = renderRows(listaFinal);
                 if (countSpan) countSpan.textContent = `Total: ${filtered.length} equipamento(s)`;
             };
@@ -32710,6 +33103,18 @@ window.onInputProdutoPropostaTexto = async function() {
     }
 };
 
+window.normalizarMinimoQuantidadeProdutoInput = function(qtdEl) {
+    if (!qtdEl) return;
+    const ehVendaNorm = Boolean(typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda());
+    const minQtdNorm = ehVendaNorm ? 10 : 1;
+    const qVal = parseInt(qtdEl.value, 10);
+    if (isNaN(qVal) || qVal < minQtdNorm) {
+        qtdEl.value = String(minQtdNorm);
+        window.recalcularPreviewProdutoProposta('qtd');
+        if (typeof window.atualizarPainelAddDiasLimpaFossa === 'function') window.atualizarPainelAddDiasLimpaFossa();
+    }
+};
+
 window.recalcularPreviewProdutoProposta = function(origem = '') {
     const qtdEl = document.getElementById('prop-prod-quantidade');
     const descPctEl = document.getElementById('prop-desc-pct');
@@ -32721,10 +33126,16 @@ window.recalcularPreviewProdutoProposta = function(origem = '') {
 
     const ehVendaPreview = Boolean(typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda());
     const minQtdPreview = ehVendaPreview ? 10 : 1;
-    let qtd = parseFloat(qtdEl?.value);
-    if (isNaN(qtd) || qtd < minQtdPreview) {
-        qtd = minQtdPreview;
-        if (qtdEl) qtdEl.value = String(minQtdPreview);
+    const rawQtdStr = String(qtdEl?.value ?? '').trim();
+    const editandoQtdAtivo = Boolean(qtdEl && typeof document !== 'undefined' && document.activeElement === qtdEl);
+    let qtd = parseFloat(rawQtdStr);
+    if (rawQtdStr === '' || isNaN(qtd) || qtd < minQtdPreview) {
+        if (editandoQtdAtivo) {
+            qtd = (!isNaN(qtd) && qtd > 0) ? qtd : minQtdPreview;
+        } else {
+            qtd = minQtdPreview;
+            if (qtdEl) qtdEl.value = String(minQtdPreview);
+        }
     }
 
     const jaLibSenhaPreview = Boolean(
@@ -33224,7 +33635,14 @@ window.atualizarItemProdutoProposta = function(idx, campo, valorNovo, reRender =
     const item = window._propProdutosAdicionados[idx];
     if (campo === 'quantidade') {
         const minQtdItem = (typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) ? 10 : 1;
-        const qtd = Math.max(minQtdItem, parseInt(valorNovo, 10) || minQtdItem);
+        const rawQtdItem = String(valorNovo ?? '').trim();
+        if (!reRender && (rawQtdItem === '' || isNaN(parseInt(rawQtdItem, 10)))) {
+            return;
+        }
+        const parsedQtdItem = parseInt(rawQtdItem, 10);
+        const qtd = !reRender
+            ? Math.max(1, parsedQtdItem || 1)
+            : Math.max(minQtdItem, parsedQtdItem || minQtdItem);
         item.quantidade = qtd;
         if (typeof window.tipoPropostaEhLimpaFossa === 'function' && window.tipoPropostaEhLimpaFossa()) {
             const perIniAtu = String(document.getElementById('prop-periodo-ini')?.value || '').trim().slice(0, 10);
@@ -33364,22 +33782,27 @@ window.onInputValorTotalItemProdutoProposta = function(idx, inputEl) {
     window.atualizarItemProdutoProposta(idx, 'valor_total', inputEl.value, false);
 };
 
-window.atualizarHorarioDiaProdutoProposta = function(prodIdx, diaIdx, novoHorario, campo = 'ini') {
+window.atualizarHorarioDiaProdutoProposta = function(prodIdx, diaIdx, novoHorario, campo = 'ini', inputEl = null) {
     if (!window._propProdutosAdicionados || !window._propProdutosAdicionados[prodIdx]) return;
     const item = window._propProdutosAdicionados[prodIdx];
     if (!Array.isArray(item.dias_evento) || !item.dias_evento[diaIdx]) return;
     const parsed = window._parseDiasEventoItem(item.dias_evento[diaIdx]);
     const h = String(novoHorario || '').trim();
-    if (!h) {
-        alert('Informe o horário (de ... até ...) ou marque "Horário comercial" neste dia.');
-        window.renderizarProdutosPropostaGrid();
-        return;
-    }
     const novoIni = campo === 'fim' ? (parsed.horario_ini || '') : h;
     const novoFim = campo === 'fim' ? h : (parsed.horario_fim || '');
     const horarioFinal = (novoIni || novoFim) ? `${novoIni}-${novoFim}` : '';
     item.dias_evento[diaIdx] = horarioFinal ? `${parsed.data} ${horarioFinal}` : parsed.data;
     if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
+    if (inputEl) {
+        inputEl.style.borderColor = /^\d{2}:\d{2}$/.test(h) ? '#a78bfa' : '#ef4444';
+        const chip = inputEl.closest('.prop-chip-dia-prod-grid');
+        if (chip) {
+            const ambosOk = /^\d{2}:\d{2}$/.test(novoIni) && /^\d{2}:\d{2}$/.test(novoFim);
+            chip.style.borderColor = ambosOk ? '#c4b5fd' : '#fca5a5';
+        }
+        if (typeof window.atualizarOpcoesCopiarDiasProposta === 'function') window.atualizarOpcoesCopiarDiasProposta();
+        return;
+    }
     window.renderizarProdutosPropostaGrid();
 };
 
@@ -33597,7 +34020,7 @@ window.renderizarProdutosPropostaGrid = function() {
                         placeholder="Observação..." style="width:100%; padding:4px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.8rem; box-sizing:border-box; ${styleRiscadoGrid}">
                 </td>
                 <td style="padding:8px 6px; text-align:center;">
-                    <input type="number" min="${(typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) ? 10 : 1}" value="${qtd}" oninput="window.atualizarItemProdutoProposta(${idx}, 'quantidade', this.value, false)" onchange="window.atualizarItemProdutoProposta(${idx}, 'quantidade', this.value)"
+                    <input type="number" min="${(typeof window.tipoPropostaEhVenda === 'function' && window.tipoPropostaEhVenda()) ? 10 : 1}" value="${qtd}" oninput="window.atualizarItemProdutoProposta(${idx}, 'quantidade', this.value, false)" onchange="window.atualizarItemProdutoProposta(${idx}, 'quantidade', this.value, true)" onblur="window.atualizarItemProdutoProposta(${idx}, 'quantidade', this.value, true)"
                         style="width:58px; padding:4px 4px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.8rem; text-align:center; font-weight:700; ${styleRiscadoGrid}">
                 </td>
                 ${usaManutGrid ? `
@@ -35410,10 +35833,10 @@ window.modalBuscarCEPEntrega = async function() {
         const data = await res.json();
         if (data.erro) throw new Error('CEP inexistente.');
 
-        document.getElementById('modal-end-rua').value = data.logradouro || '';
-        document.getElementById('modal-end-bairro').value = data.bairro || '';
-        document.getElementById('modal-end-uf').value = data.uf || '';
-        document.getElementById('modal-end-cidade').value = data.localidade || '';
+        document.getElementById('modal-end-rua').value = String(data.logradouro || '').toUpperCase();
+        document.getElementById('modal-end-bairro').value = String(data.bairro || '').toUpperCase();
+        document.getElementById('modal-end-uf').value = String(data.uf || '').toUpperCase();
+        document.getElementById('modal-end-cidade').value = String(data.localidade || '').toUpperCase();
         if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-end');
 
         await window.atualizarCoordsPorEnderecoENumero('modal');

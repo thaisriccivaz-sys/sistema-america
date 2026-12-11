@@ -676,6 +676,43 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
             return out;
         };
 
+        const formatarSequenciaDiasCurtoPub = (datasIso) => {
+            if (!Array.isArray(datasIso) || datasIso.length === 0) return '';
+            const fmt = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+            const ehDiaSeguinte = (isoA, isoB) => {
+                const dA = new Date(isoA + 'T12:00:00Z');
+                const dB = new Date(isoB + 'T12:00:00Z');
+                return Math.round((dB.getTime() - dA.getTime()) / 86400000) === 1;
+            };
+            if (datasIso.length >= 2) {
+                let todasCorridas = true;
+                for (let i = 1; i < datasIso.length; i++) {
+                    if (!ehDiaSeguinte(datasIso[i - 1], datasIso[i])) {
+                        todasCorridas = false;
+                        break;
+                    }
+                }
+                if (todasCorridas) {
+                    return `De: ${fmt(datasIso[0])}, Até: ${fmt(datasIso[datasIso.length - 1])}`;
+                }
+            }
+            const partes = [];
+            let iniIdx = 0;
+            while (iniIdx < datasIso.length) {
+                let fimIdx = iniIdx;
+                while (fimIdx + 1 < datasIso.length && ehDiaSeguinte(datasIso[fimIdx], datasIso[fimIdx + 1])) {
+                    fimIdx++;
+                }
+                if (fimIdx - iniIdx + 1 >= 3) {
+                    partes.push(`De: ${fmt(datasIso[iniIdx])}, Até: ${fmt(datasIso[fimIdx])}`);
+                } else {
+                    for (let k = iniIdx; k <= fimIdx; k++) partes.push(fmt(datasIso[k]));
+                }
+                iniIdx = fimIdx + 1;
+            }
+            return partes.join(', ');
+        };
+
         const formatarDiasCurtoItem = (it) => {
             let diasArr = Array.isArray(it && it.dias_evento) ? it.dias_evento.filter(Boolean) : [];
             if (diasArr.length === 0 && p && p.dias_evento) {
@@ -692,15 +729,7 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
             });
             datasIso.sort();
             if (datasIso.length === 0) return '';
-            let ehManutDiaria = Boolean((it && it.manutencao_diaria) || (p && p.manutencao_diaria));
-            if (p && p.periodo_inicio && p.periodo_fim && datasIso.length > 0) {
-                const todasPeriodo = gerarDatasIntervalo(p.periodo_inicio, p.periodo_fim);
-                if (todasPeriodo.length > 1) {
-                    ehManutDiaria = todasPeriodo.length === datasIso.length && todasPeriodo.every((d, i) => datasIso[i] === d);
-                }
-            }
-            if (ehManutDiaria) return 'Manutenção diária';
-            return datasIso.map(iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`).join(', ');
+            return formatarSequenciaDiasCurtoPub(datasIso);
         };
 
         const tipoPropNorm = normalizarModeloTipoPublico(p.tipo);

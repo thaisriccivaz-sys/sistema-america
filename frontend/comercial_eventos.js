@@ -52,6 +52,59 @@
         return `${fmtDataBr(i || f)} até ${fmtDataBr(f || i)}`;
     }
 
+    function dataIsoAnoCompletoEv(iso) {
+        const s = String(iso || '').trim().substring(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+        const ano = parseInt(s.substring(0, 4), 10);
+        return ano >= 1900 && ano <= 2100;
+    }
+
+    function forcarCaixaAltaInputEv(el) {
+        if (!el) return;
+        const orig = String(el.value || '');
+        const up = orig.toUpperCase();
+        if (orig !== up) {
+            const st = el.selectionStart;
+            const en = el.selectionEnd;
+            el.value = up;
+            try { if (typeof st === 'number' && typeof en === 'number') el.setSelectionRange(st, en); } catch (_) {}
+        }
+    }
+
+    function sincronizarDatasInicioFimEv(iniEl, fimEl, corrigirValor = false) {
+        if (!iniEl || !fimEl) return;
+        const iniVal = String(iniEl.value || '').trim().substring(0, 10);
+        if (dataIsoAnoCompletoEv(iniVal)) {
+            const digitandoParcialFim = (typeof document !== 'undefined' && document.activeElement === fimEl && !fimEl.value);
+            if (!digitandoParcialFim && fimEl.getAttribute('min') !== iniVal) {
+                fimEl.min = iniVal;
+                fimEl.setAttribute('min', iniVal);
+            }
+            const fimVal = String(fimEl.value || '').trim().substring(0, 10);
+            if (!fimVal && corrigirValor && document.activeElement !== fimEl) {
+                fimEl.value = iniVal;
+            } else if (corrigirValor && dataIsoAnoCompletoEv(fimVal) && fimVal < iniVal && document.activeElement !== fimEl) {
+                fimEl.value = iniVal;
+            }
+        } else if (!iniVal) {
+            if (!(typeof document !== 'undefined' && document.activeElement === fimEl && !fimEl.value) && fimEl.hasAttribute('min')) {
+                fimEl.min = '';
+                fimEl.removeAttribute('min');
+            }
+        }
+    }
+
+    function vincularRestricaoDataFimEvento(idIni, idFim) {
+        const iniEl = document.getElementById(idIni);
+        const fimEl = document.getElementById(idFim);
+        if (!iniEl || !fimEl) return;
+        sincronizarDatasInicioFimEv(iniEl, fimEl, true);
+        iniEl.addEventListener('input', () => sincronizarDatasInicioFimEv(iniEl, fimEl, false));
+        iniEl.addEventListener('change', () => sincronizarDatasInicioFimEv(iniEl, fimEl, true));
+        iniEl.addEventListener('blur', () => sincronizarDatasInicioFimEv(iniEl, fimEl, true));
+        fimEl.addEventListener('blur', () => sincronizarDatasInicioFimEv(iniEl, fimEl, true));
+    }
+
     function obterUltimoPeriodoEvento(ev) {
         if (!ev) return { ini: '', fim: '', texto: 'Sem data registrada' };
         let ini = String(ev.ultimo_periodo_inicio || '').trim().substring(0, 10);
@@ -151,7 +204,7 @@
     window.selecionarEventoProposta = function (nome) {
         const inp = document.getElementById('prop-nome-evento');
         if (inp) {
-            inp.value = String(nome || '');
+            inp.value = String(nome || '').toUpperCase();
         }
         if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
         window.fecharDropdownEventosProposta();
@@ -228,9 +281,11 @@
     window.novoEventoProposta = async function () {
         const nomeCli = window.obterNomeClienteEventoProposta();
         if (!nomeCli) { Swal.fire('Atenção', 'Selecione primeiro o cliente para cadastrar um evento para ele.', 'warning'); return; }
-        const atual = String(document.getElementById('prop-nome-evento')?.value || '').trim();
-        const iniProp = String(document.getElementById('prop-periodo-ini')?.value || '').trim();
-        const fimProp = String(document.getElementById('prop-periodo-fim')?.value || '').trim();
+        const atual = String(document.getElementById('prop-nome-evento')?.value || '').trim().toUpperCase();
+        const iniPropRaw = String(document.getElementById('prop-periodo-ini')?.value || '').trim().substring(0, 10);
+        const fimPropRaw = String(document.getElementById('prop-periodo-fim')?.value || '').trim().substring(0, 10);
+        const iniProp = dataIsoAnoCompletoEv(iniPropRaw) ? iniPropRaw : '';
+        const fimProp = (dataIsoAnoCompletoEv(fimPropRaw) && (!iniProp || fimPropRaw >= iniProp)) ? fimPropRaw : iniProp;
         const resModal = await Swal.fire({
             title: 'Novo Evento do Cliente',
             html: `
@@ -240,7 +295,7 @@
                     </div>
                     <div>
                         <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Nome do Evento *</label>
-                        <input id="swal-novo-ev-nome" type="text" value="${esc(atual)}" autocomplete="new-password" data-lpignore="true" placeholder="Digite o nome do evento..." style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; box-sizing:border-box;">
+                        <input id="swal-novo-ev-nome" type="text" value="${esc(atual)}" autocomplete="new-password" data-lpignore="true" placeholder="DIGITE O NOME DO EVENTO..." style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; box-sizing:border-box; text-transform:uppercase;">
                     </div>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                         <div>
@@ -249,7 +304,7 @@
                         </div>
                         <div>
                             <label style="display:block; font-size:0.75rem; font-weight:700; color:#475569; margin-bottom:4px;">Até *</label>
-                            <input id="swal-novo-ev-fim" type="date" value="${esc(fimProp || iniProp)}" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.84rem; box-sizing:border-box;">
+                            <input id="swal-novo-ev-fim" type="date" value="${esc(fimProp)}" ${iniProp ? `min="${esc(iniProp)}"` : ''} style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.84rem; box-sizing:border-box;">
                         </div>
                     </div>
                 </div>
@@ -258,12 +313,32 @@
             confirmButtonText: 'Cadastrar',
             cancelButtonText: 'Cancelar',
             confirmButtonColor: '#16a34a',
+            didOpen: () => {
+                const inpNm = document.getElementById('swal-novo-ev-nome');
+                if (inpNm) {
+                    inpNm.addEventListener('input', () => forcarCaixaAltaInputEv(inpNm));
+                    inpNm.addEventListener('change', () => forcarCaixaAltaInputEv(inpNm));
+                }
+                vincularRestricaoDataFimEvento('swal-novo-ev-ini', 'swal-novo-ev-fim');
+            },
             preConfirm: () => {
-                const nm = String(document.getElementById('swal-novo-ev-nome')?.value || '').trim();
-                const dtIni = String(document.getElementById('swal-novo-ev-ini')?.value || '').trim();
-                const dtFim = String(document.getElementById('swal-novo-ev-fim')?.value || '').trim();
+                const nm = String(document.getElementById('swal-novo-ev-nome')?.value || '').trim().toUpperCase();
+                const dtIni = String(document.getElementById('swal-novo-ev-ini')?.value || '').trim().substring(0, 10);
+                const dtFim = String(document.getElementById('swal-novo-ev-fim')?.value || '').trim().substring(0, 10);
                 if (!nm) {
                     Swal.showValidationMessage('Informe o nome do evento.');
+                    return false;
+                }
+                if (dtIni && !dataIsoAnoCompletoEv(dtIni)) {
+                    Swal.showValidationMessage('Informe uma data válida em Período Início.');
+                    return false;
+                }
+                if (dtFim && !dataIsoAnoCompletoEv(dtFim)) {
+                    Swal.showValidationMessage('Informe uma data válida no campo Até.');
+                    return false;
+                }
+                if (dtIni && dtFim && dtFim < dtIni) {
+                    Swal.showValidationMessage('A data final (Até) não pode ser anterior à data de Período Início.');
                     return false;
                 }
                 return { nome: nm, periodo_inicio: dtIni, periodo_fim: dtFim || dtIni };
@@ -342,11 +417,11 @@
                     </div>
                     <div>
                         <label style="display:block; font-size:0.74rem; font-weight:700; color:#475569; margin-bottom:4px;">Nome do Evento *</label>
-                        <input type="text" id="ev-cad-nome" name="ev_cad_nome_nofill" autocomplete="new-password" data-lpignore="true" data-form-type="other" readonly onmousedown="this.removeAttribute('readonly')" onfocus="this.removeAttribute('readonly')" onclick="this.removeAttribute('readonly')" placeholder="Digite o nome do evento..." onkeydown="this.removeAttribute('readonly'); if(event.key==='Enter'){ event.preventDefault(); window.salvarEventoCad(); }" style="${inp}">
+                        <input type="text" id="ev-cad-nome" name="ev_cad_nome_nofill" autocomplete="new-password" data-lpignore="true" data-form-type="other" readonly onmousedown="this.removeAttribute('readonly')" onfocus="this.removeAttribute('readonly')" onclick="this.removeAttribute('readonly')" placeholder="DIGITE O NOME DO EVENTO..." onkeydown="this.removeAttribute('readonly'); if(event.key==='Enter'){ event.preventDefault(); window.salvarEventoCad(); }" style="${inp} text-transform:uppercase;">
                     </div>
                     <div>
                         <label style="display:block; font-size:0.74rem; font-weight:700; color:#475569; margin-bottom:4px;">Período Início *</label>
-                        <input type="date" id="ev-cad-ini" onchange="const f=document.getElementById('ev-cad-fim'); if(f && !f.value) f.value=this.value;" style="${inp}">
+                        <input type="date" id="ev-cad-ini" style="${inp}">
                     </div>
                     <div>
                         <label style="display:block; font-size:0.74rem; font-weight:700; color:#475569; margin-bottom:4px;">Até *</label>
@@ -402,6 +477,12 @@
             </div>
         </div>`;
         document.addEventListener('mousedown', fechaCliDdForaCad, { once: false });
+        const inpEvCadNome = document.getElementById('ev-cad-nome');
+        if (inpEvCadNome) {
+            inpEvCadNome.addEventListener('input', () => forcarCaixaAltaInputEv(inpEvCadNome));
+            inpEvCadNome.addEventListener('change', () => forcarCaixaAltaInputEv(inpEvCadNome));
+        }
+        vincularRestricaoDataFimEvento('ev-cad-ini', 'ev-cad-fim');
         await window.carregarEventosCad();
         if (!est.clientes.length) {
             try { const c = await fetch('/api/clientes', { headers: { 'Authorization': 'Bearer ' + tok() } }).then(r => r.json()); est.clientes = Array.isArray(c) ? c : []; } catch (e) { est.clientes = []; }
@@ -741,7 +822,7 @@
                             <div style="display:grid; grid-template-columns:1fr 1fr auto; gap:8px; align-items:flex-end;">
                                 <div>
                                     <label style="display:block; font-size:0.72rem; font-weight:700; color:#475569; margin-bottom:3px;">Período Início *</label>
-                                    <input type="date" id="modal-hist-ev-ini" onchange="const f=document.getElementById('modal-hist-ev-fim'); if(f && !f.value) f.value=this.value;" style="width:100%; height:34px; padding:0 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem; box-sizing:border-box;">
+                                    <input type="date" id="modal-hist-ev-ini" style="width:100%; height:34px; padding:0 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem; box-sizing:border-box;">
                                 </div>
                                 <div>
                                     <label style="display:block; font-size:0.72rem; font-weight:700; color:#475569; margin-bottom:3px;">Até *</label>
@@ -780,10 +861,13 @@
                     </div>
                 </div>`,
             didOpen: () => {
+                vincularRestricaoDataFimEvento('modal-hist-ev-ini', 'modal-hist-ev-fim');
                 document.getElementById('btn-modal-hist-ev-add')?.addEventListener('click', async () => {
-                    const ini = document.getElementById('modal-hist-ev-ini')?.value || '';
-                    const fim = document.getElementById('modal-hist-ev-fim')?.value || ini;
-                    if (!ini) { alert('Informe a data de Período Início.'); return; }
+                    const ini = String(document.getElementById('modal-hist-ev-ini')?.value || '').trim().substring(0, 10);
+                    const fim = String(document.getElementById('modal-hist-ev-fim')?.value || ini).trim().substring(0, 10);
+                    if (!ini || !dataIsoAnoCompletoEv(ini)) { alert('Informe uma data válida em Período Início.'); return; }
+                    if (fim && !dataIsoAnoCompletoEv(fim)) { alert('Informe uma data válida no campo Até.'); return; }
+                    if (fim && fim < ini) { alert('A data final (Até) não pode ser anterior à data de Período Início.'); return; }
                     const novoHist = [...hist, { periodo_inicio: ini, periodo_fim: fim || ini }];
                     const r = await chamar('PUT', '/comercial/eventos/' + ev.id, {
                         nome: ev.nome,
@@ -821,7 +905,7 @@
         const c = document.getElementById('ev-cad-cliente'); if (c) c.value = '';
         const n = document.getElementById('ev-cad-nome'); if (n) n.value = '';
         const i = document.getElementById('ev-cad-ini'); if (i) i.value = '';
-        const f = document.getElementById('ev-cad-fim'); if (f) f.value = '';
+        const f = document.getElementById('ev-cad-fim'); if (f) { f.value = ''; f.min = ''; f.removeAttribute('min'); }
         const t = document.getElementById('ev-cad-titulo'); if (t) t.innerHTML = '<i class="ph ph-calendar-star" style="color:#7048e8;"></i> Cadastrar Evento';
         const b = document.getElementById('ev-cad-btn-txt'); if (b) b.textContent = 'Cadastrar';
         c?.focus();
@@ -834,9 +918,9 @@
         est.cliSel = { id: e.cliente_id, nome: e.cliente_nome };
         const ult = obterUltimoPeriodoEvento(e);
         const cEl = document.getElementById('ev-cad-cliente'); if (cEl) cEl.value = window.formatarNomeClienteComIcone ? window.formatarNomeClienteComIcone(e.cliente_nome || '', null, est.clientes) : (e.cliente_nome || '');
-        const nEl = document.getElementById('ev-cad-nome'); if (nEl) nEl.value = e.nome || '';
+        const nEl = document.getElementById('ev-cad-nome'); if (nEl) nEl.value = String(e.nome || '').toUpperCase();
         const iEl = document.getElementById('ev-cad-ini'); if (iEl) iEl.value = ult.ini || '';
-        const fEl = document.getElementById('ev-cad-fim'); if (fEl) fEl.value = ult.fim || '';
+        const fEl = document.getElementById('ev-cad-fim'); if (fEl) { fEl.value = ult.fim || ''; sincronizarDatasInicioFimEv(iEl, fEl, true); }
         const t = document.getElementById('ev-cad-titulo'); if (t) t.innerHTML = '<i class="ph ph-pencil-simple" style="color:#7048e8;"></i> Editar Evento';
         const b = document.getElementById('ev-cad-btn-txt'); if (b) b.textContent = 'Salvar alteração';
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -845,10 +929,10 @@
 
     window.salvarEventoCad = async function () {
         await garantirClientesCad();
-        const nome = String(document.getElementById('ev-cad-nome')?.value || '').trim();
+        const nome = String(document.getElementById('ev-cad-nome')?.value || '').trim().toUpperCase();
         const cliTxt = String(document.getElementById('ev-cad-cliente')?.value || '').trim();
-        const periodo_inicio = String(document.getElementById('ev-cad-ini')?.value || '').trim();
-        const periodo_fim = String(document.getElementById('ev-cad-fim')?.value || '').trim() || periodo_inicio;
+        const periodo_inicio = String(document.getElementById('ev-cad-ini')?.value || '').trim().substring(0, 10);
+        const periodo_fim = String(document.getElementById('ev-cad-fim')?.value || '').trim().substring(0, 10) || periodo_inicio;
         let cli = est.cliSel;
         if (!cli && cliTxt) {
             const n = norm(cliTxt);
@@ -857,6 +941,11 @@
         }
         if (!cli) { Swal.fire('Atenção', 'Selecione o cliente na lista (digite para pesquisar).', 'warning'); document.getElementById('ev-cad-cliente')?.focus(); return; }
         if (!nome) { Swal.fire('Atenção', 'Informe o nome do evento.', 'warning'); document.getElementById('ev-cad-nome')?.focus(); return; }
+        if (periodo_inicio && periodo_fim && periodo_fim < periodo_inicio) {
+            Swal.fire('Atenção', 'A data final (Até) do evento não pode ser anterior à data de Período Início.', 'warning');
+            document.getElementById('ev-cad-fim')?.focus();
+            return;
+        }
         const corpo = { cliente_id: cli.id, cliente_nome: cli.nome, nome, periodo_inicio, periodo_fim };
         const r = est.editId ? await chamar('PUT', '/comercial/eventos/' + est.editId, corpo) : await chamar('POST', '/comercial/eventos', corpo);
         if (r && r.success) {
