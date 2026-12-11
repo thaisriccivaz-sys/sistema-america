@@ -7747,7 +7747,7 @@ function _renderFormPropostaInt() {
                             <i id="ico-btn-prop-aditivo-operacao" class="ph ${window._propAditivoOperacao === 'substituir' ? 'ph-arrows-left-right' : (window._propAditivoOperacao === 'adicionar_manutencao' ? 'ph-wrench' : 'ph-plus-circle')}" style="font-size:1rem;"></i>
                             <span id="lbl-btn-prop-aditivo-operacao">${window._propAditivoOperacao === 'substituir' ? 'Substituir' : (window._propAditivoOperacao === 'adicionar_manutencao' ? 'Adicionar Manutenção' : 'Adicionar')}</span>
                         </button>
-                        <button type="button" id="btn-prop-aprovacao-comercial" onclick="if(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()){ window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId || ${id || 'null'}); } else if(window._comercialAprovacao){ window._comercialAprovacao.acaoBotaoAprovacaoNaProposta(${id || 'null'}); }" title="${v('numero_aprovacao') ? `Abrir Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação de Entrega'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && Boolean(v('numero_aprovacao') || v('aprov_entrega_status'))) ? 'inline-flex' : 'none'}; background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'" onfocus="this.blur()">
+                        <button type="button" id="btn-prop-aprovacao-comercial" onclick="if(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()){ window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId || ${id || 'null'}); }" title="${v('numero_aprovacao') ? `Abrir Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação de Entrega'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && Boolean(v('numero_aprovacao') || v('aprov_entrega_status'))) ? 'inline-flex' : 'none'}; background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'" onfocus="this.blur()">
                             <i class="ph ph-seal-check" style="font-size:1rem;"></i> <span id="lbl-btn-prop-aprovacao-comercial">${v('numero_aprovacao') ? `Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))}` : 'Aprovação'}</span>
                         </button>
                         <button type="button" id="btn-prop-gerar-os-contrato" onclick="window.gerarOsComercialDoContrato(${id || 'null'})" title="Gerar OS Comercial vinculada a este contrato assinado" style="display:${(!isNovo && typeof window.contratoSalvoPermiteGerarOs === 'function' && window.contratoSalvoPermiteGerarOs(prop, v('situacao_contrato'))) ? 'inline-flex' : 'none'}; background:#16a34a; color:#ffffff; border:1px solid #15803d; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
@@ -15672,7 +15672,15 @@ window.abrirPropostaDiretoId = async function(id, forcarNovaAba = false) {
     const realId = encontrada ? Number(encontrada.id) : targetId;
     window._modoTelaComercial = 'proposta';
     window._ehTelaPropostasNova = ehRegPropostasNova;
-    if (ehRegPropostasNova) window._propostasEditandoId_propostas_nova = realId;
+    if (ehRegPropostasNova) {
+        window._propostasEditandoId_propostas_nova = realId;
+        if (window._abaSuperiorTelaPropostas === 'controle') {
+            window._abaSuperiorTelaPropostas = 'proposta';
+            if (typeof window.alternarAbaSuperiorTelaPropostas === 'function') {
+                window.alternarAbaSuperiorTelaPropostas('proposta', true);
+            }
+        }
+    }
     else window._propostasEditandoId_proposta = realId;
     _propostasEditandoId = realId;
     if (!document.getElementById('prop-view-form')) {

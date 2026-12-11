@@ -50623,7 +50623,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           }, ehGestorComercial, true);
         }
 
-        if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('CANCELAD')) {
+        if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('CANCELAD') && !faseNorm.includes('SEM RESPOSTA')) {
           const stAprovEnt = String(p.aprov_entrega_status || '').trim().toLowerCase();
           const numAprovBadgeTxt = p.numero_aprovacao ? `Aprovação Nº ${String(p.numero_aprovacao).trim().padStart(2, '0')} · ` : '';
           if (stAprovEnt === 'aguardando_aprovador') {
@@ -53223,12 +53223,27 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
             END AS prop_codigo_real,
             p.origem_tela AS prop_origem_tela,
             COALESCE(NULLIF(TRIM(p.atendente), ''), NULLIF(TRIM(p.criado_por), '')) AS prop_atendente_real,
+            p.periodo_inicio AS prop_periodo_inicio,
+            p.periodo_fim AS prop_periodo_fim,
+            p.observacoes AS prop_observacoes_real,
             p.aprov_entrega_status AS prop_aprov_entrega_status,
+            p.aprov_entrega_resultado AS prop_aprov_entrega_resultado,
+            p.aprov_entrega_liberada AS prop_aprov_entrega_liberada,
+            p.aprov_entrega_data_sugerida AS prop_aprov_entrega_data_sugerida,
+            p.aprov_entrega_datas_sugeridas_json AS prop_aprov_entrega_datas_sugeridas_json,
+            p.aprov_entrega_horario_solicitado AS prop_aprov_entrega_horario_solicitado,
+            p.aprov_entrega_horario_resposta AS prop_aprov_entrega_horario_resposta,
+            p.aprov_entrega_solicitado_em AS prop_aprov_entrega_solicitado_em,
+            p.aprov_entrega_respondido_em AS prop_aprov_entrega_respondido_em,
+            p.aprov_entrega_ultima_obs AS prop_aprov_entrega_ultima_obs,
+            p.aprov_entrega_adiado_ate_ms AS prop_aprov_entrega_adiado_ate_ms,
+            p.aprov_entrega_aprovador_nome AS prop_aprov_entrega_aprovador_nome,
             p.contrato AS prop_contrato_real,
             p.fase_negociacao AS prop_fase_real,
             p.tipo AS prop_tipo_real
      FROM comercial_aprovacoes a
      LEFT JOIN propostas p ON p.id = a.proposta_id
+     WHERE (a.proposta_id IS NULL OR COALESCE(p.status, 'Ativa') != 'Excluída')
      ORDER BY a.urgente DESC, a.id DESC`,
     [],
     (err, rows) => {
@@ -53317,7 +53332,10 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
                 criado_por: nomeAtendente,
                 criado_por_foto_url: fotoUrl,
                 criado_por_colaborador_id: colab ? Number(colab.id) : (mudouPorAtendenteProp ? null : (item.criado_por_colaborador_id || null)),
-                cliente_grupo: (cliMatch && cliMatch.grupo_clientes) ? cliMatch.grupo_clientes : ''
+                cliente_grupo: (cliMatch && cliMatch.grupo_clientes) ? cliMatch.grupo_clientes : '',
+                prop_datas_sugeridas: typeof parseDatasSugeridasAprovEntrega === 'function'
+                  ? parseDatasSugeridasAprovEntrega(item.prop_aprov_entrega_datas_sugeridas_json, item.prop_aprov_entrega_data_sugerida)
+                  : []
               };
             });
             res.json(enriquecidos);
@@ -53529,10 +53547,10 @@ app.put('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) => 
         slaInicioEm = agora;
         slaInicioMs = agoraMs;
       } else if (!dadosSolicitacaoMudaram && b.coluna !== undefined && coluna !== colAnterior) {
-        // Regra obrigatória: para usuário comum, passar para Respondida ou Solicitação não é permitido arrastando o Kanban (livre apenas no modo Administrador de thais.ricci)
-        if (!ehAdminLivre && (coluna === 'Solicitação' || coluna === 'Respondida')) {
-          return res.status(400).json({
-            error: `A movimentação para a coluna "${coluna}" não pode ser feita arrastando o Kanban — ela ocorre automaticamente através do campo de Comentários.`
+        // Regra obrigatória: arraste manual entre colunas bloqueado para usuários comuns (liberado apenas no modo Administrador de thais.ricci)
+        if (!ehAdminLivre) {
+          return res.status(403).json({
+            error: `A movimentação manual para a coluna "${coluna}" não é permitida — ela ocorre automaticamente pelas ações de resposta da aprovação.`
           });
         }
         if (coluna === 'Solicitação') {
@@ -55327,11 +55345,28 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           notificarGestorComercialPropostaAprovada(proposalId, nomeAutorAcao, agora);
         } else if (!d.acao_estornar && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
           const reqFaseNormEnv = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-          if (
+          const ehFaseReprovOuCancel = reqFaseNormEnv.includes('REPROVAD') || reqFaseNormEnv.includes('CANCELAD') || reqFaseNormEnv.includes('SEM RESPOSTA');
+          if (ehFaseReprovOuCancel) {
+            db.run("UPDATE propostas SET aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
+              if ((oldRow.aprovacao_id || oldRow.aprov_entrega_status) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                sincronizarAprovacaoComercialDaProposta(proposalId, {
+                  usuario: nomeAutorAcao || usuarioLog,
+                  acao: 'Proposta Reprovada / Cancelada',
+                  detalhe: `Proposta alterada para "${d.fase_negociacao}" — aprovação movida automaticamente para Reprovado.`
+                }).catch(() => {});
+              }
+            });
+          } else if (
             ['PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA'].includes(reqFaseNormEnv) ||
             (houveAlteracaoNaProposta && eraOuEstaEnviada && !isAgoraAprovada)
           ) {
-            global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, 'Envio da proposta para assinatura do cliente').catch(() => {});
+            global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, 'Envio da proposta para assinatura do cliente')
+              .then((resAuto) => {
+                if ((!resAuto || !resAuto.disparado) && (oldRow.aprovacao_id || oldRow.aprov_entrega_status) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                  sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
+                }
+              })
+              .catch(() => {});
           } else if ((oldRow.aprovacao_id || oldRow.aprov_entrega_status) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
             sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
           }
@@ -55521,11 +55556,20 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
   const equipsJson = typeof row.itens === 'string' && row.itens.trim() ? row.itens : '[]';
 
   const stEnt = String(row.aprov_entrega_status || '').trim().toLowerCase();
+  const resEnt = String(row.aprov_entrega_resultado || '').trim().toLowerCase();
+  const libEnt = Number(row.aprov_entrega_liberada || 0) === 1;
   const faseNorm = String(row.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  const propCanceladaOuReprovada = faseNorm.includes('REPROVAD') || faseNorm.includes('CANCELAD') || faseNorm.includes('SEM RESPOSTA');
   let colunaAlvo = 'Solicitação';
-  if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) || stEnt === 'encerrada_aprovada') {
+  if (propCanceladaOuReprovada) {
+    colunaAlvo = 'Reprovado';
+  } else if (
+    ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) ||
+    stEnt === 'encerrada_aprovada' ||
+    (stEnt === 'aguardando_solicitante' && (libEnt || resEnt === 'sim_data_proposta'))
+  ) {
     colunaAlvo = 'Aprovado';
-  } else if (stEnt === 'encerrada_negada' || faseNorm.includes('REPROVAD') || faseNorm.includes('CANCELAD')) {
+  } else if (stEnt === 'encerrada_negada') {
     colunaAlvo = 'Reprovado';
   } else if (stEnt === 'aguardando_solicitante') {
     colunaAlvo = 'Respondida';
@@ -55540,10 +55584,8 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
     ? `${labelRes}${row.aprov_entrega_horario_resposta ? ' (' + row.aprov_entrega_horario_resposta + ')' : ''}${row.aprov_entrega_ultima_obs && stEnt !== 'aguardando_aprovador' ? ' — ' + row.aprov_entrega_ultima_obs : ''}`
     : '';
   const obsProp = [
-    row.periodo_inicio ? `Entrega/Início: ${String(row.periodo_inicio).slice(0, 10).split('-').reverse().join('/')}` : '',
-    row.aprov_entrega_horario_solicitado ? `Horário desejado: ${row.aprov_entrega_horario_solicitado}` : '',
     row.observacoes ? String(row.observacoes).trim() : '',
-    (stEnt === 'aguardando_aprovador' && row.aprov_entrega_ultima_obs) ? `Obs. solicitação: ${row.aprov_entrega_ultima_obs}` : ''
+    (stEnt === 'aguardando_aprovador' && row.aprov_entrega_ultima_obs) ? `Obs. Comercial: ${String(row.aprov_entrega_ultima_obs).trim()}` : ''
   ].filter(Boolean).join(' | ');
 
   const autorBruto = String(row.atendente || row.criado_por || row.aprov_entrega_solicitante_nome || (opcoes && opcoes.usuario) || 'Comercial').trim();
@@ -56941,7 +56983,15 @@ app.put('/api/propostas/:id/controle', authenticateToken, async (req, res) => {
     }
 
     if (row.aprovacao_id || row.aprov_entrega_status) {
-      sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
+      const novaFaseNormCtrl = String(novaFase || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      if (novaFaseNormCtrl.includes('REPROVAD') || novaFaseNormCtrl.includes('CANCELAD') || novaFaseNormCtrl.includes('SEM RESPOSTA')) {
+        await new Promise((resolve) => db.run("UPDATE propostas SET aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => resolve()));
+      }
+      sincronizarAprovacaoComercialDaProposta(proposalId, faseAntiga !== novaFase ? {
+        usuario: autorNome,
+        acao: `Situação alterada para "${novaFase}" (Controle)`,
+        detalhe: `Situação atualizada na aba Controle da tela Propostas para "${novaFase}".`
+      } : null).catch(() => {});
     }
 
     res.json({

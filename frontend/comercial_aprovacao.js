@@ -70,7 +70,8 @@
         buscaTexto: '',
         apenasUrgentes: false,
         draggingId: null,
-        slaTimerId: null
+        slaTimerId: null,
+        autoRefreshTimerId: null
     };
 
     function normStr(s) {
@@ -282,11 +283,25 @@
         };
     }
 
+    function parseDataHoraBrMs(rawVal) {
+        const raw = String(rawVal || '').trim();
+        if (!raw) return 0;
+        const iso = raw.includes('T') ? raw : (raw.replace(' ', 'T') + '-03:00');
+        const ms = Date.parse(iso);
+        return !isNaN(ms) ? ms : 0;
+    }
+
+    function fmtIsoDataBrCard(isoVal) {
+        const s = String(isoVal || '').trim().slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+        const [y, m, d] = s.split('-');
+        return `${d}/${m}/${y}`;
+    }
+
     function iniciarTickerSlaAprovacao() {
         if (state.slaTimerId) return;
         state.slaTimerId = setInterval(() => {
             const nodes = document.querySelectorAll('.caprv-sla-wrap[data-sla-start-ms]');
-            if (!nodes.length) return;
             nodes.forEach(node => {
                 const startMs = Number(node.getAttribute('data-sla-start-ms'));
                 if (!startMs) return;
@@ -302,7 +317,34 @@
                     lblEl.style.color = sla.barColor;
                 }
             });
+
+            const waitNodes = document.querySelectorAll('.caprv-wait-wrap[data-wait-start-ms]');
+            if (waitNodes.length) {
+                const agoraMs = Date.now();
+                waitNodes.forEach(wNode => {
+                    const wStart = Number(wNode.getAttribute('data-wait-start-ms'));
+                    if (!wStart) return;
+                    const lblW = wNode.querySelector('.caprv-wait-label');
+                    if (lblW) {
+                        lblW.textContent = formatarTempoSlaMMSS(Math.max(0, agoraMs - wStart));
+                    }
+                });
+            }
         }, 1000);
+    }
+
+    function iniciarAutoRefreshKanbanAprovacao() {
+        if (state.autoRefreshTimerId) return;
+        state.autoRefreshTimerId = setInterval(async () => {
+            try {
+                const container = document.getElementById('view-comercial-aprovacao');
+                if (!container || container.offsetParent === null) return;
+                if (state.draggingId) return;
+                if (document.getElementById('caprv-modal-overlay') || document.getElementById('modal-aprovacao-entrega-propostas-overlay')) return;
+                await carregarAprovacoesServidor();
+                renderKanbanBoard();
+            } catch (_) {}
+        }, 30000);
     }
 
     function obterEquipamentosCatalogoPorTipo(tipoProposta) {
@@ -522,6 +564,8 @@
         return (state.aprovacoes || []).filter(a => {
             if (state.apenasUrgentes && Number(a.urgente) !== 1) return false;
             if (!q) return true;
+            const dtEntBr = fmtIsoDataBrCard(a.prop_periodo_inicio);
+            const datasSugBr = Array.isArray(a.prop_datas_sugeridas) ? a.prop_datas_sugeridas.map(fmtIsoDataBrCard).join(' ') : '';
             const blob = normStr([
                 a.numero_aprovacao,
                 a.proposta_codigo || a.prop_codigo_real,
@@ -531,7 +575,11 @@
                 a.tipo_proposta,
                 a.observacoes,
                 a.resposta_setor,
-                a.criado_por
+                a.criado_por,
+                dtEntBr,
+                a.prop_aprov_entrega_horario_solicitado,
+                datasSugBr,
+                a.prop_fase_real
             ].join(' '));
             return blob.includes(q);
         });
@@ -544,9 +592,126 @@
         const propCod = String(a.prop_codigo_real || a.proposta_codigo || '').trim().padStart(2, '0');
         const cliFmt = formatarClienteComIcone(a.cliente_nome, a.cliente_grupo || '');
         const equips = formatarResumoEquipamentos(a.equipamentos_json, a.tipo_proposta || '');
-        const podeExcluir = ehUsuarioThaisRicci();
+        const ehAdminLivre = ehUsuarioThaisRicci();
+        const podeExcluir = ehAdminLivre;
         const colNorm = normalizarColuna(a.coluna);
         const comentarios = parseComentariosAprovacao(a);
+
+        // Extrai data e horário de entrega limpos para badge dedicada (sem repetir no itálico)
+        const rawObsPartes = String(a.observacoes || '').split(' | ').map(s => s.trim()).filter(Boolean);
+        let dataEntregaLegada = '';
+        let horarioEntregaLegado = '';
+        const obsPartesLimpas = [];
+        rawObsPartes.forEach(parte => {
+            const mDt = parte.match(/^Entrega\/In[ií]cio:\s*(.+)$/i);
+            const mHr = parte.match(/^Hor[aá]rio desejado:\s*(.+)$/i);
+            if (mDt) {
+                if (!dataEntregaLegada) dataEntregaLegada = String(mDt[1] || '').trim();
+            } else if (mHr) {
+                if (!horarioEntregaLegado) horarioEntregaLegado = String(mHr[1] || '').trim();
+            } else {
+                obsPartesLimpas.push(parte);
+            }
+        });
+        const dataEntregaBr = fmtIsoDataBrCard(a.prop_periodo_inicio) || dataEntregaLegada;
+        const horarioSolicitado = String(a.prop_aprov_entrega_horario_solicitado || horarioEntregaLegado || '').trim();
+        const obsLimpaCard = obsPartesLimpas.join(' | ');
+
+        // Badges de status da etapa / resposta
+        const stEnt = String(a.prop_aprov_entrega_status || '').trim().toLowerCase();
+        const resEnt = String(a.prop_aprov_entrega_resultado || '').trim().toLowerCase();
+        const fasePropNorm = normStr(a.prop_fase_real || '').toUpperCase();
+        const propCanceladaCliente = fasePropNorm.includes('REPROVAD') || fasePropNorm.includes('CANCELAD') || fasePropNorm.includes('SEM RESPOSTA');
+        const adiadoAteMs = Number(a.prop_aprov_entrega_adiado_ate_ms || 0);
+        const agoraMsCard = Date.now();
+
+        let statusEtapaBadgeHtml = '';
+        if (colNorm === 'Solicitação') {
+            if (String(a.prop_aprov_entrega_respondido_em || '').trim()) {
+                statusEtapaBadgeHtml = `
+                    <span style="background:#fff7ed; color:#c2410c; border:1px solid #fdba74; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        🔄 Retorno do Comercial
+                    </span>
+                `;
+            }
+        } else if (colNorm === 'Respondida') {
+            if (adiadoAteMs > agoraMsCard) {
+                const hhmmAd = new Date(adiadoAteMs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                statusEtapaBadgeHtml = `
+                    <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        📨 Enviado ao cliente (até ${esc(hhmmAd)})
+                    </span>
+                `;
+            } else if (resEnt === 'solicitar_mais_informacoes') {
+                statusEtapaBadgeHtml = `
+                    <span style="background:#f5f3ff; color:#6d28d9; border:1px solid #ddd6fe; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ❓ Aguardando informações do Comercial
+                    </span>
+                `;
+            } else if (resEnt === 'nao_outra_data') {
+                const datasSugBr = (Array.isArray(a.prop_datas_sugeridas) ? a.prop_datas_sugeridas : [])
+                    .map(fmtIsoDataBrCard)
+                    .filter(Boolean);
+                const dtUnicaFallback = fmtIsoDataBrCard(a.prop_aprov_entrega_data_sugerida);
+                const listaDatasTxt = datasSugBr.length ? datasSugBr.join(', ') : (dtUnicaFallback || 'Ver opções');
+                const prefixoSug = datasSugBr.length > 1 ? 'Novas datas sugeridas' : 'Nova data sugerida';
+                statusEtapaBadgeHtml = `
+                    <span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        📅 ${esc(prefixoSug)}: ${esc(listaDatasTxt)}
+                    </span>
+                `;
+            } else if (resEnt === 'regiao_apenas_hidraulicos') {
+                statusEtapaBadgeHtml = `
+                    <span style="background:#ffedd5; color:#c2410c; border:1px solid #fdba74; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ⚠️ Região: apenas hidráulicos
+                    </span>
+                `;
+            } else if (resEnt === 'regiao_nao_atendida') {
+                statusEtapaBadgeHtml = `
+                    <span style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ❌ Região não atendida
+                    </span>
+                `;
+            }
+        } else if (colNorm === 'Aprovado') {
+            if (stEnt === 'aguardando_solicitante') {
+                statusEtapaBadgeHtml = `
+                    <span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ✅ Entrega aprovada · Aguardando OK Comercial
+                    </span>
+                `;
+            } else {
+                statusEtapaBadgeHtml = `
+                    <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ✅ Entrega Aprovada
+                    </span>
+                `;
+            }
+        } else if (colNorm === 'Reprovado') {
+            if (propCanceladaCliente) {
+                let lblCancelCli = '🚫 Proposta Reprovada / Cancelada (Cliente)';
+                if (fasePropNorm.includes('SEM RESPOSTA')) lblCancelCli = '🚫 Proposta Sem Resposta (Cliente)';
+                else if (fasePropNorm.includes('CONTRATO CANCELAD')) lblCancelCli = '🚫 Contrato Cancelado (Cliente)';
+                else if (fasePropNorm.includes('CANCELAD')) lblCancelCli = '🚫 Proposta Cancelada (Cliente)';
+                statusEtapaBadgeHtml = `
+                    <span style="background:#f1f5f9; color:#334155; border:1px solid #94a3b8; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ${esc(lblCancelCli)}
+                    </span>
+                `;
+            } else {
+                statusEtapaBadgeHtml = `
+                    <span style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ❌ Negado pela Logística
+                    </span>
+                `;
+            }
+        }
+
+        const entregaBadgeHtml = dataEntregaBr ? `
+            <span style="background:#f0fdf4; color:#166534; border:1px solid #bbf7d0; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                📅 Entrega: ${esc(dataEntregaBr)}${horarioSolicitado ? ` · ${esc(horarioSolicitado)}` : ''}
+            </span>
+        ` : '';
 
         let slaHtml = '';
         if (colNorm === 'Solicitação') {
@@ -563,10 +728,19 @@
                     </div>
                 </div>
             `;
+        } else if (colNorm === 'Respondida') {
+            const waitStartMs = parseDataHoraBrMs(a.prop_aprov_entrega_respondido_em || a.atualizado_em || a.criado_em) || agoraMsCard;
+            const waitTxt = formatarTempoSlaMMSS(Math.max(0, agoraMsCard - waitStartMs));
+            slaHtml = `
+                <div class="caprv-wait-wrap" data-aprv-id="${Number(a.id)}" data-wait-start-ms="${waitStartMs}" style="margin-top:2px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:3px 7px; font-size:0.66rem; display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <span style="color:#475569; font-weight:700;">⏱️ Aguardando retorno Comercial</span>
+                    <span class="caprv-wait-label" style="color:#0369a1; font-weight:800;">${esc(waitTxt)}</span>
+                </div>
+            `;
         }
 
         return `
-            <div class="caprv-card" draggable="true"
+            <div class="caprv-card" draggable="${ehAdminLivre ? 'true' : 'false'}"
                 ondragstart="window._comercialAprovacao.onDragStart(event, ${Number(a.id)})"
                 onclick="window._comercialAprovacao.abrirModalDetalhesAprovacao(${Number(a.id)})"
                 style="background:#ffffff; border:${ehUrgente ? '1.5px solid #ef4444' : '1px solid #e2e8f0'}; border-left:${ehUrgente ? '4px solid #dc2626' : '4px solid #7c3aed'}; border-radius:10px; padding:10px 11px; box-shadow:0 2px 6px rgba(15,23,42,0.05); cursor:pointer; display:flex; flex-direction:column; gap:6px; transition:transform 0.12s, box-shadow 0.12s;"
@@ -586,14 +760,7 @@
                                 style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:2px 7px; border-radius:5px; font-size:0.68rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:3px; white-space:nowrap; flex-shrink:0;">
                                 <i class="ph ph-file-text"></i> Proposta Nº ${esc(propCod)}
                             </button>
-                        ` : `
-                            <button type="button"
-                                onclick="event.stopPropagation(); window._comercialAprovacao.abrirModalVincularProposta(${Number(a.id)});"
-                                title="Vincular esta aprovação a uma proposta"
-                                style="background:#fff7ed; color:#ea580c; border:1px dashed #fdba74; padding:2px 7px; border-radius:5px; font-size:0.67rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:3px; white-space:nowrap; flex-shrink:0;">
-                                <i class="ph ph-link"></i> Vincular Proposta
-                            </button>
-                        `}
+                        ` : ''}
                     </div>
 
                     ${podeExcluir ? `
@@ -605,11 +772,14 @@
                         </button>
                     ` : ''}
                 </div>
-                ${ehUrgente ? `
-                    <div>
-                        <span style="background:#fef2f2; color:#dc2626; border:1px solid #fca5a5; font-weight:800; font-size:0.67rem; padding:1px 7px; border-radius:999px; display:inline-flex; align-items:center; gap:3px;">
-                            <i class="ph ph-warning-circle"></i> URGENTE
-                        </span>
+                ${(ehUrgente || statusEtapaBadgeHtml) ? `
+                    <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+                        ${ehUrgente ? `
+                            <span style="background:#fef2f2; color:#dc2626; border:1px solid #fca5a5; font-weight:800; font-size:0.67rem; padding:1px 7px; border-radius:999px; display:inline-flex; align-items:center; gap:3px;">
+                                <i class="ph ph-warning-circle"></i> URGENTE
+                            </span>
+                        ` : ''}
+                        ${statusEtapaBadgeHtml}
                     </div>
                 ` : ''}
 
@@ -625,6 +795,9 @@
                         <span><strong>Contato:</strong> ${esc(a.contato_nome)}</span>
                     </div>
                 ` : ''}
+
+                <!-- Data e Horário de Entrega -->
+                ${entregaBadgeHtml ? `<div style="display:flex; flex-wrap:wrap; gap:4px;">${entregaBadgeHtml}</div>` : ''}
 
                 <!-- Endereço(s) de Instalação -->
                 ${(() => {
@@ -654,8 +827,8 @@
                     </div>
                 ` : ''}
 
-                ${a.observacoes ? `
-                    <div style="font-size:0.71rem; color:#64748b; font-style:italic; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; line-height:1.3;">"${esc(a.observacoes)}"</div>
+                ${obsLimpaCard ? `
+                    <div style="font-size:0.71rem; color:#64748b; font-style:italic; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; line-height:1.3;">"${esc(obsLimpaCard)}"</div>
                 ` : ''}
 
                 ${comentarios.length > 0 ? `
@@ -665,7 +838,7 @@
                     </div>
                 ` : ''}
 
-                <!-- Barra de SLA de 15 minutos (apenas na coluna Solicitação) -->
+                <!-- Barra de SLA (Solicitação) ou Tempo Aguardando Retorno (Respondida) -->
                 ${slaHtml}
 
                 <!-- Rodapé do card: Foto + Nome do Atendente que abriu a solicitação e Data -->
@@ -681,7 +854,18 @@
         const container = document.getElementById('view-comercial-aprovacao');
         if (!container) return;
 
+        // Preservar posição de scroll de cada coluna e foco da barra de busca (ex.: durante auto-refresh de 30s)
+        const scrollPorColuna = {};
+        container.querySelectorAll('.caprv-coluna-scroll[data-col-key]').forEach(el => {
+            scrollPorColuna[el.getAttribute('data-col-key')] = el.scrollTop;
+        });
+        const prevInp = document.getElementById('caprv-search-input');
+        const tinhaFocoBusca = Boolean(prevInp && document.activeElement === prevInp);
+        const posSelIni = tinhaFocoBusca ? prevInp.selectionStart : null;
+        const posSelFim = tinhaFocoBusca ? prevInp.selectionEnd : null;
+
         iniciarTickerSlaAprovacao();
+        iniciarAutoRefreshKanbanAprovacao();
         const filtradas = filtrarAprovacoesMemoria();
 
         container.innerHTML = `
@@ -699,7 +883,7 @@
                         <div style="position:relative; min-width:260px; max-width:360px; flex:1;">
                             <i class="ph ph-magnifying-glass" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); color:#94a3b8; font-size:0.9rem;"></i>
                             <input type="text" id="caprv-search-input" value="${esc(state.buscaTexto)}"
-                                placeholder="Pesquisar por nº, cliente, endereço, proposta..."
+                                placeholder="Pesquisar por nº, cliente, endereço, data entrega, proposta..."
                                 oninput="window._comercialAprovacao.onInputBusca(this.value)"
                                 style="width:100%; height:32px; padding:4px 10px 4px 30px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.78rem; box-sizing:border-box; text-transform:none;">
                         </div>
@@ -710,11 +894,6 @@
                                 style="margin:0; accent-color:#dc2626;">
                             <span>🚨 Apenas Urgentes</span>
                         </label>
-
-                        <button type="button" onclick="window._comercialAprovacao.abrirModalNovaAprovacao()"
-                            style="background:#ea580c; color:#ffffff; border:1px solid #c2410c; height:32px; padding:0 14px; border-radius:6px; font-size:0.78rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
-                            <i class="ph ph-plus-circle" style="font-size:0.95rem;"></i> Nova Aprovação
-                        </button>
 
                         <button type="button" onclick="window._comercialAprovacao.recarregar()"
                             style="background:#f8fafc; color:#334155; border:1px solid #cbd5e1; height:32px; padding:0 10px; border-radius:6px; font-size:0.76rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
@@ -727,10 +906,9 @@
                 <div style="display:grid; grid-template-columns:repeat(4, minmax(240px, 1fr)); gap:0.75rem; overflow-x:auto; padding-bottom:0.5rem; align-items:start;">
                     ${COLUNAS_KANBAN.map(col => {
                         const cardsCol = filtradas.filter(a => normalizarColuna(a.coluna) === col.key);
-                        const permiteDropBase = (col.key === 'Aprovado' || col.key === 'Reprovado');
                         return `
                             <div class="caprv-coluna"
-                                ondragover="event.preventDefault(); this.style.outline='2px dashed ' + ((${permiteDropBase ? 'true' : 'false'} || (window._comercialAprovacao && window._comercialAprovacao.ehAdminLivre && window._comercialAprovacao.ehAdminLivre())) ? '${col.cor}' : '#94a3b8');"
+                                ondragover="if(window._comercialAprovacao && window._comercialAprovacao.ehAdminLivre && window._comercialAprovacao.ehAdminLivre()){ event.preventDefault(); this.style.outline='2px dashed ${col.cor}'; }"
                                 ondragleave="this.style.outline='';"
                                 ondrop="this.style.outline=''; window._comercialAprovacao.onDropColuna(event, '${esc(col.key)}')"
                                 style="background:${col.bg}; border:1px solid ${col.border}; border-radius:12px; display:flex; flex-direction:column; min-height:70vh; max-height:calc(100vh - 180px);">
@@ -746,7 +924,7 @@
                                 </div>
 
                                 <!-- Lista de Cards -->
-                                <div style="padding:8px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; flex:1;">
+                                <div class="caprv-coluna-scroll" data-col-key="${esc(col.key)}" style="padding:8px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; flex:1;">
                                     ${cardsCol.length > 0
                                         ? cardsCol.map(a => renderCardHtml(a)).join('')
                                         : `<div style="text-align:center; color:#94a3b8; font-size:0.74rem; padding:1.75rem 0.5rem; border:1px dashed ${col.border}; border-radius:8px; background:rgba(255,255,255,0.4);">Nenhuma aprovação nesta etapa</div>`
@@ -758,6 +936,20 @@
                 </div>
             </div>
         `;
+
+        container.querySelectorAll('.caprv-coluna-scroll[data-col-key]').forEach(el => {
+            const k = el.getAttribute('data-col-key');
+            if (scrollPorColuna[k]) el.scrollTop = scrollPorColuna[k];
+        });
+        if (tinhaFocoBusca) {
+            const novoInp = document.getElementById('caprv-search-input');
+            if (novoInp) {
+                novoInp.focus();
+                if (posSelIni !== null && posSelFim !== null) {
+                    try { novoInp.setSelectionRange(posSelIni, posSelFim); } catch (_) {}
+                }
+            }
+        }
     }
 
     function abrirOverlayModalAprovacao(htmlInterno, maxWidthPx = 980) {
@@ -1794,6 +1986,11 @@
         },
 
         onDragStart(event, id) {
+            if (!ehUsuarioThaisRicci()) {
+                event.preventDefault();
+                state.draggingId = null;
+                return;
+            }
             state.draggingId = Number(id);
             if (event.dataTransfer) {
                 event.dataTransfer.setData('text/plain', String(id));
@@ -1812,12 +2009,12 @@
             const aprv = (state.aprovacoes || []).find(x => Number(x.id) === Number(id));
             if (!aprv || normalizarColuna(aprv.coluna) === novaColuna) return;
 
-            // Regra obrigatória: para usuário comum, passar para Respondida ou Solicitação não é permitido arrastando o Kanban (apenas na visualização Administrador de thais.ricci é livre)
-            if (!ehUsuarioThaisRicci() && (novaColuna === 'Solicitação' || novaColuna === 'Respondida')) {
+            // Regra obrigatória: arraste manual de colunas bloqueado para usuários comuns (permitido apenas na visualização Administrador de thais.ricci)
+            if (!ehUsuarioThaisRicci()) {
                 Swal.fire({
                     icon: 'info',
-                    title: 'Movimentação via Comentários',
-                    html: `Não é permitido mover para a coluna <strong>"${esc(novaColuna)}"</strong> arrastando o Kanban.<br><br>Essa movimentação ocorre automaticamente através do envio de <strong>Comentários</strong> nos detalhes da aprovação.`
+                    title: 'Movimentação Automática',
+                    html: `Não é permitido mover os cards manualmente entre as colunas.<br><br>Toda movimentação ocorre automaticamente pelas ações de resposta da <strong>Aprovação de Entrega</strong>.`
                 });
                 return;
             }
