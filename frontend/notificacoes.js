@@ -34,6 +34,12 @@ const GRUPOS_NOTIFICACAO_POR_MENU = [
                 nome: 'Nova Solicitação de Credenciamento',
                 icone: 'ph-identification-card',
                 descricao: 'Recebe alerta quando uma nova solicitação de credenciamento é aberta na tela Comercial › Solicitar Credencial.'
+            },
+            {
+                id: 'aprovacao_tela_propostas',
+                nome: 'Aprovação pela tela Propostas',
+                icone: 'ph-truck',
+                descricao: 'Recebe pendência na barra superior e notificação quando for solicitada aprovação de entrega na tela Comercial › Propostas.'
             }
         ]
     },

@@ -27211,6 +27211,15 @@ setInterval(() => {
             return;
         }
 
+        if (item.acao_tipo === 'abrir_aprovacao_entrega_propostas') {
+            if (typeof window.abrirModalAprovacaoEntregaPropostas === 'function') {
+                window.abrirModalAprovacaoEntregaPropostas(Number(pay.id));
+            } else if (typeof window.abrirPropostaDiretoId === 'function') {
+                window.abrirPropostaDiretoId(Number(pay.id));
+            }
+            return;
+        }
+
         if (item.acao_tipo === 'abrir_sac') {
             if (typeof window.navigateTo === 'function') {
                 window.navigateTo('sac');
