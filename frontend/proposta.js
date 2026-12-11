@@ -7756,9 +7756,9 @@ function _renderFormPropostaInt() {
                         <div onclick="if(typeof window.onClickCampoBloqueadoPorTipoProposta === 'function') window.onClickCampoBloqueadoPorTipoProposta(event);">
                             <label class="prop-lbl">Atendente</label>
                             <div id="prop-atendente-combo-wrap" style="position:relative; width:100%;">
-                                <input type="text" id="prop-atendente"
-                                    data-atendente-raw="${_escHtmlProp(v('atendente') || (isNovo && window._modoTelaComercial !== 'contrato' ? (window.obterNomeUsuarioLogado() || '') : ''))}"
-                                    value="${_escHtmlProp(window.resolverNomeExibicaoAtendenteComercial(v('atendente'), isNovo && window._modoTelaComercial !== 'contrato'))}"
+                                <input type="text" id="prop-atendente" data-no-autofill-wipe="1"
+                                    data-atendente-raw="${_escHtmlProp(v('atendente') || (!isNovo && v('criado_por')) || (isNovo && window._modoTelaComercial !== 'contrato' ? (window.obterNomeUsuarioLogado() || '') : ''))}"
+                                    value="${_escHtmlProp(window.resolverNomeExibicaoAtendenteComercial(v('atendente') || (!isNovo ? v('criado_por') : ''), isNovo && window._modoTelaComercial !== 'contrato'))}"
                                     placeholder="Digite para filtrar o atendente do Comercial..."
                                     onfocus="if(!this.disabled && typeof window.filtrarDropdownAtendentesComercial === 'function') window.filtrarDropdownAtendentesComercial('', true);"
                                     onclick="if(!this.disabled && typeof window.filtrarDropdownAtendentesComercial === 'function') window.filtrarDropdownAtendentesComercial('', true);"
@@ -9567,8 +9567,9 @@ window.marcarPropostaComoEditada = function(opcoes = {}) {
 
 window._onEdicaoCampoFormProposta = function(event) {
     const t = event && event.target;
-    if (!t) return;
+    if (!t || t.disabled) return;
     if (t.id === 'prop-codigo') return;
+    if (t.id === 'prop-atendente' && !(typeof window.usuarioLogadoPodeEditarAtendenteComercial === 'function' && window.usuarioLogadoPodeEditarAtendenteComercial())) return;
     if (typeof t.closest === 'function' && (t.closest('#prop-secao-assinatura-digital') || t.closest('#prop-secao-anexos') || t.closest('#prop-secao-os-contrato') || t.closest('#prop-secao-comentarios'))) {
         if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
             window.atualizarEstadoBotaoEnviarAssinaturaQuadro();
@@ -14156,7 +14157,7 @@ window.salvarPropostaNova = async function() {
     const payload = {
         local: obter('prop-local') || 'AMERICA RENTAL',
         tipo,
-        atendente: obter('prop-atendente'),
+        atendente: obter('prop-atendente').trim() || String(document.getElementById('prop-atendente')?.getAttribute('data-atendente-raw') || '').trim() || (propExistAssinafy && (propExistAssinafy.atendente || propExistAssinafy.criado_por)) || window.obterNomeUsuarioLogado(),
         data_cadastro: dataCad,
         validade_proposta: obter('prop-validade-proposta'),
         previsao_fechamento: obter('prop-previsao'),
@@ -14809,7 +14810,7 @@ window.estornarPropostaEdicao = async function() {
     const payload = {
         local: obter('prop-local') || 'AMERICA RENTAL',
         tipo,
-        atendente: obter('prop-atendente'),
+        atendente: obter('prop-atendente').trim() || String(document.getElementById('prop-atendente')?.getAttribute('data-atendente-raw') || '').trim() || (propAtual && (propAtual.atendente || propAtual.criado_por)) || window.obterNomeUsuarioLogado(),
         data_cadastro: dataCad,
         validade_proposta: obter('prop-validade-proposta'),
         previsao_fechamento: obter('prop-previsao'),

@@ -224,7 +224,13 @@
        com o login salvo (ex: Thais.Ricci).
        ══════════════════════════════════════════════════════════════════════ */
     const IDS_LOGIN_REAIS = new Set(['login-user', 'login-pass', 'login-username', 'login-password', 'fu-username']);
+    const IDS_CAMPOS_DADOS_FORM = new Set([
+        'prop-atendente', 'cos-atendente', 'cli-atendente', 'modal-cli-atendente',
+        'prop-codigo', 'prop-interveniente', 'cli-codigo', 'modal-cli-codigo',
+        'modal-cli-razao', 'page-cli-razao', 'colab-cargo'
+    ]);
     const RE_FILTRO = /(filtro|filtrar|busca|buscar|pesq|pesquisar|search|localizar)/i;
+    const RE_ID_FILTRO_EXPLICITO = /(filtro|busca|search|pesq)/i;
 
     function obterLoginsUsuarioAtivo() {
         const set = new Set();
@@ -249,7 +255,11 @@
 
     function ehInputFiltroOuBusca(el) {
         if (!el || el.tagName !== 'INPUT') return false;
-        if (IDS_LOGIN_REAIS.has(el.id)) return false;
+        if (IDS_LOGIN_REAIS.has(el.id) || IDS_CAMPOS_DADOS_FORM.has(el.id)) return false;
+        if (el.hasAttribute('data-atendente-raw') || el.dataset.noAutofillWipe === '1') return false;
+        if (typeof el.closest === 'function' && el.closest('#form-proposta, #form-cadastro-cliente') && !RE_ID_FILTRO_EXPLICITO.test(el.id || '')) {
+            return false;
+        }
         const t = String(el.type || 'text').toLowerCase();
         if (t === 'search') return true;
         if (t !== 'text') return false;
@@ -282,8 +292,11 @@
         if (!el.name) el.name = 'nofill_' + (el.id || Math.random().toString(36).slice(2, 8));
 
         const limparSeAutofillUsuario = () => {
+            if (el.disabled || el.dataset.digitadoPeloUsuario === '1') return;
             const val = norm(el.value);
             if (!val) return;
+            const valInicialRenderizado = norm(el.getAttribute('value') || el.defaultValue || el.getAttribute('data-atendente-raw') || '');
+            if (valInicialRenderizado && val === valInicialRenderizado) return;
             const logins = obterLoginsUsuarioAtivo();
             if (logins.has(val) && document.activeElement !== el) {
                 el.value = '';
@@ -293,11 +306,17 @@
 
         if (!el.dataset.nofillFiltroBound) {
             el.dataset.nofillFiltroBound = '1';
-            if (document.activeElement !== el && !el.readOnly) {
-                el.readOnly = true;
+            const eraReadOnlyOriginal = Boolean(el.readOnly || el.hasAttribute('readonly'));
+            if (!eraReadOnlyOriginal) {
+                if (document.activeElement !== el) {
+                    el.readOnly = true;
+                }
+                const unlock = () => { if (!el.disabled && el.readOnly) el.readOnly = false; };
+                ['mousedown', 'touchstart', 'focus', 'click', 'keydown'].forEach(ev => el.addEventListener(ev, unlock, { passive: true }));
             }
-            const unlock = () => { if (el.readOnly) el.readOnly = false; };
-            ['mousedown', 'touchstart', 'focus', 'click', 'keydown'].forEach(ev => el.addEventListener(ev, unlock, { passive: true }));
+            ['keydown', 'paste', 'drop'].forEach(ev => el.addEventListener(ev, () => {
+                el.dataset.digitadoPeloUsuario = '1';
+            }, { passive: true }));
             el.addEventListener('input', limparSeAutofillUsuario);
             el.addEventListener('change', limparSeAutofillUsuario);
         }

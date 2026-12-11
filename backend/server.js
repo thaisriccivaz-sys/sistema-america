@@ -54358,7 +54358,16 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
     const ehAditivoPost = String(d.tipo || '').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '') === 'ADITIVO';
     const isFaseAprovadaPost = String(d.fase_negociacao || '').trim().toUpperCase() === 'APROVADA';
     const isNovaAprovadaGeraContrato = !ehOrigemPropostasPluralPost && !ehAditivoPost && isFaseAprovadaPost;
-    const prosseguirInsert = (contrato) => {
+    const prosseguirInsert = async (contrato) => {
+      try {
+        const ctxPost = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+        const nomeAutorPost = (ctxPost && ctxPost.nome_colaborador) || d.criado_por || req.user?.nome || req.user?.username || '';
+        if (!ctxPost || !ctxPost.is_gestor_departamento) {
+          d.atendente = String(d.atendente || '').trim() || nomeAutorPost;
+        } else if (!String(d.atendente || '').trim()) {
+          d.atendente = nomeAutorPost;
+        }
+      } catch (_) {}
       const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
       db.run(`INSERT INTO propostas (
         codigo, contrato, local, tipo, atendente, data_cadastro, validade_proposta, previsao_fechamento,
