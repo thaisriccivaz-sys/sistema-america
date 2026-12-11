@@ -15047,9 +15047,9 @@ window.aprovarPropostaEdicao = async function() {
                 let msgBloq = 'Para aprovar uma proposta na tela <strong>Propostas</strong>, envie a proposta ao cliente para disparar automaticamente a <strong>Aprovação de Entrega</strong> e aguarde o retorno.';
                 if (stEnt === 'aguardando_aprovador') {
                     msgBloq = 'Esta proposta está <strong>aguardando resposta da Aprovação de Entrega</strong>. Aguarde o retorno antes de aprovar.';
-                } else if (stEnt === 'aguardando_solicitante' && resEnt === 'nao_outra_data') {
+                } else if ((stEnt === 'aguardando_solicitante' || stEnt === 'aguardando_cliente') && resEnt === 'nao_outra_data') {
                     msgBloq = 'A equipe informou uma <strong>nova data disponível para entrega</strong>. Abra a resposta para aceitar a data sugerida (atualizando a proposta) antes de aprovar.';
-                } else if (stEnt === 'aguardando_solicitante' || stEnt === 'encerrada_negada') {
+                } else if (stEnt === 'aguardando_solicitante' || stEnt === 'aguardando_cliente' || stEnt === 'encerrada_negada') {
                     msgBloq = 'A entrega solicitada para esta proposta <strong>não foi aprovada</strong>. Verifique o retorno da aprovação de entrega.';
                 }
                 const rSwal = await Swal.fire({
@@ -48770,6 +48770,8 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
         let badgeStatusHtml = '<span style="background:#f1f5f9; color:#475569; padding:4px 10px; border-radius:999px; font-size:0.76rem; font-weight:800;">Não solicitada</span>';
         if (st === 'aguardando_aprovador') {
             badgeStatusHtml = '<span style="background:#fef3c7; color:#b45309; border:1px solid #fde68a; padding:4px 10px; border-radius:999px; font-size:0.76rem; font-weight:800;">⏳ Aguardando Aprovação de Entrega</span>';
+        } else if (st === 'aguardando_cliente') {
+            badgeStatusHtml = '<span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:4px 10px; border-radius:999px; font-size:0.76rem; font-weight:800;">📨 Aguardando Cliente</span>';
         } else if (st === 'aguardando_solicitante') {
             badgeStatusHtml = ap.liberada
                 ? '<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:4px 10px; border-radius:999px; font-size:0.76rem; font-weight:800;">✅ Entrega Aprovada (Aguardando OK do Solicitante)</span>'
@@ -48780,8 +48782,12 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
             badgeStatusHtml = '<span style="background:#ffe4e6; color:#be123c; border:1px solid #fecdd3; padding:4px 10px; border-radius:999px; font-size:0.76rem; font-weight:800;">❌ Entrega Não Aprovada</span>';
         }
 
+        const qtdDiasContratoNum = Number(r.dias_contrato || 0);
+        const sufixoDiasContrato = qtdDiasContratoNum > 0
+            ? ` (${qtdDiasContratoNum} ${qtdDiasContratoNum === 1 ? 'dia' : 'dias'})`
+            : '';
         const periodoPrincipalTxt = r.periodo_inicio
-            ? `${fmtIsoBr(r.periodo_inicio)}${r.periodo_fim ? ' até ' + fmtIsoBr(r.periodo_fim) : ''}${r.dias_contrato ? ` (${r.dias_contrato} dia(s))` : ''}`
+            ? `${fmtIsoBr(r.periodo_inicio)}${r.periodo_fim ? ' até ' + fmtIsoBr(r.periodo_fim) : ''}${sufixoDiasContrato}`
             : 'Não informado';
 
         const enderecosHtml = (Array.isArray(r.enderecos_instalacao) && r.enderecos_instalacao.length > 0)
@@ -48946,7 +48952,7 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                     corBorda = '#64748b';
                     bgCard = '#f8fafc';
                 } else if (tEv === 'enviado_cliente') {
-                    tituloEv = '📨 Enviado para o Cliente (pendência pausada por 2h)';
+                    tituloEv = '📨 Enviado para o Cliente (Aguardando Cliente)';
                     corBorda = '#2563eb';
                     bgCard = '#eff6ff';
                 }
@@ -49049,34 +49055,32 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                     </div>
                 </div>
             `;
-        } else if (st === 'aguardando_solicitante' && perm.pode_agir_solicitante) {
+        } else if ((st === 'aguardando_solicitante' || st === 'aguardando_cliente') && perm.pode_agir_solicitante) {
             const resLower = String(ap.resultado || '').toLowerCase();
             const listaDatasSug = (Array.isArray(ap.datas_sugeridas) && ap.datas_sugeridas.length)
                 ? ap.datas_sugeridas
                 : (ap.data_sugerida ? [ap.data_sugerida] : []);
             const ehOutraData = resLower === 'nao_outra_data' && listaDatasSug.length > 0;
             const ehSolicMaisInfo = resLower === 'solicitar_mais_informacoes';
-            const datasSugFmtJoin = listaDatasSug.map(fmtIsoBr).filter(Boolean).join(', ');
+            const jaAguardandoCliente = st === 'aguardando_cliente';
+            const helperMsgRetorno = ap.liberada
+                ? 'A entrega foi aprovada! Você já pode clicar em <strong>Encerrar como OK</strong> (o botão <strong>Aprovar</strong> da proposta já está liberado).'
+                : (ehOutraData
+                    ? ''
+                    : (ehSolicMaisInfo
+                        ? 'Responda abaixo com as informações solicitadas para reenviar aos aprovadores e retirar esta pendência.'
+                        : 'Caso o cliente desista, clique em <strong>Encerrar como OK</strong> para retirar o alerta da barra superior (o botão Aprovar continuará bloqueado), ou envie uma nova observação abaixo para reavaliação.'));
+
             acaoPanelHtml = `
                 <div style="padding:15px; background:${ehSolicMaisInfo ? '#f5f3ff' : '#fffbeb'}; border:2px solid ${ehSolicMaisInfo ? '#8b5cf6' : '#f59e0b'}; border-radius:10px; display:flex; flex-direction:column; gap:12px;">
                     <div>
-                        <div style="font-size:0.9rem; font-weight:800; color:${ehSolicMaisInfo ? '#5b21b6' : '#92400e'}; margin-bottom:4px;">
+                        <div style="font-size:0.9rem; font-weight:800; color:${ehSolicMaisInfo ? '#5b21b6' : '#92400e'}; margin-bottom:${helperMsgRetorno || (ehSolicMaisInfo && ap.ultima_obs) ? '4px' : '0'};">
                             ${ehSolicMaisInfo ? '❓' : '💬'} Retorno Recebido: ${_escHtmlProp(ap.resultado_label || 'Verifique a resposta acima')}
                         </div>
                         ${ehSolicMaisInfo && ap.ultima_obs ? `
                             <div style="margin:6px 0 8px; padding:8px 10px; background:#ffffff; border:1px solid #c4b5fd; border-radius:7px; font-size:0.83rem; color:#1e293b; font-weight:600; white-space:pre-wrap;">${_escHtmlProp(ap.ultima_obs)}</div>
                         ` : ''}
-                        <div style="font-size:0.8rem; color:#475569;">
-                            ${ap.liberada
-                                ? 'A entrega foi aprovada! Você já pode clicar em <strong>Encerrar como OK</strong> (o botão <strong>Aprovar</strong> da proposta já está liberado).'
-                                : (ehOutraData
-                                    ? (listaDatasSug.length > 1
-                                        ? `Foram sugeridas as seguintes opções de data (<strong>${_escHtmlProp(datasSugFmtJoin)}</strong>). Clique na opção combinada com o cliente para atualizar a proposta e liberar o botão <strong>Aprovar</strong>, encerre como OK sem aprovar, ou envie uma nova observação.`
-                                        : `Você pode aceitar a nova data sugerida (<strong>${_escHtmlProp(datasSugFmtJoin)}</strong>) para atualizar a proposta e liberar o botão <strong>Aprovar</strong>, encerrar como OK sem aprovar, ou enviar uma nova observação.`)
-                                    : (ehSolicMaisInfo
-                                        ? 'Responda abaixo com as informações solicitadas para reenviar aos aprovadores e retirar esta pendência.'
-                                        : 'Caso o cliente desista, clique em <strong>Encerrar como OK</strong> para retirar o alerta da barra superior (o botão Aprovar continuará bloqueado), ou envie uma nova observação abaixo para reavaliação.'))}
-                        </div>
+                        ${helperMsgRetorno ? `<div style="font-size:0.8rem; color:#475569;">${helperMsgRetorno}</div>` : ''}
                     </div>
 
                     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
@@ -49091,6 +49095,15 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                                 </button>
                             `;
                         }).join('') : ''}
+                        ${jaAguardandoCliente ? `
+                            <span style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:9px 14px; border-radius:8px; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
+                                <i class="ph ph-check-circle"></i> Enviado para o Cliente
+                            </span>
+                        ` : `
+                            <button type="button" onclick="window._marcarAprovEntregaEnviadoCliente(${pid}, this)" title="Move a aprovação para a coluna Aguardando Cliente sem ficar pendente na barra superior" style="background:#2563eb; color:#ffffff; border:none; padding:10px 16px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;">
+                                <i class="ph ph-paper-plane-tilt"></i> Enviado para o Cliente
+                            </button>
+                        `}
                         <button type="button" onclick="window._confirmarRetornoSolicitanteAprovEntrega(${pid}, 'encerrar_ok', this)" style="background:${ap.liberada ? '#16a34a' : '#475569'}; color:#ffffff; border:none; padding:10px 16px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;">
                             <i class="ph ph-check"></i> Encerrar como OK
                         </button>
@@ -49100,20 +49113,8 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                         <div style="font-size:0.8rem; font-weight:800; color:#334155; margin-bottom:6px;">
                             ${ehSolicMaisInfo ? 'Responder informações solicitadas (volta como pendência para os aprovadores): *' : 'Ou colocar outra observação (volta como pendência para os aprovadores):'}
                         </div>
-                        <div style="margin-bottom:8px;">
-                            <label style="display:block; font-size:0.76rem; font-weight:700; color:#475569; margin-bottom:4px;">Horário / Período desejado na entrega</label>
-                            ${window._montarSeletorHorarioAprovEntregaHtml('hor-nova-obs-sol-ent', ap.horario_resposta || ap.horario_solicitado || 'Horário Comercial')}
-                        </div>
                         <textarea id="txt-nova-obs-solicitante-ent" rows="2" placeholder="${ehSolicMaisInfo ? 'Digite as informações solicitadas pelo aprovador...' : 'Digite uma nova observação ou alternativa combinada com o cliente...'}" style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; color:#0f172a; resize:vertical; margin-bottom:8px; text-transform:none;"></textarea>
-                        ${(Number(ap.adiado_ate_ms || 0) > Date.now()) ? (() => {
-                            const dtRet = new Date(Number(ap.adiado_ate_ms));
-                            const hhmm = dtRet.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-                            return `<div style="margin-bottom:8px; padding:6px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:0.78rem; color:#1d4ed8; font-weight:700;"><i class="ph ph-clock"></i> Pendência marcada como Enviado para o Cliente — oculta na barra até as ${_escHtmlProp(hhmm)}.</div>`;
-                        })() : ''}
                         <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; flex-wrap:wrap;">
-                            <button type="button" onclick="window._marcarAprovEntregaEnviadoCliente(${pid}, this)" title="Oculta esta pendência da barra superior por 2 horas enquanto aguarda resposta do cliente" style="background:#2563eb; color:#ffffff; border:none; padding:8px 15px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
-                                <i class="ph ph-paper-plane-tilt"></i> Enviado para o Cliente
-                            </button>
                             <button type="button" onclick="window._enviarSolicitacaoAprovacaoEntrega(${pid}, true, this)" style="background:${ehSolicMaisInfo ? '#7c3aed' : '#d97706'}; color:#ffffff; border:none; padding:8px 15px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
                                 <i class="ph ph-chat-text"></i> ${ehSolicMaisInfo ? 'Enviar Informações Solicitadas' : 'Enviar Nova Observação para Aprovação'}
                             </button>
@@ -49128,9 +49129,6 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                         ⏳ Esta solicitação está aguardando resposta dos responsáveis no quadro "Aprovação pela tela Propostas".
                     </div>
                     <div style="font-size:0.79rem; color:#475569; margin-bottom:8px;">Deseja complementar com mais alguma observação?</div>
-                    <div style="margin-bottom:8px;">
-                        ${window._montarSeletorHorarioAprovEntregaHtml('hor-nova-obs-sol-ent', ap.horario_solicitado || 'Horário Comercial')}
-                    </div>
                     <textarea id="txt-nova-obs-solicitante-ent" rows="2" placeholder="Adicionar observação complementar..." style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; color:#0f172a; resize:vertical; margin-bottom:8px; text-transform:none;"></textarea>
                     <div style="display:flex; justify-content:flex-end;">
                         <button type="button" onclick="window._enviarSolicitacaoAprovacaoEntrega(${pid}, true, this)" style="background:#d97706; color:#ffffff; border:none; padding:8px 15px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
@@ -49147,10 +49145,12 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                         <i class="ph ph-truck" style="color:#0d9488; font-size:1.1rem;"></i>
                         ${jaTeveHistorico ? 'Enviar Nova Solicitação / Observação de Aprovação de Entrega' : 'Solicitar Aprovação de Entrega'}
                     </div>
-                    <div style="margin-bottom:10px;">
-                        <label style="display:block; font-size:0.79rem; font-weight:700; color:#334155; margin-bottom:5px;">Horário / Período desejado na entrega *</label>
-                        ${window._montarSeletorHorarioAprovEntregaHtml('hor-solic-aprov-ent', ap.horario_solicitado || 'Horário Comercial')}
-                    </div>
+                    ${jaTeveHistorico ? '' : `
+                        <div style="margin-bottom:10px;">
+                            <label style="display:block; font-size:0.79rem; font-weight:700; color:#334155; margin-bottom:5px;">Horário / Período desejado na entrega *</label>
+                            ${window._montarSeletorHorarioAprovEntregaHtml('hor-solic-aprov-ent', ap.horario_solicitado || 'Horário Comercial')}
+                        </div>
+                    `}
                     <div style="margin-bottom:10px;">
                         <label style="display:block; font-size:0.79rem; font-weight:700; color:#334155; margin-bottom:5px;">Observação ${jaTeveHistorico ? '*' : '(opcional)'}</label>
                         <textarea id="txt-solic-aprov-obs" rows="2" placeholder="Ex.: Cliente precisa receber na parte da manhã, restrição de acesso na portaria, etc." style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; color:#0f172a; resize:vertical; text-transform:none;"></textarea>
@@ -49214,7 +49214,7 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                         </div>
 
                         <div style="margin-bottom:12px;">
-                            <div style="font-size:0.73rem; font-weight:800; color:#64748b; letter-spacing:0.03em; margin-bottom:5px;">ENDEREÇO(S) DE INSTALAÇÃO / ENTREGA</div>
+                            <div style="font-size:0.73rem; font-weight:800; color:#64748b; letter-spacing:0.03em; margin-bottom:5px;">${(Array.isArray(r.enderecos_instalacao) && r.enderecos_instalacao.length > 1) ? 'ENDEREÇOS DE INSTALAÇÃO / ENTREGA' : 'ENDEREÇO DE INSTALAÇÃO / ENTREGA'}</div>
                             <div style="display:flex; flex-direction:column; gap:5px;">${enderecosHtml}</div>
                         </div>
 
@@ -49300,13 +49300,13 @@ window._atualizarCamposRespostaAprovEntrega = function() {
 };
 
 window._enviarSolicitacaoAprovacaoEntrega = async function(propostaId, ehNovaObservacao, btnEl) {
-    const prefixHor = ehNovaObservacao && document.getElementById('hor-nova-obs-sol-ent-sel')
-        ? 'hor-nova-obs-sol-ent'
-        : 'hor-solic-aprov-ent';
-    const horarioPeriodo = window._lerSeletorHorarioAprovEntrega(prefixHor);
-    if (!horarioPeriodo) {
-        Swal.fire('Atenção', 'Informe o horário específico desejado para a entrega.', 'warning');
-        return;
+    let horarioPeriodo = '';
+    if (!ehNovaObservacao && document.getElementById('hor-solic-aprov-ent-sel')) {
+        horarioPeriodo = window._lerSeletorHorarioAprovEntrega('hor-solic-aprov-ent');
+        if (!horarioPeriodo) {
+            Swal.fire('Atenção', 'Informe o horário específico desejado para a entrega.', 'warning');
+            return;
+        }
     }
     const txtEl = (ehNovaObservacao && document.getElementById('txt-nova-obs-solicitante-ent'))
         ? document.getElementById('txt-nova-obs-solicitante-ent')
@@ -49464,8 +49464,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         await window._sincronizarPosAcaoAprovacaoEntrega(propostaId, false);
         window.fecharModalAprovacaoEntregaPropostas();
         if (typeof mostrarToastSucesso === 'function') {
-            const hrTxt = resp.hora_retorno_br ? ` (volta às ${resp.hora_retorno_br})` : '';
-            mostrarToastSucesso(`Marcado como Enviado para o Cliente! Pendência pausada por 2 horas${hrTxt}.`);
+            mostrarToastSucesso('Marcado como Enviado para o Cliente! A aprovação foi movida para a coluna "Aguardando Cliente".');
         }
     };
 
@@ -49831,7 +49830,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
 
                 <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.76rem; color:#64748b; flex-wrap:wrap; gap:8px;">
                     <span>* Apenas gestores de departamento podem alterar a situação para pós-aprovação (Contrato Enviado, Entrega Realizada, Contrato Assinado, Contrato Cancelado).</span>
-                    <strong id="ctrl-prop-count-footer">0 proposta(s) exibida(s)</strong>
+                    <strong id="ctrl-prop-count-footer">0 propostas exibidas</strong>
                 </div>
             </div>
         `;
@@ -49944,7 +49943,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         }
 
         if (countFooter) {
-            countFooter.textContent = `${filtradas.length} de ${todas.length} proposta(s) exibida(s)`;
+            countFooter.textContent = `${filtradas.length} de ${todas.length} ${todas.length === 1 ? 'proposta exibida' : 'propostas exibidas'}`;
         }
 
         if (!filtradas.length) {
@@ -49992,6 +49991,8 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                 subBadgeEnt = `<span style="font-size:0.67rem; color:#0f766e; font-weight:700;"><i class="ph ph-truck"></i> Entrega liberada</span>`;
             } else if (stEnt === 'aguardando_aprovador') {
                 subBadgeEnt = `<span style="font-size:0.67rem; color:#d97706; font-weight:700;"><i class="ph ph-hourglass"></i> Aguard. aprovação</span>`;
+            } else if (stEnt === 'aguardando_cliente') {
+                subBadgeEnt = `<span style="font-size:0.67rem; color:#1d4ed8; font-weight:700;"><i class="ph ph-paper-plane-tilt"></i> Aguardando cliente</span>`;
             } else if (stEnt === 'aguardando_solicitante') {
                 subBadgeEnt = `<span style="font-size:0.67rem; color:#2563eb; font-weight:700;"><i class="ph ph-chat-circle-text"></i> Entrega respondida</span>`;
             } else if (stEnt === 'encerrada_negada') {

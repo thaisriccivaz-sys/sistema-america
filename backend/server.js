@@ -50597,6 +50597,15 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       ? mapColabPorId.get(Number(deptoComercialRow.responsavel_id))
       : null;
 
+    const aprovacoesAguardClienteRows = await dbAllSafe(
+      "SELECT proposta_id FROM comercial_aprovacoes WHERE proposta_id IS NOT NULL AND LOWER(TRIM(COALESCE(coluna, ''))) = 'aguardando cliente'"
+    );
+    const setPropIdsAguardandoCliente = new Set(
+      (Array.isArray(aprovacoesAguardClienteRows) ? aprovacoesAguardClienteRows : [])
+        .map(r => Number(r.proposta_id))
+        .filter(Boolean)
+    );
+
     for (const p of todasProps) {
       const ehTelaPropostasPlural = String(p.origem_tela || '').trim().toLowerCase() === 'propostas';
       const faseNorm = String(p.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
@@ -50633,6 +50642,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
 
         if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('CANCELAD') && !faseNorm.includes('SEM RESPOSTA')) {
           const stAprovEnt = String(p.aprov_entrega_status || '').trim().toLowerCase();
+          if (stAprovEnt === 'aguardando_cliente' || setPropIdsAguardandoCliente.has(Number(p.id))) {
+            continue;
+          }
           const numAprovBadgeTxt = p.numero_aprovacao ? `Aprovação Nº ${String(p.numero_aprovacao).trim().padStart(2, '0')} · ` : '';
           if (stAprovEnt === 'aguardando_aprovador') {
             const respQuadroAprov = obterPrimeiroResponsavelQuadro('aprovacao_tela_propostas', 'Aprovação de Entrega', ['logistica', 'comercial']);
@@ -53245,6 +53257,7 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
             p.aprov_entrega_respondido_em AS prop_aprov_entrega_respondido_em,
             p.aprov_entrega_ultima_obs AS prop_aprov_entrega_ultima_obs,
             p.aprov_entrega_adiado_ate_ms AS prop_aprov_entrega_adiado_ate_ms,
+            p.aprov_entrega_enviado_cliente_em AS prop_aprov_entrega_enviado_cliente_em,
             p.aprov_entrega_aprovador_nome AS prop_aprov_entrega_aprovador_nome,
             p.contrato AS prop_contrato_real,
             p.fase_negociacao AS prop_fase_real,
@@ -53650,6 +53663,9 @@ app.put('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) => 
                 novaLib = 0;
               } else if (coluna === 'Respondida') {
                 novoStEnt = 'aguardando_solicitante';
+                novaLib = 0;
+              } else if (coluna === 'Aguardando Cliente') {
+                novoStEnt = 'aguardando_cliente';
                 novaLib = 0;
               }
               db.run(
@@ -55524,21 +55540,32 @@ db.serialize(() => {
   // Backfill automático: propostas da tela Propostas que já têm solicitação de aprovação de entrega
   // são sincronizadas para aparecerem em Comercial → Aprovação com número gerado automaticamente.
   setTimeout(() => {
-    db.all(
-      `SELECT id FROM propostas
+    db.run(
+      `UPDATE propostas
+       SET aprov_entrega_status = 'aguardando_cliente',
+           aprov_entrega_adiado_ate_ms = NULL
        WHERE LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'
-         AND COALESCE(status, 'Ativa') != 'Excluída'
-         AND aprov_entrega_status IS NOT NULL
-         AND TRIM(aprov_entrega_status) != ''
-       ORDER BY id ASC`,
-      [],
-      async (errBf, rowsBf) => {
-        if (errBf || !Array.isArray(rowsBf) || !rowsBf.length) return;
-        for (const rBf of rowsBf) {
-          try {
-            await sincronizarAprovacaoComercialDaProposta(Number(rBf.id), null);
-          } catch (_) {}
-        }
+         AND LOWER(TRIM(COALESCE(aprov_entrega_status, ''))) = 'aguardando_solicitante'
+         AND COALESCE(aprov_entrega_adiado_ate_ms, 0) > ?`,
+      [Date.now()],
+      () => {
+        db.all(
+          `SELECT id FROM propostas
+           WHERE LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'
+             AND COALESCE(status, 'Ativa') != 'Excluída'
+             AND aprov_entrega_status IS NOT NULL
+             AND TRIM(aprov_entrega_status) != ''
+           ORDER BY id ASC`,
+          [],
+          async (errBf, rowsBf) => {
+            if (errBf || !Array.isArray(rowsBf) || !rowsBf.length) return;
+            for (const rBf of rowsBf) {
+              try {
+                await sincronizarAprovacaoComercialDaProposta(Number(rBf.id), null);
+              } catch (_) {}
+            }
+          }
+        );
       }
     );
   }, 1800);
@@ -55579,6 +55606,8 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
     colunaAlvo = 'Aprovado';
   } else if (stEnt === 'encerrada_negada') {
     colunaAlvo = 'Reprovado';
+  } else if (stEnt === 'aguardando_cliente') {
+    colunaAlvo = 'Aguardando Cliente';
   } else if (stEnt === 'aguardando_solicitante') {
     colunaAlvo = 'Respondida';
   } else {
@@ -56152,7 +56181,7 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
   }
 
   const stAtual = String(row.aprov_entrega_status || '').trim().toLowerCase();
-  if (Number(row.aprov_entrega_liberada || 0) === 1 || stAtual === 'aguardando_aprovador' || stAtual === 'aguardando_solicitante') {
+  if (Number(row.aprov_entrega_liberada || 0) === 1 || stAtual === 'aguardando_aprovador' || stAtual === 'aguardando_solicitante' || stAtual === 'aguardando_cliente') {
     return { disparado: false };
   }
 
@@ -56815,7 +56844,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
   }
 });
 
-// POST /api/propostas/:id/aprovacao-entrega/enviado-cliente - Pausa a pendência na barra superior por 2 horas enquanto aguarda retorno do cliente
+// POST /api/propostas/:id/aprovacao-entrega/enviado-cliente - Move a aprovação para a coluna "Aguardando Cliente" (sem ficar como pendente na barra superior)
 app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateToken, async (req, res) => {
   try {
     const proposalId = Number(req.params.id);
@@ -56835,22 +56864,20 @@ app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateTok
     }
 
     const agoraMs = Date.now();
-    const adiadoAteMs = agoraMs + (2 * 60 * 60 * 1000); // 2 horas
     const agoraBr = new Date(agoraMs - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
-    const ateBr = new Date(adiadoAteMs - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 16);
-    const horaAteBr = ateBr.slice(11, 16);
     const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
     const horarioRef = row.aprov_entrega_horario_resposta || row.aprov_entrega_horario_solicitado || null;
-    const obsTexto = `Retorno enviado para o cliente — pendência pausada por 2 horas (volta às ${horaAteBr}).`;
+    const obsTexto = 'Enviado para o cliente — movido para a coluna Aguardando Cliente.';
 
     await new Promise((resolve, reject) => {
       db.run(
         `UPDATE propostas
-         SET aprov_entrega_adiado_ate_ms = ?,
+         SET aprov_entrega_status = 'aguardando_cliente',
+             aprov_entrega_adiado_ate_ms = NULL,
              aprov_entrega_enviado_cliente_em = ?,
              atualizado_em = ?
          WHERE id = ?`,
-        [adiadoAteMs, agoraBr, agoraBr, proposalId],
+        [agoraBr, agoraBr, proposalId],
         (err) => err ? reject(err) : resolve()
       );
     });
@@ -56875,10 +56902,10 @@ app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateTok
       );
     });
 
-    const snapLog = JSON.stringify({ _origem_log: 'aprovacao_entrega', proposta_id: proposalId, tipo_evento: 'enviado_cliente', adiado_ate_ms: adiadoAteMs });
+    const snapLog = JSON.stringify({ _origem_log: 'aprovacao_entrega', proposta_id: proposalId, tipo_evento: 'enviado_cliente', coluna: 'Aguardando Cliente' });
     db.run(
       `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
-       VALUES (?, 'Proposta', 'Aprovação de Entrega (Enviado ao Cliente)', 'Aguardando ação do solicitante', ?, ?, ?)`,
+       VALUES (?, 'Proposta', 'Aprovação de Entrega (Enviado para o Cliente)', 'Respondida', ?, ?, ?)`,
       [perm.autorNome, obsTexto, proposalId, snapLog],
       () => {}
     );
@@ -56887,15 +56914,15 @@ app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateTok
       usuario: perm.autorNome,
       foto_url: perm.autorFotoUrl,
       departamento: 'Comercial',
-      acao: 'Enviado para o Cliente (Pausa 2h)',
+      acao: 'Enviado para o Cliente (Aguardando Cliente)',
       detalhe: obsTexto,
       comentario: obsTexto
     }).catch(() => null);
 
     return res.json({
       success: true,
-      adiado_ate_ms: adiadoAteMs,
-      hora_retorno_br: horaAteBr,
+      aprov_entrega_status: 'aguardando_cliente',
+      coluna: 'Aguardando Cliente',
       enviado_cliente_em: agoraBr
     });
   } catch (err) {

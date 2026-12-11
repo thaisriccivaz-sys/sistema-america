@@ -12,10 +12,11 @@
     'use strict';
 
     const COLUNAS_KANBAN = [
-        { key: 'Solicitação', titulo: 'Solicitação', cor: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', icon: 'ph-paper-plane-tilt' },
-        { key: 'Respondida',  titulo: 'Respondida',  cor: '#0284c7', bg: '#f0f9ff', border: '#bae6fd', icon: 'ph-chat-circle-text' },
-        { key: 'Aprovado',    titulo: 'Aprovado',    cor: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', icon: 'ph-check-circle' },
-        { key: 'Reprovado',   titulo: 'Reprovado',   cor: '#dc2626', bg: '#fef2f2', border: '#fecaca', icon: 'ph-x-circle' }
+        { key: 'Solicitação',        titulo: 'Solicitação',        cor: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', icon: 'ph-paper-plane-tilt' },
+        { key: 'Respondida',         titulo: 'Respondida',         cor: '#0284c7', bg: '#f0f9ff', border: '#bae6fd', icon: 'ph-chat-circle-text' },
+        { key: 'Aguardando Cliente', titulo: 'Aguardando Cliente', cor: '#d97706', bg: '#fffbeb', border: '#fde68a', icon: 'ph-hourglass-medium' },
+        { key: 'Aprovado',           titulo: 'Aprovado',           cor: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', icon: 'ph-check-circle' },
+        { key: 'Reprovado',          titulo: 'Reprovado',          cor: '#dc2626', bg: '#fef2f2', border: '#fecaca', icon: 'ph-x-circle' }
     ];
 
     window.COMERCIAL_APROVACAO_COLUNAS = COLUNAS_KANBAN;
@@ -465,6 +466,7 @@
         for (const c of COLUNAS_KANBAN) {
             if (normStr(c.key) === n) return c.key;
         }
+        if (n.includes('aguardando cliente') || n.includes('cliente')) return 'Aguardando Cliente';
         if (n.includes('respond')) return 'Respondida';
         if (n.includes('reprov')) return 'Reprovado';
         if (n.includes('aprov') || n.includes('finaliz')) return 'Aprovado';
@@ -673,6 +675,17 @@
                     </span>
                 `;
             }
+        } else if (colNorm === 'Aguardando Cliente') {
+            const datasSugBrCli = (Array.isArray(a.prop_datas_sugeridas) ? a.prop_datas_sugeridas : [])
+                .map(fmtIsoDataBrCard)
+                .filter(Boolean);
+            const dtUnicaFallbackCli = fmtIsoDataBrCard(a.prop_aprov_entrega_data_sugerida);
+            const listaDatasTxtCli = datasSugBrCli.length ? datasSugBrCli.join(', ') : dtUnicaFallbackCli;
+            statusEtapaBadgeHtml = `
+                <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                    📨 Enviado para o Cliente${listaDatasTxtCli ? ` · ${esc(listaDatasTxtCli)}` : ''}
+                </span>
+            `;
         } else if (colNorm === 'Aprovado') {
             if (stEnt === 'aguardando_solicitante') {
                 statusEtapaBadgeHtml = `
@@ -735,6 +748,15 @@
                 <div class="caprv-wait-wrap" data-aprv-id="${Number(a.id)}" data-wait-start-ms="${waitStartMs}" style="margin-top:2px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:3px 7px; font-size:0.66rem; display:flex; justify-content:space-between; align-items:center; gap:6px;">
                     <span style="color:#475569; font-weight:700;">⏱️ Aguardando retorno Comercial</span>
                     <span class="caprv-wait-label" style="color:#0369a1; font-weight:800;">${esc(waitTxt)}</span>
+                </div>
+            `;
+        } else if (colNorm === 'Aguardando Cliente') {
+            const waitCliStartMs = parseDataHoraBrMs(a.prop_aprov_entrega_enviado_cliente_em || a.atualizado_em || a.prop_aprov_entrega_respondido_em || a.criado_em) || agoraMsCard;
+            const waitCliTxt = formatarTempoSlaMMSS(Math.max(0, agoraMsCard - waitCliStartMs));
+            slaHtml = `
+                <div class="caprv-wait-wrap" data-aprv-id="${Number(a.id)}" data-wait-start-ms="${waitCliStartMs}" style="margin-top:2px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:3px 7px; font-size:0.66rem; display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <span style="color:#92400e; font-weight:700;">⏱️ Aguardando retorno do cliente</span>
+                    <span class="caprv-wait-label" style="color:#b45309; font-weight:800;">${esc(waitCliTxt)}</span>
                 </div>
             `;
         }
@@ -823,7 +845,7 @@
                                 ${eq.qtd} ${esc(eq.nome)}${eq.qtd_manutencao > 0 ? ` ${eq.qtd_manutencao}x manut.` : ''}
                             </span>
                         `).join('')}
-                        ${equips.length > 4 ? `<span style="font-size:0.68rem; color:#64748b; font-weight:700;">+${equips.length - 4} item(ns)</span>` : ''}
+                        ${equips.length > 4 ? `<span style="font-size:0.68rem; color:#64748b; font-weight:700;">+${equips.length - 4} ${(equips.length - 4) === 1 ? 'item' : 'itens'}</span>` : ''}
                     </div>
                 ` : ''}
 
@@ -902,8 +924,8 @@
                     </div>
                 </div>
 
-                <!-- Grid das 4 Colunas do Kanban (Solicitação, Respondida, Aprovado, Reprovado) -->
-                <div style="display:grid; grid-template-columns:repeat(4, minmax(240px, 1fr)); gap:0.75rem; overflow-x:auto; padding-bottom:0.5rem; align-items:start;">
+                <!-- Grid das 5 Colunas do Kanban (Solicitação, Respondida, Aguardando Cliente, Aprovado, Reprovado) -->
+                <div style="display:grid; grid-template-columns:repeat(5, minmax(220px, 1fr)); gap:0.7rem; overflow-x:auto; padding-bottom:0.5rem; align-items:start;">
                     ${COLUNAS_KANBAN.map(col => {
                         const cardsCol = filtradas.filter(a => normalizarColuna(a.coluna) === col.key);
                         return `
