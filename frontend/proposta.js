@@ -48038,7 +48038,7 @@ window.clicarBotaoSolicitarAprovacaoEntregaTelaPropostas = function() {
 
 window._montarSeletorHorarioAprovEntregaHtml = function(prefixId, valorAtual) {
     const val = String(valorAtual || 'Horário Comercial').trim() || 'Horário Comercial';
-    const opcoesFixas = ['Horário Comercial', 'Manhã', 'Tarde'];
+    const opcoesFixas = ['Horário Comercial', 'Manhã', 'Tarde', 'Noturno'];
     const ehEspecifico = !opcoesFixas.includes(val);
     const tipoSel = ehEspecifico ? 'Horário Específico' : val;
     const espVal = ehEspecifico ? val.replace(/^Hor[aá]rio\s+Espec[ií]fico[:\s-]*/i, '').trim() : '';
@@ -48049,6 +48049,7 @@ window._montarSeletorHorarioAprovEntregaHtml = function(prefixId, valorAtual) {
                 <option value="Horário Comercial" ${tipoSel === 'Horário Comercial' ? 'selected' : ''}>Horário Comercial</option>
                 <option value="Manhã" ${tipoSel === 'Manhã' ? 'selected' : ''}>Manhã</option>
                 <option value="Tarde" ${tipoSel === 'Tarde' ? 'selected' : ''}>Tarde</option>
+                <option value="Noturno" ${tipoSel === 'Noturno' ? 'selected' : ''}>Noturno</option>
                 <option value="Horário Específico" ${tipoSel === 'Horário Específico' ? 'selected' : ''}>Horário Específico</option>
             </select>
             <span id="${prefixId}-esp-wrap" style="display:${tipoSel === 'Horário Específico' ? 'inline-flex' : 'none'}; align-items:center; gap:6px; flex:1; min-width:180px;">
@@ -48183,8 +48184,34 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
             `).join('')
             : '<div style="color:#94a3b8; font-size:0.81rem;">Nenhum endereço de instalação informado.</div>';
 
+        const formatarItemPadraoOsLogistica = (itemObj) => {
+            if (itemObj && itemObj.nome_logistica) {
+                return {
+                    icone: itemObj.icone_logistica || '📦',
+                    nome: String(itemObj.nome_logistica).trim().toUpperCase()
+                };
+            }
+            if (typeof window.associarProdutoComEquipamentoResumoComercial === 'function') {
+                const assoc = window.associarProdutoComEquipamentoResumoComercial(itemObj || {}, r.tipo || '');
+                if (assoc && assoc.associado && assoc.nome) {
+                    return {
+                        icone: assoc.icone || '📦',
+                        nome: String(assoc.nome).trim().toUpperCase()
+                    };
+                }
+            }
+            const nm = String((itemObj && (itemObj.produto || itemObj.descricao || itemObj.nome)) || 'EQUIPAMENTO')
+                .replace(/^\d+\s*-\s*/, '')
+                .replace(/\s+\bO0\d[A-Z0-9]*\b/gi, '')
+                .replace(/\s+\b(?:ZC|ZA|ZV|VZ)\b$/gi, '')
+                .trim()
+                .toUpperCase();
+            return { icone: '📦', nome: nm || 'EQUIPAMENTO' };
+        };
+
         const produtosHtml = (Array.isArray(r.produtos) && r.produtos.length > 0)
             ? r.produtos.map(it => {
+                const prodLog = formatarItemPadraoOsLogistica(it);
                 const diasItTxt = (Array.isArray(it.dias_evento) && it.dias_evento.length > 0)
                     ? it.dias_evento.map(d => {
                         const dtFmt = fmtIsoBr(d.data);
@@ -48195,8 +48222,11 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                 return `
                     <div style="padding:8px 10px; background:#ffffff; border:1px solid #e2e8f0; border-radius:7px; font-size:0.82rem; color:#0f172a;">
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                            <span style="font-weight:800;">${it.codigo ? `<span style="color:#64748b;">[${_escHtmlProp(it.codigo)}]</span> ` : ''}${_escHtmlProp(it.produto)}</span>
-                            <span style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 9px; border-radius:999px; font-weight:800; font-size:0.77rem;">Qtd: ${_escHtmlProp(String(it.quantidade))}</span>
+                            <span style="font-weight:800; display:inline-flex; align-items:center; gap:6px;">
+                                <span style="font-size:1.08rem; line-height:1;">${_escHtmlProp(prodLog.icone)}</span>
+                                <span>${_escHtmlProp(prodLog.nome)}</span>
+                            </span>
+                            <span style="background:#1e40af; color:#ffffff; padding:2px 10px; border-radius:12px; font-weight:800; font-size:0.77rem;">Qtd: ${_escHtmlProp(String(it.quantidade))}</span>
                         </div>
                         ${(it.manutencao || it.endereco_instalacao || it.zona) ? `
                             <div style="margin-top:4px; font-size:0.76rem; color:#475569; display:flex; gap:10px; flex-wrap:wrap;">
@@ -48232,7 +48262,10 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
             ? `
                 <div style="margin-top:10px; padding:8px 10px; background:#f0fdfa; border:1px solid #99f6e4; border-radius:7px; font-size:0.78rem; color:#115e59;">
                     <div style="font-weight:800; margin-bottom:4px;">Programação de Entregas (Equipamentos):</div>
-                    ${r.datas_entrega_equipamentos.map(de => `<div>• ${_escHtmlProp(de.produto || 'Equipamento')} — Qtd: ${_escHtmlProp(String(de.quantidade || 1))} — Entrega: <strong>${_escHtmlProp(fmtIsoBr(de.data_entrega))}</strong></div>`).join('')}
+                    ${r.datas_entrega_equipamentos.map(de => {
+                        const pLogDe = formatarItemPadraoOsLogistica(de);
+                        return `<div>• ${_escHtmlProp(pLogDe.icone)} <strong>${_escHtmlProp(pLogDe.nome)}</strong> — Qtd: ${_escHtmlProp(String(de.quantidade || 1))} — Entrega: <strong>${_escHtmlProp(fmtIsoBr(de.data_entrega))}</strong></div>`;
+                    }).join('')}
                 </div>
             `
             : '';

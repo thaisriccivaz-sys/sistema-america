@@ -55174,14 +55174,71 @@ function montarResumoPropostaSemValores(row, clienteRow = null, contatoRow = nul
     }
   });
 
+  // Mapear produto da proposta para o padrão oficial da OS da Logística (ícone + nome EQUIPAMENTOS_DICT)
+  const tipoPropNormLog = String(row.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
+  const mapearProdutoPadraoOsLogistica = (it) => {
+    const nomeOrig = String(it.produto || it.descricao || it.nome || '').replace(/^\d+\s*-\s*/, '').trim();
+    const codOrig = String(it.codigo || '').trim();
+    const n = nomeOrig.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const fonte = String(it.fonte_fornecimento || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const temCodObra = /\bO0\d[A-Z]*(?:ZC|ZA|ZV|VZ)\b/i.test(nomeOrig) || /\bO0\d/i.test(codOrig);
+    const ehEventoExplicito = tipoPropNormLog.includes('EVENTO') || n.includes('evento');
+    const ehContextoObra = !ehEventoExplicito && (
+      tipoPropNormLog.includes('OBRA') ||
+      tipoPropNormLog.includes('LIMPA FOSSA') ||
+      fonte.includes('pacote obra') ||
+      temCodObra ||
+      n.includes('obra')
+    );
+    const sufixo = ehContextoObra ? 'OBRA' : 'EVENTO';
+
+    if (n.includes('carrinho')) return { icone: '🛤', nome: 'CARRINHO' };
+    if (n.includes('caixa') && n.includes('agua')) return { icone: '🧊', nome: 'CAIXA DAGUA' };
+    if (n.includes('fossa') || n.includes('succao') || n.includes('caminhao')) return { icone: '💧', nome: `LIMPA FOSSA ${sufixo}` };
+    if (n.includes('extra lux') || /\b(exl|elx|slx)\b/.test(n)) return { icone: sufixo === 'OBRA' ? '🔵' : '🟣', nome: `EXL ${sufixo}` };
+    if (n.includes('luxo') || n.includes('luxury') || /\blx\b/.test(n)) return { icone: sufixo === 'OBRA' ? '🟦' : '🟣', nome: `LX ${sufixo}` };
+    if (n.includes('pcd') || n.includes('pne') || n.includes('deficiente') || n.includes('acessivel')) return { icone: '♿', nome: `PCD ${sufixo}` };
+    if (n.includes('chuveiro')) return { icone: '🚿', nome: `CHUVEIRO ${sufixo}` };
+    if (n.includes('hidraulic')) return { icone: '🚽', nome: `HIDRÁULICO ${sufixo}` };
+    if (n.includes('mictorio') || n.includes('kros')) return { icone: '💦', nome: `MICTÓRIO ${sufixo}` };
+    if (n.includes('pbiii') || n.includes('pia iii') || n.includes('pia 3') || n.includes('3 torneiras')) return { icone: '🧼', nome: `PBIII ${sufixo}` };
+    if (n.includes('pia') || n.includes('pbii') || n.includes('lavatorio') || n.includes('2 torneiras')) return { icone: '🧼', nome: `PBII ${sufixo}` };
+    if (n.includes('guarita') && n.includes('dupla')) return { icone: '⚪', nome: `GUARITA DUPLA ${sufixo}` };
+    if (n.includes('guarita')) return { icone: '⬜', nome: `GUARITA INDIVIDUAL ${sufixo}` };
+    if (n.includes('standard') || n.includes('standart') || /\bstd\b/.test(n) || n.includes('banheiro') || n.includes('cabine')) {
+      return { icone: sufixo === 'OBRA' ? '💙' : '💜', nome: `STD ${sufixo}` };
+    }
+    const nomeLimpo = nomeOrig
+      .replace(/\s+\bO0\d[A-Z0-9]*\b/gi, '')
+      .replace(/\s+\b(?:ZC|ZA|ZV|VZ)\b$/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+      .toUpperCase();
+    return { icone: '📦', nome: nomeLimpo || nomeOrig.toUpperCase() };
+  };
+
   // Montar produtos SEM qualquer campo de valor / preço / desconto
   const produtos = itensRaw.map(it => {
     const diasEvIt = Array.isArray(it.dias_evento) ? it.dias_evento : [];
+    const padraoLog = mapearProdutoPadraoOsLogistica(it);
+    let manutTxt = String(it.manutencao || it.frequencia_manutencao || it.frequencia || '').trim();
+    if (!manutTxt) {
+      const nManut = parseInt(String(it.manut_semana || '').replace(/\D+/g, ''), 10) || (() => {
+        const mCod = (String(it.produto || it.descricao || '') + ' ' + String(it.codigo || '')).match(/\b[Oo0]0?(\d{1,2})\s*[Xx]?(?:Z[VvAaCc]|VZ)?\b/i);
+        return (mCod && parseInt(mCod[1], 10) > 0) ? parseInt(mCod[1], 10) : 0;
+      })();
+      if (nManut > 0 && !tipoPropNormLog.includes('EVENTO')) {
+        manutTxt = `${nManut}x por semana`;
+      }
+    }
     return {
       codigo: String(it.codigo || '').trim(),
-      produto: String(it.produto || it.descricao || it.nome || '').trim(),
+      produto: padraoLog.nome,
+      icone_logistica: padraoLog.icone,
+      nome_logistica: padraoLog.nome,
+      fonte_fornecimento: String(it.fonte_fornecimento || '').trim(),
       quantidade: Number(it.quantidade || 1),
-      manutencao: String(it.manutencao || it.frequencia_manutencao || it.frequencia || '').trim(),
+      manutencao: manutTxt,
       endereco_instalacao: String(it.endereco_instalacao || it.endereco_nome || '').trim(),
       zona: String(it.zona || it.regiao || '').trim(),
       dias_evento: diasEvIt.map(d => (typeof d === 'object' && d !== null)
@@ -55223,16 +55280,26 @@ function montarResumoPropostaSemValores(row, clienteRow = null, contatoRow = nul
     hora_fim: String(row.hora_fim || '').trim(),
     dias_contrato: Number(row.dias_contrato || 0),
     dias_evento: diasEventoArr,
-    datas_entrega_equipamentos: datasEntregaEquip.map(de => ({
-      produto: String((de && (de.produto || de.descricao || de.nome)) || '').trim(),
-      quantidade: Number((de && de.quantidade) || 0),
-      data_entrega: String((de && (de.data_entrega || de.data)) || '').trim()
-    })),
-    datas_retirada_equipamentos: datasRetiradaEquip.map(dr => ({
-      produto: String((dr && (dr.produto || dr.descricao || dr.nome)) || '').trim(),
-      quantidade: Number((dr && dr.quantidade) || 0),
-      data_retirada: String((dr && (dr.data_retirada || dr.data)) || '').trim()
-    })),
+    datas_entrega_equipamentos: datasEntregaEquip.map(de => {
+      const pLog = mapearProdutoPadraoOsLogistica(de || {});
+      return {
+        produto: pLog.nome,
+        icone_logistica: pLog.icone,
+        nome_logistica: pLog.nome,
+        quantidade: Number((de && de.quantidade) || 0),
+        data_entrega: String((de && (de.data_entrega || de.data)) || '').trim()
+      };
+    }),
+    datas_retirada_equipamentos: datasRetiradaEquip.map(dr => {
+      const pLog = mapearProdutoPadraoOsLogistica(dr || {});
+      return {
+        produto: pLog.nome,
+        icone_logistica: pLog.icone,
+        nome_logistica: pLog.nome,
+        quantidade: Number((dr && dr.quantidade) || 0),
+        data_retirada: String((dr && (dr.data_retirada || dr.data)) || '').trim()
+      };
+    }),
     regiao: String(row.regiao || '').trim(),
     tipo_frete: String(row.tipo_frete || '').trim(),
     servico_frete_fob: Boolean(Number(row.servico_frete_fob || 0) === 1),
