@@ -1308,6 +1308,7 @@ window.carregarContextoUsuarioComercial = async function(force = false) {
             if (window.usuarioLogadoEhThais()) {
                 ctx.pode_excluir_proposta = true;
                 ctx.is_gestor_departamento = true;
+                ctx.is_gestor_qualquer_departamento = true;
             }
             if (Array.isArray(ctx.atendentes_comercial) && ctx.atendentes_comercial.length > 0) {
                 window._atendentesComercialCache = typeof window.normalizarListaAtendentesComercial === 'function'
@@ -1324,6 +1325,9 @@ window.carregarContextoUsuarioComercial = async function(force = false) {
             if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
                 setTimeout(() => window.atualizarVisibilidadeBotoesPosSalvoProposta(), 0);
             }
+            if (typeof window.reRenderAbaControlePropostasSeVisivel === 'function') {
+                setTimeout(() => window.reRenderAbaControlePropostasSeVisivel(), 0);
+            }
             return ctx;
         }
     } catch (e) {
@@ -1331,14 +1335,19 @@ window.carregarContextoUsuarioComercial = async function(force = false) {
     }
     const uRaw = String(window.obterNomeUsuarioLogado ? window.obterNomeUsuarioLogado() : '').trim();
     const isThais = window.usuarioLogadoEhThais();
+    const temDeptosGerenciados = Array.isArray(window._myManagedDeptsGlob) && window._myManagedDeptsGlob.length > 0;
     window._contextoUsuarioComercial = {
         username: uRaw,
         nome_colaborador: window.formatarNomeColaboradorAssinatura ? window.formatarNomeColaboradorAssinatura(uRaw) : uRaw,
-        is_gestor_departamento: Boolean(isThais || (Array.isArray(window._myManagedDeptsGlob) && window._myManagedDeptsGlob.length > 0)),
+        is_gestor_departamento: Boolean(isThais || temDeptosGerenciados),
+        is_gestor_qualquer_departamento: Boolean(isThais || temDeptosGerenciados),
         pode_excluir_proposta: isThais
     };
     if (typeof window.aplicarPermissaoDescontoPropostaDOM === 'function') {
         setTimeout(() => window.aplicarPermissaoDescontoPropostaDOM(), 0);
+    }
+    if (typeof window.reRenderAbaControlePropostasSeVisivel === 'function') {
+        setTimeout(() => window.reRenderAbaControlePropostasSeVisivel(), 0);
     }
     return window._contextoUsuarioComercial;
 };
@@ -1347,6 +1356,15 @@ window.usuarioEhGestorComercialAtivo = function() {
     if (typeof window.usuarioLogadoEhThais === 'function' && window.usuarioLogadoEhThais()) return true;
     const ctx = window._contextoUsuarioComercial;
     return Boolean(ctx && (ctx.is_gestor_comercial || ctx.is_gestor_departamento || ctx.is_thais));
+};
+
+window.usuarioEhGestorQualquerDepartamentoAtivo = function() {
+    if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) return false;
+    if (typeof window.usuarioLogadoEhThais === 'function' && window.usuarioLogadoEhThais()) return true;
+    const ctx = window._contextoUsuarioComercial;
+    if (ctx && (ctx.is_gestor_qualquer_departamento || ctx.is_gestor_comercial || ctx.is_gestor_departamento || ctx.is_thais)) return true;
+    if (Array.isArray(window._myManagedDeptsGlob) && window._myManagedDeptsGlob.length > 0) return true;
+    return false;
 };
 
 window.normalizarListaAtendentesComercial = function(listaRaw) {
@@ -15674,10 +15692,12 @@ window.abrirPropostaDiretoId = async function(id, forcarNovaAba = false) {
     window._ehTelaPropostasNova = ehRegPropostasNova;
     if (ehRegPropostasNova) {
         window._propostasEditandoId_propostas_nova = realId;
-        if (window._abaSuperiorTelaPropostas === 'controle') {
-            window._abaSuperiorTelaPropostas = 'proposta';
-            if (typeof window.alternarAbaSuperiorTelaPropostas === 'function') {
-                window.alternarAbaSuperiorTelaPropostas('proposta', true);
+        if (typeof window._obterAbaInternaPropostasAtiva === 'function' && window._obterAbaInternaPropostasAtiva() === 'controle') {
+            if (typeof window._definirAbaInternaPropostasAtiva === 'function') {
+                window._definirAbaInternaPropostasAtiva('proposta');
+            }
+            if (typeof window.sincronizarAbasInternasTelaPropostas === 'function') {
+                window.sincronizarAbasInternasTelaPropostas('form');
             }
         }
     }
@@ -48652,6 +48672,9 @@ window._sincronizarPosAcaoAprovacaoEntrega = async function(propostaId, recarreg
         if (window._comercialAprovacao && typeof window._comercialAprovacao.recarregar === 'function' && document.getElementById('view-comercial-aprovacao')?.classList.contains('active')) {
             window._comercialAprovacao.recarregar().catch(() => {});
         }
+        if (typeof window.carregarDadosAbaControlePropostas === 'function' && document.getElementById('propostas-controle-aba-view')?.style.display === 'block') {
+            window.carregarDadosAbaControlePropostas(true);
+        }
     } catch (e) {
         console.warn('[APROV-ENTREGA] Aviso ao sincronizar tela:', e);
     }
@@ -49452,6 +49475,14 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         { valor: 'Sem Resposta',       grupo: 'Proposta' }
     ];
 
+    // Regra obrigatória: na aba Controle só é permitido alterar o status para as situações de pós-aprovação
+    const SITUACOES_POS_APROVACAO_OPCOES = [
+        { valor: 'Contrato Enviado',   grupo: 'Pós-Aprovação (Propostas)' },
+        { valor: 'Entrega Realizada',  grupo: 'Pós-Aprovação (Propostas)' },
+        { valor: 'Contrato Assinado',  grupo: 'Pós-Aprovação (Propostas)' },
+        { valor: 'Contrato Cancelado', grupo: 'Pós-Aprovação (Propostas)' }
+    ];
+
     const OPCOES_FILTRO_APROVADO = [
         { valor: '',                 label: 'Todos (Aprovados e Não Aprovados)' },
         { valor: 'sim',              label: 'Já aprovado (Proposta Aprovada)' },
@@ -49741,9 +49772,9 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                 <!-- Tabela com Largura Fixa Obrigatória -->
                 <div style="border:1px solid #e2e8f0; border-radius:10px; overflow:hidden; background:#ffffff;">
                     <div style="overflow-x:auto;">
-                        <table style="table-layout:fixed; width:1470px; min-width:100%; border-collapse:collapse; font-size:0.8rem; text-align:left;">
+                        <table style="table-layout:fixed; width:1535px; min-width:100%; border-collapse:collapse; font-size:0.8rem; text-align:left;">
                             <colgroup>
-                                <col style="width:70px;">
+                                <col style="width:135px;">
                                 <col style="width:130px;">
                                 <col style="width:240px;">
                                 <col style="width:150px;">
@@ -49774,12 +49805,19 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                 </div>
 
                 <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.76rem; color:#64748b; flex-wrap:wrap; gap:8px;">
-                    <span>* Altere a situação (Contrato Enviado, Entrega Realizada, Contrato Assinado, Contrato Cancelado) ou preencha a observação e clique em Salvar.</span>
+                    <span>* Apenas gestores de departamento podem alterar a situação para pós-aprovação (Contrato Enviado, Entrega Realizada, Contrato Assinado, Contrato Cancelado).</span>
                     <strong id="ctrl-prop-count-footer">0 proposta(s) exibida(s)</strong>
                 </div>
             </div>
         `;
     }
+
+    window.reRenderAbaControlePropostasSeVisivel = function () {
+        if (document.getElementById('propostas-controle-aba-view')?.style.display === 'block') {
+            window._fecharMenuSituacaoLinhaControleFlutuante();
+            renderTabelaAbaControlePropostas();
+        }
+    };
 
     window.carregarDadosAbaControlePropostas = async function (silencioso = false) {
         if (stateCtrl.carregando) return;
@@ -49789,6 +49827,9 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
             tbody.innerHTML = `<tr><td colspan="9" style="padding:24px; text-align:center; color:#64748b;"><i class="ph ph-circle-notch ph-spin"></i> Carregando propostas...</td></tr>`;
         }
         try {
+            if (!window._contextoUsuarioComercial && typeof window.carregarContextoUsuarioComercial === 'function') {
+                await window.carregarContextoUsuarioComercial().catch(() => {});
+            }
             if ((!Array.isArray(window._clientesCache) || !window._clientesCache.length) && typeof apiGet === 'function') {
                 apiGet('/clientes').then(clis => { if (Array.isArray(clis)) window._clientesCache = clis; }).catch(() => {});
             }
@@ -49932,12 +49973,32 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                 subBadgeEnt = `<span style="font-size:0.67rem; color:#dc2626; font-weight:700;"><i class="ph ph-x-circle"></i> Entrega negada</span>`;
             }
 
+            const numAprvRaw = String(p.numero_aprovacao || '').trim();
+            const numAprvFmt = numAprvRaw ? numAprvRaw.padStart(2, '0') : '';
+            const temAprovacaoVinc = Boolean(numAprvFmt || Number(p.aprovacao_id || 0) > 0 || stEnt);
+            const podeAlterarSit = typeof window.usuarioEhGestorQualquerDepartamentoAtivo === 'function' && window.usuarioEhGestorQualquerDepartamentoAtivo();
+
             return `
                 <tr style="border-bottom:1px solid #e2e8f0; background:${temEdicaoPendente ? '#fffbeb' : '#ffffff'}; vertical-align:middle;">
-                    <td style="padding:8px; font-weight:800; color:#7048e8; overflow-wrap:break-word;">
-                        <a href="#" onclick="event.preventDefault(); window._abrirPropostaPelaAbaControle(${pid});" title="Abrir Proposta Nº ${esc(cod)}"
-                            style="color:#7048e8; text-decoration:none; font-weight:800;">Nº ${esc(cod)}</a>
-                        ${p.numero_aprovacao ? `<div style="font-size:0.67rem; color:#ea580c; font-weight:700; margin-top:2px;">Aprv. Nº ${esc(String(p.numero_aprovacao).padStart(2, '0'))}</div>` : ''}
+                    <td style="padding:8px; overflow-wrap:break-word;">
+                        <div style="display:flex; flex-direction:column; gap:5px; align-items:flex-start;">
+                            <button type="button"
+                                onclick="window._abrirPropostaPelaAbaControle(${pid})"
+                                title="Clique para abrir os detalhes da Proposta Nº ${esc(cod)}"
+                                style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:3px 8px; border-radius:6px; font-size:0.71rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; transition:background 0.15s;"
+                                onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
+                                <i class="ph ph-file-text"></i> Proposta Nº ${esc(cod)}
+                            </button>
+                            ${temAprovacaoVinc ? `
+                                <button type="button"
+                                    onclick="window._abrirAprovacaoDetalhesPelaAbaControle(${pid}, ${Number(p.aprovacao_id || 0)})"
+                                    title="Clique para abrir direto os detalhes da Aprovação${numAprvFmt ? ' Nº ' + esc(numAprvFmt) : ''}"
+                                    style="background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:3px 8px; border-radius:6px; font-size:0.71rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; transition:background 0.15s;"
+                                    onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'">
+                                    <i class="ph ph-seal-check"></i> ${numAprvFmt ? `Aprovação Nº ${esc(numAprvFmt)}` : 'Aprovação'}
+                                </button>
+                            ` : ''}
+                        </div>
                     </td>
                     <td style="padding:8px; font-size:0.75rem; color:#334155; overflow-wrap:break-word;">
                         <div><span style="color:#64748b;">Cad.:</span> <strong>${esc(dtCad)}</strong></div>
@@ -49964,12 +50025,20 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                         </div>
                     </td>
                     <td style="padding:8px;">
-                        <button type="button" class="btn-sit-linha-controle" onclick="window._abrirMenuSituacaoLinhaControle(event, ${pid}, this)"
-                            title="Clique para alterar a situação desta proposta na tela Propostas"
-                            style="width:100%; min-height:34px; padding:4px 8px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:6px; text-align:left;">
-                            <span style="overflow:hidden; text-overflow:ellipsis;">${badgeSitHtml}</span>
-                            <i class="ph ph-caret-down" style="color:#64748b; font-size:0.85rem; flex-shrink:0;"></i>
-                        </button>
+                        ${podeAlterarSit ? `
+                            <button type="button" class="btn-sit-linha-controle" onclick="window._abrirMenuSituacaoLinhaControle(event, ${pid}, this)"
+                                title="Clique para alterar para uma situação de pós-aprovação (Contrato Enviado, Entrega Realizada, Contrato Assinado ou Contrato Cancelado)"
+                                style="width:100%; min-height:34px; padding:4px 8px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:6px; text-align:left;">
+                                <span style="overflow:hidden; text-overflow:ellipsis;">${badgeSitHtml}</span>
+                                <i class="ph ph-caret-down" style="color:#64748b; font-size:0.85rem; flex-shrink:0;"></i>
+                            </button>
+                        ` : `
+                            <div title="Apenas o gestor de um departamento pode alterar a situação de pós-aprovação"
+                                style="width:100%; min-height:34px; padding:4px 8px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:6px; cursor:default;">
+                                <span style="overflow:hidden; text-overflow:ellipsis;">${badgeSitHtml}</span>
+                                <i class="ph ph-lock-key" style="color:#94a3b8; font-size:0.85rem; flex-shrink:0;"></i>
+                            </div>
+                        `}
                     </td>
                     <td style="padding:8px;">
                         <textarea id="ctrl-prop-obs-${pid}" rows="2" placeholder="Adicionar observação..."
@@ -50195,6 +50264,11 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
 
     window._abrirMenuSituacaoLinhaControle = function (ev, propostaId, btnAnchor) {
         if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        const podeAlterarSit = typeof window.usuarioEhGestorQualquerDepartamentoAtivo === 'function' && window.usuarioEhGestorQualquerDepartamentoAtivo();
+        if (!podeAlterarSit) {
+            Swal.fire('Acesso Restrito', 'Apenas o gestor de um departamento pode alterar a situação de pós-aprovação nesta tela.', 'warning');
+            return;
+        }
         if (stateCtrl.linhaMenuAbertoId === propostaId && document.getElementById('ctrl-prop-floating-sit-menu')) {
             window._fecharMenuSituacaoLinhaControleFlutuante();
             return;
@@ -50206,15 +50280,15 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         const rect = btnAnchor.getBoundingClientRect();
         const menu = document.createElement('div');
         menu.id = 'ctrl-prop-floating-sit-menu';
-        const topPos = Math.min(window.innerHeight - 310, rect.bottom + 4);
+        const topPos = Math.min(window.innerHeight - 240, rect.bottom + 4);
         const leftPos = Math.min(window.innerWidth - 255, Math.max(8, rect.left));
         menu.style.cssText = `position:fixed; top:${Math.max(8, topPos)}px; left:${leftPos}px; width:245px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 16px 35px rgba(15,23,42,0.22); z-index:9500; overflow:hidden; font-family:'Inter', sans-serif;`;
         menu.innerHTML = `
             <div style="padding:7px 8px; border-bottom:1px solid #e2e8f0; background:#f8fafc;">
-                <input type="text" id="ctrl-prop-floating-sit-search" placeholder="Filtrar situação..." autocomplete="off"
+                <input type="text" id="ctrl-prop-floating-sit-search" placeholder="Filtrar situação pós-aprovação..." autocomplete="off"
                     style="width:100%; height:29px; padding:3px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.77rem; color:#0f172a; background:#ffffff; box-sizing:border-box; text-transform:none;">
             </div>
-            <div id="ctrl-prop-floating-sit-list" style="max-height:245px; overflow-y:auto; padding:4px;"></div>
+            <div id="ctrl-prop-floating-sit-list" style="max-height:215px; overflow-y:auto; padding:4px;"></div>
         `;
         document.body.appendChild(menu);
 
@@ -50225,8 +50299,8 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
             const pObj = stateCtrl.propostas.find(x => Number(x.id) === Number(propostaId));
             const sitAtuNorm = norm(obterSituacaoExibicaoControle(pObj));
             const fil = q
-                ? SITUACOES_CONTROLE_OPCOES.filter(o => norm(o.valor).includes(q) || norm(o.grupo).includes(q))
-                : SITUACOES_CONTROLE_OPCOES;
+                ? SITUACOES_POS_APROVACAO_OPCOES.filter(o => norm(o.valor).includes(q) || norm(o.grupo).includes(q))
+                : SITUACOES_POS_APROVACAO_OPCOES;
             if (!fil.length) {
                 listEl.innerHTML = `<div style="padding:10px; font-size:0.76rem; color:#94a3b8; text-align:center;">Nenhuma situação encontrada.</div>`;
                 return;
@@ -50262,6 +50336,11 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
 
     window._selecionarSituacaoLinhaControle = async function (propostaId, novaSituacao) {
         window._fecharMenuSituacaoLinhaControleFlutuante();
+        const podeAlterarSit = typeof window.usuarioEhGestorQualquerDepartamentoAtivo === 'function' && window.usuarioEhGestorQualquerDepartamentoAtivo();
+        if (!podeAlterarSit) {
+            Swal.fire('Acesso Restrito', 'Apenas o gestor de um departamento pode alterar a situação de pós-aprovação nesta tela.', 'warning');
+            return;
+        }
         stateCtrl.rascunhoSit[propostaId] = novaSituacao;
         renderTabelaAbaControlePropostas();
         const btnSalvar = document.getElementById(`btn-salvar-ctrl-prop-${propostaId}`);
@@ -50279,11 +50358,16 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         const pObj = stateCtrl.propostas.find(x => Number(x.id) === pid);
         if (!pObj) return;
 
-        const sitEnviar = stateCtrl.rascunhoSit[pid] || obterSituacaoExibicaoControle(pObj);
+        const temNovaSit = stateCtrl.rascunhoSit[pid] !== undefined && String(stateCtrl.rascunhoSit[pid]).trim() !== '';
         const txtEl = document.getElementById(`ctrl-prop-obs-${pid}`);
         const obsEnviar = txtEl
             ? String(txtEl.value || '').trim()
             : (stateCtrl.rascunhoObs[pid] !== undefined ? String(stateCtrl.rascunhoObs[pid]).trim() : String(pObj.controle_observacao || '').trim());
+
+        const payloadBody = { observacao: obsEnviar };
+        if (temNovaSit) {
+            payloadBody.situacao = stateCtrl.rascunhoSit[pid];
+        }
 
         const executar = async () => {
             const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
@@ -50294,10 +50378,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                     'Content-Type': 'application/json',
                     ...(tk ? { 'Authorization': 'Bearer ' + tk } : {})
                 },
-                body: JSON.stringify({
-                    situacao: sitEnviar,
-                    observacao: obsEnviar
-                })
+                body: JSON.stringify(payloadBody)
             });
             const data = await r.json().catch(() => ({}));
             if (!r.ok || !data.success) {
@@ -50365,6 +50446,17 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
             await window.editarProposta(pid);
         }
         window.sincronizarAbasInternasTelaPropostas('form');
+    };
+
+    window._abrirAprovacaoDetalhesPelaAbaControle = async function (propostaId, aprovacaoId = 0) {
+        const pid = Number(propostaId);
+        const aid = Number(aprovacaoId || 0);
+        if (pid && typeof window.abrirModalAprovacaoEntregaPropostas === 'function') {
+            return await window.abrirModalAprovacaoEntregaPropostas(pid);
+        }
+        if (aid && window._comercialAprovacao && typeof window._comercialAprovacao.abrirModalDetalhesAprovacao === 'function') {
+            return await window._comercialAprovacao.abrirModalDetalhesAprovacao(aid);
+        }
     };
 
     // Fechar automaticamente todos os dropdowns da aba Controle ao clicar fora ou focar em outro campo (fase de captura = true)

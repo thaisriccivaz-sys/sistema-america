@@ -45031,6 +45031,13 @@ function resolverContextoUsuarioComercial(userJwt) {
             if (d.responsavel_nome && (matchNomeFlex(d.responsavel_nome, nomeColaborador) || matchNomeFlex(d.responsavel_nome, rawUsername) || matchNomeFlex(d.responsavel_nome, nomeUser))) return true;
             return false;
           });
+          const isGestorQualquerDepto = !simulandoNormal && listDeptos.some(d => {
+            if (myUserId && d.responsavel_usuario_id && Number(d.responsavel_usuario_id) === Number(myUserId)) return true;
+            if (uNorm && d.responsavel_username && normStr(d.responsavel_username) === uNorm) return true;
+            if (colab && d.responsavel_id && Number(d.responsavel_id) === Number(colab.id)) return true;
+            if (d.responsavel_nome && (matchNomeFlex(d.responsavel_nome, nomeColaborador) || matchNomeFlex(d.responsavel_nome, rawUsername) || matchNomeFlex(d.responsavel_nome, nomeUser))) return true;
+            return false;
+          });
           const temFotoColab = Boolean(colab && ((colab.foto_base64 && String(colab.foto_base64).trim().length > 20) || (colab.foto_path && String(colab.foto_path).trim())));
           resolve({
             usuario_id: myUserId,
@@ -45043,6 +45050,7 @@ function resolverContextoUsuarioComercial(userJwt) {
             is_thais: Boolean(isThais),
             is_gestor_comercial: Boolean(isThais || isGestorDeptoComercial),
             is_gestor_departamento: Boolean(isThais || isGestorDeptoComercial),
+            is_gestor_qualquer_departamento: Boolean(isThais || isGestorQualquerDepto),
             pode_excluir_proposta: Boolean(isThais),
             simulando_usuario_normal: simulandoNormal
           });
@@ -56912,36 +56920,49 @@ app.put('/api/propostas/:id/controle', authenticateToken, async (req, res) => {
     }
 
     const normSit = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-    const MAPA_SITUACOES_PERMITIDAS = {
-      'EM ELABORACAO': 'Em Elaboração',
-      'PROPOSTA ENVIADA': 'Proposta Enviada',
-      'PRE APROVADA': 'Pré aprovada',
-      'APROVADA': 'Aprovada',
+    const MAPA_SITUACOES_POS_APROVACAO = {
       'CONTRATO ENVIADO': 'Contrato Enviado',
       'ENTREGA REALIZADA': 'Entrega Realizada',
       'CONTRATO ASSINADO': 'Contrato Assinado',
-      'CONTRATO CANCELADO': 'Contrato Cancelado',
-      'REPROVADA': 'Reprovada',
-      'SEM RESPOSTA': 'Sem Resposta'
+      'CONTRATO CANCELADO': 'Contrato Cancelado'
     };
 
+    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+    const ehGestorQualquerDepto = Boolean(
+      ctxUser && (
+        ctxUser.is_gestor_qualquer_departamento ||
+        ctxUser.is_gestor_comercial ||
+        ctxUser.is_gestor_departamento ||
+        ctxUser.is_thais
+      )
+    );
+
+    const faseAntiga = String(row.fase_negociacao || 'Em Elaboração').trim();
     const sitReqRaw = req.body && req.body.situacao !== undefined ? String(req.body.situacao || '').trim() : null;
-    let novaFase = String(row.fase_negociacao || 'Em Elaboração').trim();
-    if (sitReqRaw !== null && sitReqRaw !== '') {
-      const chaveSit = normSit(sitReqRaw);
-      if (!MAPA_SITUACOES_PERMITIDAS[chaveSit]) {
-        return res.status(400).json({ error: 'Situação inválida para o Controle de Propostas.' });
+    const mudouSituacao = Boolean(sitReqRaw !== null && sitReqRaw !== '' && normSit(sitReqRaw) !== normSit(faseAntiga));
+
+    let novaFase = faseAntiga;
+    if (mudouSituacao) {
+      if (!ehGestorQualquerDepto) {
+        return res.status(403).json({
+          error: 'Apenas o gestor de um departamento pode alterar a situação de pós-aprovação nesta tela.'
+        });
       }
-      novaFase = MAPA_SITUACOES_PERMITIDAS[chaveSit];
+      const chaveSit = normSit(sitReqRaw);
+      if (!MAPA_SITUACOES_POS_APROVACAO[chaveSit]) {
+        return res.status(400).json({
+          error: 'Por esta tela é possível alterar apenas para as situações de pós-aprovação (Contrato Enviado, Entrega Realizada, Contrato Assinado ou Contrato Cancelado).'
+        });
+      }
+      novaFase = MAPA_SITUACOES_POS_APROVACAO[chaveSit];
     }
 
     const SITUACOES_EXCLUSIVAS_CONTROLE = new Set(['CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO', 'CONTRATO CANCELADO']);
-    const novoControleSit = SITUACOES_EXCLUSIVAS_CONTROLE.has(normSit(novaFase)) ? novaFase : null;
+    const novoControleSit = SITUACOES_EXCLUSIVAS_CONTROLE.has(normSit(novaFase)) ? novaFase : (row.controle_situacao || null);
     const novaObs = req.body && req.body.observacao !== undefined
       ? String(req.body.observacao || '').trim()
       : String(row.controle_observacao || '').trim();
 
-    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
     const autorNome = String(ctxUser?.nome_colaborador || req.user?.nome || req.user?.username || 'Usuário').trim();
     const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
 
@@ -56961,7 +56982,6 @@ app.put('/api/propostas/:id/controle', authenticateToken, async (req, res) => {
       );
     });
 
-    const faseAntiga = String(row.fase_negociacao || 'Em Elaboração').trim();
     const obsAntiga = String(row.controle_observacao || '').trim();
     const snapLog = JSON.stringify({ _origem_log: 'controle_propostas', proposta_id: proposalId, fase_negociacao: novaFase, controle_observacao: novaObs });
 
