@@ -829,50 +829,107 @@ window.popularMapaUsuariosColaboradores = function (usuarios, colaboradores) {
     const uList = Array.isArray(usuarios) ? usuarios : [];
     const cList = Array.isArray(colaboradores) ? colaboradores : [];
     const stopWords = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+    const deptWords = new Set(['rh', 'comercial', 'logistica', 'financeiro', 'adm', 'administrativo', 'diretoria', 'operacional', 'processos', 'sac', 'ti', 'marketing', 'patio', 'lideranca', 'admin']);
+
+    // Contagem de quantas pessoas usam cada e-mail (para NUNCA vincular por e-mail departamental compartilhado)
+    const contagemEmailColabs = new Map();
+    cList.forEach(c => {
+        if (!c) return;
+        const ems = new Set([_normChaveUsuColab(c.email_corporativo), _normChaveUsuColab(c.email)].filter(Boolean));
+        ems.forEach(em => contagemEmailColabs.set(em, (contagemEmailColabs.get(em) || 0) + 1));
+    });
+    const contagemEmailUsers = new Map();
+    uList.forEach(u => {
+        const em = _normChaveUsuColab(u && u.email);
+        if (em) contagemEmailUsers.set(em, (contagemEmailUsers.get(em) || 0) + 1);
+    });
+
+    const getTokens = (str) => _normSZUsuColab(str).split(/[^a-z0-9]+/).filter(t => t && !stopWords.has(t));
 
     const acharColabDeUsuario = (u) => {
+        if (!u) return null;
+        // 0. Se o backend já enviou colaborador_id explícito e confiável, confere
+        if (u.colaborador_id) {
+            const byId = cList.find(c => Number(c.id) === Number(u.colaborador_id));
+            if (byId) return byId;
+        }
+
         const uNome = _normChaveUsuColab(u.nome);
+        const uNomeSZ = _normSZUsuColab(u.nome);
         const uUser = _normChaveUsuColab(u.username);
         const uEmail = _normChaveUsuColab(u.email);
-        let colab = cList.find(c =>
-            (uNome && (_normChaveUsuColab(c.nome_completo) === uNome || _normSZUsuColab(c.nome_completo) === _normSZUsuColab(u.nome))) ||
-            (uEmail && (_normChaveUsuColab(c.email_corporativo) === uEmail || _normChaveUsuColab(c.email) === uEmail))
-        );
-        if (!colab && uNome) {
-            colab = cList.find(c => {
-                const cNome = _normChaveUsuColab(c.nome_completo);
-                return cNome && (cNome.includes(uNome) || uNome.includes(cNome));
+        const uTokens = getTokens(u.nome);
+
+        // 1. Nome completo exato (com suporte a equivalência s/z)
+        let colab = uNome
+            ? cList.find(c => _normChaveUsuColab(c.nome_completo) === uNome || _normSZUsuColab(c.nome_completo) === uNomeSZ)
+            : null;
+
+        // 2. Palavras completas do nome (ex.: "Thais Ricci" -> "Thais Ricci Vaz", "Caroline Florencio" -> "Caroline Florencio Pereira")
+        // Exige casamento de tokens inteiros e mesmo primeiro nome (nunca substring solta no meio de outra palavra)
+        if (!colab && uTokens.length >= 2) {
+            const candidatosTokens = cList.filter(c => {
+                const cTokens = getTokens(c.nome_completo);
+                if (cTokens.length < 2) return false;
+                if (cTokens[0] !== uTokens[0]) return false;
+                return uTokens.every(ut => cTokens.includes(ut)) || cTokens.every(ct => uTokens.includes(ct));
             });
-        }
-        if (!colab && uNome) {
-            const uTokens = _normSZUsuColab(u.nome).split(' ').filter(t => t && !stopWords.has(t));
-            if (uTokens.length >= 2) {
-                colab = cList.find(c => {
-                    const cTokens = _normSZUsuColab(c.nome_completo).split(' ').filter(t => t && !stopWords.has(t));
-                    return uTokens.every(ut => cTokens.includes(ut)) || (cTokens.length >= 2 && cTokens[0] === uTokens[0] && cTokens.some((ct, idx) => idx > 0 && uTokens.includes(ct)));
-                });
+            if (candidatosTokens.length === 1) {
+                colab = candidatosTokens[0];
+            } else if (candidatosTokens.length > 1) {
+                colab = candidatosTokens.find(c => !/desligad/i.test(String(c.status || ''))) || candidatosTokens[0];
             }
         }
+
+        // 3. Partes do username (ex.: "thais.ricci", "caroline.florencio")
         if (!colab && uUser) {
-            const userParts = uUser.split(/[._-]+/).filter(p => p.length >= 3 && p !== 'rh' && p !== 'adm' && p !== 'admin');
-            if (userParts.length >= 1) {
+            const userParts = _normSZUsuColab(uUser).split(/[._-]+/).filter(p => p.length >= 3 && !deptWords.has(p) && !stopWords.has(p));
+            if (userParts.length >= 2) {
                 const matches = cList.filter(c => {
-                    const cTokens = _normSZUsuColab(c.nome_completo).split(' ');
-                    return userParts.every(up => cTokens.some(ct => ct === _normSZUsuColab(up) || ct.startsWith(_normSZUsuColab(up))));
+                    const cTokens = getTokens(c.nome_completo);
+                    return cTokens.length > 0
+                        && (cTokens[0] === userParts[0] || cTokens[0].startsWith(userParts[0]))
+                        && userParts.every(up => cTokens.some(ct => ct === up || (up.length >= 4 && ct.startsWith(up))));
+                });
+                if (matches.length === 1) colab = matches[0];
+                else if (matches.length > 1) colab = matches.find(c => !/desligad/i.test(String(c.status || ''))) || matches[0];
+            } else if (userParts.length === 1) {
+                const matches = cList.filter(c => {
+                    const cTokens = getTokens(c.nome_completo);
+                    return cTokens.length > 0 && cTokens[0] === userParts[0];
                 });
                 if (matches.length === 1) colab = matches[0];
             }
         }
+
+        // 4. Primeiro + algum sobrenome em comum quando uTokens >= 2
+        if (!colab && uTokens.length >= 2) {
+            const matchesFlex = cList.filter(c => {
+                const cTokens = getTokens(c.nome_completo);
+                return cTokens.length >= 2 && cTokens[0] === uTokens[0] && uTokens.slice(1).some(ut => cTokens.includes(ut));
+            });
+            if (matchesFlex.length === 1) colab = matchesFlex[0];
+        }
+
+        // 5. E-mail SOMENTE quando for exclusivo de 1 único colaborador e 1 único usuário (ignora e-mails departamentais compartilhados!)
+        if (!colab && uEmail && (contagemEmailColabs.get(uEmail) || 0) === 1 && (contagemEmailUsers.get(uEmail) || 0) <= 1) {
+            colab = cList.find(c => _normChaveUsuColab(c.email_corporativo) === uEmail || _normChaveUsuColab(c.email) === uEmail) || null;
+        }
+
         return colab || null;
     };
+
+    window._acharColaboradorDeUsuario = acharColabDeUsuario;
 
     cList.forEach(c => {
         if (!c || !c.nome_completo) return;
         const nComp = String(c.nome_completo).trim();
         map.set(_normChaveUsuColab(nComp), nComp);
         map.set(_normSZUsuColab(nComp), nComp);
-        if (c.email_corporativo) map.set(_normChaveUsuColab(c.email_corporativo), nComp);
-        if (c.email) map.set(_normChaveUsuColab(c.email), nComp);
+        const emCorp = _normChaveUsuColab(c.email_corporativo);
+        if (emCorp && contagemEmailColabs.get(emCorp) === 1) map.set(emCorp, nComp);
+        const emPess = _normChaveUsuColab(c.email);
+        if (emPess && contagemEmailColabs.get(emPess) === 1) map.set(emPess, nComp);
     });
 
     uList.forEach(u => {
@@ -885,7 +942,10 @@ window.popularMapaUsuariosColaboradores = function (usuarios, colaboradores) {
             map.set(_normChaveUsuColab(u.nome), nomeFinal);
             map.set(_normSZUsuColab(u.nome), nomeFinal);
         }
-        if (u.email) map.set(_normChaveUsuColab(u.email), nomeFinal);
+        const uEm = _normChaveUsuColab(u.email);
+        if (uEm && (contagemEmailUsers.get(uEm) || 0) === 1 && (contagemEmailColabs.get(uEm) || 0) <= 1) {
+            map.set(uEm, nomeFinal);
+        }
         if (u.id) map.set('id:' + String(u.id), nomeFinal);
     });
 
@@ -932,7 +992,11 @@ async function carregarFotoUsuarioTopbar() {
         });
         if (!resUsuarios.ok) return;
         const usuarios = await resUsuarios.json();
-        const usuarioAtual = usuarios.find(u => u.username === currentUser.username);
+        const curUsernameLow = _normChaveUsuColab(currentUser.username);
+        const usuarioAtual = usuarios.find(u =>
+            (currentUser.id && Number(u.id) === Number(currentUser.id)) ||
+            (curUsernameLow && _normChaveUsuColab(u.username) === curUsernameLow)
+        ) || currentUser;
 
         const resColabs = await fetch(`${API_URL}/colaboradores?incluir_servico=1`, {
             headers: { Authorization: `Bearer ${currentToken}` }
@@ -942,49 +1006,24 @@ async function carregarFotoUsuarioTopbar() {
 
         window.popularMapaUsuariosColaboradores(usuarios, colaboradores);
 
-        const nomeColabLogado = window.resolverNomeColaboradorDeUsuario(
-            (usuarioAtual && (usuarioAtual.username || usuarioAtual.nome)) || currentUser.username || currentUser.nome || ''
-        );
+        const colaborador = (typeof window._acharColaboradorDeUsuario === 'function')
+            ? window._acharColaboradorDeUsuario(usuarioAtual)
+            : null;
+
+        const nomeColabLogado = String(
+            (colaborador && colaborador.nome_completo) ||
+            (usuarioAtual && usuarioAtual.nome) ||
+            currentUser.nome ||
+            (usuarioAtual && usuarioAtual.username) ||
+            currentUser.username ||
+            ''
+        ).trim();
         if (nameElTop && nomeColabLogado) {
-            nameElTop.textContent = window.formatarNomeUsuarioColaborador15(nomeColabLogado);
+            nameElTop.textContent = nomeColabLogado.length > 15 ? nomeColabLogado.slice(0, 15) : nomeColabLogado;
             nameElTop.title = nomeColabLogado;
         }
 
-        if (!usuarioAtual || !usuarioAtual.nome) return;
         if (!imgEl || !iconEl) return;
-
-        const norm = _normChaveUsuColab;
-        const normSZ = _normSZUsuColab;
-        const uNome = norm(usuarioAtual.nome);
-        const uUser = norm(usuarioAtual.username);
-        let colaborador = colaboradores.find(c => norm(c.nome_completo) === uNome || normSZ(c.nome_completo) === normSZ(usuarioAtual.nome));
-        if (!colaborador) {
-            colaborador = colaboradores.find(c => {
-                const cNome = norm(c.nome_completo);
-                return cNome && uNome && (cNome.includes(uNome) || uNome.includes(cNome));
-            });
-        }
-        if (!colaborador && uNome) {
-            const stopWords = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
-            const uTokens = normSZ(usuarioAtual.nome).split(' ').filter(t => t && !stopWords.has(t));
-            if (uTokens.length >= 2) {
-                colaborador = colaboradores.find(c => {
-                    const cTokens = normSZ(c.nome_completo).split(' ').filter(t => t && !stopWords.has(t));
-                    return uTokens.every(ut => cTokens.includes(ut)) || (cTokens.length >= 2 && cTokens[0] === uTokens[0] && cTokens.some((ct, idx) => idx > 0 && uTokens.includes(ct)));
-                });
-            }
-        }
-        if (!colaborador && uUser) {
-            const userParts = uUser.split(/[._-]+/).filter(p => p.length >= 3 && p !== 'rh' && p !== 'adm' && p !== 'admin');
-            if (userParts.length >= 1) {
-                const matches = colaboradores.filter(c => {
-                    const cTokens = normSZ(c.nome_completo).split(' ');
-                    return userParts.every(up => cTokens.some(ct => ct === normSZ(up) || ct.startsWith(normSZ(up))));
-                });
-                if (matches.length === 1) colaborador = matches[0];
-            }
-        }
-
         if (!colaborador || !colaborador.id) return;
 
         // Tenta carregar foto via base64 ou via rota de foto (R2 / documentos / disco)
@@ -7096,7 +7135,7 @@ window.openProntuarioFromCurrentForm = function () {
 }
 
 // --- PRONTUÁRIO DIGITAL ---
-window.openProntuario = async function (id, nome, cargo, cpf, sexo = '', admissao = '', status = '', rgTipo = 'RG') {
+window.openProntuario = async function (id, nome, cargo, cpf, sexo = '', admissao = '', status = '', rgTipo = 'RG', opcoesAbertura = null) {
     viewedColaborador = { id, nome_completo: nome, cargo, cpf, sexo, data_admissao: admissao, status, rg_tipo: rgTipo };
     window.viewedColaborador = viewedColaborador; // Sync para módulos externos
 
@@ -7198,20 +7237,57 @@ window.openProntuario = async function (id, nome, cargo, cpf, sexo = '', admissa
         }
     }
 
-    // Aplica permissões de abas do prontuário e seleciona a primeira aba permitida
+    // Aplica permissões de abas do prontuário e seleciona a aba solicitada (ou a primeira permitida)
     let firstAllowed = null;
     if (window.aplicarPermissoesProntuario) {
         firstAllowed = window.aplicarPermissoesProntuario();
     }
+    const reqDataTab = opcoesAbertura && opcoesAbertura.tabDataTab ? String(opcoesAbertura.tabDataTab).trim() : '';
+    const reqTabLabel = opcoesAbertura && opcoesAbertura.tabLabel ? String(opcoesAbertura.tabLabel).trim() : '';
+    const reqDocName = opcoesAbertura && opcoesAbertura.docName ? String(opcoesAbertura.docName).trim() : '';
+
+    const requestedLi = reqDataTab ? document.querySelector(`#tabs-list li[data-tab="${reqDataTab}"]`) : null;
     const defaultTab = document.querySelector('#tabs-list li[data-tab="00.CheckList"]');
-    const tabToActivate = (defaultTab && !defaultTab.classList.contains('perm-hidden')) ? defaultTab : firstAllowed;
+    const tabToActivate = (requestedLi && !requestedLi.classList.contains('perm-hidden'))
+        ? requestedLi
+        : ((defaultTab && !defaultTab.classList.contains('perm-hidden')) ? defaultTab : firstAllowed);
     if (tabToActivate) tabToActivate.classList.add('active');
 
     const _nomePront = viewedColaborador ? (viewedColaborador.nome_completo || viewedColaborador.nome || nome) : nome;
     const _idPront = viewedColaborador ? (viewedColaborador.id || id) : id;
     window._openProntuarioTab(_idPront, _nomePront, viewedColaborador);
     await loadDocumentosList();
-    window.renderTabContent('00.CheckList', '00. CheckList');
+
+    const abaIdInicial = (tabToActivate && tabToActivate.getAttribute('data-tab')) || '00.CheckList';
+    const abaLabelInicial = (requestedLi && tabToActivate === requestedLi && reqTabLabel)
+        ? reqTabLabel
+        : ((tabToActivate && tabToActivate.textContent.trim()) || '00. CheckList');
+    window.renderTabContent(abaIdInicial, abaLabelInicial);
+    if (tabToActivate && typeof tabToActivate.scrollIntoView === 'function') {
+        tabToActivate.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+    if (reqDocName) {
+        setTimeout(() => {
+            try {
+                const alvoNorm = reqDocName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+                const containerDocs = document.getElementById('docs-list-container');
+                if (!containerDocs || !alvoNorm) return;
+                const candidatos = Array.from(containerDocs.querySelectorAll('h4, h5, strong, span, div, td'));
+                const matchEl = candidatos.find(el => {
+                    if (el.children && el.children.length > 2) return false;
+                    const txt = (el.textContent || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+                    return txt === alvoNorm;
+                });
+                const cardEl = matchEl ? (matchEl.closest('.doc-card, .card, tr, [style*="border"]') || matchEl) : null;
+                if (cardEl && typeof cardEl.scrollIntoView === 'function') {
+                    cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    const oldShadow = cardEl.style.boxShadow;
+                    cardEl.style.boxShadow = '0 0 0 3px #ef4444';
+                    setTimeout(() => { cardEl.style.boxShadow = oldShadow; }, 3200);
+                }
+            } catch (_) {}
+        }, 350);
+    }
 };
 
 window.uploadFotoProntuario = async function (input) {
@@ -7261,6 +7337,9 @@ async function loadDocumentosList() {
     currentDocs = docs || [];
     window.lastASODocs = null;
     window.lastAtestadoDocs = null;
+    if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+        setTimeout(() => window.atualizarBarraPendenciasUnificada(true), 250);
+    }
 }
 
 const FIXED_DOCS = {
@@ -8254,7 +8333,7 @@ async function renderCargoDocsChecklist(container) {
                 { nome: 'Desistência de Vale-Transporte', cond: (c.meio_transporte || '').toLowerCase().includes('outros') || (c.meio_transporte || '').toLowerCase().includes('vc') },
                 { nome: 'Desistência de Auxílio-Combustível', cond: (c.meio_transporte || '').toLowerCase().includes('outros') && currentDocs.some(d => (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') && deNorm(d.document_type) === deNorm('Acordo de Auxílio-Combustível')) },
                 { nome: 'Responsabilidade Veículo', cond: deptNome.includes('motorista') || deNorm(c.cargo || '').includes('motorista') },
-                { nome: 'Responsabilidade Equipamento', cond: deptTipo.toLowerCase() === 'administrativo' },
+                { nome: 'Responsabilidade Equipamento', cond: deptTipo.toLowerCase() === 'administrativo' && !deptNome.includes('limpez') && deNorm(c.nome_completo || '').replace(/\s+/g, ' ') !== 'joaquim santana neri' },
                 { nome: 'NR1', cond: deptTipo.toLowerCase() === 'operacional' },
                 { nome: 'Contrato de Comissão', cond: deNorm(deptNome).includes('comercial') || deNorm(String(c.departamento || '')).includes('comercial') },
             ];
@@ -27303,7 +27382,13 @@ setInterval(() => {
 
         if (item.acao_tipo === 'abrir_prontuario_colaborador') {
             const cid = Number(pay.id || 0);
-            if (cid && typeof window.editColaborador === 'function') {
+            if (cid && typeof window.openProntuario === 'function') {
+                window.openProntuario(cid, '', '', '', '', '', '', 'RG', {
+                    tabDataTab: pay.tab_data_tab || '',
+                    tabLabel: pay.tab_label || '',
+                    docName: pay.doc_name || ''
+                });
+            } else if (cid && typeof window.editColaborador === 'function') {
                 window.editColaborador(cid);
             } else if (typeof window.navigateTo === 'function') {
                 window.navigateTo('colaboradores');

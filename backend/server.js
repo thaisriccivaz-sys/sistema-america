@@ -1560,37 +1560,34 @@ global.matchUsuarioComColaborador = function(u, colabs) {
     c = colabs.find(col => uSpell && normSpell(col.nome_completo) === uSpell);
     if (c) return c;
 
-    // 3. Substring direta
-    c = colabs.find(col => {
-        const cNome = norm(col.nome_completo);
-        return cNome && uNome && (cNome.includes(uNome) || uNome.includes(cNome));
-    });
-    if (c) return c;
-
-    // 4. Todos os tokens do nome batem (ignorando de/da/do e s/z)
+    // 3. Todos os tokens do nome batem com mesmo primeiro nome (ignorando de/da/do e s/z — ex: "Thais Ricci" -> "Thais Ricci Vaz")
     if (uTokens.length >= 2) {
-        c = colabs.find(col => {
+        const matchesTok = colabs.filter(col => {
             const cTokens = getTokens(col.nome_completo);
-            if (cTokens.length < 2) return false;
+            if (cTokens.length < 2 || cTokens[0] !== uTokens[0]) return false;
             return uTokens.every(t => cTokens.includes(t)) || cTokens.every(t => uTokens.includes(t));
         });
-        if (c) return c;
+        if (matchesTok.length === 1) return matchesTok[0];
+        if (matchesTok.length > 1) {
+            const ativoMatch = matchesTok.find(col => !/desligad/i.test(String(col.status || '')));
+            return ativoMatch || matchesTok[0];
+        }
     }
 
-    // 5. E-mail corporativo ou pessoal
-    if (uEmail) {
-        c = colabs.find(col => norm(col.email) === uEmail || norm(col.email_corporativo) === uEmail);
-        if (c) return c;
-    }
-
-    // 6. Username tokens (ex: sara.azevedo -> ['sara', 'azevedo'])
+    // 4. Username tokens (ex: sara.azevedo -> ['sara', 'azevedo'], caroline.florencio, thais.ricci)
     const userParts = normSpell(u.username || '').split(/[._-]+/).filter(t => t && t.length >= 3 && !deptWords.has(t) && !stopWords.has(t));
     if (userParts.length >= 2) {
-        c = colabs.find(col => {
+        const matchesUser = colabs.filter(col => {
             const cTokens = getTokens(col.nome_completo);
-            return userParts.every(p => cTokens.some(ct => ct === p || ct.startsWith(p)));
+            return cTokens.length > 0
+                && (cTokens[0] === userParts[0] || cTokens[0].startsWith(userParts[0]))
+                && userParts.every(p => cTokens.some(ct => ct === p || (p.length >= 4 && ct.startsWith(p))));
         });
-        if (c) return c;
+        if (matchesUser.length === 1) return matchesUser[0];
+        if (matchesUser.length > 1) {
+            const ativoMatch = matchesUser.find(col => !/desligad/i.test(String(col.status || '')));
+            return ativoMatch || matchesUser[0];
+        }
     } else if (userParts.length === 1) {
         const firstPart = userParts[0];
         const candidates = colabs.filter(col => {
@@ -1602,6 +1599,12 @@ global.matchUsuarioComColaborador = function(u, colabs) {
             const byDept = candidates.find(col => norm(col.departamento) === norm(u.departamento));
             if (byDept) return byDept;
         }
+    }
+
+    // 5. E-mail corporativo ou pessoal SOMENTE quando exclusivo de 1 colaborador (ignora e-mails departamentais compartilhados!)
+    if (uEmail) {
+        const emailMatches = colabs.filter(col => norm(col.email) === uEmail || norm(col.email_corporativo) === uEmail);
+        if (emailMatches.length === 1) return emailMatches[0];
     }
 
     return null;
@@ -5759,6 +5762,8 @@ app.get('/api/equipes/colaboradores-sem-equipe', authenticateToken, (req, res) =
         AND (d.tipo = 'Operacional' OR (d.id IS NULL AND c.departamento IN ('EXTERNO', 'P??TIO', 'MOTORISTA FREE')))
         AND (c.departamento IS NULL OR LOWER(c.departamento) NOT LIKE '%manuten%')
         AND (c.cargo IS NULL OR LOWER(c.cargo) NOT LIKE '%manuten%')
+        AND (c.departamento IS NULL OR LOWER(c.departamento) NOT LIKE '%limpez%')
+        AND (c.cargo IS NULL OR LOWER(c.cargo) NOT LIKE '%limpez%')
         AND LOWER(c.nome_completo) NOT LIKE '%thais ricci vaz%'
         GROUP BY c.id
         ORDER BY c.nome_completo ASC`, [], (err, rows) => {
@@ -22173,14 +22178,21 @@ global.enriquecerListaUsuariosColaborador15 = function (lista, campoUsuario, cb)
                 }
                 if (!colab && uFound) {
                     const uNomeEx = normEx(uFound.nome || '');
+                    if (uNomeEx) {
+                        colab = colabs.find(c => normEx(c.nome_completo) === uNomeEx) || null;
+                    }
                     const uEm = normU(uFound.email || '');
-                    colab = colabs.find(c =>
-                        (uNomeEx && normEx(c.nome_completo) === uNomeEx) ||
-                        (uEm && (normU(c.email_corporativo) === uEm || normU(c.email) === uEm))
-                    ) || null;
+                    if (!colab && uEm) {
+                        const emMatches = colabs.filter(c => normU(c.email_corporativo) === uEm || normU(c.email) === uEm);
+                        if (emMatches.length === 1) colab = emMatches[0];
+                    }
                 }
                 if (!colab) {
-                    colab = colabs.find(c => normEx(c.nome_completo) === normEx(s) || normU(c.email_corporativo) === sLow || normU(c.email) === sLow) || null;
+                    colab = colabs.find(c => normEx(c.nome_completo) === normEx(s)) || null;
+                    if (!colab && sLow.includes('@')) {
+                        const emMatches2 = colabs.filter(c => normU(c.email_corporativo) === sLow || normU(c.email) === sLow);
+                        if (emMatches2.length === 1) colab = emMatches2[0];
+                    }
                 }
                 if (!colab && s.includes('.')) {
                     const partes = sLow.split(/[._-]+/).filter(p => p.length >= 3);
@@ -24605,6 +24617,8 @@ async function verificarFeriasEquipes() {
                     LEFT JOIN departamentos d ON LOWER(TRIM(d.nome)) = LOWER(TRIM(c.departamento)) OR LOWER(TRIM(d.nome)) = LOWER(TRIM(c.cargo))
                     WHERE c.id NOT IN (SELECT colaborador_id FROM equipes_membros)
                     AND LOWER(c.status) NOT LIKE '%desligado%' AND LOWER(c.status) NOT LIKE '%iniciado%'
+                    AND (c.departamento IS NULL OR LOWER(c.departamento) NOT LIKE '%limpez%')
+                    AND (c.cargo IS NULL OR LOWER(c.cargo) NOT LIKE '%limpez%')
                     AND (d.tipo = 'Operacional' OR (d.id IS NULL AND c.departamento IN ('EXTERNO', 'P??TIO', 'MOTORISTA FREE')))`, (err, rows) => {
                 if (err) reject(err); else resolve(rows);
             });
@@ -44968,10 +44982,9 @@ function resolverContextoUsuarioComercial(userJwt) {
 
       db.all("SELECT id, nome_completo, email, email_corporativo, departamento, cargo, foto_base64, foto_path FROM colaboradores WHERE status IS NULL OR LOWER(TRIM(status)) != 'desligado'", [], (eC, colabs) => {
         const listColabs = Array.isArray(colabs) ? colabs : [];
-        let colab = null;
-        if (emailUser) {
-          colab = listColabs.find(c => normStr(c.email_corporativo) === emailUser || normStr(c.email) === emailUser) || null;
-        }
+        let colab = (typeof global.matchUsuarioComColaborador === 'function')
+          ? global.matchUsuarioComColaborador({ nome: nomeUser, username: rawUsername || dbUser.username, email: emailUser, departamento: dbUser.departamento || u.departamento }, listColabs)
+          : null;
         if (!colab && nomeUser) {
           colab = listColabs.find(c => normStr(c.nome_completo) === normStr(nomeUser).replace(/[._-]+/g, ' '))
             || listColabs.find(c => matchNomeFlex(nomeUser, c.nome_completo))
@@ -44979,6 +44992,10 @@ function resolverContextoUsuarioComercial(userJwt) {
         }
         if (!colab && rawUsername) {
           colab = listColabs.find(c => matchNomeFlex(rawUsername, c.nome_completo)) || null;
+        }
+        if (!colab && emailUser) {
+          const matchesEm = listColabs.filter(c => normStr(c.email_corporativo) === emailUser || normStr(c.email) === emailUser);
+          if (matchesEm.length === 1) colab = matchesEm[0];
         }
 
         const nomeColaborador = (colab && colab.nome_completo)
@@ -50170,7 +50187,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       estoqueDados
     ] = await Promise.all([
       dbAllSafe('SELECT id, username, nome, email, departamento, role, ativo, grupo_permissao_id FROM usuarios'),
-      dbAllSafe('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, status, data_admissao, ferias_programadas_inicio, ferias_programadas_fim, celular_participa, foto_base64, foto_path FROM colaboradores'),
+      dbAllSafe('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, status, tipo_contrato, sexo, estado_civil, rg_tipo, terapia_participa, meio_transporte, faculdade_participa, academia_participa, aso_email_enviado, aso_exame_data, data_admissao, ferias_programadas_inicio, ferias_programadas_fim, celular_participa, foto_base64, foto_path FROM colaboradores'),
       dbAllSafe('SELECT id, nome, tipo, responsavel_id, responsavel_nome FROM departamentos'),
       dbAllSafe('SELECT * FROM config_notificacoes'),
       dbAllSafe('SELECT id, codigo, cpf_cnpj, nome_razao_social, nome_fantasia, grupo_clientes, endereco FROM clientes'),
@@ -50213,6 +50230,8 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
            AND (d.tipo = 'Operacional' OR (d.id IS NULL AND UPPER(TRIM(COALESCE(c.departamento, ''))) IN ('EXTERNO', 'PÁTIO', 'PATIO', 'MOTORISTA FREE')))
            AND (c.departamento IS NULL OR LOWER(c.departamento) NOT LIKE '%manuten%')
            AND (c.cargo IS NULL OR LOWER(c.cargo) NOT LIKE '%manuten%')
+           AND (c.departamento IS NULL OR LOWER(c.departamento) NOT LIKE '%limpez%')
+           AND (c.cargo IS NULL OR LOWER(c.cargo) NOT LIKE '%limpez%')
            AND LOWER(COALESCE(c.nome_completo, '')) NOT LIKE '%thais ricci vaz%'
          GROUP BY c.id
          ORDER BY c.nome_completo ASC`
@@ -50222,8 +50241,8 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       dbAllSafe('SELECT id, tipo, modelo, patrimonio, numero_serie, colaborador_id, status FROM computadores WHERE colaborador_id IS NOT NULL'),
       dbAllSafe('SELECT id, id_unico, usuario_nome, motivo, justificativa, liberado_ate_ts, liberado_ate_br, criado_em FROM pendencias_barra_justificativas ORDER BY id DESC'),
       dbAllSafe("SELECT DISTINCT u.id AS usuario_id FROM usuarios u JOIN permissoes_grupo pg ON pg.grupo_id = u.grupo_permissao_id WHERE pg.pagina_id = 'sac' AND pg.visualizar = 1 AND COALESCE(u.ativo, 1) = 1"),
-      dbAllSafe("SELECT id, colaborador_id, tab_name, document_type, file_name, assinafy_status, assinafy_sent_at, assinafy_signed_at, signed_r2_key FROM documentos WHERE UPPER(COALESCE(tab_name, '')) IN ('CONTRATOS_AVULSOS', 'CONTRATOS') OR LOWER(COALESCE(document_type, '')) LIKE '%responsabilidade%' OR LOWER(COALESCE(document_type, '')) LIKE '%celular%' OR LOWER(COALESCE(document_type, '')) LIKE '%equipamento%' OR LOWER(COALESCE(document_type, '')) LIKE '%computador%'"),
-      dbAllSafe("SELECT id, colaborador_id, nome_documento, status, signed_at FROM admissao_assinaturas WHERE LOWER(COALESCE(nome_documento, '')) LIKE '%responsabilidade%' OR LOWER(COALESCE(nome_documento, '')) LIKE '%celular%' OR LOWER(COALESCE(nome_documento, '')) LIKE '%equipamento%' OR LOWER(COALESCE(nome_documento, '')) LIKE '%computador%'"),
+      dbAllSafe("SELECT id, colaborador_id, tab_name, document_type, file_name, vencimento FROM documentos WHERE tab_name IN ('01_FICHA_CADASTRAL', 'CONTRATOS_AVULSOS', 'CONTRATOS', 'ASO') OR tab_name LIKE '%ASO%' OR document_type LIKE '%ASO%'"),
+      dbAllSafe('SELECT 1 AS dummy WHERE 0'),
       new Promise((resolve) => {
         if (typeof coletarListasEstoqueMinimo !== 'function') return resolve({ itensCompras: [], itensReposicao: [] });
         coletarListasEstoqueMinimo((err, d) => resolve(err || !d ? { itensCompras: [], itensReposicao: [] } : d));
@@ -51880,143 +51899,290 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     }
 
     // ════════════════════════════════════════════════════════════════════════
-    // 14) RH — ATUALIZAÇÃO CADASTRAL (Falta de Termo de Celular e de Computador assinado no prontuário)
+    // 14) RH — ATUALIZAÇÃO CADASTRAL (Pendências da aba Checklist do Prontuário)
     // ════════════════════════════════════════════════════════════════════════
     const euVejoAtualizCad = euEstouNoQuadro('atualizacao_cadastral');
     const respAtualizCad = obterPrimeiroResponsavelQuadro('atualizacao_cadastral', 'RH — Atualização cadastral', ['rh', 'recursos humanos']);
-    const mapDocsTermoPorColab = new Map();
+
+    const mapDocsProntPorColab = new Map();
     (docsTermosRespRows || []).forEach(dr => {
       const cid = Number(dr.colaborador_id || 0);
       if (!cid) return;
-      if (!mapDocsTermoPorColab.has(cid)) mapDocsTermoPorColab.set(cid, []);
-      mapDocsTermoPorColab.get(cid).push(dr);
-    });
-    const mapAdmTermoPorColab = new Map();
-    (admissaoTermosRespRows || []).forEach(ar => {
-      const cid = Number(ar.colaborador_id || 0);
-      if (!cid) return;
-      if (!mapAdmTermoPorColab.has(cid)) mapAdmTermoPorColab.set(cid, []);
-      mapAdmTermoPorColab.get(cid).push(ar);
+      if (!mapDocsProntPorColab.has(cid)) mapDocsProntPorColab.set(cid, []);
+      mapDocsProntPorColab.get(cid).push(dr);
     });
 
-    const avaliarStatusTermoProntuario = (cid, tipoAlvo) => {
-      const docs = mapDocsTermoPorColab.get(cid) || [];
-      const adms = mapAdmTermoPorColab.get(cid) || [];
-      const matchNomeTermo = (str) => {
-        const n = normExato(str);
-        if (!n) return false;
-        if (tipoAlvo === 'celular') {
-          return n.includes('responsabilidade celular') || (n.includes('celular') && (n.includes('responsabilidade') || n.includes('termo')));
-        }
-        return n.includes('responsabilidade equipamento') || n.includes('responsabilidade computador') || n.includes('responsabilidade notebook')
-          || ((n.includes('equipamento') || n.includes('computador') || n.includes('notebook')) && (n.includes('responsabilidade') || n.includes('termo')));
-      };
+    const mapDeptObjPorChave = new Map();
+    deptosDb.forEach(d => {
+      if (!d) return;
+      if (d.id !== undefined && d.id !== null) mapDeptObjPorChave.set('id:' + String(d.id), d);
+      const dn = normTxt(d.nome);
+      if (dn) mapDeptObjPorChave.set(dn, d);
+    });
 
-      const docsMatch = docs.filter(d => matchNomeTermo(d.document_type) || matchNomeTermo(d.file_name));
-      const admsMatch = adms.filter(a => matchNomeTermo(a.nome_documento));
+    const DOCS_OBRIGATORIOS_POS_CHK = [
+      'Termo responsabilidade salário família',
+      'Termo de consentimento lgpd',
+      'Ficha de salário família',
+      'Declaração encargos de família para fins de IR',
+      'Contrato de experiência',
+      'Autorização de pagamento através depósito bancário',
+      'Acordo de prorrogação de horas trabalhadas',
+      'Acordo de compensação de horas trabalhadas',
+      'Ficha de Registro'
+    ];
 
-      const docAssinado = docsMatch.some(d =>
-        normTxt(d.assinafy_status) === 'assinado'
-        || Boolean(d.assinafy_signed_at && String(d.assinafy_signed_at).trim())
-        || Boolean(d.signed_r2_key && String(d.signed_r2_key).trim())
+    const obterFichaCadastralDocsServer = (c) => {
+      const isMotorista = String(c.cargo || '').toUpperCase().includes('MOTORISTA');
+      const isMasc = String(c.sexo || '') === 'Masculino';
+      const ec = String(c.estado_civil || '').toLowerCase();
+      const isCasado = ec.includes('casad') || ec.includes('viúv') || ec.includes('viuv') || ec.includes('divorc');
+      const certidao = isCasado ? 'Certidão de Casamento' : 'Certidão de Nascimento';
+      const rgTipo = c.rg_tipo ? String(c.rg_tipo) : 'RG';
+
+      const docs = [
+        'Título Eleitoral',
+        certidao,
+        'Comprovante de endereço',
+        'Histórico escolar'
+      ];
+      if (isMasc) docs.push('Reservista');
+      if (isMotorista) {
+        docs.push('CNH');
+      } else {
+        if (rgTipo === 'CIN') docs.push('CIN-CPF');
+        else docs.push('RG-CPF');
+        const depLider = normTxt(c.departamento).includes('lider');
+        if (depLider) docs.push('CNH');
+      }
+      docs.push(
+        'Carteira de vacinação',
+        'Currículo',
+        'Carteira de Trabalho',
+        'Contrato e-social'
       );
-      const admAssinado = admsMatch.some(a =>
-        normTxt(a.status) === 'assinado'
-        || Boolean(a.signed_at && String(a.signed_at).trim())
-      );
-      if (docAssinado || admAssinado) {
-        return { assinado: true, estado: 'assinado' };
-      }
-      const pendenteAssinatura = docsMatch.some(d =>
-        normTxt(d.assinafy_status) === 'pendente'
-        || Boolean(d.assinafy_sent_at && String(d.assinafy_sent_at).trim())
-      ) || admsMatch.length > 0;
-
-      if (pendenteAssinatura) {
-        return { assinado: false, estado: 'pendente_assinatura' };
-      }
-      if (docsMatch.length > 0) {
-        return { assinado: false, estado: 'gerado_nao_enviado' };
-      }
-      return { assinado: false, estado: 'nao_gerado' };
+      return docs;
     };
 
     for (const c of colabsDb) {
       const cid = Number(c.id);
-      const ehDesligado = /desligad|demitid/i.test(String(c.status || ''));
-      if (ehDesligado) continue;
+      const stColabNorm = normTxt(c.status || 'ativo');
+      const tcColabNorm = normTxt(c.tipo_contrato || '');
       const nomeColabExato = normExato(c.nome_completo);
-      // Exceções solicitadas: retirar Nicolle Mezuraro e Joaquim Santana Neri dessa pendência
       if (
-        nomeColabExato === 'joaquim santana neri' ||
-        nomeColabExato.includes('nicolle mezuraro') ||
-        nomeColabExato.includes('nicole mezuraro')
+        stColabNorm.includes('desligad') ||
+        stColabNorm.includes('demitid') ||
+        stColabNorm.includes('inativ') ||
+        stColabNorm.includes('aguardando') ||
+        stColabNorm.includes('iniciado') ||
+        stColabNorm.includes('incompleto') ||
+        stColabNorm.includes('servic') ||
+        tcColabNorm.includes('servic') ||
+        nomeColabExato.includes('thais ricci')
       ) {
         continue;
       }
 
-      const atribsCel = mapCelAtivoPorColab.get(cid) || [];
-      if (atribsCel.length > 0) {
-        const stTermoCel = avaliarStatusTermoProntuario(cid, 'celular');
-        if (!stTermoCel.assinado) {
-          const ehPendAssin = stTermoCel.estado === 'pendente_assinatura';
-          pushItem({
-            id_unico: `termo_cel_${cid}`,
-            setor: 'rh',
-            setor_label: 'RH',
-            subtipo: 'atualizacao_cadastral_termo_celular',
-            tela_origem: 'RH → Colaboradores (Prontuário)',
-            responsavel_nome: respAtualizCad.nome,
-            responsavel_foto_url: respAtualizCad.foto_url,
-            responsaveis_lista: respAtualizCad.lista,
-            titulo: `${c.nome_completo} — Termo de Responsabilidade de Celular`,
-            urgencia_badge: ehPendAssin
-              ? '✍️ TERMO DE CELULAR PENDENTE DE ASSINATURA'
-              : '📄 TERMO DE CELULAR NÃO ENVIADO',
-            urgencia_cor: 'vermelho',
-            subtitulo: `Celular corporativo atribuído (${c.departamento || '—'} · ${c.cargo || '—'})`,
-            detalhe_direita: ehPendAssin
-              ? 'Enviado para assinatura — aguardando colaborador assinar no prontuário'
-              : 'Gerar e enviar Termo de Responsabilidade Celular para assinatura no prontuário',
-            justificada_ativa: false,
-            acao_label: 'Abrir Prontuário',
-            acao_tipo: 'abrir_prontuario_colaborador',
-            acao_payload: { id: cid }
-          }, euVejoAtualizCad, true);
-        }
+      const docsColab = mapDocsProntPorColab.get(cid) || [];
+      const empDeptRaw = String(c.departamento || '').trim();
+      const deptObj = mapDeptObjPorChave.get('id:' + empDeptRaw) || mapDeptObjPorChave.get(normTxt(empDeptRaw)) || null;
+      const deptNome = deptObj ? normTxt(deptObj.nome) : normTxt(empDeptRaw);
+      const deptTipo = deptObj ? normTxt(deptObj.tipo) : '';
+      const mtLow = String(c.meio_transporte || '').toLowerCase();
+
+      const pendentesChecklistColab = [];
+
+      // 1. Descrição de Atividades (Contratos)
+      const temDescAtiv = docsColab.some(d =>
+        (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') &&
+        normTxt(d.document_type) === normTxt('Descrição de Atividades')
+      );
+      if (!temDescAtiv) {
+        pendentesChecklistColab.push({ docName: 'Descrição de Atividades', tabDataTab: 'Contratos', tabLabel: 'Contratos' });
       }
 
-      const compsAtrib = mapCompPorColab.get(cid) || [];
-      if (compsAtrib.length > 0) {
-        const stTermoComp = avaliarStatusTermoProntuario(cid, 'computador');
-        if (!stTermoComp.assinado) {
-          const ehPendAssinComp = stTermoComp.estado === 'pendente_assinatura';
-          const descEq = compsAtrib.map(cp => `${cp.tipo || 'Computador'} ${cp.modelo || ''}${cp.patrimonio ? ' (Patr. ' + cp.patrimonio + ')' : ''}`.trim()).join(', ');
-          pushItem({
-            id_unico: `termo_comp_${cid}`,
-            setor: 'rh',
-            setor_label: 'RH',
-            subtipo: 'atualizacao_cadastral_termo_computador',
-            tela_origem: 'RH → Colaboradores (Prontuário)',
-            responsavel_nome: respAtualizCad.nome,
-            responsavel_foto_url: respAtualizCad.foto_url,
-            responsaveis_lista: respAtualizCad.lista,
-            titulo: `${c.nome_completo} — Termo de Responsabilidade de Computador`,
-            urgencia_badge: ehPendAssinComp
-              ? '✍️ TERMO DE COMPUTADOR PENDENTE DE ASSINATURA'
-              : '📄 TERMO DE COMPUTADOR NÃO ENVIADO',
-            urgencia_cor: 'vermelho',
-            subtitulo: `Computador atribuído: ${descEq}`,
-            detalhe_direita: ehPendAssinComp
-              ? 'Enviado para assinatura — aguardando colaborador assinar no prontuário'
-              : 'Gerar e enviar Termo de Responsabilidade Equipamento para assinatura no prontuário',
-            justificada_ativa: false,
-            acao_label: 'Abrir Prontuário',
-            acao_tipo: 'abrir_prontuario_colaborador',
-            acao_payload: { id: cid }
-          }, euVejoAtualizCad, true);
+      // 2. Obrigatórios Pós-Admissão + Ficha de Registro (Contratos)
+      DOCS_OBRIGATORIOS_POS_CHK.forEach(docName => {
+        const nn = normTxt(docName);
+        const achou = docsColab.some(d => {
+          if (!(d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS' || d.tab_name === '01_FICHA_CADASTRAL')) return false;
+          const nd = normTxt(d.document_type);
+          if (nn === 'ficha de registro') {
+            return nd.includes('ficha de registro') || nd.includes('ficha cadastral');
+          }
+          return nd === nn;
+        });
+        if (!achou) {
+          pendentesChecklistColab.push({ docName, tabDataTab: 'Contratos', tabLabel: 'Contratos' });
         }
+      });
+
+      // 3. Documentos por Perfil do Colaborador (Contratos)
+      const perfilMapChk = [
+        { nome: 'Termo de NÃO Interesse Terapia', cond: normTxt(c.terapia_participa) === 'nao' },
+        { nome: 'Termo de Interesse Terapia', cond: normTxt(c.terapia_participa) === 'sim' },
+        { nome: 'Responsabilidade Bilhete Único', cond: mtLow.includes('vt') },
+        { nome: 'Responsabilidade Celular', cond: normTxt(c.celular_participa) === 'sim' },
+        { nome: 'Contrato Faculdade', cond: normTxt(c.faculdade_participa) === 'sim' },
+        { nome: 'Contrato Academia', cond: normTxt(c.academia_participa) === 'sim' },
+        { nome: 'Contrato Intermitente', cond: normTxt(c.tipo_contrato) === 'intermitente' },
+        { nome: 'Acordo Individual Benefícios', cond: true },
+        { nome: 'Autorização de Uso de Imagem', cond: true },
+        { nome: 'Compartilhamento de Dados', cond: true },
+        { nome: 'Regimento Interno', cond: true },
+        { nome: 'Aceite de Recebimento por E-mail', cond: true },
+        { nome: 'Regras Sorteio Final de Ano', cond: true },
+        { nome: 'Termo de Confidencialidade', cond: true },
+        { nome: 'Solicitação de VT', cond: mtLow.includes('vt') },
+        { nome: 'Acordo de Auxílio-Combustível', cond: mtLow.includes('vc') },
+        { nome: 'Desistência de Vale-Transporte', cond: mtLow.includes('outros') || mtLow.includes('vc') },
+        {
+          nome: 'Desistência de Auxílio-Combustível',
+          cond: mtLow.includes('outros') && docsColab.some(d => (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') && normTxt(d.document_type) === normTxt('Acordo de Auxílio-Combustível'))
+        },
+        { nome: 'Responsabilidade Veículo', cond: deptNome.includes('motorista') || normTxt(c.cargo).includes('motorista') },
+        { nome: 'Responsabilidade Equipamento', cond: deptTipo === 'administrativo' && !deptNome.includes('limpez') && nomeColabExato !== 'joaquim santana neri' },
+        { nome: 'NR1', cond: deptTipo === 'operacional' },
+        { nome: 'Contrato de Comissão', cond: deptNome.includes('comercial') || normTxt(empDeptRaw).includes('comercial') }
+      ];
+
+      perfilMapChk.filter(m => m.cond).forEach(m => {
+        const mn = normTxt(m.nome);
+        const achou = docsColab.some(d => {
+          if (d.tab_name !== 'CONTRATOS_AVULSOS' && d.tab_name !== 'CONTRATOS') return false;
+          const dt = normTxt(d.document_type);
+          if (dt === mn) return true;
+          if (mn === 'contrato de comissao' && (dt.includes('comissao') || dt.includes('comissionamento'))) return true;
+          return false;
+        });
+        if (!achou) {
+          pendentesChecklistColab.push({ docName: m.nome, tabDataTab: 'Contratos', tabLabel: 'Contratos' });
+        }
+      });
+
+      // 4. Ficha Cadastral (01_FICHA_CADASTRAL)
+      obterFichaCadastralDocsServer(c).forEach(docName => {
+        const nn = normTxt(docName);
+        const achou = docsColab.some(d => d.tab_name === '01_FICHA_CADASTRAL' && normTxt(d.document_type) === nn);
+        if (!achou) {
+          pendentesChecklistColab.push({ docName, tabDataTab: '01_FICHA_CADASTRAL', tabLabel: 'Ficha Cadastral' });
+        }
+      });
+
+      pendentesChecklistColab.forEach(pend => {
+        const slugDoc = normTxt(pend.docName).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        pushItem({
+          id_unico: `chk_pront_${cid}_${slugDoc}`,
+          setor: 'rh',
+          setor_label: 'RH',
+          subtipo: 'atualizacao_cadastral_checklist',
+          tela_origem: 'RH → Colaboradores (Checklist)',
+          responsavel_nome: respAtualizCad.nome,
+          responsavel_foto_url: respAtualizCad.foto_url,
+          responsaveis_lista: respAtualizCad.lista,
+          titulo: `${c.nome_completo} — ${pend.docName}`,
+          urgencia_badge: `📋 CHECKLIST PENDENTE — ${pend.tabLabel.toUpperCase()}`,
+          urgencia_cor: 'vermelho',
+          subtitulo: `Aba do documento: ${pend.tabLabel} · ${c.cargo || '—'} (${c.departamento || '—'})`,
+          detalhe_direita: `Documento pendente na aba ${pend.tabLabel} do prontuário`,
+          justificada_ativa: false,
+          acao_label: `Abrir Prontuário (${pend.tabLabel})`,
+          acao_tipo: 'abrir_prontuario_colaborador',
+          acao_payload: {
+            id: cid,
+            tab_data_tab: pend.tabDataTab,
+            tab_label: pend.tabLabel,
+            doc_name: pend.docName
+          }
+        }, euVejoAtualizCad, true);
+      });
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 15) RH — ASO A VENCER / VENCIDO (Mesmos colaboradores exibidos no Dashboard)
+    // ════════════════════════════════════════════════════════════════════════
+    const temQuadroAsoConfig = Boolean(mapNotifUsers.get('aso_a_vencer') && mapNotifUsers.get('aso_a_vencer').size > 0);
+    const quadroAsoEfetivo = temQuadroAsoConfig ? 'aso_a_vencer' : 'atualizacao_cadastral';
+    const euVejoAso = euEstouNoQuadro(quadroAsoEfetivo);
+    const respAso = obterPrimeiroResponsavelQuadro(quadroAsoEfetivo, 'RH — ASO a Vencer', ['rh', 'recursos humanos']);
+
+    const toIsoAso = (val) => {
+      let v = String(val || '').trim().split('T')[0].split(' ')[0];
+      if (v.includes('/')) {
+        const p = v.split('/');
+        if (p.length === 3) v = `${p[2]}-${p[1]}-${p[0]}`;
       }
+      return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+    };
+    const limite30DiasAsoIso = new Date(new Date(hojeIso + 'T12:00:00Z').getTime() + 30 * 86400000).toISOString().slice(0, 10);
+
+    const melhorAsoPorColab = new Map();
+    (docsTermosRespRows || []).forEach(dr => {
+      const tabUp = String(dr.tab_name || '').toUpperCase();
+      const docUp = String(dr.document_type || '').toUpperCase();
+      if (!tabUp.includes('ASO') && !docUp.includes('ASO')) return;
+      const isoVenc = toIsoAso(dr.vencimento);
+      if (!isoVenc) return;
+      const cid = Number(dr.colaborador_id || 0);
+      const c = mapColabPorId.get(cid);
+      if (!c) return;
+      const stLow = normTxt(c.status);
+      const tcLow = normTxt(c.tipo_contrato);
+      const nmLow = normTxt(c.nome_completo);
+      if (stLow.includes('deslig') || stLow.includes('aguardando') || stLow.includes('servi') || tcLow.includes('servi') || nmLow.includes('thais ricci')) {
+        return;
+      }
+      const atual = melhorAsoPorColab.get(cid);
+      if (!atual || isoVenc > atual.vencimento_iso) {
+        melhorAsoPorColab.set(cid, { colab: c, vencimento_iso: isoVenc });
+      }
+    });
+
+    const listaAsoBarra = [];
+    melhorAsoPorColab.forEach(({ colab, vencimento_iso }) => {
+      if (vencimento_iso > limite30DiasAsoIso) return;
+      const diasRest = calcularDiasAteIso(vencimento_iso);
+      listaAsoBarra.push({ colab, vencimento_iso, dias_restantes: diasRest !== null ? diasRest : 0 });
+    });
+    listaAsoBarra.sort((a, b) => a.vencimento_iso.localeCompare(b.vencimento_iso));
+
+    for (const itemAso of listaAsoBarra) {
+      const c = itemAso.colab;
+      const cid = Number(c.id);
+      const dias = Number(itemAso.dias_restantes);
+      const dAbs = Math.abs(dias);
+      const badgeAso = dias < 0
+        ? `🚨 ASO VENCIDO HÁ ${dAbs} ${dAbs === 1 ? 'DIA' : 'DIAS'}`
+        : (dias === 0
+            ? `🚨 ASO VENCE HOJE (${fmtIsoBr(itemAso.vencimento_iso)})`
+            : `⚠️ ASO VENCE EM ${dias} ${dias === 1 ? 'DIA' : 'DIAS'} (${fmtIsoBr(itemAso.vencimento_iso)})`);
+      const exameTxt = c.aso_exame_data
+        ? ` · Exame agendado: ${c.aso_exame_data}`
+        : ' · Exame ainda não registrado';
+
+      pushItem({
+        id_unico: `aso_venc_${cid}`,
+        setor: 'rh',
+        setor_label: 'RH',
+        subtipo: 'aso_a_vencer',
+        tela_origem: 'RH → Colaboradores (ASO)',
+        responsavel_nome: respAso.nome,
+        responsavel_foto_url: respAso.foto_url,
+        responsaveis_lista: respAso.lista,
+        titulo: `${c.nome_completo} — ${c.cargo || c.departamento || 'Colaborador'}`,
+        urgencia_badge: badgeAso,
+        urgencia_cor: 'vermelho',
+        subtitulo: `Vencimento do ASO: ${fmtIsoBr(itemAso.vencimento_iso)}${exameTxt}`,
+        detalhe_direita: c.aso_exame_data ? 'Aguardando anexar novo ASO no prontuário' : 'Agendar exame e atualizar ASO no prontuário',
+        justificada_ativa: false,
+        acao_label: 'Abrir Prontuário (ASO)',
+        acao_tipo: 'abrir_prontuario_colaborador',
+        acao_payload: {
+          id: cid,
+          tab_data_tab: 'ASO',
+          tab_label: 'ASO'
+        }
+      }, euVejoAso, true);
     }
 
     const montarResumo = (lista) => {

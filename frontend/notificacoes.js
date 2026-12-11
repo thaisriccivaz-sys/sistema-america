@@ -137,7 +137,13 @@ const GRUPOS_NOTIFICACAO_POR_MENU = [
                 id: 'atualizacao_cadastral',
                 nome: 'Atualização cadastral',
                 icone: 'ph-file-signature',
-                descricao: 'Exibe barra de pendências para os responsáveis selecionados quando um colaborador ativo estiver com celular ou computador atribuído sem o respectivo Termo de Responsabilidade assinado no prontuário (documento não enviado ou pendente de assinatura).'
+                descricao: 'Exibe barra de pendências para os responsáveis selecionados com os documentos obrigatórios pendentes na aba Checklist do prontuário dos colaboradores ativos.'
+            },
+            {
+                id: 'aso_a_vencer',
+                nome: 'ASO a vencer',
+                icone: 'ph-stethoscope',
+                descricao: 'Exibe barra de pendências com os colaboradores que aparecem no quadro ASO a Vencer do Dashboard.'
             },
             {
                 id: 'rota_sucesso_formulario',
