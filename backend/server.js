@@ -51931,6 +51931,16 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     const euVejoAtualizCad = euEstouNoQuadro('atualizacao_cadastral');
     const respAtualizCad = obterPrimeiroResponsavelQuadro('atualizacao_cadastral', 'RH — Atualização cadastral', ['rh', 'recursos humanos']);
 
+    const chkNaoPossuiRows = await dbAllSafe('SELECT colaborador_id, doc_chave, doc_nome FROM colaboradores_checklist_nao_possui');
+    const mapChkNaoPossuiPorColab = new Map();
+    (chkNaoPossuiRows || []).forEach(r => {
+      const cidNp = Number(r.colaborador_id || 0);
+      const ch = normTxt(r.doc_chave || r.doc_nome);
+      if (!cidNp || !ch) return;
+      if (!mapChkNaoPossuiPorColab.has(cidNp)) mapChkNaoPossuiPorColab.set(cidNp, new Set());
+      mapChkNaoPossuiPorColab.get(cidNp).add(ch);
+    });
+
     const mapDocsProntPorColab = new Map();
     (docsTermosRespRows || []).forEach(dr => {
       const cid = Number(dr.colaborador_id || 0);
@@ -52018,17 +52028,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       const mtLow = String(c.meio_transporte || '').toLowerCase();
 
       const pendentesChecklistColab = [];
+      const setNaoPossuiColab = mapChkNaoPossuiPorColab.get(cid) || new Set();
 
-      // 1. Descrição de Atividades (Contratos)
-      const temDescAtiv = docsColab.some(d =>
-        (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') &&
-        normTxt(d.document_type) === normTxt('Descrição de Atividades')
-      );
-      if (!temDescAtiv) {
-        pendentesChecklistColab.push({ docName: 'Descrição de Atividades', tabDataTab: 'Contratos', tabLabel: 'Contratos' });
-      }
-
-      // 2. Obrigatórios Pós-Admissão + Ficha de Registro (Contratos)
+      // 1. Obrigatórios Pós-Admissão + Ficha de Registro (Contratos)
       DOCS_OBRIGATORIOS_POS_CHK.forEach(docName => {
         const nn = normTxt(docName);
         const achou = docsColab.some(d => {
@@ -52096,7 +52098,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         }
       });
 
-      pendentesChecklistColab.forEach(pend => {
+      pendentesChecklistColab
+        .filter(pend => !setNaoPossuiColab.has(normTxt(pend.docName)))
+        .forEach(pend => {
         const slugDoc = normTxt(pend.docName).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
         pushItem({
           id_unico: `chk_pront_${cid}_${slugDoc}`,
@@ -56772,6 +56776,92 @@ app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateTok
   } catch (err) {
     console.error('[PROPOSTAS] Erro em POST /api/propostas/:id/aprovacao-entrega/enviado-cliente:', err);
     res.status(500).json({ error: err.message || 'Erro ao marcar como enviado para o cliente.' });
+  }
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// CHECKLIST DO PRONTUÁRIO — ITENS MARCADOS COMO "NÃO POSSUI"
+// ════════════════════════════════════════════════════════════════════════════
+db.run(
+  `CREATE TABLE IF NOT EXISTS colaboradores_checklist_nao_possui (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    colaborador_id INTEGER NOT NULL,
+    doc_chave TEXT NOT NULL,
+    doc_nome TEXT NOT NULL,
+    marcado_por TEXT,
+    marcado_em TEXT,
+    UNIQUE(colaborador_id, doc_chave)
+  )`,
+  (errTblChkNp) => {
+    if (errTblChkNp) console.error('[CHECKLIST-NAO-POSSUI] Erro ao criar tabela:', errTblChkNp.message);
+  }
+);
+
+function normalizarChaveDocChecklist(nome) {
+  return String(nome || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+app.get('/api/colaboradores/:id/checklist-nao-possui', authenticateToken, (req, res) => {
+  const colabId = Number(req.params.id);
+  if (!colabId) return res.status(400).json({ error: 'ID do colaborador inválido.' });
+  db.all(
+    'SELECT doc_chave, doc_nome, marcado_por, marcado_em FROM colaboradores_checklist_nao_possui WHERE colaborador_id = ? ORDER BY id ASC',
+    [colabId],
+    (err, rows) => {
+      if (err) return res.status(500).json({ error: err.message });
+      res.json({ success: true, itens: Array.isArray(rows) ? rows : [] });
+    }
+  );
+});
+
+app.post('/api/colaboradores/:id/checklist-nao-possui', authenticateToken, async (req, res) => {
+  try {
+    const colabId = Number(req.params.id);
+    if (!colabId) return res.status(400).json({ error: 'ID do colaborador inválido.' });
+    const docNome = String(req.body?.doc_nome || '').trim();
+    const docChave = normalizarChaveDocChecklist(docNome);
+    if (!docChave) return res.status(400).json({ error: 'Nome do documento do checklist é obrigatório.' });
+    const naoPossui = Boolean(req.body?.nao_possui === true || Number(req.body?.nao_possui) === 1);
+
+    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+    const autorNome = String(ctxUser?.nome_colaborador || req.user?.nome || req.user?.username || 'Usuário').trim();
+    const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+
+    if (naoPossui) {
+      await new Promise((resolve, reject) => {
+        db.run(
+          `INSERT OR REPLACE INTO colaboradores_checklist_nao_possui (
+            colaborador_id, doc_chave, doc_nome, marcado_por, marcado_em
+          ) VALUES (?, ?, ?, ?, ?)`,
+          [colabId, docChave, docNome, autorNome, agoraBr],
+          (err) => err ? reject(err) : resolve()
+        );
+      });
+    } else {
+      await new Promise((resolve, reject) => {
+        db.run(
+          'DELETE FROM colaboradores_checklist_nao_possui WHERE colaborador_id = ? AND doc_chave = ?',
+          [colabId, docChave],
+          (err) => err ? reject(err) : resolve()
+        );
+      });
+    }
+
+    res.json({
+      success: true,
+      colaborador_id: colabId,
+      doc_chave: docChave,
+      doc_nome: docNome,
+      nao_possui: naoPossui
+    });
+  } catch (err) {
+    console.error('[CHECKLIST-NAO-POSSUI] Erro em POST /api/colaboradores/:id/checklist-nao-possui:', err);
+    res.status(500).json({ error: err.message || 'Erro ao atualizar opção Não possui no checklist.' });
   }
 });
 

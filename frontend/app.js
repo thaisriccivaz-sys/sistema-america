@@ -8251,10 +8251,24 @@ window.renderTabContent = function (tabId, tabTitle, preventScroll = false) {
     }
 }
 async function renderCargoDocsChecklist(container) {
-    container.innerHTML = '<p class="text-muted"><i class="ph ph-spinner ph-spin"></i> Carregando checklist...</p>';
+    window._lastChecklistContainerEl = container;
+    if (!container.innerHTML.trim()) {
+        container.innerHTML = '<p class="text-muted"><i class="ph ph-spinner ph-spin"></i> Carregando checklist...</p>';
+    }
 
     try {
-        const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+        let setNaoPossui = new Set();
+        if (viewedColaborador && viewedColaborador.id) {
+            const respNp = await apiGet(`/colaboradores/${viewedColaborador.id}/checklist-nao-possui`).catch(() => null);
+            if (respNp && Array.isArray(respNp.itens)) {
+                respNp.itens.forEach(r => {
+                    const ch = norm(r.doc_chave || r.doc_nome);
+                    if (ch) setNaoPossui.add(ch);
+                });
+            }
+        }
 
         // ── Ficha Cadastral (amarelo) ──────────────────────────────────────────
         const fichaObrig = getFichaCadastralDocs ? getFichaCadastralDocs() : [];
@@ -8356,38 +8370,44 @@ async function renderCargoDocsChecklist(container) {
                 }));
         }
 
-        // ── Descrição de Atividades (laranja) ──────────────────────────────────
-        const laranjaItems = [{
-            docName: 'Descrição de Atividades',
-            color: 'laranja',
-            tabLabel: 'Contratos',
-            tabDataTab: 'Contratos',
-            found: currentDocs.find(d =>
-                (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') &&
-                norm(d.document_type) === norm('Descrição de Atividades')
-            )
-        }];
+        // ── Combinar: Azuis, depois Roxos, depois Ficha Cadastral (Descrição de Atividades removida) ─────
+        const allItems = [...azulItems, ...roxoItems, ...fichaItems].map(it => {
+            const hasDoc = !!it.found;
+            const naoPossui = setNaoPossui.has(norm(it.docName));
+            return {
+                ...it,
+                hasDoc,
+                naoPossui,
+                concluido: Boolean(hasDoc || naoPossui)
+            };
+        });
 
-        // ── Combinar: Laranja primeiro, Azuis depois Roxos, depois Ficha Cadastral ─────
-        const allItems = [...laranjaItems, ...azulItems, ...roxoItems, ...fichaItems];
-        const pendentes = allItems.filter(i => !i.found);
-        const ok = allItems.filter(i => i.found);
-
-        const countOk = ok.length;
+        const countOk = allItems.filter(i => i.concluido).length;
         const countTotal = allItems.length;
         const pct = countTotal > 0 ? Math.round((countOk / countTotal) * 100) : 100;
         const barColor = pct >= 100 ? '#16a34a' : pct >= 60 ? '#d97706' : '#dc2626';
 
-        const renderItem = (item) => {
-            const hasdoc = !!item.found;
+        const qChk = norm(document.getElementById('doc-search-input')?.value || '');
+        const itensFiltrados = qChk
+            ? allItems.filter(i => norm(i.docName).includes(qChk) || norm(i.tabLabel).includes(qChk))
+            : allItems;
+        const pendentes = itensFiltrados.filter(i => !i.concluido);
+        const ok = itensFiltrados.filter(i => i.concluido);
 
-            const statusIcon = hasdoc
+        const renderItem = (item) => {
+            const hasdoc = item.hasDoc;
+            const isNaoPossui = !hasdoc && item.naoPossui;
+            const isConcluido = item.concluido;
+
+            const statusIcon = isConcluido
                 ? `<i class="ph ph-check-circle" style="color:#16a34a;font-size:1.3rem;flex-shrink:0;"></i>`
                 : `<i class="ph ph-x-circle" style="color:#dc2626;font-size:1.3rem;flex-shrink:0;"></i>`;
 
             const statusBadge = hasdoc
                 ? `<span style="background:#dcfce7;color:#15803d;border:1px solid #86efac;border-radius:12px;padding:2px 8px;font-size:0.7rem;font-weight:700;white-space:nowrap;"><i class="ph ph-check"></i> Anexado</span>`
-                : `<span style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:12px;padding:2px 8px;font-size:0.7rem;font-weight:700;white-space:nowrap;"><i class="ph ph-warning"></i> Pendente</span>`;
+                : (isNaoPossui
+                    ? `<span style="background:#dcfce7;color:#15803d;border:1px solid #86efac;border-radius:12px;padding:2px 8px;font-size:0.7rem;font-weight:700;white-space:nowrap;"><i class="ph ph-check"></i> Concluído (Não possui)</span>`
+                    : `<span style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:12px;padding:2px 8px;font-size:0.7rem;font-weight:700;white-space:nowrap;"><i class="ph ph-warning"></i> Pendente</span>`);
 
             let badgeBg, badgeColor, badgeBorder, tabLabelDisplay;
             if (item.color === 'amarelo') {
@@ -8396,9 +8416,6 @@ async function renderCargoDocsChecklist(container) {
             } else if (item.color === 'roxo') {
                 badgeBg = '#fdf4ff'; badgeColor = '#7e22ce'; badgeBorder = '#f0abfc';
                 tabLabelDisplay = 'Contratos';
-            } else if (item.color === 'laranja') {
-                badgeBg = '#fff7ed'; badgeColor = '#ea580c'; badgeBorder = '#fdba74';
-                tabLabelDisplay = 'Cargo';
             } else {
                 badgeBg = '#eff6ff'; badgeColor = '#1e40af'; badgeBorder = '#bfdbfe';
                 tabLabelDisplay = 'Contabilidade';
@@ -8407,21 +8424,38 @@ async function renderCargoDocsChecklist(container) {
 
             const fileInfo = hasdoc && item.found.file_name
                 ? `<div style="font-size:0.72rem;color:#64748b;margin-top:2px;"><i class="ph ph-file"></i> ${item.found.file_name}</div>`
-                : '';
+                : (isNaoPossui
+                    ? `<div style="font-size:0.72rem;color:#15803d;margin-top:2px;"><i class="ph ph-check-square-offset"></i> Marcado como Não possui (desmarque ao lado caso passe a ser pendente)</div>`
+                    : '');
 
-            const cursor = hasdoc ? 'default' : 'pointer';
-            const hoverStyle = hasdoc ? '' : 'class="checklist-item-hover"';
-            const clickAttr = hasdoc ? '' : `onclick="window._checklistGoToTab('${item.tabDataTab}', '${item.tabLabel}')"`;
-            const hintText = hasdoc ? '' : `<div style="font-size:0.72rem;color:#9333ea;margin-top:3px;"><i class="ph ph-arrow-right"></i> Clique para ir até ${item.tabLabel} e anexar</div>`;
+            const cursor = isConcluido ? 'default' : 'pointer';
+            const hoverStyle = isConcluido ? '' : 'class="checklist-item-hover"';
+            const clickAttr = isConcluido ? '' : `onclick="window._checklistGoToTab('${item.tabDataTab}', '${item.tabLabel}')"`;
+            const hintText = isConcluido ? '' : `<div style="font-size:0.72rem;color:#9333ea;margin-top:3px;"><i class="ph ph-arrow-right"></i> Clique para ir até ${item.tabLabel} e anexar</div>`;
+
+            const docNameJs = typeof window.escaparJsEmAtributoHtml === 'function'
+                ? window.escaparJsEmAtributoHtml(item.docName)
+                : String(item.docName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+
+            const naoPossuiCheckHtml = !hasdoc ? `
+                <label onclick="event.stopPropagation();"
+                    title="${isNaoPossui ? 'Desmarque para retornar este item para Pendente' : 'Marque Não possui para concluir e retirar da pendência'}"
+                    style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;border:1px solid ${isNaoPossui ? '#86efac' : '#cbd5e1'};background:${isNaoPossui ? '#dcfce7' : '#ffffff'};color:${isNaoPossui ? '#166534' : '#334155'};font-size:0.75rem;font-weight:700;cursor:pointer;user-select:none;white-space:nowrap;flex-shrink:0;">
+                    <input type="checkbox" ${isNaoPossui ? 'checked' : ''}
+                        onchange="window._toggleChecklistNaoPossui('${docNameJs}', this.checked, this)"
+                        style="width:15px;height:15px;margin:0;cursor:pointer;accent-color:#16a34a;">
+                    <span>Não possui</span>
+                </label>
+            ` : '';
 
             return `
             <div ${hoverStyle} ${clickAttr}
                 style="display:flex;align-items:center;gap:0.75rem;padding:0.7rem 0.85rem;border-radius:8px;margin-bottom:0.4rem;
-                       background:${hasdoc ? '#f8fffe' : '#fff5f5'};
-                       border:1.5px solid ${hasdoc ? '#a7f3d0' : '#fecaca'};
-                       cursor:${cursor};transition:all 0.15s;">
+                       background:${isConcluido ? '#f8fffe' : '#fff5f5'};
+                       border:1.5px solid ${isConcluido ? '#a7f3d0' : '#fecaca'};
+                       cursor:${cursor};transition:all 0.15s;flex-wrap:wrap;">
                 ${statusIcon}
-                <div style="flex:1;min-width:0;">
+                <div style="flex:1;min-width:180px;">
                     <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
                         <span style="font-weight:600;color:#1e293b;font-size:0.9rem;">${item.docName}</span>
                         ${tabBadge}
@@ -8429,7 +8463,10 @@ async function renderCargoDocsChecklist(container) {
                     ${fileInfo}
                     ${hintText}
                 </div>
-                ${statusBadge}
+                <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    ${naoPossuiCheckHtml}
+                    ${statusBadge}
+                </div>
             </div>`;
         };
 
@@ -8459,7 +8496,7 @@ async function renderCargoDocsChecklist(container) {
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
                     <div>
                         <span style="font-size:1rem;font-weight:700;color:#1e293b;"><i class="ph ph-clipboard-text"></i> Checklist de Documentos</span>
-                        <div style="font-size:0.78rem;color:#64748b;margin-top:2px;">${countOk} de ${countTotal} documentos anexados</div>
+                        <div style="font-size:0.78rem;color:#64748b;margin-top:2px;">${countOk} de ${countTotal} itens concluídos</div>
                     </div>
                     <span style="font-size:1.6rem;font-weight:800;color:${barColor};">${pct}%</span>
                 </div>
@@ -8476,6 +8513,51 @@ async function renderCargoDocsChecklist(container) {
         container.innerHTML = '<div class="alert alert-danger">Erro ao carregar checklist de documentos.</div>';
     }
 }
+
+// Marcar / desmarcar "Não possui" em item do Checklist do Prontuário
+window._toggleChecklistNaoPossui = async function(docName, marcado, inputEl) {
+    if (!viewedColaborador || !viewedColaborador.id) return;
+    const scrollSalvo = window.scrollY;
+    if (inputEl) inputEl.disabled = true;
+    try {
+        const res = await fetch(`${API_URL}/colaboradores/${viewedColaborador.id}/checklist-nao-possui`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + currentToken
+            },
+            body: JSON.stringify({
+                doc_nome: docName,
+                nao_possui: Boolean(marcado)
+            })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Não foi possível salvar a alteração no checklist.');
+        }
+        const targetEl = document.getElementById('docs-list-container') || window._lastChecklistContainerEl;
+        if (targetEl) {
+            await renderCargoDocsChecklist(targetEl);
+            window.scrollTo({ top: scrollSalvo, behavior: 'auto' });
+        }
+        if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+            window.atualizarBarraPendenciasUnificada(true);
+        }
+        if (typeof showToast === 'function') {
+            showToast(marcado
+                ? `"${docName}" marcado como Não possui (concluído).`
+                : `"${docName}" voltou para Pendente.`, 'success');
+        }
+    } catch (err) {
+        if (inputEl) {
+            inputEl.checked = !marcado;
+            inputEl.disabled = false;
+        }
+        if (typeof showToast === 'function') {
+            showToast(err.message || 'Erro ao atualizar item do checklist.', 'error');
+        }
+    }
+};
 
 // Navegar para a aba correta ao clicar em documento pendente
 window._checklistGoToTab = function(tabDataTab, tabLabel) {
@@ -13747,72 +13829,6 @@ window.renderContratosAvulso = async function (container, searchTerm = '') {
         // ──────────────────────────────────────────────────────────────────────
         const renderItems = [];
 
-        // 1. Descrição de Atividades
-        const _normDA = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-        const descAtivDoc = filteredDocs.find(d => _normDA(d.document_type) === 'descricao de atividades');
-        
-        if (!searchTerm || 'descrição de atividades'.includes(searchTerm.toLowerCase())) {
-            if (descAtivDoc) {
-                const html = window.buildContratosSignatureRows(assinaturas, [descAtivDoc], viewedColaborador);
-                renderItems.push({ cat: 1, sortName: 'descricao de atividades', html });
-            } else {
-                const cargoAnexos = (cargoData && cargoData.anexos) ? cargoData.anexos : [];
-                const temCargo = !!(c.cargo && c.cargo.trim());
-                const qtdAnexos = cargoAnexos.length;
-
-                window._cargoAnexosParaDA = cargoAnexos;
-                window._cargoDataParaDA = cargoData;
-
-                let acaoBotaoHtml = '';
-                if (!temCargo) {
-                    acaoBotaoHtml = `<span style="font-size:0.78rem;color:#64748b;font-style:italic;white-space:nowrap;">Colaborador sem cargo definido</span>`;
-                } else if (qtdAnexos === 0) {
-                    acaoBotaoHtml = `
-                        <label class="btn btn-secondary" style="display:flex;align-items:center;gap:0.4rem;cursor:pointer;font-size:0.82rem;padding:0.35rem 0.8rem;margin:0;" title="O cargo '${(c.cargo||'').replace(/'/g,"&#39;")}' não possui nenhum documento Word cadastrado. Anexe um PDF manualmente.">
-                            <i class="ph ph-upload-simple"></i> Anexar PDF
-                            <input type="file" accept=".pdf" style="display:none" onchange="window.uploadContratoExternoComTipoAssinatura(this, 'Descrição de Atividades', 'descricao-atividades')">
-                        </label>`;
-                } else if (qtdAnexos === 1) {
-                    const an = cargoAnexos[0];
-                    const escTitulo = (an.titulo || an.nome_arquivo || 'Documento').replace(/'/g, "&#39;");
-                    const escObs = (an.observacoes || '').replace(/'/g, "&#39;");
-                    let titleAttr = escObs ? `title="Obs: ${escObs}"` : '';
-                    acaoBotaoHtml = `
-                        <button type="button"
-                                ${titleAttr}
-                                onclick="window.vincularDescricaoAtividades(${an.id}, '${escTitulo}')"
-                                style="background:#ea580c;color:#fff;border:none;border-radius:6px;padding:6px 14px;font-size:0.8rem;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;">
-                                <i class="ph ph-link"></i> Vincular: ${escTitulo}
-                            </button>`;
-                } else {
-                    acaoBotaoHtml = `
-                        <button type="button"
-                            onclick="window.abrirModalSelecaoAnexoCargo()"
-                            style="background:#ea580c;color:#fff;border:none;border-radius:6px;padding:6px 14px;font-size:0.8rem;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;">
-                            <i class="ph ph-list-bullets"></i> Escolher Documento (${qtdAnexos})
-                        </button>`;
-                }
-
-                const html = `
-                <div style="display:flex;align-items:center;justify-content:space-between;padding:0.65rem 0.75rem;border:2px solid #ea580c;border-radius:8px;background:#fff7ed;gap:0.75rem;margin-bottom:2px;">
-                    <div style="display:flex;align-items:center;gap:0.6rem;flex:1;">
-                        <div style="display:flex;align-items:center;justify-content:center;width:24px;color:#ea580c;"><i class="ph ph-clipboard-text" style="font-size:1.4rem;"></i></div>
-                        <div>
-                            <div style="display:flex;align-items:center;gap:0.5rem;">
-                                <span style="background:#fff7ed;color:#ea580c;border:1px solid #fdba74;border-radius:10px;padding:2px 8px;font-size:0.7rem;font-weight:700;white-space:nowrap;">Descrição de Atividades</span>
-                                ${temCargo ? `<span style="font-size:0.78rem;color:#475569;font-weight:500;">Cargo: <b>${(c.cargo||'').replace(/</g,'&lt;')}</b></span>` : ''}
-                            </div>
-                            <div style="font-size:0.75rem;color:#ea580c;margin-top:2px;">
-                                ${!temCargo ? 'Cargo não cadastrado para este colaborador' : qtdAnexos === 0 ? 'Nenhum documento Word cadastrado no cargo — anexe manualmente' : `${qtdAnexos} documento(s) disponível(is) no cargo — aguardando vinculação`}
-                            </div>
-                        </div>
-                    </div>
-                    <div style="min-width:fit-content;">${acaoBotaoHtml}</div>
-                </div>`;
-                renderItems.push({ cat: 1, sortName: 'descricao de atividades', html });
-            }
-        }
-
         // 2. Documentos da Contabilidade
         const _normFR = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
         const fichaRegistroDoc = docs.find(d =>
@@ -13855,7 +13871,10 @@ window.renderContratosAvulso = async function (container, searchTerm = '') {
         ];
 
         const handledDocIds = new Set();
-        if (descAtivDoc) handledDocIds.add(descAtivDoc.id);
+        // Ocultar Descrição de Atividades na aba Contratos do prontuário (mesmo que já tenha registro antigo)
+        filteredDocs
+            .filter(d => _normFR(d.document_type) === 'descricao de atividades')
+            .forEach(d => handledDocIds.add(d.id));
         if (fichaRegistroDoc) handledDocIds.add(fichaRegistroDoc.id);
 
         DOCS_OBRIGATORIOS_POS.forEach(nomePadrao => {
