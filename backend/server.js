@@ -52029,17 +52029,26 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
 
       const pendentesChecklistColab = [];
       const setNaoPossuiColab = mapChkNaoPossuiPorColab.get(cid) || new Set();
+      const normFlexChk = (s) => normTxt(s).replace(/[._\-/]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const matchDocChkServer = (docRow, nomeAlvo) => {
+        if (!docRow) return false;
+        const dt = normFlexChk(docRow.document_type || '');
+        const mn = normFlexChk(nomeAlvo || '');
+        if (!dt || !mn) return false;
+        if (dt === mn || dt.replace(/\s+/g, '') === mn.replace(/\s+/g, '')) return true;
+        if (mn.length >= 3 && dt.includes(mn)) return true;
+        if (mn === 'nr1' && /\bnr\s*0?1\b/.test(dt)) return true;
+        if (mn === 'ficha de registro' && (dt.includes('ficha de registro') || dt.includes('ficha cadastral') || dt.includes('ficha de empregado'))) return true;
+        if (mn === 'contrato de comissao' && (dt.includes('comissao') || dt.includes('comissionamento'))) return true;
+        if ((mn === 'rg cpf' || mn === 'cin cpf') && (dt.includes('rg cpf') || dt.includes('cin cpf') || dt === 'rg e cpf' || dt === 'cin e cpf')) return true;
+        return false;
+      };
 
       // 1. Obrigatórios Pós-Admissão + Ficha de Registro (Contratos)
       DOCS_OBRIGATORIOS_POS_CHK.forEach(docName => {
-        const nn = normTxt(docName);
         const achou = docsColab.some(d => {
           if (!(d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS' || d.tab_name === '01_FICHA_CADASTRAL')) return false;
-          const nd = normTxt(d.document_type);
-          if (nn === 'ficha de registro') {
-            return nd.includes('ficha de registro') || nd.includes('ficha cadastral');
-          }
-          return nd === nn;
+          return matchDocChkServer(d, docName);
         });
         if (!achou) {
           pendentesChecklistColab.push({ docName, tabDataTab: 'Contratos', tabLabel: 'Contratos' });
@@ -52067,7 +52076,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
         { nome: 'Desistência de Vale-Transporte', cond: mtLow.includes('outros') || mtLow.includes('vc') },
         {
           nome: 'Desistência de Auxílio-Combustível',
-          cond: mtLow.includes('outros') && docsColab.some(d => (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') && normTxt(d.document_type) === normTxt('Acordo de Auxílio-Combustível'))
+          cond: mtLow.includes('outros') && docsColab.some(d => (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') && matchDocChkServer(d, 'Acordo de Auxílio-Combustível'))
         },
         { nome: 'Responsabilidade Veículo', cond: deptNome.includes('motorista') || normTxt(c.cargo).includes('motorista') },
         { nome: 'Responsabilidade Equipamento', cond: deptTipo === 'administrativo' && !deptNome.includes('limpez') && nomeColabExato !== 'joaquim santana neri' },
@@ -52076,13 +52085,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       ];
 
       perfilMapChk.filter(m => m.cond).forEach(m => {
-        const mn = normTxt(m.nome);
         const achou = docsColab.some(d => {
           if (d.tab_name !== 'CONTRATOS_AVULSOS' && d.tab_name !== 'CONTRATOS') return false;
-          const dt = normTxt(d.document_type);
-          if (dt === mn) return true;
-          if (mn === 'contrato de comissao' && (dt.includes('comissao') || dt.includes('comissionamento'))) return true;
-          return false;
+          return matchDocChkServer(d, m.nome);
         });
         if (!achou) {
           pendentesChecklistColab.push({ docName: m.nome, tabDataTab: 'Contratos', tabLabel: 'Contratos' });
@@ -52091,8 +52096,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
 
       // 4. Ficha Cadastral (01_FICHA_CADASTRAL)
       obterFichaCadastralDocsServer(c).forEach(docName => {
-        const nn = normTxt(docName);
-        const achou = docsColab.some(d => d.tab_name === '01_FICHA_CADASTRAL' && normTxt(d.document_type) === nn);
+        const achou = docsColab.some(d => d.tab_name === '01_FICHA_CADASTRAL' && matchDocChkServer(d, docName));
         if (!achou) {
           pendentesChecklistColab.push({ docName, tabDataTab: '01_FICHA_CADASTRAL', tabLabel: 'Ficha Cadastral' });
         }

@@ -8258,6 +8258,20 @@ async function renderCargoDocsChecklist(container) {
 
     try {
         const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const normFlex = s => norm(s).replace(/[._\-/]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const matchDocChecklist = (docRow, nomeAlvo) => {
+            if (!docRow) return false;
+            const dt = normFlex(docRow.document_type || '');
+            const mn = normFlex(nomeAlvo || '');
+            if (!dt || !mn) return false;
+            if (dt === mn || dt.replace(/\s+/g, '') === mn.replace(/\s+/g, '')) return true;
+            if (mn.length >= 3 && dt.includes(mn)) return true;
+            if (mn === 'nr1' && /\bnr\s*0?1\b/.test(dt)) return true;
+            if (mn === 'ficha de registro' && (dt.includes('ficha de registro') || dt.includes('ficha cadastral') || dt.includes('ficha de empregado'))) return true;
+            if (mn === 'contrato de comissao' && (dt.includes('comissao') || dt.includes('comissionamento'))) return true;
+            if ((mn === 'rg cpf' || mn === 'cin cpf') && (dt.includes('rg cpf') || dt.includes('cin cpf') || dt === 'rg e cpf' || dt === 'cin e cpf')) return true;
+            return false;
+        };
 
         let setNaoPossui = new Set();
         if (viewedColaborador && viewedColaborador.id) {
@@ -8278,7 +8292,7 @@ async function renderCargoDocsChecklist(container) {
             tabLabel: 'Ficha Cadastral',
             tabDataTab: '01_FICHA_CADASTRAL',
             found: currentDocs.find(d =>
-                (d.tab_name === '01_FICHA_CADASTRAL') && norm(d.document_type) === norm(docName)
+                (d.tab_name === '01_FICHA_CADASTRAL') && matchDocChecklist(d, docName)
             )
         }));
 
@@ -8299,18 +8313,10 @@ async function renderCargoDocsChecklist(container) {
             color: 'azul',
             tabLabel: 'Contratos',
             tabDataTab: 'Contratos',
-            found: (() => {
-                const nn = norm(docName);
-                return currentDocs.find(d => {
-                    if (!(d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS' || d.tab_name === '01_FICHA_CADASTRAL')) return false;
-                    const nd = norm(d.document_type);
-                    if (nn === 'ficha de registro') {
-                        // Busca inclusiva igual à aba Contratos: aceita variações de nome e "Ficha Cadastral"
-                        return nd.includes('ficha de registro') || nd.includes('ficha cadastral');
-                    }
-                    return nd === nn;
-                });
-            })()
+            found: currentDocs.find(d => {
+                if (!(d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS' || d.tab_name === '01_FICHA_CADASTRAL')) return false;
+                return matchDocChecklist(d, docName);
+            })
         }));
 
         // ── Contratos: perfil roxo (auto-geradores pelo perfil do colaborador) ─
@@ -8345,7 +8351,7 @@ async function renderCargoDocsChecklist(container) {
                 { nome: 'Solicitação de VT', cond: (c.meio_transporte || '').toLowerCase().includes('vt') },
                 { nome: 'Acordo de Auxílio-Combustível', cond: (c.meio_transporte || '').toLowerCase().includes('vc') },
                 { nome: 'Desistência de Vale-Transporte', cond: (c.meio_transporte || '').toLowerCase().includes('outros') || (c.meio_transporte || '').toLowerCase().includes('vc') },
-                { nome: 'Desistência de Auxílio-Combustível', cond: (c.meio_transporte || '').toLowerCase().includes('outros') && currentDocs.some(d => (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') && deNorm(d.document_type) === deNorm('Acordo de Auxílio-Combustível')) },
+                { nome: 'Desistência de Auxílio-Combustível', cond: (c.meio_transporte || '').toLowerCase().includes('outros') && currentDocs.some(d => (d.tab_name === 'CONTRATOS_AVULSOS' || d.tab_name === 'CONTRATOS') && matchDocChecklist(d, 'Acordo de Auxílio-Combustível')) },
                 { nome: 'Responsabilidade Veículo', cond: deptNome.includes('motorista') || deNorm(c.cargo || '').includes('motorista') },
                 { nome: 'Responsabilidade Equipamento', cond: deptTipo.toLowerCase() === 'administrativo' && !deptNome.includes('limpez') && deNorm(c.nome_completo || '').replace(/\s+/g, ' ') !== 'joaquim santana neri' },
                 { nome: 'NR1', cond: deptTipo.toLowerCase() === 'operacional' },
@@ -8361,11 +8367,7 @@ async function renderCargoDocsChecklist(container) {
                     tabDataTab: 'Contratos',
                     found: currentDocs.find(d => {
                         if (d.tab_name !== 'CONTRATOS_AVULSOS' && d.tab_name !== 'CONTRATOS') return false;
-                        const dt = norm(d.document_type);
-                        const mn = norm(m.nome);
-                        if (dt === mn) return true;
-                        if (mn === 'contrato de comissao' && (dt.includes('comissao') || dt.includes('comissionamento'))) return true;
-                        return false;
+                        return matchDocChecklist(d, m.nome);
                     })
                 }));
         }
