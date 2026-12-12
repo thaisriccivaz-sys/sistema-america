@@ -3,6 +3,7 @@
 // ============================================================
 (function () {
     let _gsSaveTimer = null;
+    let _gsPollTimer = null;
     let _gsSpinning = false;
     let _gsAudioCtx = null;
     let _gsConfettiId = null;
@@ -13,6 +14,8 @@
         quantidade_ganhadores: 1,
         nao_repetir: true,
         sorteados: [],
+        historico_ganhadores: [],
+        rodada_atual: 1,
         premio_atual_ordem: 0,
         proximo_premio_ordem: 1,
         premios_catalogo: [],
@@ -31,7 +34,8 @@
         { ordem: 8,  nome: 'Geladeira',                  img_url: '/assets/sorteio-premio-v5-7.png' },
         { ordem: 9,  nome: 'Caixa de som',               img_url: '/assets/sorteio-premio-v5-8.png' },
         { ordem: 10, nome: 'Gift Card Shopee R$ 100,00', img_url: '/assets/sorteio-premio-v5-9.png' },
-        { ordem: 11, nome: 'Lava e seca',                img_url: '/assets/sorteio-premio-v5-10.png' }
+        { ordem: 11, nome: 'Smart TV',                   img_url: '/assets/sorteio-premio-v7-tv.png' },
+        { ordem: 12, nome: 'Lava e seca',                img_url: '/assets/sorteio-premio-v5-10.png' }
     ];
 
     function _gsEhThaisRicci() {
@@ -79,7 +83,9 @@
     }
 
     function _gsInjetarEstilos() {
-        if (document.getElementById('gs-sorteio-styles-v4')) return;
+        if (document.getElementById('gs-sorteio-styles-v7')) return;
+        const oldSt = document.getElementById('gs-sorteio-styles-v4');
+        if (oldSt) oldSt.remove();
         if (!document.getElementById('gs-sorteio-fonts')) {
             const lk = document.createElement('link');
             lk.id = 'gs-sorteio-fonts';
@@ -88,7 +94,7 @@
             document.head.appendChild(lk);
         }
         const st = document.createElement('style');
-        st.id = 'gs-sorteio-styles-v4';
+        st.id = 'gs-sorteio-styles-v7';
         st.textContent = `
             .gs-top-bar {
                 display: flex;
@@ -168,8 +174,8 @@
             .gs-stage {
                 position: relative;
                 width: 100%;
-                height: calc(100vh - 195px);
-                min-height: 470px;
+                min-height: calc(100vh - 220px);
+                height: auto;
                 background-color: #022e5d;
                 border-radius: 16px;
                 box-shadow: 0 14px 40px rgba(4, 41, 79, 0.28);
@@ -178,7 +184,7 @@
                 flex-direction: column;
                 align-items: center;
                 justify-content: space-between;
-                padding: 0 clamp(24px, 7.5%, 120px) 12px;
+                padding: 0 clamp(24px, 7.5%, 120px) 16px;
                 container-type: inline-size;
             }
             .gs-frame-left,
@@ -293,7 +299,7 @@
                 background: linear-gradient(180deg, #fdf5e6 0%, #faecd4 100%);
                 border-radius: 18px;
                 padding: 12px 16px;
-                height: clamp(205px, 23cqw, 275px);
+                height: clamp(265px, 28cqw, 345px);
                 box-shadow: 0 12px 30px rgba(2, 22, 46, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.85);
                 display: flex;
                 flex-direction: column;
@@ -471,26 +477,32 @@
                 display: inline-block;
             }
 
+            .gs-cfg-top-row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                margin: 2px 0 6px;
+            }
             .gs-cfg-label {
-                font-size: 0.86rem;
+                font-size: 0.82rem;
                 font-weight: 700;
                 color: #1e293b;
-                margin-top: 2px;
             }
             .gs-stepper-row {
                 display: flex;
                 align-items: center;
-                gap: 10px;
-                margin: 8px 0 10px;
+                gap: 6px;
+                margin: 0;
             }
             .gs-step-btn {
-                width: 36px;
-                height: 36px;
-                border-radius: 9px;
+                width: 30px;
+                height: 30px;
+                border-radius: 8px;
                 border: none;
                 background: #b1064c;
                 color: #ffffff;
-                font-size: 1.25rem;
+                font-size: 1.1rem;
                 font-weight: 800;
                 cursor: pointer;
                 display: inline-flex;
@@ -498,26 +510,138 @@
                 justify-content: center;
             }
             .gs-step-input {
-                width: 68px;
-                height: 36px;
-                border-radius: 9px;
+                width: 52px;
+                height: 30px;
+                border-radius: 8px;
                 border: 1.5px solid #dfd5c5;
                 background: #ffffff;
                 text-align: center;
                 font-family: 'Inter', sans-serif;
-                font-size: 1.15rem;
+                font-size: 1.0rem;
                 font-weight: 800;
                 color: #0f172a;
                 outline: none;
             }
+            .gs-hist-section {
+                flex: 1;
+                min-height: 0;
+                display: flex;
+                flex-direction: column;
+                margin: 4px 0 6px;
+            }
+            .gs-hist-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 6px;
+                margin-bottom: 4px;
+            }
+            .gs-hist-title {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                font-size: 0.8rem;
+                font-weight: 800;
+                color: #06396b;
+            }
+            .gs-hist-count {
+                background: #fbd39a;
+                color: #1e293b;
+                font-weight: 800;
+                font-size: 0.74rem;
+                padding: 1px 7px;
+                border-radius: 999px;
+            }
+            .gs-hist-actions {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+            }
+            .gs-hist-mini-btn {
+                background: #ffffff;
+                border: 1px solid #d6cbb8;
+                color: #475569;
+                border-radius: 6px;
+                padding: 2px 6px;
+                font-size: 0.72rem;
+                font-weight: 700;
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                gap: 3px;
+                transition: background 0.15s, color 0.15s;
+                text-transform: none;
+            }
+            .gs-hist-mini-btn:hover {
+                background: #f1f5f9;
+                color: #0f172a;
+            }
+            .gs-hist-box {
+                flex: 1;
+                min-height: 0;
+                background: #ffffff;
+                border: 1.5px solid #dfd5c5;
+                border-radius: 10px;
+                padding: 6px 8px;
+                overflow-y: auto;
+                display: flex;
+                flex-direction: column;
+                gap: 5px;
+            }
+            .gs-hist-empty {
+                margin: auto;
+                text-align: center;
+                font-size: 0.78rem;
+                color: #94a3b8;
+                font-weight: 600;
+                padding: 8px 4px;
+            }
+            .gs-hist-rodada-sep {
+                font-size: 0.68rem;
+                font-weight: 800;
+                color: #92400e;
+                background: #fef3c7;
+                border: 1px solid #fde68a;
+                border-radius: 6px;
+                padding: 2px 7px;
+                align-self: flex-start;
+                margin-top: 2px;
+            }
+            .gs-hist-item {
+                display: flex;
+                flex-direction: column;
+                gap: 1px;
+                background: #f8fafc;
+                border: 1px solid #e2e8f0;
+                border-left: 3px solid #c90a56;
+                border-radius: 7px;
+                padding: 4px 8px;
+            }
+            .gs-hist-premio-line {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 6px;
+                font-size: 0.73rem;
+                font-weight: 800;
+                color: #b1064c;
+            }
+            .gs-hist-winner-line {
+                font-size: 0.8rem;
+                font-weight: 700;
+                color: #0f172a;
+                line-height: 1.25;
+                word-break: break-word;
+                text-transform: none;
+            }
             .gs-check-label {
                 display: flex;
                 align-items: center;
-                gap: 8px;
-                font-size: 0.84rem;
+                gap: 7px;
+                font-size: 0.78rem;
                 font-weight: 600;
                 color: #1e293b;
-                line-height: 1.28;
+                line-height: 1.22;
                 cursor: pointer;
                 text-transform: none;
             }
@@ -724,6 +848,57 @@
         document.querySelectorAll('.js-gs-bulbs').forEach(layer => { layer.innerHTML = html; });
     }
 
+    function _gsRenderizarHistoricoGanhadores() {
+        const box = document.getElementById('gs-hist-box');
+        const cntEl = document.getElementById('gs-hist-count');
+        const btnCopy = document.getElementById('gs-btn-copy-hist');
+        const btnClear = document.getElementById('gs-btn-clear-hist');
+        if (!box) return;
+
+        const hist = Array.isArray(_gsEstado.historico_ganhadores) ? _gsEstado.historico_ganhadores : [];
+        if (cntEl) cntEl.textContent = String(hist.length);
+        if (btnCopy) btnCopy.style.display = hist.length > 0 ? 'inline-flex' : 'none';
+        if (btnClear) btnClear.style.display = hist.length > 0 ? 'inline-flex' : 'none';
+
+        if (hist.length === 0) {
+            box.innerHTML = '<div class="gs-hist-empty">Nenhum ganhador sorteado ainda.</div>';
+            return;
+        }
+
+        const rodadasUnicas = new Set(hist.map(h => Number(h.rodada || 1)));
+        const mostrarRodada = rodadasUnicas.size > 1 || Math.max(...rodadasUnicas) > 1;
+        let ultimaRodadaRender = null;
+        const html = [];
+
+        hist.forEach((item, idx) => {
+            const rod = Number(item.rodada || 1);
+            if (mostrarRodada && rod !== ultimaRodadaRender) {
+                ultimaRodadaRender = rod;
+                html.push(`<div class="gs-hist-rodada-sep"><i class="ph-fill ph-flag-banner"></i> Sorteio ${rod}</div>`);
+            }
+            const ord = Number(item.premio_ordem || (idx + 1));
+            const nomePremio = _gsEsc(item.premio_nome || `${ord}º Prêmio`);
+            const nomesGanhadores = Array.isArray(item.ganhadores)
+                ? item.ganhadores.map(g => _gsEsc(g)).join(' • ')
+                : _gsEsc(item.ganhadores || '—');
+            const tagResort = item.repetir_premio
+                ? '<span style="background:#fef3c7;color:#92400e;border-radius:4px;padding:0 5px;font-size:0.65rem;font-weight:700;">Re-sorteio</span>'
+                : '';
+            html.push(`
+                <div class="gs-hist-item">
+                    <div class="gs-hist-premio-line">
+                        <span>🎁 ${ord}º — ${nomePremio}</span>
+                        ${tagResort}
+                    </div>
+                    <div class="gs-hist-winner-line">🏆 ${nomesGanhadores}</div>
+                </div>
+            `);
+        });
+
+        box.innerHTML = html.join('');
+        box.scrollTop = box.scrollHeight;
+    }
+
     function _gsAtualizarContadoresLocais() {
         const ta = document.getElementById('gs-nomes-textarea');
         const totEl = document.getElementById('gs-total-nomes');
@@ -755,6 +930,7 @@
         if (btnResortear && !_gsSpinning) {
             btnResortear.disabled = !(ordAtual >= 1);
         }
+        _gsRenderizarHistoricoGanhadores();
     }
 
     async function _gsSalvarConfigAgora(extraPayload) {
@@ -847,14 +1023,14 @@
             const conf = await Swal.fire({
                 icon: 'warning',
                 title: 'Limpar lista de participantes?',
-                text: 'Todos os nomes colados, histórico de sorteados e fila de prêmios serão reiniciados.',
+                text: 'Todos os nomes colados e a fila da rodada atual serão reiniciados (o histórico de ganhadores será mantido).',
                 showCancelButton: true,
                 confirmButtonText: 'Sim, limpar lista',
                 cancelButtonText: 'Cancelar',
                 confirmButtonColor: '#b1064c'
             });
             if (!conf.isConfirmed) return;
-        } else if (!window.confirm('Deseja limpar toda a lista de participantes?')) {
+        } else if (!window.confirm('Deseja limpar toda a lista de participantes? O histórico de ganhadores será mantido.')) {
             return;
         }
 
@@ -868,11 +1044,55 @@
                 toast: true,
                 position: 'top-end',
                 icon: 'success',
-                title: 'Novo sorteio iniciado: todos os nomes voltaram para a roleta e fila no 1º prêmio!',
+                title: 'Novo sorteio iniciado: fila voltou ao 1º prêmio e o histórico anterior foi mantido!',
                 showConfirmButton: false,
-                timer: 2800
+                timer: 3000
             });
         }
+    };
+
+    window._gsCopiarHistoricoGanhadores = async function () {
+        const hist = Array.isArray(_gsEstado.historico_ganhadores) ? _gsEstado.historico_ganhadores : [];
+        if (!hist.length) return;
+        const linhas = hist.map((item, idx) => {
+            const rod = Number(item.rodada || 1);
+            const ord = Number(item.premio_ordem || (idx + 1));
+            const pr = item.premio_nome || `${ord}º Prêmio`;
+            const ganhs = Array.isArray(item.ganhadores) ? item.ganhadores.join(', ') : String(item.ganhadores || '');
+            const sufixoRe = item.repetir_premio ? ' [Re-sorteio]' : '';
+            return `[Sorteio ${rod}] ${ord}º Prêmio (${pr})${sufixoRe}: ${ganhs}`;
+        });
+        try {
+            await navigator.clipboard.writeText(linhas.join('\n'));
+            const btn = document.getElementById('gs-btn-copy-hist');
+            if (btn) {
+                const orig = btn.innerHTML;
+                btn.innerHTML = '<i class="ph ph-check"></i> Copiado';
+                setTimeout(() => { btn.innerHTML = orig; }, 1800);
+            }
+        } catch (_) {
+            window.prompt('Copie o histórico de ganhadores:', linhas.join('\n'));
+        }
+    };
+
+    window._gsLimparHistoricoGanhadores = async function () {
+        const hist = Array.isArray(_gsEstado.historico_ganhadores) ? _gsEstado.historico_ganhadores : [];
+        if (!hist.length) return;
+        if (typeof Swal !== 'undefined') {
+            const conf = await Swal.fire({
+                icon: 'warning',
+                title: 'Apagar histórico de ganhadores?',
+                text: 'Isso removerá a lista de ganhadores anteriores exibida nas Configurações.',
+                showCancelButton: true,
+                confirmButtonText: 'Sim, apagar histórico',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#dc2626'
+            });
+            if (!conf.isConfirmed) return;
+        } else if (!window.confirm('Deseja apagar o histórico de ganhadores?')) {
+            return;
+        }
+        await _gsSalvarConfigAgora({ limpar_historico_ganhadores: true });
     };
 
     window._gsAbrirLinkPublico = async function () {
@@ -1222,18 +1442,42 @@
 
                         <div class="gs-cream-card">
                             <div>
-                                <div class="gs-card-title">
-                                    <i class="ph-fill ph-gear-six" style="font-size:1.35rem;"></i>
+                                <div class="gs-card-title" style="margin-bottom:4px;">
+                                    <i class="ph-fill ph-gear-six" style="font-size:1.3rem;"></i>
                                     <span>Configurações</span>
                                 </div>
-                                <div class="gs-cfg-label">Quantidade de ganhadores:</div>
-                                <div class="gs-stepper-row">
-                                    <button type="button" class="gs-step-btn" onclick="window._gsAlterarQtd(-1)">−</button>
-                                    <input type="number" id="gs-qtd-input" class="gs-step-input" min="1" max="50" value="1"
-                                        oninput="window._gsOnQtdInput()" onchange="window._gsOnQtdInput()">
-                                    <button type="button" class="gs-step-btn" onclick="window._gsAlterarQtd(1)">+</button>
+                                <div class="gs-cfg-top-row">
+                                    <div class="gs-cfg-label">Quantidade de ganhadores:</div>
+                                    <div class="gs-stepper-row">
+                                        <button type="button" class="gs-step-btn" onclick="window._gsAlterarQtd(-1)">−</button>
+                                        <input type="number" id="gs-qtd-input" class="gs-step-input" min="1" max="50" value="1"
+                                            oninput="window._gsOnQtdInput()" onchange="window._gsOnQtdInput()">
+                                        <button type="button" class="gs-step-btn" onclick="window._gsAlterarQtd(1)">+</button>
+                                    </div>
                                 </div>
                             </div>
+
+                            <div class="gs-hist-section">
+                                <div class="gs-hist-header">
+                                    <span class="gs-hist-title">
+                                        <i class="ph-fill ph-trophy" style="color:#d97706;"></i>
+                                        <span>Ganhadores e Prêmios</span>
+                                        <span class="gs-hist-count" id="gs-hist-count">0</span>
+                                    </span>
+                                    <span class="gs-hist-actions">
+                                        <button type="button" class="gs-hist-mini-btn" id="gs-btn-copy-hist" style="display:none;" onclick="window._gsCopiarHistoricoGanhadores()" title="Copiar histórico de ganhadores">
+                                            <i class="ph ph-copy"></i> Copiar
+                                        </button>
+                                        <button type="button" class="gs-hist-mini-btn" id="gs-btn-clear-hist" style="display:none; color:#b91c1c;" onclick="window._gsLimparHistoricoGanhadores()" title="Apagar histórico de testes">
+                                            <i class="ph ph-trash"></i>
+                                        </button>
+                                    </span>
+                                </div>
+                                <div class="gs-hist-box" id="gs-hist-box">
+                                    <div class="gs-hist-empty">Nenhum ganhador sorteado ainda.</div>
+                                </div>
+                            </div>
+
                             <label class="gs-check-label">
                                 <input type="checkbox" id="gs-chk-nao-repetir" checked onchange="window._gsOnTextareaInput()">
                                 <span>Não permitir o mesmo nome na rodada (reinicia ao acabar a lista)</span>
@@ -1378,6 +1622,26 @@
             }
         } catch (err) {
             console.warn('[GESTAO SORTEIO] Erro ao carregar estado:', err);
+        }
+
+        if (!_gsPollTimer) {
+            _gsPollTimer = setInterval(async () => {
+                const viewEl = document.getElementById('view-gestao-sorteio');
+                if (!viewEl || !viewEl.classList.contains('active') || _gsSpinning || _gsSaveTimer) return;
+                try {
+                    const rp = await fetch(`${apiBase}/public/sorteio/estado`, { cache: 'no-store' });
+                    if (!rp.ok) return;
+                    const estNovo = await rp.json();
+                    const histAntLen = Array.isArray(_gsEstado.historico_ganhadores) ? _gsEstado.historico_ganhadores.length : 0;
+                    const histNovLen = Array.isArray(estNovo.historico_ganhadores) ? estNovo.historico_ganhadores.length : 0;
+                    const sortAntLen = Array.isArray(_gsEstado.sorteados) ? _gsEstado.sorteados.length : 0;
+                    const sortNovLen = Array.isArray(estNovo.sorteados) ? estNovo.sorteados.length : 0;
+                    if (histNovLen !== histAntLen || sortNovLen !== sortAntLen || estNovo.premio_atual_ordem !== _gsEstado.premio_atual_ordem) {
+                        _gsEstado = estNovo;
+                        _gsAtualizarContadoresLocais();
+                    }
+                } catch (_) {}
+            }, 3500);
         }
     };
 })();

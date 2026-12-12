@@ -72710,7 +72710,8 @@ const PREMIOS_SORTEIO_CATALOGO = [
     { ordem: 8,  nome: 'Geladeira',                  arquivo: 'sorteio-premio-v5-7.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-7.png' },
     { ordem: 9,  nome: 'Caixa de som',               arquivo: 'sorteio-premio-v5-8.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-8.png' },
     { ordem: 10, nome: 'Gift Card Shopee R$ 100,00', arquivo: 'sorteio-premio-v5-9.png',       r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-9.png' },
-    { ordem: 11, nome: 'Lava e seca',                arquivo: 'sorteio-premio-v5-10.png',      r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-10.png' }
+    { ordem: 11, nome: 'Smart TV',                   arquivo: 'sorteio-premio-v7-tv.png',      r2_key: 'Sorteio/Assets/v7/sorteio-premio-v7-tv.png' },
+    { ordem: 12, nome: 'Lava e seca',                arquivo: 'sorteio-premio-v5-10.png',      r2_key: 'Sorteio/Assets/v5/sorteio-premio-v5-10.png' }
 ];
 
 const SORTEIO_FRAME_LEFT_R2_KEY = 'Sorteio/Assets/v4/sorteio-frame-left.png';
@@ -72733,27 +72734,26 @@ db.serialize(() => {
     )`);
     db.run(`ALTER TABLE sorteio_config ADD COLUMN premio_atual_ordem INTEGER DEFAULT 0`, () => {});
     db.run(`ALTER TABLE sorteio_config ADD COLUMN premios_r2_json TEXT DEFAULT '{}'`, () => {});
+    db.run(`ALTER TABLE sorteio_config ADD COLUMN historico_ganhadores_json TEXT DEFAULT '[]'`, () => {});
+    db.run(`ALTER TABLE sorteio_config ADD COLUMN rodada_atual INTEGER DEFAULT 1`, () => {});
     db.run(`INSERT OR IGNORE INTO sorteio_config (id, nomes_texto, quantidade_ganhadores, nao_repetir, sorteados_json, ultimo_ganhador_json, premio_atual_ordem, premios_r2_json)
             VALUES (1, '', 1, 1, '[]', '[]', 0, '{}')`, [], () => {
-        // Migração única v4: ao trocar para os novos assets v4, reiniciar fila no 1º prêmio (preservando os nomes colados)
+        // Sincronização de assets v7 (Smart TV + 12 prêmios) sem apagar histórico de ganhadores
         db.get('SELECT id, bg_r2_key, premios_r2_json FROM sorteio_config WHERE id = 1', [], async (errBg, rowBg) => {
             if (errBg || !rowBg) return;
             let mapPremios = {};
             try { mapPremios = JSON.parse(rowBg.premios_r2_json || '{}') || {}; } catch (_) { mapPremios = {}; }
 
-            if (mapPremios._schema_v !== 'v6') {
+            if (mapPremios._schema_v !== 'v7') {
                 mapPremios = {
-                    _schema_v: 'v6',
+                    _schema_v: 'v7',
                     _frame_left: mapPremios._frame_left,
                     _frame_right: mapPremios._frame_right,
                     _logo_v4: mapPremios._logo_v4
                 };
                 db.run(
                     `UPDATE sorteio_config
-                     SET premio_atual_ordem = 0,
-                         sorteados_json = '[]',
-                         ultimo_ganhador_json = '[]',
-                         premios_r2_json = ?
+                     SET premios_r2_json = ?
                      WHERE id = 1`,
                     [JSON.stringify(mapPremios)]
                 );
@@ -72882,9 +72882,12 @@ function montarPayloadEstadoSorteio(row) {
     let sorteados = [];
     let ultimoGanhador = [];
     let mapPremiosR2 = {};
+    let historicoGanhadores = [];
     try { sorteados = JSON.parse(r.sorteados_json || '[]'); if (!Array.isArray(sorteados)) sorteados = []; } catch (_) { sorteados = []; }
     try { ultimoGanhador = JSON.parse(r.ultimo_ganhador_json || '[]'); if (!Array.isArray(ultimoGanhador)) ultimoGanhador = []; } catch (_) { ultimoGanhador = []; }
     try { mapPremiosR2 = JSON.parse(r.premios_r2_json || '{}') || {}; } catch (_) { mapPremiosR2 = {}; }
+    try { historicoGanhadores = JSON.parse(r.historico_ganhadores_json || '[]'); if (!Array.isArray(historicoGanhadores)) historicoGanhadores = []; } catch (_) { historicoGanhadores = []; }
+    const rodadaAtual = Math.max(1, parseInt(r.rodada_atual, 10) || 1);
 
     const disponiveis = calcularDisponiveisSorteio(participantes, sorteados, naoRepetir);
     const premioAtualOrdem = Math.max(0, Math.min(PREMIOS_SORTEIO_CATALOGO.length, parseInt(r.premio_atual_ordem, 10) || 0));
@@ -72923,6 +72926,8 @@ function montarPayloadEstadoSorteio(row) {
         proximo_premio: resolverInfoPremioSorteio(proximoPremioOrdem, mapPremiosR2),
         total_premios: PREMIOS_SORTEIO_CATALOGO.length,
         premios_catalogo: catalogoPremios,
+        historico_ganhadores: historicoGanhadores,
+        rodada_atual: rodadaAtual,
         frame_left_url: frameLeftUrl,
         frame_right_url: frameRightUrl,
         updated_at: r.updated_at || null
@@ -72999,19 +73004,33 @@ app.put('/api/gestao/sorteio/config', authenticateToken, (req, res) => {
 
         let sorteados = [];
         let ultimoGanhador = [];
+        let historicoGanhadores = [];
+        let rodadaAtual = Math.max(1, parseInt(row.rodada_atual, 10) || 1);
         try { sorteados = JSON.parse(row.sorteados_json || '[]'); if (!Array.isArray(sorteados)) sorteados = []; } catch (_) { sorteados = []; }
         try { ultimoGanhador = JSON.parse(row.ultimo_ganhador_json || '[]'); if (!Array.isArray(ultimoGanhador)) ultimoGanhador = []; } catch (_) { ultimoGanhador = []; }
+        try { historicoGanhadores = JSON.parse(row.historico_ganhadores_json || '[]'); if (!Array.isArray(historicoGanhadores)) historicoGanhadores = []; } catch (_) { historicoGanhadores = []; }
+
+        const tinhaAndamentoNaRodada = sorteados.length > 0 || (parseInt(row.premio_atual_ordem, 10) || 0) > 0;
+
+        if (body.limpar_historico_ganhadores) {
+            historicoGanhadores = [];
+            rodadaAtual = 1;
+        }
 
         if (body.limpar_lista) {
             nomesTexto = '';
             sorteados = [];
             ultimoGanhador = [];
             premioAtualOrdem = 0;
+            if (tinhaAndamentoNaRodada && historicoGanhadores.length > 0) rodadaAtual += 1;
         } else if (body.reiniciar_sorteados) {
+            // Iniciar novo sorteio: zera a roleta atual e volta para o 1º prêmio, PRESERVANDO todo o histórico anterior de ganhadores
+            if (tinhaAndamentoNaRodada && historicoGanhadores.length > 0) rodadaAtual += 1;
             sorteados = [];
             ultimoGanhador = [];
             if (body.reiniciar_premios) premioAtualOrdem = 0;
         } else if (body.reiniciar_premios) {
+            if (tinhaAndamentoNaRodada && historicoGanhadores.length > 0) rodadaAtual += 1;
             premioAtualOrdem = 0;
         } else if (body.nomes_texto !== undefined) {
             const parts = parseParticipantesSorteio(nomesTexto);
@@ -73039,6 +73058,7 @@ app.put('/api/gestao/sorteio/config', authenticateToken, (req, res) => {
 
         const sorteadosJson = JSON.stringify(sorteados);
         const ultimoJson = JSON.stringify(ultimoGanhador);
+        const historicoJson = JSON.stringify(historicoGanhadores);
 
         db.run(
             `UPDATE sorteio_config
@@ -73048,10 +73068,12 @@ app.put('/api/gestao/sorteio/config', authenticateToken, (req, res) => {
                  sorteados_json = ?,
                  ultimo_ganhador_json = ?,
                  premio_atual_ordem = ?,
+                 historico_ganhadores_json = ?,
+                 rodada_atual = ?,
                  updated_at = CURRENT_TIMESTAMP,
                  updated_by = ?
              WHERE id = 1`,
-            [nomesTexto, qtd, naoRepetir, sorteadosJson, ultimoJson, premioAtualOrdem, usr],
+            [nomesTexto, qtd, naoRepetir, sorteadosJson, ultimoJson, premioAtualOrdem, historicoJson, rodadaAtual, usr],
             function (errUp) {
                 if (errUp) return res.status(500).json({ error: errUp.message });
                 db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err2, rowNovo) => {
@@ -73079,14 +73101,22 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
         // - Se repetir_premio === false ("Realizar sorteio"): avança para o próximo prêmio (1..10, reiniciando em 1 após o 10º)
         const ordemAnterior = estadoAtual.premio_atual_ordem;
         let novaOrdemPremio = 1;
+        let novaRodada = Math.max(1, parseInt(estadoAtual.rodada_atual, 10) || 1);
         if (repetirPremio) {
             novaOrdemPremio = (ordemAnterior >= 1 && ordemAnterior <= PREMIOS_SORTEIO_CATALOGO.length)
                 ? ordemAnterior
                 : 1;
         } else {
-            novaOrdemPremio = (ordemAnterior >= PREMIOS_SORTEIO_CATALOGO.length || ordemAnterior < 1)
-                ? 1
-                : (ordemAnterior + 1);
+            if (ordemAnterior >= PREMIOS_SORTEIO_CATALOGO.length) {
+                novaOrdemPremio = 1;
+                if (Array.isArray(estadoAtual.historico_ganhadores) && estadoAtual.historico_ganhadores.length > 0) {
+                    novaRodada += 1;
+                }
+            } else if (ordemAnterior < 1) {
+                novaOrdemPremio = 1;
+            } else {
+                novaOrdemPremio = ordemAnterior + 1;
+            }
         }
 
         // Reinício automático quando acabarem os nomes disponíveis na urna
@@ -73142,14 +73172,29 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
             ? [...sorteadosBase, ...ganhadores]
             : [];
 
+        const itemCatalogoPremio = PREMIOS_SORTEIO_CATALOGO[novaOrdemPremio - 1] || PREMIOS_SORTEIO_CATALOGO[0];
+        const historicoAnterior = Array.isArray(estadoAtual.historico_ganhadores) ? estadoAtual.historico_ganhadores : [];
+        const novoRegistroHistorico = {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            rodada: novaRodada,
+            premio_ordem: novaOrdemPremio,
+            premio_nome: itemCatalogoPremio ? itemCatalogoPremio.nome : `${novaOrdemPremio}º Prêmio`,
+            ganhadores: [...ganhadores],
+            repetir_premio: Boolean(repetirPremio),
+            data_hora: new Date().toISOString()
+        };
+        const novoHistorico = [...historicoAnterior, novoRegistroHistorico];
+
         db.run(
             `UPDATE sorteio_config
              SET sorteados_json = ?,
                  ultimo_ganhador_json = ?,
                  premio_atual_ordem = ?,
+                 historico_ganhadores_json = ?,
+                 rodada_atual = ?,
                  updated_at = CURRENT_TIMESTAMP
              WHERE id = 1`,
-            [JSON.stringify(novosSorteados), JSON.stringify(ganhadores), novaOrdemPremio],
+            [JSON.stringify(novosSorteados), JSON.stringify(ganhadores), novaOrdemPremio, JSON.stringify(novoHistorico), novaRodada],
             function (errUp) {
                 if (errUp) return res.status(500).json({ error: errUp.message });
                 db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err2, rowNovo) => {

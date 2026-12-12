@@ -1106,7 +1106,7 @@
             if (!ov || !prodImg || !nameEl) return;
 
             const ord = (premio && premio.ordem) ? premio.ordem : 1;
-            const _mapaFallbackV6 = {
+            const _mapaFallbackV7 = {
                 1: '/assets/sorteio-premio-v5-1.png',
                 2: '/assets/sorteio-premio-v5-2.png',
                 3: '/assets/sorteio-premio-v5-3.png',
@@ -1117,9 +1117,10 @@
                 8: '/assets/sorteio-premio-v5-7.png',
                 9: '/assets/sorteio-premio-v5-8.png',
                 10: '/assets/sorteio-premio-v5-9.png',
-                11: '/assets/sorteio-premio-v5-10.png'
+                11: '/assets/sorteio-premio-v7-tv.png',
+                12: '/assets/sorteio-premio-v5-10.png'
             };
-            const fallbackUrl = (premio && premio.fallback_url) ? premio.fallback_url : (_mapaFallbackV6[ord] || '/assets/sorteio-premio-v5-1.png');
+            const fallbackUrl = (premio && premio.fallback_url) ? premio.fallback_url : (_mapaFallbackV7[ord] || '/assets/sorteio-premio-v5-1.png');
             const imgUrl = (premio && premio.img_url) ? premio.img_url : fallbackUrl;
 
             prodImg.onerror = () => {
