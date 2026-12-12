@@ -998,7 +998,7 @@
         </div>
 
         <div class="premio-floating-controls">
-            <button type="button" class="btn-premio-voltar" onclick="fecharTelaPremio()">
+            <button type="button" class="btn-premio-voltar" onclick="fecharTelaPremio(true)">
                 <i class="ph-bold ph-arrow-left"></i> Voltar para o sorteio
             </button>
         </div>
@@ -1307,10 +1307,39 @@
             iniciarConfetesContinuos();
         }
 
-        function fecharTelaPremio() {
+        async function fecharTelaPremio(acaoUsuario = false) {
             const ov = document.getElementById('premio-fullscreen-overlay');
             if (ov) ov.classList.remove('visible');
+
             const capaEl = document.getElementById('capa-fullscreen-overlay');
+            const totalPremios = (_estadoSorteio && Number(_estadoSorteio.total_premios)) ? Number(_estadoSorteio.total_premios) : 12;
+            const ordemAtual = (_estadoSorteio && Number(_estadoSorteio.premio_atual_ordem)) ? Number(_estadoSorteio.premio_atual_ordem) : 0;
+            const finalizouRodada = Boolean(acaoUsuario && ordemAtual >= totalPremios);
+
+            if (finalizouRodada) {
+                const slot = document.getElementById('pub-ganhador-slot');
+                if (slot) {
+                    slot.className = 'ganhador-slot';
+                    slot.textContent = '?';
+                }
+                const stage = document.getElementById('sorteio-stage');
+                if (stage) stage.classList.remove('winner-revealed');
+                if (capaEl) capaEl.classList.add('visible');
+                if (!_confettiAtivo) iniciarConfetesContinuos();
+
+                try {
+                    const r = await fetch('/api/public/sorteio/finalizar-rodada', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' }
+                    });
+                    const res = await r.json();
+                    if (r.ok && res && res.estado) {
+                        aplicarEstadoNaTela(res.estado);
+                    }
+                } catch (_) {}
+                return;
+            }
+
             if (!capaEl || !capaEl.classList.contains('visible')) {
                 pararConfetes();
             }

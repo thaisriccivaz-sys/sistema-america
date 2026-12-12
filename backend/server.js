@@ -73017,6 +73017,37 @@ app.post('/api/public/sorteio/iniciar', (req, res) => {
     );
 });
 
+app.post('/api/public/sorteio/finalizar-rodada', (req, res) => {
+    db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        const r = row || {};
+        let hist = [];
+        try { hist = JSON.parse(r.historico_ganhadores_json || '[]'); if (!Array.isArray(hist)) hist = []; } catch (_) { hist = []; }
+        const rodadaAtual = Math.max(1, parseInt(r.rodada_atual, 10) || 1);
+        const tinhaAndamento = (parseInt(r.premio_atual_ordem, 10) || 0) > 0;
+        const novaRodada = (tinhaAndamento && hist.length > 0) ? (rodadaAtual + 1) : rodadaAtual;
+
+        db.run(
+            `UPDATE sorteio_config
+             SET capa_ativa = 1,
+                 premio_atual_ordem = 0,
+                 sorteados_json = '[]',
+                 ultimo_ganhador_json = '[]',
+                 rodada_atual = ?,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = 1`,
+            [novaRodada],
+            function (errUp) {
+                if (errUp) return res.status(500).json({ error: errUp.message });
+                db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err2, rowNovo) => {
+                    if (err2) return res.status(500).json({ error: err2.message });
+                    res.json({ ok: true, estado: montarPayloadEstadoSorteio(rowNovo) });
+                });
+            }
+        );
+    });
+});
+
 app.get('/api/public/sorteio/estado', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err, row) => {

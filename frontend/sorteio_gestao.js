@@ -1373,10 +1373,43 @@
         _gsConfettiId = requestAnimationFrame(tick);
     }
 
-    window._gsFecharComemoracao = function () {
+    window._gsFecharComemoracao = async function (acaoUsuario = false) {
         const el = document.getElementById('gs-premio-overlay');
         if (el) el.classList.remove('visible');
         const capaEl = document.getElementById('gs-capa-overlay');
+
+        const totalPremios = Number(_gsEstado.total_premios || _CATALOGO_PADRAO.length || 12);
+        const ordemAtual = Number(_gsEstado.premio_atual_ordem || 0);
+        const finalizouRodada = Boolean(acaoUsuario && ordemAtual >= totalPremios);
+
+        if (finalizouRodada) {
+            _gsOcultarCapaLocal = false;
+            _gsEstado.capa_ativa = true;
+            _gsEstado.premio_atual_ordem = 0;
+            _gsEstado.proximo_premio_ordem = 1;
+            _gsEstado.sorteados = [];
+            const slot = document.getElementById('gs-ganhador-slot');
+            if (slot) {
+                slot.className = 'gs-slot';
+                slot.textContent = '?';
+            }
+            _gsSincronizarOverlayCapa();
+
+            const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+            try {
+                const r = await fetch(`${apiBase}/public/sorteio/finalizar-rodada`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                const res = await r.json();
+                if (r.ok && res && res.estado) {
+                    _gsEstado = res.estado;
+                    _gsAtualizarContadoresLocais();
+                }
+            } catch (_) {}
+            return;
+        }
+
         if (!capaEl || !capaEl.classList.contains('visible')) {
             _gsConfettiAtivo = false;
             cancelAnimationFrame(_gsConfettiId);
@@ -1799,7 +1832,7 @@
                         </div>
 
                         <div class="gs-premio-ctrls">
-                            <button type="button" class="gs-btn-open-link" style="background:#06396b; border:2px solid rgba(255,255,255,0.6); border-radius:999px; padding:9px 18px; font-size:0.84rem;" onclick="window._gsFecharComemoracao()">
+                            <button type="button" class="gs-btn-open-link" style="background:#06396b; border:2px solid rgba(255,255,255,0.6); border-radius:999px; padding:9px 18px; font-size:0.84rem;" onclick="window._gsFecharComemoracao(true)">
                                 <i class="ph-bold ph-arrow-left"></i> Voltar para o sorteio
                             </button>
                         </div>
