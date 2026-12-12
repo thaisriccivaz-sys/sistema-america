@@ -50013,7 +50013,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                                 title="Clique para abrir os detalhes da Proposta Nº ${esc(cod)}"
                                 style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:3px 7px; border-radius:6px; font-size:0.7rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; transition:background 0.15s;"
                                 onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
-                                <i class="ph ph-file-text"></i> Propos. nº ${esc(cod)}
+                                <i class="ph ph-file-text"></i> Props. ${esc(cod)}
                             </button>
                             ${temAprovacaoVinc ? `
                                 <button type="button"
@@ -50021,7 +50021,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                                     title="Clique para abrir direto os detalhes da Aprovação${numAprvFmt ? ' Nº ' + esc(numAprvFmt) : ''}"
                                     style="background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:3px 7px; border-radius:6px; font-size:0.7rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; transition:background 0.15s;"
                                     onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'">
-                                    <i class="ph ph-seal-check"></i> ${numAprvFmt ? `Aprov. nº ${esc(numAprvFmt)}` : 'Aprov.'}
+                                    <i class="ph ph-seal-check"></i> ${numAprvFmt ? `Aprov. ${esc(numAprvFmt)}` : 'Aprov.'}
                                 </button>
                             ` : ''}
                         </div>

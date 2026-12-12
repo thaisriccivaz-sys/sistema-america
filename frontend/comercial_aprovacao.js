@@ -770,17 +770,17 @@
                 onmouseout="this.style.transform=''; this.style.boxShadow='0 2px 6px rgba(15,23,42,0.05)';">
 
                 <!-- Cabeçalho do Card -->
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; flex-wrap:nowrap; width:100%; min-width:0;">
-                    <div style="display:inline-flex; align-items:center; gap:4px; flex-wrap:nowrap; min-width:0; overflow:hidden;">
-                        <span style="background:#ea580c; color:#ffffff; font-weight:800; font-size:0.65rem; padding:2px 6px; border-radius:6px; display:inline-flex; align-items:center; gap:3px; white-space:nowrap; flex-shrink:0;">
-                            <i class="ph ph-seal-check"></i> Aprov. nº ${esc(numAprv)}
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:3px; flex-wrap:nowrap; width:100%; min-width:0;">
+                    <div style="display:inline-flex; align-items:center; gap:3px; flex-wrap:nowrap; min-width:0; overflow:hidden;">
+                        <span style="background:#ea580c; color:#ffffff; font-weight:800; font-size:0.63rem; padding:2px 5px; border-radius:5px; display:inline-flex; align-items:center; gap:2px; white-space:nowrap; flex-shrink:0;">
+                            <i class="ph ph-seal-check"></i> Aprov. ${esc(numAprv)}
                         </span>
                         ${propId ? `
                             <button type="button"
                                 onclick="event.stopPropagation(); if(typeof window.abrirPropostaDiretoId === 'function') window.abrirPropostaDiretoId(${propId});"
                                 title="Abrir Proposta Nº ${esc(propCod)}"
-                                style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:2px 6px; border-radius:5px; font-size:0.65rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:3px; white-space:nowrap; flex-shrink:0;">
-                                <i class="ph ph-file-text"></i> Propos. nº ${esc(propCod)}
+                                style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:2px 5px; border-radius:5px; font-size:0.63rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:2px; white-space:nowrap; flex-shrink:0;">
+                                <i class="ph ph-file-text"></i> Props. ${esc(propCod)}
                             </button>
                         ` : ''}
                     </div>
