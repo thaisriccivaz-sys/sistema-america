@@ -2590,6 +2590,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // ATENÇÃO AO HORÁRIO só auto-seleciona quando o usuário editar o horário manualmente
                 // (tratado no listener de 'change' nos campos rr-input-hora-inicio / rr-input-hora-fim)
             }
+            atualizarIconesCliente();
         }
         if (e.target.id === 'rr-chk-noturno') {
             const isChecked = e.target.checked;
@@ -2601,6 +2602,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (horaInicio) { horaInicio.value = '20:00'; horaInicio.style.background = '#fefce8'; }
                 if (horaFim)    { horaFim.value    = '23:00'; horaFim.style.background    = '#fefce8'; }
             }
+            atualizarIconesCliente();
         }
         // Auto-seleciona ATENÇÃO AO HORÁRIO apenas quando o usuário editar o horário após marcar Diurno
         if ((e.target.id === 'rr-input-hora-inicio' || e.target.id === 'rr-input-hora-fim')
@@ -2610,6 +2612,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 osState.acoes.add('ATENÇÃO AO HORÁRIO');
                 btnAH.style.background = '#0284c7';
                 btnAH.style.color = 'white';
+                atualizarIconesCliente();
                 mostrarToastAviso('⏰ ATENÇÃO AO HORÁRIO selecionado. Preencha as observações ao motorista.');
             }
         }
@@ -3189,6 +3192,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
                 
                 let payloadsParaEnviar = [];
+                atualizarIconesCliente();
                 const nomeBase = document.getElementById('rr-input-cliente')?.dataset?.nomeBase || document.getElementById('rr-input-cliente')?.value || '';
 
                 if (osState.loadedId) {
@@ -3423,12 +3427,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 osState.produtos.push({ id: Date.now(), desc: descLimpa, qtd });
                 document.getElementById('rr-prod-desc').value = '';
                 document.getElementById('rr-prod-qtd').value = '';
+                // Recalcula habilidades/ações automáticas (ex.: LEVAR CARRINHO) antes de atualizar UI e ícones
+                aplicarHabilidadesDoServico(false);
                 atualizarUI();
                 atualizarIconesCliente();
                 // Recalcula tempo e carga com a lista inteira
                 calcularTempo();
-                // Recalcula habilidades (preserva manuais ao adicionar produto)
-                aplicarHabilidadesDoServico(false);
                 // Atualiza badge tipo OS na tela
                 const badge = document.getElementById('rr-badge-tipo-os');
                 if (badge) badge.textContent = osState.tipoOs;
@@ -3451,10 +3455,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (btnRemProd) {
             const id = Number(btnRemProd.dataset.id);
             osState.produtos = osState.produtos.filter(p => p.id !== id);
+            aplicarHabilidadesDoServico(false); // recalcula habilidades mantendo manuais
             atualizarUI();
             atualizarIconesCliente();
             calcularTempo(); // recalcula ao remover
-            aplicarHabilidadesDoServico(false); // recalcula habilidades mantendo manuais
             return;
         }
 
@@ -3471,10 +3475,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (inputQtd) inputQtd.value = p.qtd;
                 // Remove da lista
                 osState.produtos = osState.produtos.filter(x => x.id !== id);
+                aplicarHabilidadesDoServico(false);
                 atualizarUI();
                 atualizarIconesCliente();
                 calcularTempo();
-                aplicarHabilidadesDoServico(false);
             }
             return;
         }
@@ -3653,7 +3657,7 @@ window.autoSelecionarPorObs = function() {
         { keys: ['troca', 'trocar'], acao: 'TROCA DE EQUIPAMENTO' },
         { keys: ['carrinho'],               acao: 'LEVAR CARRINHO' },
         { keys: ['extensora'],              acao: 'LEVAR EXTENSORA' },
-        { keys: ['apoio'],                  acao: 'APOIO DE SUCCÃO' },
+        { keys: ['apoio'],                  acao: 'APOIO DE SUCÇÃO' },
         { keys: ['epi'],                    acao: 'LEVAR EPI' },
         { keys: ['integração','integracao'], acao: 'INTEGRAÇÃO' },
         { keys: ['itinerante'],             acao: 'BANHEIRO ITINERANTE' },

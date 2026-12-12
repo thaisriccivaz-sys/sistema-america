@@ -18,21 +18,27 @@ const PIPELINE_VARS_CORES = {
     'LEVAR EXTENSORA':      { bg:'#f59e0b', text:'#fff', icon:'🌀' },
     'VAC':                  { bg:'#374151', text:'#fff', icon:'🏗️' },
     'CARRETINHA':           { bg:'#374151', text:'#fff', icon:'🔗' },
+    'UTILITARIO':           { bg:'#475569', text:'#fff', icon:'🛻' },
     'LEVAR EPI':            { bg:'#16a34a', text:'#fff', icon:'🦺' },
     'TROCA DE CABINE':      { bg:'#0284c7', text:'#fff', icon:'♻️' },
     'INTEGRACAO':           { bg:'#7c3aed', text:'#fff', icon:'👷' },
     'APOIO DE SUCCAO':      { bg:'#0891b2', text:'#fff', icon:'💧' },
     'TROCA DE EQUIPAMENTO': { bg:'#0284c7', text:'#fff', icon:'♻️' },
+    'BANHEIRO ITINERANTE':  { bg:'#0d9488', text:'#fff', icon:'🔛' },
+    'COMPRA':               { bg:'#7c2d12', text:'#fff', icon:'📦' },
 };
 
 const PIPELINE_EQ_ICONS = {
     'STD OBRA':'💙','STD EVENTO':'💜','LX OBRA':'🟦','LX EVENTO':'🟪',
-    'ELX OBRA':'🔵','ELX EVENTO':'🟣','PCD OBRA':'♿','PCD EVENTO':'🧑🏾‍🦽',
+    'ELX OBRA':'🔵','ELX EVENTO':'🟣','EXL OBRA':'🔵','EXL EVENTO':'🟣','SLX OBRA':'🔵','SLX EVENTO':'🟣',
+    'PCD OBRA':'♿','PCD EVENTO':'🧑🏾‍🦽',
     'CHUVEIRO OBRA':'🚿','CHUVEIRO EVENTO':'🚿','HIDRÁULICO OBRA':'🚽','HIDRÁULICO EVENTO':'🚽','HIDRAULICO OBRA':'🚽','HIDRAULICO EVENTO':'🚽',
-    'MICTORIO OBRA':'💦','MICTORIO EVENTO':'💦','PBII OBRA':'🧼','PBII EVENTO':'🧼',
+    'MICTORIO OBRA':'💦','MICTORIO EVENTO':'💦','MICTÓRIO OBRA':'💦','MICTÓRIO EVENTO':'💦',
+    'PBII OBRA':'🧼','PBII EVENTO':'🧼','PBIII OBRA':'🧼','PBIII EVENTO':'🧼',
+    'PIA II OBRA':'🧼','PIA II EVENTO':'🧼','PIA III OBRA':'🧼','PIA III EVENTO':'🧼',
     'GUARITA INDIVIDUAL OBRA':'⬜','GUARITA INDIVIDUAL EVENTO':'⬜',
     'GUARITA DUPLA OBRA':'⚪','GUARITA DUPLA EVENTO':'⚪',
-    'LIMPA FOSSA':'💧','VISITA TECNICA':'⚙️','CARRINHO':'🛞',
+    'LIMPA FOSSA':'💧','LIMPA FOSSA OBRA':'💧','LIMPA FOSSA EVENTO':'💧','VISITA TECNICA':'⚙️','CARRINHO':'🛞','CAIXA DAGUA':'🧊',
     'VISITA TECNICA OBRA':'⚙️','VISITA TECNICA EVENTO':'⚙️','VISITA TÉCNICA':'⚙️','VISITA TÉCNICA OBRA':'⚙️','VISITA TÉCNICA EVENTO':'⚙️',
 };
 
@@ -109,6 +115,113 @@ function _fixMojibake(s) {
     try { return decodeURIComponent(escape(s)); } catch(e) { return s; }
 }
 
+// Reconstrói dinamicamente os ícones do cliente no card do Pipeline (mesma regra da OS da Logística e Excel SimpliRoute)
+function pipelineFormatarClienteComIcones(os) {
+    const parseArr = (v) => {
+        if (Array.isArray(v)) return v;
+        if (typeof v === 'string' && v.trim()) {
+            try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; } catch (e) { return []; }
+        }
+        return [];
+    };
+    const norm = (s) => String(s || '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+    const rawCliente = _fixMojibake(os?.cliente || '').trim();
+    const varsArr  = parseArr(os?.variaveis).filter(v => typeof v === 'string' && v.trim());
+    const habsArr  = parseArr(os?.habilidades).filter(h => typeof h === 'string' && h.trim());
+    const prodsArr = parseArr(os?.produtos);
+    const ts       = norm(os?.tipo_servico || '');
+
+    // Preserva prefixos especiais já gravados no texto do cliente (ex.: 🌘 Noturno ou ♻️ Troca dividida em Entrega/Retirada)
+    const matchPrefix = rawCliente.match(/^[\u{1F000}-\u{1FFFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2B00}-\u{2BFF}\uFE0F\s\u26BD\u23D5\u25C6\u267B\u267F\u26AA\u26AB\u26FC🏗🎉⭕🔶💧💦⚙️📋🛒♦️♻️🔗❗⏰📞🌀🚨🦺👷🔛🌘💙💜🟦🟪🟣🔵♿🚿🚽🧼⬜⚪🛤🛞🧊🛻📦🔧]+/u);
+    const prefixExistente = matchPrefix ? matchPrefix[0] : '';
+
+    let nomeLimpo = rawCliente
+        .replace(/^[\u{1F000}-\u{1FFFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{2B00}-\u{2BFF}\uFE0F\s\u26BD\u23D5\u25C6\u267B\u267F\u26AA\u26AB\u26FC🏗🎉⭕🔶💧💦⚙️📋🛒♦️♻️🔗❗⏰📞🌀🚨🦺👷🔛🌘💙💜🟦🟪🟣🔵♿🚿🚽🧼⬜⚪🛤🛞🧊🛻📦🔧]+/gu, '')
+        .replace(/^[\ud83c\udf00-\ud83e\uddff\u2600-\u27bf\u{1F000}-\u{1FFFF}\u2b00-\u2bff\uFE0F\s]+/gu, '')
+        .trim();
+    if (!nomeLimpo) nomeLimpo = rawCliente || '—';
+
+    const icones = [];
+
+    // 1. Noturno / Troca pré-fixados
+    if (prefixExistente.includes('🌘') || varsArr.some(v => norm(v).includes('NOTURNO'))) {
+        icones.push('🌘');
+    }
+    if (prefixExistente.includes('♻') || ts.includes('TROCA')) {
+        icones.push('♻️');
+    }
+
+    // 2. Ícone do tipo de serviço (mesma regra de gerarPrefixoIcones em rota_redonda.js)
+    if (ts.includes('RETIRADA')) {
+        icones.push(ts.includes('PARCIAL') ? '🔶' : '⭕');
+    } else if (ts.includes('SUCCAO')) {
+        icones.push('💧');
+    } else if (ts.includes('LIMPA FOSSA')) {
+        icones.push('💦');
+    } else if (ts.includes('REPARO')) {
+        icones.push('🔧');
+    } else if (ts.includes('VISITA TECNICA')) {
+        icones.push('⚙️');
+    } else if (ts.includes('MANUTENCAO') && ts.includes('AVULSA')) {
+        icones.push('❗');
+    } else if (ts.includes('VAC')) {
+        icones.push('🏗️');
+    }
+
+    // 3. Ícones dos produtos (apenas em ENTREGA, igual à OS da Logística)
+    if (ts.includes('ENTREGA') && prodsArr.length) {
+        prodsArr.forEach(p => {
+            const desc = String(p?.desc || p?.produto || '').trim().toUpperCase();
+            if (!desc) return;
+            const ic = PIPELINE_EQ_ICONS[desc]
+                || PIPELINE_EQ_ICONS[desc.replace(/\b(ELX|SLX)\b/g, 'EXL')]
+                || PIPELINE_EQ_ICONS[desc.replace(/ EVENTO$/, ' OBRA')];
+            if (ic) icones.push(ic);
+        });
+    }
+
+    // 4. Ícones das ações/variáveis na ordem padrão dos botões da OS da Logística (ACOES_DICT)
+    const ORDEM_ACOES = [
+        ['LEVAR CARRINHO', '🛒'],
+        ['ATENCAO AO HORARIO', '⏰'],
+        ['TROCA DE EQUIPAMENTO', '♻️'],
+        ['TROCA DE CABINE', '♻️'],
+        ['LEVAR EXTENSORA', '🌀'],
+        ['APOIO DE SUCCAO', '💧'],
+        ['INFORMACOES IMPORTANTES', '🚨'],
+        ['CARRETINHA', '🔗'],
+        ['LEVAR EPI', '🦺'],
+        ['INTEGRACAO', '👷'],
+        ['BANHEIRO ITINERANTE', '🔛'],
+        ['COMPRA', '📦'],
+        ['AVULSO', '❗'],
+    ];
+    const varsNorm = varsArr.map(norm);
+    ORDEM_ACOES.forEach(([chave, ic]) => {
+        if (varsNorm.some(v => v.includes(chave))) icones.push(ic);
+    });
+    // Fallback para eventual variável customizada com emoji próprio
+    varsArr.forEach(v => {
+        const vN = norm(v);
+        if (vN.includes('NOTURNO') || ORDEM_ACOES.some(([k]) => vN.includes(k))) return;
+        for (const [key, style] of Object.entries(PIPELINE_VARS_CORES)) {
+            if (vN.includes(norm(key))) { icones.push(style.icon); return; }
+        }
+        const emojiMatch = v.trim().match(/^(\p{Emoji_Presentation}|\p{Extended_Pictographic})/u);
+        if (emojiMatch) icones.push(emojiMatch[0]);
+    });
+
+    // 5. Ícones das habilidades de atendimento (VAC, CARRETINHA, UTILITARIO)
+    const habsNorm = habsArr.map(norm);
+    if (habsNorm.some(h => h === 'VAC' || h.includes('VAC'))) icones.push('🏗️');
+    if (habsNorm.some(h => h.includes('CARRETINHA'))) icones.push('🔗');
+    if (habsNorm.some(h => h.includes('UTILITARIO'))) icones.push('🛻');
+
+    const unicos = [...new Set(icones.filter(Boolean))];
+    return unicos.length ? `${unicos.join('')} ${nomeLimpo}` : nomeLimpo;
+}
+
 function pipelineRenderCard(os) {
     // Corrigir encoding dos campos de texto exibidos no card
     const _cliente   = _fixMojibake(os.cliente   || '');
@@ -180,9 +293,8 @@ function pipelineRenderCard(os) {
 
     const obsHtml = obsMotoristaHtml + obsInternaHtml;
 
-    // 📦 compra interna ao lado do nome do cliente
-    const isCompra = vars.some(v => v.trim().toUpperCase().includes('COMPRA'));
-    const clienteLabel = `${isCompra ? '📦 ' : ''}${_cliente || '—'}`;
+    // Cliente com todos os ícones sincronizados (produtos, tipo de serviço, variáveis e habilidades)
+    const clienteLabel = pipelineFormatarClienteComIcones(os);
 
     return `
     <div class="pipe-card" data-os-id="${os.id}"
@@ -1842,7 +1954,7 @@ function _agendaRenderMiniCard(os, compact) {
     const f = _fixMojibake || (x=>x);
     const { bg, border, textColor, tContrato } = _agendaCorOS(os);
     const qtd = _agendaTotalEquipamentos(os);
-    const cliente = f(os.cliente || '—');
+    const cliente = pipelineFormatarClienteComIcones(os);
     const endereco = f(os.endereco || '');
     const ts = (os.tipo_servico || '').toLowerCase();
 
