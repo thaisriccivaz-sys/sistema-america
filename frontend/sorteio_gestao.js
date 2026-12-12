@@ -8,6 +8,7 @@
     let _gsAudioCtx = null;
     let _gsConfettiId = null;
     let _gsConfettiAtivo = false;
+    let _gsOcultarCapaLocal = false;
     let _gsEstado = {
         nomes_texto: '',
         participantes: [],
@@ -16,6 +17,8 @@
         sorteados: [],
         historico_ganhadores: [],
         rodada_atual: 1,
+        capa_ativa: true,
+        capa_presentes_url: '/assets/sorteio-capa-presentes.png',
         premio_atual_ordem: 0,
         proximo_premio_ordem: 1,
         premios_catalogo: [],
@@ -83,9 +86,11 @@
     }
 
     function _gsInjetarEstilos() {
-        if (document.getElementById('gs-sorteio-styles-v7')) return;
-        const oldSt = document.getElementById('gs-sorteio-styles-v4');
-        if (oldSt) oldSt.remove();
+        if (document.getElementById('gs-sorteio-styles-v8')) return;
+        ['gs-sorteio-styles-v4', 'gs-sorteio-styles-v7'].forEach(id => {
+            const oldSt = document.getElementById(id);
+            if (oldSt) oldSt.remove();
+        });
         if (!document.getElementById('gs-sorteio-fonts')) {
             const lk = document.createElement('link');
             lk.id = 'gs-sorteio-fonts';
@@ -94,7 +99,7 @@
             document.head.appendChild(lk);
         }
         const st = document.createElement('style');
-        st.id = 'gs-sorteio-styles-v7';
+        st.id = 'gs-sorteio-styles-v8';
         st.textContent = `
             .gs-top-bar {
                 display: flex;
@@ -760,6 +765,106 @@
                 text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
             }
 
+            /* Overlay interno Responsivo da Capa do Sorteio (SORTEIO PRÊMIOS + Confetes + Iniciar sorteio) */
+            .gs-capa-overlay {
+                position: absolute;
+                inset: 0;
+                z-index: 38;
+                background: #022e5d;
+                display: none;
+                flex-direction: column;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 clamp(24px, 7.5%, 120px) 14px;
+                overflow: hidden;
+            }
+            .gs-capa-overlay.visible {
+                display: flex;
+            }
+            .gs-headline-capa-sorteio {
+                font-family: 'Montserrat', 'Fredoka', sans-serif;
+                font-style: italic;
+                font-weight: 900;
+                font-size: clamp(1.35rem, 3.1cqw, 2.8rem);
+                line-height: 0.96;
+                color: #ffffff;
+                transform: rotate(-1.6deg);
+                text-shadow: 0 3px 0 #032244, 0 6px 14px rgba(0, 0, 0, 0.4);
+            }
+            .gs-headline-capa-premios {
+                font-family: 'Fredoka', 'Montserrat', sans-serif;
+                font-weight: 700;
+                font-size: clamp(2.05rem, 4.9cqw, 4.35rem);
+                line-height: 0.92;
+                color: #fbbf24;
+                transform: rotate(-1.6deg);
+                text-shadow: 0 4px 0 #032244, 0 7px 18px rgba(0, 0, 0, 0.42);
+            }
+            .gs-capa-presentes-zone {
+                flex: 1;
+                min-height: 0;
+                width: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                z-index: 12;
+            }
+            .gs-capa-presentes-img {
+                display: block;
+                height: 100%;
+                max-height: min(42vh, 305px);
+                width: auto;
+                max-width: 82%;
+                object-fit: contain;
+                pointer-events: none;
+                filter: drop-shadow(0 12px 24px rgba(1, 14, 32, 0.45));
+            }
+            .gs-btn-iniciar-capa {
+                padding: 12px 34px;
+                border-radius: 999px;
+                border: 3px solid #fde047;
+                background: linear-gradient(180deg, #e11d48 0%, #be123c 55%, #9f1239 100%);
+                color: #ffffff;
+                font-family: 'Montserrat', 'Inter', sans-serif;
+                font-weight: 900;
+                font-size: clamp(0.96rem, 1.45cqw, 1.32rem);
+                letter-spacing: 0.03em;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                gap: 10px;
+                cursor: pointer;
+                box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48), 0 0 22px rgba(251, 191, 36, 0.42);
+                transition: transform 0.16s ease, filter 0.2s ease;
+                text-transform: none;
+            }
+            .gs-btn-iniciar-capa:hover {
+                transform: translateY(-2px) scale(1.03);
+                filter: brightness(1.08);
+            }
+            .gs-capa-edit-pill {
+                position: absolute;
+                top: 12px;
+                right: 14px;
+                z-index: 48;
+                background: rgba(4, 35, 68, 0.78);
+                color: #ffffff;
+                border: 1px solid rgba(255, 255, 255, 0.45);
+                border-radius: 999px;
+                padding: 6px 13px;
+                font-size: 0.78rem;
+                font-weight: 700;
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+                backdrop-filter: blur(5px);
+                text-transform: none;
+            }
+            .gs-capa-edit-pill:hover {
+                background: rgba(4, 35, 68, 0.95);
+            }
+
             /* Overlay interno Responsivo do Prêmio Ganho */
             .gs-premio-overlay {
                 position: absolute;
@@ -925,12 +1030,56 @@
             premioInfo.innerHTML = `<i class="ph-fill ph-gift"></i> Próximo: ${proxObj.ordem}º Prêmio (${_gsEsc(proxObj.nome)})`;
         }
         if (btnResetTudo) {
-            btnResetTudo.style.display = (qtdSort > 0 || ordAtual > 0) ? 'inline-flex' : 'none';
+            btnResetTudo.style.display = 'inline-flex';
         }
         if (btnResortear && !_gsSpinning) {
             btnResortear.disabled = !(ordAtual >= 1);
         }
         _gsRenderizarHistoricoGanhadores();
+        _gsSincronizarOverlayCapa();
+    }
+
+    function _gsSincronizarOverlayCapa() {
+        const capaEl = document.getElementById('gs-capa-overlay');
+        const premioEl = document.getElementById('gs-premio-overlay');
+        const capaImg = document.getElementById('gs-capa-presentes-img');
+        if (!capaEl || _gsSpinning) return;
+
+        if (_gsEstado.capa_presentes_url && capaImg && capaImg.dataset.srcLoaded !== _gsEstado.capa_presentes_url) {
+            capaImg.dataset.srcLoaded = _gsEstado.capa_presentes_url;
+            capaImg.onerror = () => { capaImg.src = '/assets/sorteio-capa-presentes.png'; };
+            capaImg.src = _gsEstado.capa_presentes_url;
+        }
+
+        const premioVisivel = premioEl && premioEl.classList.contains('visible');
+        const deveMostrarCapa = Boolean(_gsEstado.capa_ativa) && !_gsOcultarCapaLocal;
+
+        if (deveMostrarCapa) {
+            if (premioVisivel) premioEl.classList.remove('visible');
+            if (!capaEl.classList.contains('visible')) {
+                capaEl.classList.add('visible');
+            }
+            if (!_gsConfettiAtivo) {
+                setTimeout(() => {
+                    if (capaEl.classList.contains('visible') && !_gsConfettiAtivo) {
+                        _gsIniciarConfetesContinuos();
+                    }
+                }, 40);
+            }
+        } else {
+            if (capaEl.classList.contains('visible')) {
+                capaEl.classList.remove('visible');
+                if (!premioVisivel) {
+                    _gsConfettiAtivo = false;
+                    cancelAnimationFrame(_gsConfettiId);
+                    const canvas = document.getElementById('gs-confetti-canvas');
+                    if (canvas) {
+                        const ctx = canvas.getContext('2d');
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    }
+                }
+            }
+        }
     }
 
     async function _gsSalvarConfigAgora(extraPayload) {
@@ -1038,17 +1187,44 @@
     };
 
     window._gsReiniciarCicloCompleto = async function () {
-        await _gsSalvarConfigAgora({ reiniciar_sorteados: true, reiniciar_premios: true });
+        _gsOcultarCapaLocal = false;
+        window._gsFecharComemoracao();
+        await _gsSalvarConfigAgora({ reiniciar_sorteados: true, reiniciar_premios: true, capa_ativa: true });
+        _gsSincronizarOverlayCapa();
         if (typeof Swal !== 'undefined') {
             Swal.fire({
                 toast: true,
                 position: 'top-end',
                 icon: 'success',
-                title: 'Novo sorteio iniciado: fila voltou ao 1º prêmio e o histórico anterior foi mantido!',
+                title: 'Novo sorteio preparado na tela de capa (histórico anterior mantido)!',
                 showConfirmButton: false,
                 timer: 3000
             });
         }
+    };
+
+    window._gsIniciarSorteioDaCapa = async function () {
+        _gsOcultarCapaLocal = false;
+        _gsEstado.capa_ativa = false;
+        _gsSincronizarOverlayCapa();
+        _gsTocarTick(660, 0.08, 0.08);
+        const apiBase = (typeof API_URL !== 'undefined' && API_URL) ? API_URL : '/api';
+        try {
+            const r = await fetch(`${apiBase}/public/sorteio/iniciar`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const res = await r.json();
+            if (r.ok && res && res.estado) {
+                _gsEstado = res.estado;
+                _gsAtualizarContadoresLocais();
+            }
+        } catch (_) {}
+    };
+
+    window._gsEditarListaComCapaNoLink = function () {
+        _gsOcultarCapaLocal = true;
+        _gsSincronizarOverlayCapa();
     };
 
     window._gsCopiarHistoricoGanhadores = async function () {
@@ -1198,15 +1374,18 @@
     }
 
     window._gsFecharComemoracao = function () {
-        _gsConfettiAtivo = false;
-        cancelAnimationFrame(_gsConfettiId);
-        const canvas = document.getElementById('gs-confetti-canvas');
-        if (canvas) {
-            const ctx = canvas.getContext('2d');
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-        }
         const el = document.getElementById('gs-premio-overlay');
         if (el) el.classList.remove('visible');
+        const capaEl = document.getElementById('gs-capa-overlay');
+        if (!capaEl || !capaEl.classList.contains('visible')) {
+            _gsConfettiAtivo = false;
+            cancelAnimationFrame(_gsConfettiId);
+            const canvas = document.getElementById('gs-confetti-canvas');
+            if (canvas) {
+                const ctx = canvas.getContext('2d');
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }
+        }
     };
 
     window._gsRealizarSorteioInterno = async function (repetirPremio = false) {
@@ -1347,7 +1526,7 @@
                             <i class="ph-fill ph-gift"></i> Próximo: 1º Prêmio (Liquidificador)
                         </span>
                         <span id="gs-sorteados-count" style="font-size:0.82rem; font-weight:600; color:#475569;">Já sorteados na rodada: 0</span>
-                        <button type="button" class="gs-btn-sec" id="gs-btn-reset-tudo" style="display:none;" onclick="window._gsReiniciarCicloCompleto()" title="Zera quem já saiu na rodada (todos voltam para a roleta) e volta para o 1º prêmio">
+                        <button type="button" class="gs-btn-sec" id="gs-btn-reset-tudo" onclick="window._gsReiniciarCicloCompleto()" title="Exibe a capa com confetes, zera quem saiu na rodada atual e volta para o 1º prêmio mantendo o histórico anterior">
                             <i class="ph ph-arrow-counter-clockwise"></i> Iniciar novo sorteio
                         </button>
                         <span id="gs-save-status" style="font-size:0.82rem; font-weight:700; color:#16a34a;">Sincronizado ✓</span>
@@ -1521,6 +1700,50 @@
                         <div class="gs-footer-party">FESTA DE FIM DE ANO – AMÉRICA RENTAL</div>
                     </div>
 
+                    <!-- Overlay interno Responsivo da Capa do Sorteio (SORTEIO PRÊMIOS + Confetes + Botão Iniciar sorteio) -->
+                    <div class="gs-capa-overlay" id="gs-capa-overlay">
+                        <img class="gs-frame-left" id="gs-capa-frame-left" src="/assets/sorteio-frame-left.png" alt="">
+                        <img class="gs-frame-right" id="gs-capa-frame-right" src="/assets/sorteio-frame-right.png" alt="">
+
+                        <button type="button" class="gs-capa-edit-pill" onclick="window._gsEditarListaComCapaNoLink()" title="Editar participantes/configurações aqui mantendo a capa aberta no link público">
+                            <i class="ph ph-gear-six"></i> Configurar lista / histórico
+                        </button>
+
+                        <div class="gs-top-brand-zone">
+                            <div class="gs-cream-logo-tab">
+                                <img src="/assets/sorteio-logo-america-v4.png" alt="América Rental desde 1999">
+                            </div>
+                            <div class="gs-headline-wrap">
+                                <div class="gs-headline-capa-sorteio">SORTEIO</div>
+                                <div class="gs-headline-row">
+                                    <svg width="40" height="40" viewBox="0 0 56 56" fill="none">
+                                        <path d="M46 14L14 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                        <path d="M44 28L6 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                        <path d="M46 42L14 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                    </svg>
+                                    <div class="gs-headline-capa-premios">PRÊMIOS</div>
+                                    <svg width="40" height="40" viewBox="0 0 56 56" fill="none">
+                                        <path d="M10 14L42 4" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                        <path d="M12 28L50 28" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                        <path d="M10 42L42 52" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round"/>
+                                    </svg>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="gs-capa-presentes-zone">
+                            <img class="gs-capa-presentes-img" id="gs-capa-presentes-img" src="/assets/sorteio-capa-presentes.png" alt="Sorteio de Prêmios">
+                        </div>
+
+                        <div class="gs-bottom-zone" style="gap:8px;">
+                            <button type="button" class="gs-btn-iniciar-capa" onclick="window._gsIniciarSorteioDaCapa()">
+                                <span class="gs-play-tri"></span>
+                                <span>Iniciar sorteio</span>
+                            </button>
+                            <div class="gs-footer-party" style="margin-top:2px;">FESTA DE FIM DE ANO – AMÉRICA RENTAL</div>
+                        </div>
+                    </div>
+
                     <!-- Overlay interno Responsivo do Prêmio Ganho + Botão único Voltar para o sorteio -->
                     <div class="gs-premio-overlay" id="gs-premio-overlay">
                         <img class="gs-frame-left" id="gs-premio-frame-left" src="/assets/sorteio-frame-left.png" alt="">
@@ -1606,13 +1829,13 @@
                 if (titleEl) titleEl.textContent = (est.quantidade_ganhadores || 1) > 1 ? 'GANHADORES(AS)' : 'GANHADOR(A)';
 
                 if (est.frame_left_url) {
-                    ['gs-main-frame-left', 'gs-premio-frame-left'].forEach(id => {
+                    ['gs-main-frame-left', 'gs-premio-frame-left', 'gs-capa-frame-left'].forEach(id => {
                         const el = document.getElementById(id);
                         if (el) { el.onerror = () => { el.src = '/assets/sorteio-frame-left.png'; }; el.src = est.frame_left_url; }
                     });
                 }
                 if (est.frame_right_url) {
-                    ['gs-main-frame-right', 'gs-premio-frame-right'].forEach(id => {
+                    ['gs-main-frame-right', 'gs-premio-frame-right', 'gs-capa-frame-right'].forEach(id => {
                         const el = document.getElementById(id);
                         if (el) { el.onerror = () => { el.src = '/assets/sorteio-frame-right.png'; }; el.src = est.frame_right_url; }
                     });
@@ -1636,7 +1859,8 @@
                     const histNovLen = Array.isArray(estNovo.historico_ganhadores) ? estNovo.historico_ganhadores.length : 0;
                     const sortAntLen = Array.isArray(_gsEstado.sorteados) ? _gsEstado.sorteados.length : 0;
                     const sortNovLen = Array.isArray(estNovo.sorteados) ? estNovo.sorteados.length : 0;
-                    if (histNovLen !== histAntLen || sortNovLen !== sortAntLen || estNovo.premio_atual_ordem !== _gsEstado.premio_atual_ordem) {
+                    if (histNovLen !== histAntLen || sortNovLen !== sortAntLen || estNovo.premio_atual_ordem !== _gsEstado.premio_atual_ordem || Boolean(estNovo.capa_ativa) !== Boolean(_gsEstado.capa_ativa)) {
+                        if (!estNovo.capa_ativa) _gsOcultarCapaLocal = false;
                         _gsEstado = estNovo;
                         _gsAtualizarContadoresLocais();
                     }

@@ -72717,6 +72717,7 @@ const PREMIOS_SORTEIO_CATALOGO = [
 const SORTEIO_FRAME_LEFT_R2_KEY = 'Sorteio/Assets/v4/sorteio-frame-left.png';
 const SORTEIO_FRAME_RIGHT_R2_KEY = 'Sorteio/Assets/v4/sorteio-frame-right.png';
 const SORTEIO_LOGO_R2_KEY = 'Sorteio/Assets/v4/sorteio-logo-america-v4.png';
+const SORTEIO_CAPA_PRESENTES_R2_KEY = 'Sorteio/Assets/v7/sorteio-capa-presentes.png';
 
 db.serialize(() => {
     db.run(`CREATE TABLE IF NOT EXISTS sorteio_config (
@@ -72736,26 +72737,30 @@ db.serialize(() => {
     db.run(`ALTER TABLE sorteio_config ADD COLUMN premios_r2_json TEXT DEFAULT '{}'`, () => {});
     db.run(`ALTER TABLE sorteio_config ADD COLUMN historico_ganhadores_json TEXT DEFAULT '[]'`, () => {});
     db.run(`ALTER TABLE sorteio_config ADD COLUMN rodada_atual INTEGER DEFAULT 1`, () => {});
+    db.run(`ALTER TABLE sorteio_config ADD COLUMN capa_ativa INTEGER DEFAULT 1`, () => {});
     db.run(`INSERT OR IGNORE INTO sorteio_config (id, nomes_texto, quantidade_ganhadores, nao_repetir, sorteados_json, ultimo_ganhador_json, premio_atual_ordem, premios_r2_json)
             VALUES (1, '', 1, 1, '[]', '[]', 0, '{}')`, [], () => {
-        // Sincronização de assets v7 (Smart TV + 12 prêmios) sem apagar histórico de ganhadores
-        db.get('SELECT id, bg_r2_key, premios_r2_json FROM sorteio_config WHERE id = 1', [], async (errBg, rowBg) => {
+        // Sincronização de assets v8 (Capa Sorteio Prêmios + Smart TV + 12 prêmios) sem apagar histórico de ganhadores
+        db.get('SELECT id, bg_r2_key, premio_atual_ordem, premios_r2_json FROM sorteio_config WHERE id = 1', [], async (errBg, rowBg) => {
             if (errBg || !rowBg) return;
             let mapPremios = {};
             try { mapPremios = JSON.parse(rowBg.premios_r2_json || '{}') || {}; } catch (_) { mapPremios = {}; }
 
-            if (mapPremios._schema_v !== 'v7') {
+            if (mapPremios._schema_v !== 'v8') {
                 mapPremios = {
-                    _schema_v: 'v7',
+                    _schema_v: 'v8',
                     _frame_left: mapPremios._frame_left,
                     _frame_right: mapPremios._frame_right,
-                    _logo_v4: mapPremios._logo_v4
+                    _logo_v4: mapPremios._logo_v4,
+                    _capa_presentes: mapPremios._capa_presentes
                 };
+                const ativarCapaInicial = (parseInt(rowBg.premio_atual_ordem, 10) || 0) === 0 ? 1 : 0;
                 db.run(
                     `UPDATE sorteio_config
-                     SET premios_r2_json = ?
+                     SET premios_r2_json = ?,
+                         capa_ativa = CASE WHEN premio_atual_ordem = 0 THEN ? ELSE capa_ativa END
                      WHERE id = 1`,
-                    [JSON.stringify(mapPremios)]
+                    [JSON.stringify(mapPremios), ativarCapaInicial]
                 );
             }
 
@@ -72765,7 +72770,8 @@ db.serialize(() => {
                     const extraAssets = [
                         { key: SORTEIO_FRAME_LEFT_R2_KEY, file: 'sorteio-frame-left.png', mapField: '_frame_left' },
                         { key: SORTEIO_FRAME_RIGHT_R2_KEY, file: 'sorteio-frame-right.png', mapField: '_frame_right' },
-                        { key: SORTEIO_LOGO_R2_KEY, file: 'sorteio-logo-america-v4.png', mapField: '_logo_v4' }
+                        { key: SORTEIO_LOGO_R2_KEY, file: 'sorteio-logo-america-v4.png', mapField: '_logo_v4' },
+                        { key: SORTEIO_CAPA_PRESENTES_R2_KEY, file: 'sorteio-capa-presentes.png', mapField: '_capa_presentes' }
                     ];
                     let mudouR2 = false;
                     for (const ea of extraAssets) {
@@ -72897,6 +72903,7 @@ function montarPayloadEstadoSorteio(row) {
 
     let frameLeftUrl = '/assets/sorteio-frame-left.png';
     let frameRightUrl = '/assets/sorteio-frame-right.png';
+    let capaPresentesUrl = '/assets/sorteio-capa-presentes.png';
     if (mapPremiosR2._frame_left === SORTEIO_FRAME_LEFT_R2_KEY) {
         frameLeftUrl = process.env.R2_PUBLIC_URL
             ? `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${SORTEIO_FRAME_LEFT_R2_KEY}`
@@ -72907,7 +72914,13 @@ function montarPayloadEstadoSorteio(row) {
             ? `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${SORTEIO_FRAME_RIGHT_R2_KEY}`
             : '/api/public/sorteio/frame/right';
     }
+    if (mapPremiosR2._capa_presentes === SORTEIO_CAPA_PRESENTES_R2_KEY) {
+        capaPresentesUrl = process.env.R2_PUBLIC_URL
+            ? `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${SORTEIO_CAPA_PRESENTES_R2_KEY}`
+            : '/api/public/sorteio/capa-img';
+    }
 
+    const capaAtiva = (r.capa_ativa === 0 || r.capa_ativa === '0' || r.capa_ativa === false) ? false : true;
     const catalogoPremios = PREMIOS_SORTEIO_CATALOGO.map(p => resolverInfoPremioSorteio(p.ordem, mapPremiosR2));
 
     return {
@@ -72928,6 +72941,8 @@ function montarPayloadEstadoSorteio(row) {
         premios_catalogo: catalogoPremios,
         historico_ganhadores: historicoGanhadores,
         rodada_atual: rodadaAtual,
+        capa_ativa: capaAtiva,
+        capa_presentes_url: capaPresentesUrl,
         frame_left_url: frameLeftUrl,
         frame_right_url: frameRightUrl,
         updated_at: r.updated_at || null
@@ -72972,6 +72987,36 @@ app.get('/api/public/sorteio/premio-img/:ordem', async (req, res) => {
     });
 });
 
+app.get('/api/public/sorteio/capa-img', async (req, res) => {
+    db.get('SELECT premios_r2_json FROM sorteio_config WHERE id = 1', [], async (err, row) => {
+        try {
+            const r2Sorteio = require('./utils/r2');
+            const map = row && row.premios_r2_json ? JSON.parse(row.premios_r2_json) : {};
+            if (!err && map._capa_presentes === SORTEIO_CAPA_PRESENTES_R2_KEY && r2Sorteio.isReady()) {
+                const { stream, contentType } = await r2Sorteio.downloadStreamFromR2(SORTEIO_CAPA_PRESENTES_R2_KEY);
+                res.setHeader('Content-Type', contentType || 'image/png');
+                res.setHeader('Cache-Control', 'public, max-age=86400');
+                return stream.pipe(res);
+            }
+        } catch (_) {}
+        return res.sendFile(path.join(__dirname, '../frontend/assets', 'sorteio-capa-presentes.png'));
+    });
+});
+
+app.post('/api/public/sorteio/iniciar', (req, res) => {
+    db.run(
+        `UPDATE sorteio_config SET capa_ativa = 0, updated_at = CURRENT_TIMESTAMP WHERE id = 1`,
+        [],
+        function (errUp) {
+            if (errUp) return res.status(500).json({ error: errUp.message });
+            db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err2, rowNovo) => {
+                if (err2) return res.status(500).json({ error: err2.message });
+                res.json({ ok: true, estado: montarPayloadEstadoSorteio(rowNovo) });
+            });
+        }
+    );
+});
+
 app.get('/api/public/sorteio/estado', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err, row) => {
@@ -73001,6 +73046,9 @@ app.put('/api/gestao/sorteio/config', authenticateToken, (req, res) => {
         let premioAtualOrdem = body.premio_atual_ordem !== undefined
             ? Math.max(0, Math.min(PREMIOS_SORTEIO_CATALOGO.length, parseInt(body.premio_atual_ordem, 10) || 0))
             : Math.max(0, Math.min(PREMIOS_SORTEIO_CATALOGO.length, parseInt(row.premio_atual_ordem, 10) || 0));
+        let capaAtiva = body.capa_ativa !== undefined
+            ? (body.capa_ativa ? 1 : 0)
+            : (row.capa_ativa === 0 ? 0 : 1);
 
         let sorteados = [];
         let ultimoGanhador = [];
@@ -73024,14 +73072,16 @@ app.put('/api/gestao/sorteio/config', authenticateToken, (req, res) => {
             premioAtualOrdem = 0;
             if (tinhaAndamentoNaRodada && historicoGanhadores.length > 0) rodadaAtual += 1;
         } else if (body.reiniciar_sorteados) {
-            // Iniciar novo sorteio: zera a roleta atual e volta para o 1º prêmio, PRESERVANDO todo o histórico anterior de ganhadores
+            // Iniciar novo sorteio: zera a roleta atual, volta para o 1º prêmio, ativa a Capa com confetes e PRESERVA o histórico anterior
             if (tinhaAndamentoNaRodada && historicoGanhadores.length > 0) rodadaAtual += 1;
             sorteados = [];
             ultimoGanhador = [];
             if (body.reiniciar_premios) premioAtualOrdem = 0;
+            if (body.capa_ativa === undefined) capaAtiva = 1;
         } else if (body.reiniciar_premios) {
             if (tinhaAndamentoNaRodada && historicoGanhadores.length > 0) rodadaAtual += 1;
             premioAtualOrdem = 0;
+            if (body.capa_ativa === undefined) capaAtiva = 1;
         } else if (body.nomes_texto !== undefined) {
             const parts = parseParticipantesSorteio(nomesTexto);
             if (parts.length === 0) {
@@ -73070,10 +73120,11 @@ app.put('/api/gestao/sorteio/config', authenticateToken, (req, res) => {
                  premio_atual_ordem = ?,
                  historico_ganhadores_json = ?,
                  rodada_atual = ?,
+                 capa_ativa = ?,
                  updated_at = CURRENT_TIMESTAMP,
                  updated_by = ?
              WHERE id = 1`,
-            [nomesTexto, qtd, naoRepetir, sorteadosJson, ultimoJson, premioAtualOrdem, historicoJson, rodadaAtual, usr],
+            [nomesTexto, qtd, naoRepetir, sorteadosJson, ultimoJson, premioAtualOrdem, historicoJson, rodadaAtual, capaAtiva, usr],
             function (errUp) {
                 if (errUp) return res.status(500).json({ error: errUp.message });
                 db.get('SELECT * FROM sorteio_config WHERE id = 1', [], (err2, rowNovo) => {
@@ -73192,6 +73243,7 @@ app.post('/api/public/sorteio/realizar', (req, res) => {
                  premio_atual_ordem = ?,
                  historico_ganhadores_json = ?,
                  rodada_atual = ?,
+                 capa_ativa = 0,
                  updated_at = CURRENT_TIMESTAMP
              WHERE id = 1`,
             [JSON.stringify(novosSorteados), JSON.stringify(ganhadores), novaOrdemPremio, JSON.stringify(novoHistorico), novaRodada],
