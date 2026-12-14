@@ -50689,21 +50689,35 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
             );
             const resTipo = String(p.aprov_entrega_resultado || '').trim().toLowerCase();
             const ehSolicMaisInfo = resTipo === 'solicitar_mais_informacoes';
+            const manutStBarra = String(p.aprov_entrega_manut_status || '').trim().toLowerCase();
+            const qtdManutAprvBarra = Number(p.aprov_entrega_qtd_manut_aprovada || 0);
+            const diasManutAprvBarra = String(p.aprov_entrega_dias_manut_aprovados || '').trim();
+            const dataJaAceitaBarra = Number(p.aprov_entrega_data_aceita || 0) === 1;
+            const temRestricaoManutBarra = manutStBarra === 'outra_quantidade' && qtdManutAprvBarra > 0;
+            const sufixoManutBadgeBarra = temRestricaoManutBarra
+              ? ` · 🔧 MANUT. ${qtdManutAprvBarra}X/SEM${diasManutAprvBarra ? ' (' + diasManutAprvBarra.toUpperCase() + ')' : ''}`
+              : '';
+            const sufixoManutDetBarra = temRestricaoManutBarra
+              ? ` · 🔧 Manutenção disponível: ${qtdManutAprvBarra}x/sem${diasManutAprvBarra ? ' (' + diasManutAprvBarra + ')' : ''}`
+              : '';
             let badgeRet = '💬 RETORNO DA APROVAÇÃO DE ENTREGA';
             let detalheRet = 'Verifique a resposta da entrega para encerrar ou responder';
-            if (resTipo === 'sim_data_proposta') {
-              badgeRet = '✅ ENTREGA APROVADA NA DATA DA PROPOSTA';
-              detalheRet = '✅ Possível entregar na data da proposta — confirme retorno';
+            if (temRestricaoManutBarra && dataJaAceitaBarra && Number(p.aprov_entrega_liberada || 0) !== 1) {
+              badgeRet = `🔧 AJUSTAR MANUTENÇÃO NA PROPOSTA (${qtdManutAprvBarra}X/SEM${diasManutAprvBarra ? ' · ' + diasManutAprvBarra.toUpperCase() : ''})`;
+              detalheRet = `📅 Data aprovada · Altere o equipamento na proposta para ${qtdManutAprvBarra}x/sem${diasManutAprvBarra ? ' (' + diasManutAprvBarra + ')' : ''}`;
+            } else if (resTipo === 'sim_data_proposta') {
+              badgeRet = `✅ ENTREGA APROVADA NA DATA DA PROPOSTA${sufixoManutBadgeBarra}`;
+              detalheRet = `✅ Possível entregar na data da proposta${temRestricaoManutBarra ? sufixoManutDetBarra : ' — confirme retorno'}`;
             } else if (resTipo === 'nao_outra_data') {
               const datasSugLista = parseDatasSugeridasAprovEntrega(p.aprov_entrega_datas_sugeridas_json, p.aprov_entrega_data_sugerida);
               const datasBr = datasSugLista.map(fmtIsoBr).filter(Boolean);
               const dtSugJoin = datasBr.length ? datasBr.join(', ') : fmtIsoBr(p.aprov_entrega_data_sugerida);
-              badgeRet = datasBr.length > 1
+              badgeRet = (datasBr.length > 1
                 ? `📅 NOVAS DATAS DE ENTREGA SUGERIDAS (${dtSugJoin})`
-                : `📅 NOVA DATA DE ENTREGA SUGERIDA (${dtSugJoin})`;
-              detalheRet = datasBr.length > 1
+                : `📅 NOVA DATA DE ENTREGA SUGERIDA (${dtSugJoin})`) + sufixoManutBadgeBarra;
+              detalheRet = (datasBr.length > 1
                 ? `📅 Não disponível na data original — opções: ${dtSugJoin}`
-                : `📅 Não disponível na data original — nova data: ${dtSugJoin}`;
+                : `📅 Não disponível na data original — nova data: ${dtSugJoin}`) + sufixoManutDetBarra;
             } else if (resTipo === 'regiao_apenas_hidraulicos') {
               badgeRet = '⚠️ REGIÃO ATENDIDA APENAS COM HIDRÁULICOS';
               detalheRet = '⚠️ Não atendemos a região com químicos, apenas hidráulicos';
@@ -53259,6 +53273,11 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
             p.aprov_entrega_adiado_ate_ms AS prop_aprov_entrega_adiado_ate_ms,
             p.aprov_entrega_enviado_cliente_em AS prop_aprov_entrega_enviado_cliente_em,
             p.aprov_entrega_aprovador_nome AS prop_aprov_entrega_aprovador_nome,
+            p.aprov_entrega_manut_status AS prop_aprov_entrega_manut_status,
+            p.aprov_entrega_qtd_manut_solicitada AS prop_aprov_entrega_qtd_manut_solicitada,
+            p.aprov_entrega_qtd_manut_aprovada AS prop_aprov_entrega_qtd_manut_aprovada,
+            p.aprov_entrega_dias_manut_aprovados AS prop_aprov_entrega_dias_manut_aprovados,
+            p.aprov_entrega_data_aceita AS prop_aprov_entrega_data_aceita,
             p.contrato AS prop_contrato_real,
             p.fase_negociacao AS prop_fase_real,
             p.tipo AS prop_tipo_real
@@ -54820,10 +54839,22 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       isAgoraAprovada &&
       !['APROVADA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper)
     );
-    if (isNovaAprovacaoTelaPropostasPlural && Number(oldRow.aprov_entrega_liberada || 0) !== 1) {
-      return res.status(400).json({
-        error: 'Para aprovar pela tela Propostas é obrigatório ter uma Aprovação de Entrega liberada (enviada automaticamente ao enviar a proposta ao cliente).'
-      });
+    if (isNovaAprovacaoTelaPropostasPlural) {
+      const checkManutAprovPut = typeof propostaObraExcedeManutAprovadaServer === 'function'
+        ? propostaObraExcedeManutAprovadaServer(oldRow, d.itens !== undefined ? d.itens : oldRow.itens, d.tipo || oldRow.tipo)
+        : { excede: false };
+      if (checkManutAprovPut.excede) {
+        const diasTxtMsg = checkManutAprovPut.dias_aprovados ? ` (dias disponíveis: ${checkManutAprovPut.dias_aprovados})` : '';
+        return res.status(400).json({
+          error: `A aprovação de entrega liberou no máximo ${checkManutAprovPut.qtd_aprovada}x de manutenção por semana${diasTxtMsg}, mas a proposta possui equipamento com ${checkManutAprovPut.max_atual}x por semana. Altere o produto na proposta para ${checkManutAprovPut.qtd_aprovada}x e salve antes de aprovar.`
+        });
+      }
+      const dataJaAceitaEPronta = Number(oldRow.aprov_entrega_data_aceita || 0) === 1 && !checkManutAprovPut.excede;
+      if (Number(oldRow.aprov_entrega_liberada || 0) !== 1 && !dataJaAceitaEPronta) {
+        return res.status(400).json({
+          error: 'Para aprovar pela tela Propostas é obrigatório ter uma Aprovação de Entrega liberada (enviada automaticamente ao enviar a proposta ao cliente).'
+        });
+      }
     }
     const isReaprovacaoContrato = !ehOrigemPropostasPlural && !d.modo_contrato && !ehFluxoAssinafyPut && reqFaseAfterCheck === 'APROVADA' && oldFaseUpper !== 'APROVADA';
     const isAprovacaoManualAditivo = Boolean(ehAditivoPut && !d.modo_contrato && (reqFaseAfterCheck === 'PROPOSTA ASSINADA' || reqFaseAfterCheck === 'APROVADA') && !['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper));
@@ -55358,8 +55389,8 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           );
         }
         if (isNovaAprovacaoTelaPropostasPlural) {
-          if (String(oldRow.aprov_entrega_status || '').trim().toLowerCase() === 'aguardando_solicitante' && Number(oldRow.aprov_entrega_liberada || 0) === 1) {
-            db.run("UPDATE propostas SET aprov_entrega_status = 'encerrada_aprovada', aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
+          if (String(oldRow.aprov_entrega_status || '').trim().toLowerCase() === 'aguardando_solicitante' || Number(oldRow.aprov_entrega_liberada || 0) !== 1) {
+            db.run("UPDATE propostas SET aprov_entrega_status = 'encerrada_aprovada', aprov_entrega_liberada = 1, aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
               if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
                 sincronizarAprovacaoComercialDaProposta(proposalId, {
                   usuario: nomeAutorAcao || usuarioLog,
@@ -55379,6 +55410,19 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         } else if (!d.acao_estornar && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
           const reqFaseNormEnv = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
           const ehFaseReprovOuCancel = reqFaseNormEnv.includes('REPROVAD') || reqFaseNormEnv.includes('RECUSAD') || reqFaseNormEnv.includes('CANCELAD') || reqFaseNormEnv.includes('SEM RESPOSTA');
+          const checkManutPosSave = typeof propostaObraExcedeManutAprovadaServer === 'function'
+            ? propostaObraExcedeManutAprovadaServer(oldRow, d.itens !== undefined ? d.itens : oldRow.itens, d.tipo || oldRow.tipo)
+            : { excede: false };
+          const somaQtdItens = (rawIt) => {
+            try {
+              const arr = typeof rawIt === 'string' ? JSON.parse(rawIt || '[]') : (Array.isArray(rawIt) ? rawIt : []);
+              return (Array.isArray(arr) ? arr : []).reduce((acc, x) => acc + (!x || x._substituido_por_aditivo || x.eh_servico ? 0 : (parseInt(x.quantidade ?? x.qtde ?? 1, 10) || 1)), 0);
+            } catch (_) { return 0; }
+          };
+          const mesmaDataAprovada = String(d.periodo_inicio || oldRow.periodo_inicio || '').trim().slice(0, 10) === String(oldRow.periodo_inicio || '').trim().slice(0, 10);
+          const mesmoEnderecoAprovado = String(d.endereco_instalacao ?? oldRow.endereco_instalacao ?? '').trim().toUpperCase() === String(oldRow.endereco_instalacao || '').trim().toUpperCase();
+          const qtdNaoAumentou = somaQtdItens(d.itens !== undefined ? d.itens : oldRow.itens) <= Math.max(1, somaQtdItens(oldRow.itens));
+
           if (ehFaseReprovOuCancel) {
             db.run("UPDATE propostas SET aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
               db.get("SELECT id FROM comercial_aprovacoes WHERE proposta_id = ? LIMIT 1", [proposalId], (errApvEx, rowApvEx) => {
@@ -55391,6 +55435,72 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
                 }
               });
             });
+          } else if (
+            Number(oldRow.aprov_entrega_data_aceita || 0) === 1 &&
+            Number(oldRow.aprov_entrega_liberada || 0) !== 1 &&
+            String(oldRow.aprov_entrega_manut_status || '').trim().toLowerCase() === 'outra_quantidade' &&
+            !checkManutPosSave.excede &&
+            mesmaDataAprovada &&
+            mesmoEnderecoAprovado &&
+            qtdNaoAumentou
+          ) {
+            const detAjusteManut = `Equipamento ajustado na proposta para ${checkManutPosSave.max_atual || checkManutPosSave.qtd_aprovada}x de manutenção por semana (conforme aprovado pela Logística) — aprovação liberada.`;
+            db.run(
+              "UPDATE propostas SET aprov_entrega_liberada = 1, aprov_entrega_status = 'encerrada_aprovada', aprov_entrega_adiado_ate_ms = NULL WHERE id = ?",
+              [proposalId],
+              () => {
+                db.run(
+                  `INSERT INTO propostas_aprovacao_entrega_eventos (
+                    proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
+                    resultado, data_proposta_ref, data_sugerida, horario_periodo,
+                    manut_status, qtd_manut_solicitada, qtd_manut_aprovada, dias_manut_aprovados,
+                    observacao, criado_em
+                  ) VALUES (?, 'ajuste_manutencao_proposta', ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+                  [
+                    proposalId,
+                    Number(req.user?.id || 0) || null,
+                    nomeAutorAcao || usuarioLog,
+                    oldRow.aprov_entrega_resultado || null,
+                    String(d.periodo_inicio || oldRow.periodo_inicio || '').slice(0, 10) || null,
+                    oldRow.aprov_entrega_horario_resposta || oldRow.aprov_entrega_horario_solicitado || null,
+                    oldRow.aprov_entrega_manut_status || null,
+                    oldRow.aprov_entrega_qtd_manut_solicitada || null,
+                    oldRow.aprov_entrega_qtd_manut_aprovada || null,
+                    oldRow.aprov_entrega_dias_manut_aprovados || null,
+                    detAjusteManut,
+                    agora
+                  ],
+                  () => {}
+                );
+                if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                  sincronizarAprovacaoComercialDaProposta(proposalId, {
+                    usuario: nomeAutorAcao || usuarioLog,
+                    departamento: 'Comercial',
+                    acao: 'Manutenção Ajustada na Proposta — Aprovado',
+                    detalhe: detAjusteManut,
+                    comentario: detAjusteManut
+                  }).catch(() => {});
+                }
+              }
+            );
+          } else if (
+            Number(oldRow.aprov_entrega_liberada || 0) === 1 &&
+            checkManutPosSave.excede
+          ) {
+            db.run(
+              "UPDATE propostas SET aprov_entrega_liberada = 0, aprov_entrega_status = 'aguardando_solicitante' WHERE id = ?",
+              [proposalId],
+              () => {
+                if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                  sincronizarAprovacaoComercialDaProposta(proposalId, {
+                    usuario: nomeAutorAcao || usuarioLog,
+                    departamento: 'Comercial',
+                    acao: 'Manutenção Alterada Acima do Aprovado',
+                    detalhe: `Produto alterado para ${checkManutPosSave.max_atual}x de manutenção por semana (aprovado: ${checkManutPosSave.qtd_aprovada}x) — requer ajuste ou nova aprovação.`
+                  }).catch(() => {});
+                }
+              }
+            );
           } else if (
             ['PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA'].includes(reqFaseNormEnv) ||
             (houveAlteracaoNaProposta && eraOuEstaEnviada && !isAgoraAprovada)
@@ -55534,15 +55644,24 @@ db.serialize(() => {
     )
   `, () => {});
   db.run('ALTER TABLE propostas_aprovacao_entrega_eventos ADD COLUMN datas_sugeridas_json TEXT', () => {});
+  db.run('ALTER TABLE propostas_aprovacao_entrega_eventos ADD COLUMN manut_status TEXT', () => {});
+  db.run('ALTER TABLE propostas_aprovacao_entrega_eventos ADD COLUMN qtd_manut_solicitada INTEGER', () => {});
+  db.run('ALTER TABLE propostas_aprovacao_entrega_eventos ADD COLUMN qtd_manut_aprovada INTEGER', () => {});
+  db.run('ALTER TABLE propostas_aprovacao_entrega_eventos ADD COLUMN dias_manut_aprovados TEXT', () => {});
 
   const colsAprovEntrega = [
     'aprov_entrega_status TEXT',
     'aprov_entrega_resultado TEXT',
     'aprov_entrega_liberada INTEGER DEFAULT 0',
+    'aprov_entrega_data_aceita INTEGER DEFAULT 0',
     'aprov_entrega_data_sugerida TEXT',
     'aprov_entrega_datas_sugeridas_json TEXT',
     'aprov_entrega_horario_solicitado TEXT',
     'aprov_entrega_horario_resposta TEXT',
+    'aprov_entrega_manut_status TEXT',
+    'aprov_entrega_qtd_manut_solicitada INTEGER',
+    'aprov_entrega_qtd_manut_aprovada INTEGER',
+    'aprov_entrega_dias_manut_aprovados TEXT',
     'aprov_entrega_solicitante_id INTEGER',
     'aprov_entrega_solicitante_nome TEXT',
     'aprov_entrega_solicitado_em TEXT',
@@ -55625,7 +55744,7 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
   } else if (
     ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) ||
     stEnt === 'encerrada_aprovada' ||
-    (stEnt === 'aguardando_solicitante' && (libEnt || resEnt === 'sim_data_proposta'))
+    (stEnt === 'aguardando_solicitante' && libEnt)
   ) {
     colunaAlvo = 'Aprovado';
   } else if (stEnt === 'encerrada_negada') {
@@ -55639,7 +55758,14 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
   }
 
   const labelRes = row.aprov_entrega_resultado
-    ? formatarResultadoAprovacaoEntregaLabel(row.aprov_entrega_resultado, row.aprov_entrega_data_sugerida, row.aprov_entrega_datas_sugeridas_json)
+    ? formatarResultadoAprovacaoEntregaLabel(
+        row.aprov_entrega_resultado,
+        row.aprov_entrega_data_sugerida,
+        row.aprov_entrega_datas_sugeridas_json,
+        row.aprov_entrega_manut_status,
+        row.aprov_entrega_qtd_manut_aprovada,
+        row.aprov_entrega_dias_manut_aprovados
+      )
     : '';
   const respostaSetorTxt = labelRes
     ? `${labelRes}${row.aprov_entrega_horario_resposta ? ' (' + row.aprov_entrega_horario_resposta + ')' : ''}${row.aprov_entrega_ultima_obs && stEnt !== 'aguardando_aprovador' ? ' — ' + row.aprov_entrega_ultima_obs : ''}`
@@ -55827,16 +55953,121 @@ function parseDatasSugeridasAprovEntrega(datasJsonOuArr, dataUnicaFallback = nul
   return out;
 }
 
-function formatarResultadoAprovacaoEntregaLabel(resultado, dataSugeridaIso, datasSugeridasJsonOuArr = null) {
+function ehPropostaTipoObraAprovEntrega(tipo) {
+  const t = String(tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
+  return t.includes('OBRA');
+}
+
+function extrairQtdManutItemObraServer(it) {
+  if (!it || typeof it !== 'object' || it._substituido_por_aditivo || it.eh_servico) return 0;
+  const grp = String(it.grupo_produto || it.grupo || it.categoria || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (grp.includes('servico') || grp.includes('parceiro')) return 0;
+  const nomeDesc = String(it.produto || it.descricao || it.nome || '').trim();
+  const codStr = String(it.codigo || '').trim();
+  const nomeNorm = nomeDesc.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (nomeNorm.includes('carrinho') || (nomeNorm.includes('caixa') && nomeNorm.includes('agua'))) return 0;
+
+  if (it.manut_semana !== undefined && it.manut_semana !== null && String(it.manut_semana).trim() !== '') {
+    const ms = parseInt(String(it.manut_semana).replace(/\D+/g, ''), 10);
+    if (!isNaN(ms) && ms > 0) return ms;
+  }
+  if (it.qtd_manutencao !== undefined && it.qtd_manutencao !== null && String(it.qtd_manutencao).trim() !== '') {
+    const qm = parseInt(String(it.qtd_manutencao).replace(/\D+/g, ''), 10);
+    if (!isNaN(qm) && qm > 0) return qm;
+  }
+  const manutStr = String(it.manutencao || it.frequencia_manutencao || it.frequencia || '').trim();
+  if (manutStr) {
+    const mTxt = manutStr.match(/(\d{1,2})\s*x/i) || manutStr.match(/^(\d{1,2})$/);
+    if (mTxt && parseInt(mTxt[1], 10) > 0) return parseInt(mTxt[1], 10);
+  }
+  const combinado = `${codStr} ${nomeDesc}`.trim();
+  const reZona = /(?:^|[^A-Za-z0-9])[Oo0](\d{1,2})\s*[Xx]?Z[VvAaCc](?=$|[^A-Za-z0-9])/g;
+  let mz;
+  let ultimoManutZona = 0;
+  while ((mz = reZona.exec(combinado)) !== null) {
+    const n = parseInt(mz[1], 10);
+    if (!isNaN(n) && n > 0) ultimoManutZona = n;
+  }
+  if (ultimoManutZona > 0) return ultimoManutZona;
+
+  const mCodX = combinado.match(/(?:^|[^A-Za-z0-9])[Oo0]0?([1-9])\s*[Xx](?=$|[^A-Za-z0-9]|Z[VvAaCc])/);
+  if (mCodX && parseInt(mCodX[1], 10) > 0) return parseInt(mCodX[1], 10);
+
+  const mSem = combinado.match(/\b([1-7])\s*[Xx]\s*(?:NA|POR)?\s*SEMANA\b/i);
+  if (mSem && parseInt(mSem[1], 10) > 0) return parseInt(mSem[1], 10);
+
+  return (nomeDesc || codStr) ? 1 : 0;
+}
+
+function obterResumoManutObraPropostaServer(itensRaw, tipo) {
+  if (!ehPropostaTipoObraAprovEntrega(tipo)) {
+    return { eh_obra: false, max_qtd_manut: 0, qtds_distintas: [], texto_resumo: '' };
+  }
+  let arr = [];
+  try {
+    arr = typeof itensRaw === 'string' ? JSON.parse(itensRaw || '[]') : (Array.isArray(itensRaw) ? itensRaw : []);
+  } catch (_) { arr = []; }
+  const qtds = [];
+  (Array.isArray(arr) ? arr : []).forEach((it) => {
+    const q = extrairQtdManutItemObraServer(it);
+    if (q > 0) qtds.push(q);
+  });
+  const unicas = Array.from(new Set(qtds)).sort((a, b) => a - b);
+  const maxQ = unicas.length ? unicas[unicas.length - 1] : 1;
+  const textoResumo = unicas.length > 1
+    ? `${unicas.map(n => `${n}x`).join(' e ')} por semana`
+    : `${maxQ}x por semana`;
+  return {
+    eh_obra: true,
+    max_qtd_manut: maxQ,
+    qtds_distintas: unicas.length ? unicas : [1],
+    texto_resumo: textoResumo
+  };
+}
+
+function propostaObraExcedeManutAprovadaServer(row, itensOverride = undefined, tipoOverride = undefined) {
+  if (!row) return { excede: false, max_atual: 0, qtd_aprovada: 0, dias_aprovados: '' };
+  const tipoEf = tipoOverride !== undefined ? tipoOverride : row.tipo;
+  if (!ehPropostaTipoObraAprovEntrega(tipoEf)) {
+    return { excede: false, max_atual: 0, qtd_aprovada: 0, dias_aprovados: '' };
+  }
+  const manutSt = String(row.aprov_entrega_manut_status || '').trim().toLowerCase();
+  const qtdAprv = Number(row.aprov_entrega_qtd_manut_aprovada || 0);
+  const diasAprv = String(row.aprov_entrega_dias_manut_aprovados || '').trim();
+  const itensEf = itensOverride !== undefined ? itensOverride : row.itens;
+  const info = obterResumoManutObraPropostaServer(itensEf, tipoEf);
+  if (manutSt !== 'outra_quantidade' || qtdAprv <= 0) {
+    return { excede: false, max_atual: info.max_qtd_manut, qtd_aprovada: qtdAprv, dias_aprovados: diasAprv };
+  }
+  return {
+    excede: info.max_qtd_manut > qtdAprv,
+    max_atual: info.max_qtd_manut,
+    qtd_aprovada: qtdAprv,
+    dias_aprovados: diasAprv
+  };
+}
+
+function formatarResultadoAprovacaoEntregaLabel(resultado, dataSugeridaIso, datasSugeridasJsonOuArr = null, manutStatus = null, qtdManutAprovada = null, diasManutAprovados = null) {
   const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : String(iso || '—'));
   const r = String(resultado || '').trim().toLowerCase();
-  if (r === 'sim_data_proposta') return 'Sim, é possível entregar na data da proposta';
+  const mSt = String(manutStatus || '').trim().toLowerCase();
+  const qAprv = Number(qtdManutAprovada || 0);
+  const diasTxt = String(diasManutAprovados || '').trim();
+  let sufixoManut = '';
+  if (r === 'sim_data_proposta' || r === 'nao_outra_data') {
+    if (mSt === 'outra_quantidade' && qAprv > 0) {
+      sufixoManut = ` · Manutenção disponível: ${qAprv}x por semana${diasTxt ? ' (' + diasTxt + ')' : ''}`;
+    } else if (mSt === 'sim_solicitada' && qAprv > 0) {
+      sufixoManut = ` · Manutenção aprovada: ${qAprv}x por semana${diasTxt ? ' (' + diasTxt + ')' : ''}`;
+    }
+  }
+  if (r === 'sim_data_proposta') return `Sim, é possível entregar na data da proposta${sufixoManut}`;
   if (r === 'nao_outra_data') {
     const lista = parseDatasSugeridasAprovEntrega(datasSugeridasJsonOuArr, dataSugeridaIso);
     if (lista.length > 1) {
-      return `Não é possível nessa data — Novas datas disponíveis: ${lista.map(fmtIso).join(', ')}`;
+      return `Não é possível nessa data — Novas datas disponíveis: ${lista.map(fmtIso).join(', ')}${sufixoManut}`;
     }
-    return `Não é possível nessa data — Nova data disponível: ${fmtIso(lista[0] || dataSugeridaIso)}`;
+    return `Não é possível nessa data — Nova data disponível: ${fmtIso(lista[0] || dataSugeridaIso)}${sufixoManut}`;
   }
   if (r === 'regiao_apenas_hidraulicos') return 'Não atendemos a região com banheiros químicos, apenas com hidráulicos';
   if (r === 'regiao_nao_atendida') return 'Não atendemos a região com nenhum tipo de equipamento';
@@ -56039,7 +56270,16 @@ function montarResumoPropostaSemValores(row, clienteRow = null, contatoRow = nul
     enderecos_instalacao: enderecosLista,
     produtos,
     servicos,
-    observacoes: String(row.observacoes || '').trim()
+    observacoes: String(row.observacoes || '').trim(),
+    ...(() => {
+      const infoManut = obterResumoManutObraPropostaServer(itensRaw, row.tipo);
+      return {
+        eh_obra: infoManut.eh_obra,
+        max_qtd_manut_solicitada: infoManut.max_qtd_manut,
+        qtds_manut_distintas: infoManut.qtds_distintas,
+        resumo_manut_solicitada: infoManut.texto_resumo
+      };
+    })()
   };
 }
 
@@ -56088,7 +56328,7 @@ async function resolverContextoAprovacaoEntrega(req, row) {
     ehGestorComercial,
     idsQuadro: Array.from(idsQuadro),
     pode_responder_aprovador: Boolean(estaNoQuadroAprovador || ehAdminEfetivo),
-    pode_agir_solicitante: Boolean(souSolicitante || ehGestorComercial || ehAdminEfetivo)
+    pode_agir_solicitante: Boolean(souSolicitante || ehGestorComercial || (ctxUser && ctxUser.is_gestor_departamento) || ehAdminEfetivo)
   };
 }
 
@@ -56146,6 +56386,7 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
     }
 
     const datasSugeridasAtuais = parseDatasSugeridasAprovEntrega(row.aprov_entrega_datas_sugeridas_json, row.aprov_entrega_data_sugerida);
+    const checkManutGet = propostaObraExcedeManutAprovadaServer(row);
 
     res.json({
       success: true,
@@ -56156,12 +56397,28 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
         aprovacao_id: row.aprovacao_id ? Number(row.aprovacao_id) : null,
         status: row.aprov_entrega_status || null,
         resultado: row.aprov_entrega_resultado || null,
-        resultado_label: row.aprov_entrega_resultado ? formatarResultadoAprovacaoEntregaLabel(row.aprov_entrega_resultado, row.aprov_entrega_data_sugerida, datasSugeridasAtuais) : '',
+        resultado_label: row.aprov_entrega_resultado
+          ? formatarResultadoAprovacaoEntregaLabel(
+              row.aprov_entrega_resultado,
+              row.aprov_entrega_data_sugerida,
+              datasSugeridasAtuais,
+              row.aprov_entrega_manut_status,
+              row.aprov_entrega_qtd_manut_aprovada,
+              row.aprov_entrega_dias_manut_aprovados
+            )
+          : '',
         liberada: Number(row.aprov_entrega_liberada || 0) === 1,
+        data_aceita: Number(row.aprov_entrega_data_aceita || 0) === 1,
         data_sugerida: datasSugeridasAtuais[0] || row.aprov_entrega_data_sugerida || null,
         datas_sugeridas: datasSugeridasAtuais,
         horario_solicitado: row.aprov_entrega_horario_solicitado || '',
         horario_resposta: row.aprov_entrega_horario_resposta || '',
+        manut_status: row.aprov_entrega_manut_status || null,
+        qtd_manut_solicitada: row.aprov_entrega_qtd_manut_solicitada ? Number(row.aprov_entrega_qtd_manut_solicitada) : (resumoSemValores.max_qtd_manut_solicitada || null),
+        qtd_manut_aprovada: row.aprov_entrega_qtd_manut_aprovada ? Number(row.aprov_entrega_qtd_manut_aprovada) : null,
+        dias_manut_aprovados: row.aprov_entrega_dias_manut_aprovados || '',
+        pendente_ajuste_manutencao: Boolean(checkManutGet.excede),
+        max_manut_atual_proposta: Number(checkManutGet.max_atual || 0),
         solicitante_id: row.aprov_entrega_solicitante_id ? Number(row.aprov_entrega_solicitante_id) : null,
         solicitante_nome: row.aprov_entrega_solicitante_nome || '',
         solicitado_em: row.aprov_entrega_solicitado_em || '',
@@ -56256,6 +56513,7 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
       `UPDATE propostas
        SET aprov_entrega_status = 'aguardando_aprovador',
            aprov_entrega_liberada = 0,
+           aprov_entrega_data_aceita = 0,
            aprov_entrega_adiado_ate_ms = NULL,
            aprov_entrega_horario_solicitado = ?,
            aprov_entrega_solicitante_id = ?,
@@ -56391,6 +56649,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, as
         `UPDATE propostas
          SET aprov_entrega_status = 'aguardando_aprovador',
              aprov_entrega_liberada = 0,
+             aprov_entrega_data_aceita = 0,
              aprov_entrega_adiado_ate_ms = NULL,
              aprov_entrega_horario_solicitado = ?,
              aprov_entrega_solicitante_id = ?,
@@ -56529,7 +56788,40 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
     if (resultado === 'solicitar_mais_informacoes' && !observacao) {
       return res.status(400).json({ error: 'Digite quais informações adicionais são necessárias para avaliar a entrega.' });
     }
-    const liberadaImediato = resultado === 'sim_data_proposta' ? 1 : 0;
+
+    const infoManutProp = obterResumoManutObraPropostaServer(row.itens, row.tipo);
+    const exigeAprovacaoManutObra = Boolean(infoManutProp.eh_obra && (resultado === 'sim_data_proposta' || resultado === 'nao_outra_data'));
+    let manutStatus = null;
+    let qtdManutSolicitada = null;
+    let qtdManutAprovada = null;
+    let diasManutAprovados = null;
+
+    if (exigeAprovacaoManutObra) {
+      manutStatus = String((req.body && req.body.manut_status) || 'sim_solicitada').trim().toLowerCase();
+      if (!['sim_solicitada', 'outra_quantidade'].includes(manutStatus)) {
+        return res.status(400).json({ error: 'Selecione a aprovação da quantidade de manutenções para propostas de Obra.' });
+      }
+      qtdManutSolicitada = infoManutProp.max_qtd_manut || 1;
+      const diasRaw = req.body && req.body.dias_manut_aprovados;
+      if (Array.isArray(diasRaw)) {
+        diasManutAprovados = diasRaw.map(d => String(d || '').trim()).filter(Boolean).join(', ') || null;
+      } else {
+        diasManutAprovados = String(diasRaw || '').trim() || null;
+      }
+      if (manutStatus === 'sim_solicitada') {
+        qtdManutAprovada = qtdManutSolicitada;
+      } else {
+        const qReq = parseInt(req.body && req.body.qtd_manut_aprovada, 10);
+        if (isNaN(qReq) || qReq < 1 || qReq > 7) {
+          return res.status(400).json({ error: 'Informe obrigatoriamente a quantidade de manutenções por semana disponível (1x a 7x).' });
+        }
+        qtdManutAprovada = qReq;
+      }
+    }
+
+    const dataAceitaAgora = resultado === 'sim_data_proposta' ? 1 : 0;
+    const manutJaAtendeNaProposta = !exigeAprovacaoManutObra || manutStatus !== 'outra_quantidade' || (infoManutProp.max_qtd_manut <= qtdManutAprovada);
+    const liberadaImediato = (dataAceitaAgora === 1 && manutJaAtendeNaProposta) ? 1 : 0;
     const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
     const codProp = String(row.numero_propostas_tela || row.codigo || row.id).padStart(2, '0');
     const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
@@ -56541,9 +56833,14 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
              aprov_entrega_adiado_ate_ms = NULL,
              aprov_entrega_resultado = ?,
              aprov_entrega_liberada = ?,
+             aprov_entrega_data_aceita = ?,
              aprov_entrega_data_sugerida = ?,
              aprov_entrega_datas_sugeridas_json = ?,
              aprov_entrega_horario_resposta = ?,
+             aprov_entrega_manut_status = ?,
+             aprov_entrega_qtd_manut_solicitada = ?,
+             aprov_entrega_qtd_manut_aprovada = ?,
+             aprov_entrega_dias_manut_aprovados = ?,
              aprov_entrega_aprovador_id = ?,
              aprov_entrega_aprovador_nome = ?,
              aprov_entrega_respondido_em = ?,
@@ -56553,9 +56850,14 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
         [
           resultado,
           liberadaImediato,
+          dataAceitaAgora,
           dataSugerida,
           datasSugeridasJson,
           horarioResposta || null,
+          manutStatus,
+          qtdManutSolicitada,
+          qtdManutAprovada,
+          diasManutAprovados,
           perm.myUserId,
           perm.autorNome,
           agoraBr,
@@ -56571,8 +56873,10 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       db.run(
         `INSERT INTO propostas_aprovacao_entrega_eventos (
           proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
-          resultado, data_proposta_ref, data_sugerida, datas_sugeridas_json, horario_periodo, observacao, criado_em
-        ) VALUES (?, 'resposta_aprovador', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          resultado, data_proposta_ref, data_sugerida, datas_sugeridas_json, horario_periodo,
+          manut_status, qtd_manut_solicitada, qtd_manut_aprovada, dias_manut_aprovados,
+          observacao, criado_em
+        ) VALUES (?, 'resposta_aprovador', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           proposalId,
           perm.myUserId,
@@ -56583,6 +56887,10 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
           dataSugerida,
           datasSugeridasJson,
           horarioResposta || null,
+          manutStatus,
+          qtdManutSolicitada,
+          qtdManutAprovada,
+          diasManutAprovados,
           observacao || null,
           agoraBr
         ],
@@ -56590,7 +56898,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       );
     });
 
-    const labelResp = formatarResultadoAprovacaoEntregaLabel(resultado, dataSugerida, datasSugeridasLista);
+    const labelResp = formatarResultadoAprovacaoEntregaLabel(resultado, dataSugerida, datasSugeridasLista, manutStatus, qtdManutAprovada, diasManutAprovados);
     const snapLog = JSON.stringify({ _origem_log: 'aprovacao_entrega', proposta_id: proposalId, tipo_evento: 'resposta_aprovador', resultado });
     const atuAud = `${labelResp}${horarioResposta ? ' (' + horarioResposta + ')' : ''}${observacao ? ' — Obs: ' + observacao : ''}`;
     db.run(
@@ -56672,8 +56980,13 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       aprov_entrega_status: 'aguardando_solicitante',
       aprov_entrega_resultado: resultado,
       aprov_entrega_liberada: liberadaImediato,
+      aprov_entrega_data_aceita: dataAceitaAgora,
       aprov_entrega_data_sugerida: dataSugerida,
       aprov_entrega_datas_sugeridas: datasSugeridasLista,
+      aprov_entrega_manut_status: manutStatus,
+      aprov_entrega_qtd_manut_solicitada: qtdManutSolicitada,
+      aprov_entrega_qtd_manut_aprovada: qtdManutAprovada,
+      aprov_entrega_dias_manut_aprovados: diasManutAprovados,
       numero_aprovacao: syncResp ? syncResp.numero_aprovacao : (row.numero_aprovacao || null)
     });
   } catch (err) {
@@ -56727,17 +57040,25 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
         novoFim = new Date(new Date(novaData + 'T00:00:00Z').getTime() + diasSpan * 86400000).toISOString().slice(0, 10);
       }
 
+      const checkManutAceite = propostaObraExcedeManutAprovadaServer(row);
+      const liberadaAposData = checkManutAceite.excede ? 0 : 1;
+      const novoStatusAposData = checkManutAceite.excede ? 'aguardando_solicitante' : 'encerrada_aprovada';
+      const obsEventoAceite = checkManutAceite.excede
+        ? `Data sugerida (${fmtIso(novaData)}) aceita e aplicada no Período Início da proposta. Falta alterar o produto na proposta para ${checkManutAceite.qtd_aprovada}x de manutenção por semana${checkManutAceite.dias_aprovados ? ' (' + checkManutAceite.dias_aprovados + ')' : ''} para liberar a aprovação.`
+        : `Data sugerida (${fmtIso(novaData)}) aceita e aplicada no Período Início da proposta.`;
+
       await new Promise((resolve, reject) => {
         db.run(
           `UPDATE propostas
            SET periodo_inicio = ?,
                periodo_fim = ?,
-               aprov_entrega_status = 'encerrada_aprovada',
-               aprov_entrega_liberada = 1,
+               aprov_entrega_status = ?,
+               aprov_entrega_liberada = ?,
+               aprov_entrega_data_aceita = 1,
                aprov_entrega_adiado_ate_ms = NULL,
                atualizado_em = ?
            WHERE id = ?`,
-          [novaData, novoFim || novaData, agoraBr, proposalId],
+          [novaData, novoFim || novaData, novoStatusAposData, liberadaAposData, agoraBr, proposalId],
           (err) => err ? reject(err) : resolve()
         );
       });
@@ -56756,7 +57077,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
             iniAntigo || null,
             novaData,
             row.aprov_entrega_horario_resposta || row.aprov_entrega_horario_solicitado || null,
-            `Data sugerida (${fmtIso(novaData)}) aceita e aplicada no Período Início da proposta.`,
+            obsEventoAceite,
             agoraBr
           ],
           (err) => err ? reject(err) : resolve()
@@ -56770,7 +57091,9 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
         [
           perm.autorNome,
           iniAntigo ? `Período Início anterior: ${fmtIso(iniAntigo)}` : 'Sem data anterior',
-          `Data sugerida (${fmtIso(novaData)}) aceita — Período atualizado para ${fmtIso(novaData)}${novoFim ? ' até ' + fmtIso(novoFim) : ''} e aprovação liberada`,
+          checkManutAceite.excede
+            ? `Data sugerida (${fmtIso(novaData)}) aceita — Período atualizado para ${fmtIso(novaData)}${novoFim ? ' até ' + fmtIso(novoFim) : ''} (pendente ajustar equipamento para ${checkManutAceite.qtd_aprovada}x manut./semana)`
+            : `Data sugerida (${fmtIso(novaData)}) aceita — Período atualizado para ${fmtIso(novaData)}${novoFim ? ' até ' + fmtIso(novoFim) : ''} e aprovação liberada`,
           proposalId,
           snapLog
         ],
@@ -56781,15 +57104,19 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
         usuario: perm.autorNome,
         foto_url: perm.autorFotoUrl,
         departamento: 'Comercial',
-        acao: 'Nova Data Aceita — Aprovado',
-        detalhe: `Data sugerida (${fmtIso(novaData)}) aceita e aplicada na proposta.`,
-        comentario: `Data sugerida (${fmtIso(novaData)}) aceita e aplicada no Período Início da proposta.`
+        acao: checkManutAceite.excede ? 'Nova Data Aceita (Aguardando Ajuste de Manutenção)' : 'Nova Data Aceita — Aprovado',
+        detalhe: obsEventoAceite,
+        comentario: obsEventoAceite
       }).catch(() => null);
 
       return res.json({
         success: true,
-        aprov_entrega_status: 'encerrada_aprovada',
-        aprov_entrega_liberada: 1,
+        aprov_entrega_status: novoStatusAposData,
+        aprov_entrega_liberada: liberadaAposData,
+        aprov_entrega_data_aceita: 1,
+        pendente_ajuste_manutencao: checkManutAceite.excede,
+        qtd_manut_aprovada: checkManutAceite.qtd_aprovada,
+        dias_manut_aprovados: checkManutAceite.dias_aprovados,
         periodo_inicio: novaData,
         periodo_fim: novoFim || novaData
       });

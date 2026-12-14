@@ -638,12 +638,24 @@
                 `;
             }
         } else if (colNorm === 'Respondida') {
+            const manutStCard = String(a.prop_aprov_entrega_manut_status || '').trim().toLowerCase();
+            const qtdManutAprvCard = Number(a.prop_aprov_entrega_qtd_manut_aprovada || 0);
+            const diasManutAprvCard = String(a.prop_aprov_entrega_dias_manut_aprovados || '').trim();
+            const dataAceitaCard = Number(a.prop_aprov_entrega_data_aceita || 0) === 1;
+            const temRestricaoManutCard = manutStCard === 'outra_quantidade' && qtdManutAprvCard > 0;
+            const badgeManutExtraHtml = temRestricaoManutCard
+                ? `<span style="background:#fff7ed; color:#9a3412; border:1px solid #fdba74; font-size:0.67rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                    🔧 ${dataAceitaCard ? `Ajustar p/ ${qtdManutAprvCard}x/sem` : `Manut. disp.: ${qtdManutAprvCard}x/sem`}${diasManutAprvCard ? ` (${esc(diasManutAprvCard)})` : ''}
+                   </span>`
+                : '';
+
             if (adiadoAteMs > agoraMsCard) {
                 const hhmmAd = new Date(adiadoAteMs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
                 statusEtapaBadgeHtml = `
                     <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
                         📨 Enviado ao cliente (até ${esc(hhmmAd)})
                     </span>
+                    ${badgeManutExtraHtml}
                 `;
             } else if (resEnt === 'solicitar_mais_informacoes') {
                 statusEtapaBadgeHtml = `
@@ -651,7 +663,7 @@
                         ❓ Aguardando informações do Comercial
                     </span>
                 `;
-            } else if (resEnt === 'nao_outra_data') {
+            } else if (resEnt === 'nao_outra_data' && !dataAceitaCard) {
                 const datasSugBr = (Array.isArray(a.prop_datas_sugeridas) ? a.prop_datas_sugeridas : [])
                     .map(fmtIsoDataBrCard)
                     .filter(Boolean);
@@ -662,6 +674,14 @@
                     <span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
                         📅 ${esc(prefixoSug)}: ${esc(listaDatasTxt)}
                     </span>
+                    ${badgeManutExtraHtml}
+                `;
+            } else if (temRestricaoManutCard) {
+                statusEtapaBadgeHtml = `
+                    <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; font-size:0.67rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ✅ Data OK
+                    </span>
+                    ${badgeManutExtraHtml}
                 `;
             } else if (resEnt === 'regiao_apenas_hidraulicos') {
                 statusEtapaBadgeHtml = `
@@ -682,10 +702,19 @@
                 .filter(Boolean);
             const dtUnicaFallbackCli = fmtIsoDataBrCard(a.prop_aprov_entrega_data_sugerida);
             const listaDatasTxtCli = datasSugBrCli.length ? datasSugBrCli.join(', ') : dtUnicaFallbackCli;
+            const manutStCli = String(a.prop_aprov_entrega_manut_status || '').trim().toLowerCase();
+            const qtdManutAprvCli = Number(a.prop_aprov_entrega_qtd_manut_aprovada || 0);
+            const diasManutAprvCli = String(a.prop_aprov_entrega_dias_manut_aprovados || '').trim();
+            const badgeManutCliHtml = (manutStCli === 'outra_quantidade' && qtdManutAprvCli > 0)
+                ? `<span style="background:#fff7ed; color:#9a3412; border:1px solid #fdba74; font-size:0.67rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                    🔧 Manut. disp.: ${qtdManutAprvCli}x/sem${diasManutAprvCli ? ` (${esc(diasManutAprvCli)})` : ''}
+                   </span>`
+                : '';
             statusEtapaBadgeHtml = `
                 <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
                     📨 Enviado para o Cliente${listaDatasTxtCli ? ` · ${esc(listaDatasTxtCli)}` : ''}
                 </span>
+                ${badgeManutCliHtml}
             `;
         } else if (colNorm === 'Aprovado') {
             if (stEnt === 'aguardando_solicitante') {

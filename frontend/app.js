@@ -26924,15 +26924,26 @@ setInterval(() => {
 
         const podeJustificar = Boolean(state.dados && state.dados.pode_justificar_na_barra);
         const idUnicoStr = String(item.id_unico || '');
-        const formJustifAberto = podeJustificar && state.justificativasAbertasIds.has(idUnicoStr);
+        const ehCardRetornoAprovEntrega = String(item.subtipo || '') === 'propostas_aprovacao_entrega_retorno' || idUnicoStr.startsWith('com_aprov_ent_ret_');
+        const propIdAprovRet = ehCardRetornoAprovEntrega
+            ? (Number(item.acao_payload && item.acao_payload.id) || Number(idUnicoStr.replace(/^com_aprov_ent_ret_/, '')) || 0)
+            : 0;
+        const formJustifAberto = !ehCardRetornoAprovEntrega && podeJustificar && state.justificativasAbertasIds.has(idUnicoStr);
         const rascunhoAtual = state.rascunhosJustificativa[idUnicoStr] || '';
 
-        const btnToggleJustifHtml = podeJustificar
-            ? `<button type="button" onclick="window.toggleFormJustificativaCardBarra('${escH(idUnicoStr)}')"
-                style="background:${formJustifAberto ? '#fef3c7' : '#ffffff'}; color:#b45309; border:1.5px solid #f59e0b; border-radius:8px; padding:7px 14px; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;">
-                <i class="ph ph-chat-centered-text" style="font-size:0.95rem;"></i> ${ehJustif1h ? 'Renovar Justificativa (1h)' : 'Incluir Justificativa (1h)'}
+        const btnToggleJustifHtml = (ehCardRetornoAprovEntrega && propIdAprovRet > 0)
+            ? `<button type="button" onclick="window.enviarAprovacaoParaClienteCardBarra(${propIdAprovRet}, this)"
+                title="Move a aprovação para a coluna Aguardando Cliente e retira esta pendência"
+                style="background:#2563eb; color:#ffffff; border:1.5px solid #1d4ed8; border-radius:8px; padding:7px 14px; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;"
+                onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
+                <i class="ph ph-paper-plane-tilt" style="font-size:0.95rem;"></i> Enviar para o Cliente
                </button>`
-            : '';
+            : (podeJustificar
+                ? `<button type="button" onclick="window.toggleFormJustificativaCardBarra('${escH(idUnicoStr)}')"
+                    style="background:${formJustifAberto ? '#fef3c7' : '#ffffff'}; color:#b45309; border:1.5px solid #f59e0b; border-radius:8px; padding:7px 14px; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;">
+                    <i class="ph ph-chat-centered-text" style="font-size:0.95rem;"></i> ${ehJustif1h ? 'Renovar Justificativa (1h)' : 'Incluir Justificativa (1h)'}
+                   </button>`
+                : '');
 
         const blocoFormJustifGestorHtml = formJustifAberto
             ? `<div style="flex:1 1 100%; width:100%; margin-top:2px; padding-top:10px; border-top:1px dashed #cbd5e1;">
@@ -27374,6 +27385,51 @@ setInterval(() => {
             await window.executarComLoadingBotao(btnEl, 'Salvando...', acaoSalvar);
         } else {
             await acaoSalvar();
+        }
+    };
+
+    window.enviarAprovacaoParaClienteCardBarra = async function (propostaId, btnEl) {
+        const pid = Number(propostaId);
+        if (!pid) return;
+        const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+        const acaoEnviar = async () => {
+            try {
+                const resp = await fetch(`/api/propostas/${pid}/aprovacao-entrega/enviado-cliente`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': 'Bearer ' + tk,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({})
+                });
+                const resJson = await resp.json().catch(() => ({}));
+                if (!resp.ok || !resJson.success) {
+                    throw new Error(resJson.error || 'Não foi possível marcar como enviado para o cliente.');
+                }
+                await window.atualizarBarraPendenciasUnificada(true, true);
+                if (typeof window._sincronizarPosAcaoAprovacaoEntrega === 'function') {
+                    window._sincronizarPosAcaoAprovacaoEntrega(pid, false).catch(() => {});
+                } else if (window._comercialAprovacao && typeof window._comercialAprovacao.recarregar === 'function') {
+                    window._comercialAprovacao.recarregar(true);
+                }
+                if (typeof mostrarToastSucesso === 'function') {
+                    mostrarToastSucesso('Enviado para o cliente! A aprovação foi movida para a coluna "Aguardando Cliente".');
+                } else if (typeof showToast === 'function') {
+                    showToast('Enviado para o cliente! Movido para "Aguardando Cliente".', 'success');
+                }
+            } catch (err) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire('Aviso', err.message || 'Erro ao marcar como enviado para o cliente.', 'warning');
+                } else {
+                    alert(err.message || 'Erro ao marcar como enviado para o cliente.');
+                }
+            }
+        };
+
+        if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btnEl, 'Enviando...', acaoEnviar);
+        } else {
+            await acaoEnviar();
         }
     };
 
