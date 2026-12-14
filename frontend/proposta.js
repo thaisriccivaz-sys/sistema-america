@@ -8068,7 +8068,7 @@ function _renderFormPropostaInt() {
                                     <button type="button" onclick="window.abrirModalCadastroCliente(null, '')" title="Adicionar Novo Cliente" style="background:#eab308; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background 0.15s; outline:none;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'">
                                         <i class="ph ph-plus" style="font-size:0.95rem; font-weight:700;"></i>
                                     </button>
-                                    <button type="button" id="btn-credithub-score-cliente" onclick="window.consultarScoreCreditHubClienteContrato()" title="Consulta Simples de Crédito / Score (CreditHub)" style="display:${window._modoTelaComercial === 'contrato' ? 'inline-flex' : 'none'}; background:#64748b; color:white; border:none; min-width:28px; height:28px; padding:0 6px; border-radius:4px; cursor:pointer; align-items:center; justify-content:center; gap:3px; transition:all 0.15s; outline:none; font-weight:800; font-size:0.75rem;" onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='1'">
+                                    <button type="button" id="btn-credithub-score-cliente" onclick="window.consultarScoreCreditHubClienteContrato()" title="Consulta Simples de Crédito / Score (CreditHub)" style="display:inline-flex; background:#64748b; color:white; border:none; min-width:28px; height:28px; padding:0 6px; border-radius:4px; cursor:pointer; align-items:center; justify-content:center; gap:3px; transition:all 0.15s; outline:none; font-weight:800; font-size:0.75rem;" onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='1'">
                                         <i class="ph ph-shield-check" style="font-size:1rem;"></i>
                                         <span id="lbl-credithub-score-nota" style="display:none;"></span>
                                     </button>
@@ -45243,15 +45243,9 @@ window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcion
     const btn = document.getElementById('btn-credithub-score-cliente');
     const lblNota = document.getElementById('lbl-credithub-score-nota');
     if (!btn) return;
-    const ehContrato = (window._modoTelaComercial === 'contrato');
 
     const setCinza = (motivo) => {
         window._aplicarCondPagScoreBaixoCreditHub(false, '', { trocouCliente: true });
-        if (!ehContrato) {
-            btn.style.display = 'none';
-            if (lblNota) { lblNota.style.display = 'none'; lblNota.textContent = ''; }
-            return;
-        }
         btn.style.display = 'inline-flex';
         btn.style.background = '#64748b';
         btn.title = motivo || 'Consulta Simples CreditHub (Nenhuma consulta realizada nos últimos 90 dias — clique para consultar)';
@@ -45263,7 +45257,8 @@ window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcion
         btn.style.background = (window._credithubCoresPorNota && window._credithubCoresPorNota[nota]) || '#16a34a';
         const dtStr = statusInfo.consultadoEm ? new Date(statusInfo.consultadoEm.includes('T') ? statusInfo.consultadoEm : statusInfo.consultadoEm.replace(' ', 'T') + 'Z').toLocaleDateString('pt-BR') : '';
         const expStr = statusInfo.expiraEm ? new Date(statusInfo.expiraEm).toLocaleDateString('pt-BR') : '';
-        btn.title = `Consulta CreditHub realizada em ${dtStr} (Nota ${nota} · válida até ${expStr || (statusInfo.diasRestantes || 90) + ' dia(s)'})`;
+        const diasRest = Number(statusInfo.diasRestantes ?? 90);
+        btn.title = `Consulta CreditHub realizada em ${dtStr} (Nota ${nota} · válida até ${expStr || diasRest + (diasRest === 1 ? ' dia' : ' dias')})`;
         if (lblNota) {
             lblNota.textContent = nota;
             lblNota.style.display = 'inline';
@@ -45310,21 +45305,11 @@ window.atualizarEstadoBotaoCreditHubContrato = async function(valorClienteOpcion
 
 window.consultarScoreCreditHubClienteContrato = async function(forcarNova = false) {
     const btn = document.getElementById('btn-credithub-score-cliente');
-    const ehContrato = (window._modoTelaComercial === 'contrato');
     const cli = await window._resolverClienteObjetoContratoCreditHub();
     const doc = cli && cli.cpf_cnpj ? String(cli.cpf_cnpj).replace(/\D/g, '') : '';
     if (doc.length !== 11 && doc.length !== 14) {
         Swal.fire('Atenção', 'Selecione um cliente com CPF ou CNPJ válido no campo Cliente para realizar a consulta na CreditHub.', 'warning');
         return;
-    }
-
-    if (!ehContrato) {
-        const stCache = window._credithubStatusCacheFront[doc] || (await apiGet(`/credithub/status/${doc}`).catch(() => null));
-        if (!stCache || !stCache.cached) {
-            if (btn) btn.style.display = 'none';
-            return;
-        }
-        forcarNova = false;
     }
 
     if (btn) {
@@ -45333,7 +45318,7 @@ window.consultarScoreCreditHubClienteContrato = async function(forcarNova = fals
     }
 
     try {
-        const resp = await apiPost('/credithub/consultar', { documento: doc, forcarNova: Boolean(ehContrato && forcarNova) });
+        const resp = await apiPost('/credithub/consultar', { documento: doc, forcarNova: Boolean(forcarNova) });
         if (!resp || !resp.ok) {
             throw new Error((resp && resp.error) || 'Não foi possível realizar a consulta na CreditHub.');
         }
