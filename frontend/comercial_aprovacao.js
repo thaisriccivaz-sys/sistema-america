@@ -623,7 +623,8 @@
         const stEnt = String(a.prop_aprov_entrega_status || '').trim().toLowerCase();
         const resEnt = String(a.prop_aprov_entrega_resultado || '').trim().toLowerCase();
         const fasePropNorm = normStr(a.prop_fase_real || '').toUpperCase();
-        const propCanceladaCliente = fasePropNorm.includes('REPROVAD') || fasePropNorm.includes('CANCELAD') || fasePropNorm.includes('SEM RESPOSTA');
+        const propCanceladaCliente = fasePropNorm.includes('REPROVAD') || fasePropNorm.includes('RECUSAD') || fasePropNorm.includes('CANCELAD') || fasePropNorm.includes('SEM RESPOSTA');
+        const recusadoPorRegiaoLogistica = (resEnt === 'regiao_nao_atendida' || resEnt === 'regiao_apenas_hidraulicos');
         const adiadoAteMs = Number(a.prop_aprov_entrega_adiado_ate_ms || 0);
         const agoraMsCard = Date.now();
 
@@ -701,20 +702,24 @@
                 `;
             }
         } else if (colNorm === 'Reprovado') {
-            if (propCanceladaCliente) {
-                let lblCancelCli = '🚫 Proposta Reprovada / Cancelada (Cliente)';
-                if (fasePropNorm.includes('SEM RESPOSTA')) lblCancelCli = '🚫 Proposta Sem Resposta (Cliente)';
-                else if (fasePropNorm.includes('CONTRATO CANCELAD')) lblCancelCli = '🚫 Contrato Cancelado (Cliente)';
-                else if (fasePropNorm.includes('CANCELAD')) lblCancelCli = '🚫 Proposta Cancelada (Cliente)';
+            if (propCanceladaCliente && !recusadoPorRegiaoLogistica) {
+                const detMotivoCli = fasePropNorm.includes('SEM RESPOSTA')
+                    ? 'Proposta marcada como Sem Resposta'
+                    : 'Proposta recusada / reprovada pelo cliente';
                 statusEtapaBadgeHtml = `
-                    <span style="background:#f1f5f9; color:#334155; border:1px solid #94a3b8; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
-                        ${esc(lblCancelCli)}
+                    <span title="${esc(detMotivoCli)}" style="background:#f1f5f9; color:#334155; border:1px solid #94a3b8; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        🚫 Recusado Cliente
                     </span>
                 `;
             } else {
+                const detMotivoLog = resEnt === 'regiao_nao_atendida'
+                    ? 'Não atendemos a região com nenhum equipamento'
+                    : (resEnt === 'regiao_apenas_hidraulicos'
+                        ? 'Região atendida apenas com hidráulicos'
+                        : 'Solicitação recusada / não aprovada pela Logística');
                 statusEtapaBadgeHtml = `
-                    <span style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
-                        ❌ Negado pela Logística
+                    <span title="${esc(detMotivoLog)}" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ❌ Recusado Logística
                     </span>
                 `;
             }
@@ -761,8 +766,10 @@
             `;
         }
 
+        const podeArrastarCard = ehAdminLivre || colNorm === 'Respondida';
+
         return `
-            <div class="caprv-card" draggable="${ehAdminLivre ? 'true' : 'false'}"
+            <div class="caprv-card" draggable="${podeArrastarCard ? 'true' : 'false'}"
                 ondragstart="window._comercialAprovacao.onDragStart(event, ${Number(a.id)})"
                 onclick="window._comercialAprovacao.abrirModalDetalhesAprovacao(${Number(a.id)})"
                 style="background:#ffffff; border:${ehUrgente ? '1.5px solid #ef4444' : '1px solid #e2e8f0'}; border-left:${ehUrgente ? '4px solid #dc2626' : '4px solid #7c3aed'}; border-radius:10px; padding:10px 11px; box-shadow:0 2px 6px rgba(15,23,42,0.05); cursor:pointer; display:flex; flex-direction:column; gap:6px; transition:transform 0.12s, box-shadow 0.12s;"
@@ -2008,7 +2015,9 @@
         },
 
         onDragStart(event, id) {
-            if (!ehUsuarioThaisRicci()) {
+            const aprvDrag = (state.aprovacoes || []).find(x => Number(x.id) === Number(id));
+            const colDrag = aprvDrag ? normalizarColuna(aprvDrag.coluna) : '';
+            if (!ehUsuarioThaisRicci() && colDrag !== 'Respondida') {
                 event.preventDefault();
                 state.draggingId = null;
                 return;
@@ -2029,14 +2038,20 @@
 
         async mudarColunaRapido(id, novaColuna) {
             const aprv = (state.aprovacoes || []).find(x => Number(x.id) === Number(id));
-            if (!aprv || normalizarColuna(aprv.coluna) === novaColuna) return;
+            if (!aprv) return;
+            const colOrigem = normalizarColuna(aprv.coluna);
+            const colDestino = normalizarColuna(novaColuna);
+            if (colOrigem === colDestino) return;
 
-            // Regra obrigatória: arraste manual de colunas bloqueado para usuários comuns (permitido apenas na visualização Administrador de thais.ricci)
-            if (!ehUsuarioThaisRicci()) {
+            // Usuário comum: permitido mover manualmente APENAS de "Respondida" para "Aguardando Cliente"
+            const ehTransicaoPermitidaComum = (colOrigem === 'Respondida' && colDestino === 'Aguardando Cliente');
+            if (!ehUsuarioThaisRicci() && !ehTransicaoPermitidaComum) {
                 Swal.fire({
                     icon: 'info',
-                    title: 'Movimentação Automática',
-                    html: `Não é permitido mover os cards manualmente entre as colunas.<br><br>Toda movimentação ocorre automaticamente pelas ações de resposta da <strong>Aprovação de Entrega</strong>.`
+                    title: 'Movimentação Restrita',
+                    html: colOrigem === 'Respondida'
+                        ? `A partir da coluna <strong>Respondida</strong>, só é permitido mover manualmente para a coluna <strong>Aguardando Cliente</strong>.`
+                        : `A movimentação manual só é permitida da coluna <strong>Respondida</strong> para <strong>Aguardando Cliente</strong>.<br><br>As demais movimentações ocorrem automaticamente pelas ações da <strong>Aprovação de Entrega</strong>.`
                 });
                 return;
             }

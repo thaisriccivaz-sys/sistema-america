@@ -368,7 +368,7 @@ window.obterConfigFaseNegociacao = function(faseRaw) {
     if (f === 'APROVADA' || f === 'APROVADO') {
         return { nome: 'Aprovada', ...PROP_STATUS_CORES['Aprovada'] };
     }
-    if (f === 'REPROVADA' || f === 'REPROVADO') {
+    if (f === 'REPROVADA' || f === 'REPROVADO' || f === 'RECUSADA' || f === 'RECUSADO') {
         return { nome: 'Reprovada', ...PROP_STATUS_CORES['Reprovada'] };
     }
     if (f === 'CANCELADA' || f === 'CANCELADO') {
@@ -7937,7 +7937,7 @@ function _renderFormPropostaInt() {
                                                         ? 'Disponível apenas mediante assinatura do cliente pelo link da proposta'
                                                         : (isApBloq ? 'Utilize o botão Aprovar no topo para aprovar a proposta' : ''))));
                                         return `<option value="${f}" ${isSel ? 'selected' : ''} ${isDisabled ? `disabled title="${disabledTitle}"` : ''}>${f.toUpperCase()}</option>`;
-                                    }).join('') + (['ENVIADO PARA ASSINATURA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', ...(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop) ? ['CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO', 'CONTRATO CANCELADO'] : [])].includes(String(v('fase_negociacao') || '').trim().toUpperCase())
+                                    }).join('') + (['ENVIADO PARA ASSINATURA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ADITIVO DIGITAL ASSINADO', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO', ...(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop) ? ['CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'] : [])].includes(String(v('fase_negociacao') || '').trim().toUpperCase())
                                         ? `<option value="${_escHtmlProp(String(v('fase_negociacao')).trim())}" selected>${_escHtmlProp(String(v('fase_negociacao')).trim().toUpperCase())}</option>`
                                         : ''))}
                             </select>
@@ -8004,7 +8004,7 @@ function _renderFormPropostaInt() {
                                                 ${window.renderBadgeFaseNegociacaoHtml(f)}
                                             </div>`;
                                         }).join('') + ((window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop))
-                                            ? ['Contrato Enviado', 'Entrega Realizada', 'Contrato Assinado', 'Contrato Cancelado'].map(fc => {
+                                            ? ['Contrato Enviado', 'Entrega Realizada', 'Contrato Assinado'].map(fc => {
                                                 const fcEsc = fc.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                                                 return `<div onclick="window.selecionarFasePropostaCustom('${fcEsc}', false, event)"
                                                     style="padding:6px 8px; border-radius:6px; cursor:pointer; display:flex; align-items:center; justify-content:flex-start; transition:background 0.12s;"
@@ -49479,7 +49479,6 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         { valor: 'Contrato Enviado',   grupo: 'Pós-Aprovação (Propostas)' },
         { valor: 'Entrega Realizada',  grupo: 'Pós-Aprovação (Propostas)' },
         { valor: 'Contrato Assinado',  grupo: 'Pós-Aprovação (Propostas)' },
-        { valor: 'Contrato Cancelado', grupo: 'Pós-Aprovação (Propostas)' },
         { valor: 'Reprovada',          grupo: 'Proposta' },
         { valor: 'Sem Resposta',       grupo: 'Proposta' }
     ];
@@ -49488,8 +49487,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
     const SITUACOES_POS_APROVACAO_OPCOES = [
         { valor: 'Contrato Enviado',   grupo: 'Pós-Aprovação (Propostas)' },
         { valor: 'Entrega Realizada',  grupo: 'Pós-Aprovação (Propostas)' },
-        { valor: 'Contrato Assinado',  grupo: 'Pós-Aprovação (Propostas)' },
-        { valor: 'Contrato Cancelado', grupo: 'Pós-Aprovação (Propostas)' }
+        { valor: 'Contrato Assinado',  grupo: 'Pós-Aprovação (Propostas)' }
     ];
 
     const OPCOES_FILTRO_APROVADO = [
@@ -49689,7 +49687,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                         </div>
                         <div>
                             <div style="font-size:0.98rem; font-weight:800; color:#0f172a;">Controle de Propostas</div>
-                            <div style="font-size:0.75rem; color:#64748b;">Acompanhamento de todas as propostas geradas na tela Propostas (Contrato Enviado, Entrega Realizada, Contrato Assinado, Contrato Cancelado e Observações).</div>
+                            <div style="font-size:0.75rem; color:#64748b;">Acompanhamento de todas as propostas geradas na tela Propostas (Contrato Enviado, Entrega Realizada, Contrato Assinado e Observações).</div>
                         </div>
                     </div>
                     <div id="ctrl-prop-kpis-chips" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"></div>
@@ -49814,7 +49812,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                 </div>
 
                 <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.76rem; color:#64748b; flex-wrap:wrap; gap:8px;">
-                    <span>* Apenas gestores de departamento podem alterar a situação para pós-aprovação (Contrato Enviado, Entrega Realizada, Contrato Assinado, Contrato Cancelado).</span>
+                    <span>* Apenas gestores de departamento podem alterar a situação para pós-aprovação (Contrato Enviado, Entrega Realizada, Contrato Assinado).</span>
                     <strong id="ctrl-prop-count-footer">0 propostas exibidas</strong>
                 </div>
             </div>
@@ -49916,14 +49914,12 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
             const qtdCtrEnv = todas.filter(p => norm(obterSituacaoExibicaoControle(p)) === 'contrato enviado').length;
             const qtdEntReal = todas.filter(p => norm(obterSituacaoExibicaoControle(p)) === 'entrega realizada').length;
             const qtdCtrAss = todas.filter(p => norm(obterSituacaoExibicaoControle(p)) === 'contrato assinado').length;
-            const qtdCtrCanc = todas.filter(p => norm(obterSituacaoExibicaoControle(p)) === 'contrato cancelado').length;
             kpisEl.innerHTML = `
                 <span style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Total: ${todas.length}</span>
                 <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Aprovadas: ${qtdAprov}</span>
                 <span style="background:#ccfbf1; color:#0f766e; border:1px solid #5eead4; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Contrato Enviado: ${qtdCtrEnv}</span>
                 <span style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Entrega Realizada: ${qtdEntReal}</span>
                 <span style="background:#d1fae5; color:#047857; border:1px solid #6ee7b7; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Contrato Assinado: ${qtdCtrAss}</span>
-                <span style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:3px 9px; border-radius:999px; font-size:0.72rem; font-weight:800;">Cancelados: ${qtdCtrCanc}</span>
             `;
         }
 
@@ -50038,7 +50034,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                     <td style="padding:8px;">
                         ${podeAlterarSit ? `
                             <button type="button" class="btn-sit-linha-controle" onclick="window._abrirMenuSituacaoLinhaControle(event, ${pid}, this)"
-                                title="Clique para alterar para uma situação de pós-aprovação (Contrato Enviado, Entrega Realizada, Contrato Assinado ou Contrato Cancelado)"
+                                title="Clique para alterar para uma situação de pós-aprovação (Contrato Enviado, Entrega Realizada ou Contrato Assinado)"
                                 style="width:100%; min-height:34px; padding:4px 8px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:6px; text-align:left;">
                                 <span style="overflow:hidden; text-overflow:ellipsis;">${badgeSitHtml}</span>
                                 <i class="ph ph-caret-down" style="color:#64748b; font-size:0.85rem; flex-shrink:0;"></i>

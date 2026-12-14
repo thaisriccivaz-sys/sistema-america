@@ -50640,7 +50640,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
           }, ehGestorComercial, true);
         }
 
-        if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('CANCELAD') && !faseNorm.includes('SEM RESPOSTA')) {
+        if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('RECUSAD') && !faseNorm.includes('CANCELAD') && !faseNorm.includes('SEM RESPOSTA')) {
           const stAprovEnt = String(p.aprov_entrega_status || '').trim().toLowerCase();
           if (stAprovEnt === 'aguardando_cliente' || setPropIdsAguardandoCliente.has(Number(p.id))) {
             continue;
@@ -53568,11 +53568,19 @@ app.put('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) => 
         slaInicioEm = agora;
         slaInicioMs = agoraMs;
       } else if (!dadosSolicitacaoMudaram && b.coluna !== undefined && coluna !== colAnterior) {
-        // Regra obrigatória: arraste manual entre colunas bloqueado para usuários comuns (liberado apenas no modo Administrador de thais.ricci)
-        if (!ehAdminLivre) {
+        const normColPerm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        const ehTransicaoRespondidaParaAguardCliente = (
+          normColPerm(colAnterior).includes('respond') &&
+          normColPerm(coluna) === 'aguardando cliente'
+        );
+        // Usuário comum: permitido mover manualmente APENAS da coluna "Respondida" para "Aguardando Cliente"
+        if (!ehAdminLivre && !ehTransicaoRespondidaParaAguardCliente) {
           return res.status(403).json({
-            error: `A movimentação manual para a coluna "${coluna}" não é permitida — ela ocorre automaticamente pelas ações de resposta da aprovação.`
+            error: `A movimentação manual para a coluna "${coluna}" não é permitida — usuários comuns só podem mover manualmente de "Respondida" para "Aguardando Cliente".`
           });
+        }
+        if (ehTransicaoRespondidaParaAguardCliente) {
+          coluna = 'Aguardando Cliente';
         }
         if (coluna === 'Solicitação') {
           slaInicioEm = agora;
@@ -53673,10 +53681,11 @@ app.put('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) => 
                  SET aprov_entrega_status = ?,
                      aprov_entrega_liberada = ?,
                      aprov_entrega_adiado_ate_ms = NULL,
+                     aprov_entrega_enviado_cliente_em = CASE WHEN ? = 'Aguardando Cliente' THEN COALESCE(NULLIF(TRIM(aprov_entrega_enviado_cliente_em), ''), ?) ELSE aprov_entrega_enviado_cliente_em END,
                      atualizado_em = ?
                  WHERE id = ?
                    AND LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'`,
-                [novoStEnt, novaLib, agora, propId]
+                [novoStEnt, novaLib, coluna, agora, agora, propId]
               );
             }
           }
@@ -55369,16 +55378,18 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           notificarGestorComercialPropostaAprovada(proposalId, nomeAutorAcao, agora);
         } else if (!d.acao_estornar && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
           const reqFaseNormEnv = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-          const ehFaseReprovOuCancel = reqFaseNormEnv.includes('REPROVAD') || reqFaseNormEnv.includes('CANCELAD') || reqFaseNormEnv.includes('SEM RESPOSTA');
+          const ehFaseReprovOuCancel = reqFaseNormEnv.includes('REPROVAD') || reqFaseNormEnv.includes('RECUSAD') || reqFaseNormEnv.includes('CANCELAD') || reqFaseNormEnv.includes('SEM RESPOSTA');
           if (ehFaseReprovOuCancel) {
             db.run("UPDATE propostas SET aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
-              if ((oldRow.aprovacao_id || oldRow.aprov_entrega_status) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
-                sincronizarAprovacaoComercialDaProposta(proposalId, {
-                  usuario: nomeAutorAcao || usuarioLog,
-                  acao: 'Proposta Reprovada / Cancelada',
-                  detalhe: `Proposta alterada para "${d.fase_negociacao}" — aprovação movida automaticamente para Reprovado.`
-                }).catch(() => {});
-              }
+              db.get("SELECT id FROM comercial_aprovacoes WHERE proposta_id = ? LIMIT 1", [proposalId], (errApvEx, rowApvEx) => {
+                if ((oldRow.aprovacao_id || oldRow.aprov_entrega_status || (rowApvEx && rowApvEx.id)) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                  sincronizarAprovacaoComercialDaProposta(proposalId, {
+                    usuario: nomeAutorAcao || usuarioLog,
+                    acao: 'Proposta Recusada / Sem Resposta',
+                    detalhe: `Proposta alterada para "${d.fase_negociacao}" — aprovação movida automaticamente para Reprovado (Recusado Cliente).`
+                  }).catch(() => {});
+                }
+              });
             });
           } else if (
             ['PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA'].includes(reqFaseNormEnv) ||
@@ -55398,6 +55409,19 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       } else {
         if (oldRow.aprovacao_id && d.atendente) {
           db.run('UPDATE comercial_aprovacoes SET criado_por = ?, atualizado_em = ? WHERE id = ?', [String(d.atendente).trim(), agora, Number(oldRow.aprovacao_id)]);
+        }
+        const reqFaseNormSing = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+        const ehFaseReprovSing = reqFaseNormSing.includes('REPROVAD') || reqFaseNormSing.includes('RECUSAD') || reqFaseNormSing.includes('CANCELAD') || reqFaseNormSing.includes('SEM RESPOSTA');
+        if (ehFaseReprovSing && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+          db.get("SELECT id FROM comercial_aprovacoes WHERE proposta_id = ? LIMIT 1", [proposalId], (errApS, rowApS) => {
+            if (oldRow.aprovacao_id || (rowApS && rowApS.id)) {
+              sincronizarAprovacaoComercialDaProposta(proposalId, {
+                usuario: nomeAutorAcao || usuarioLog,
+                acao: 'Proposta Recusada / Sem Resposta',
+                detalhe: `Proposta alterada para "${d.fase_negociacao}" — aprovação movida automaticamente para Reprovado (Recusado Cliente).`
+              }).catch(() => {});
+            }
+          });
         }
         sincronizarContratoDaProposta(proposalId);
       }
@@ -55594,7 +55618,7 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
   const resEnt = String(row.aprov_entrega_resultado || '').trim().toLowerCase();
   const libEnt = Number(row.aprov_entrega_liberada || 0) === 1;
   const faseNorm = String(row.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-  const propCanceladaOuReprovada = faseNorm.includes('REPROVAD') || faseNorm.includes('CANCELAD') || faseNorm.includes('SEM RESPOSTA');
+  const propCanceladaOuReprovada = faseNorm.includes('REPROVAD') || faseNorm.includes('RECUSAD') || faseNorm.includes('CANCELAD') || faseNorm.includes('SEM RESPOSTA');
   let colunaAlvo = 'Solicitação';
   if (propCanceladaOuReprovada) {
     colunaAlvo = 'Reprovado';
@@ -56950,8 +56974,7 @@ app.put('/api/propostas/:id/controle', authenticateToken, async (req, res) => {
     const MAPA_SITUACOES_POS_APROVACAO = {
       'CONTRATO ENVIADO': 'Contrato Enviado',
       'ENTREGA REALIZADA': 'Entrega Realizada',
-      'CONTRATO ASSINADO': 'Contrato Assinado',
-      'CONTRATO CANCELADO': 'Contrato Cancelado'
+      'CONTRATO ASSINADO': 'Contrato Assinado'
     };
 
     const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
@@ -56978,13 +57001,13 @@ app.put('/api/propostas/:id/controle', authenticateToken, async (req, res) => {
       const chaveSit = normSit(sitReqRaw);
       if (!MAPA_SITUACOES_POS_APROVACAO[chaveSit]) {
         return res.status(400).json({
-          error: 'Por esta tela é possível alterar apenas para as situações de pós-aprovação (Contrato Enviado, Entrega Realizada, Contrato Assinado ou Contrato Cancelado).'
+          error: 'Por esta tela é possível alterar apenas para as situações de pós-aprovação (Contrato Enviado, Entrega Realizada ou Contrato Assinado).'
         });
       }
       novaFase = MAPA_SITUACOES_POS_APROVACAO[chaveSit];
     }
 
-    const SITUACOES_EXCLUSIVAS_CONTROLE = new Set(['CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO', 'CONTRATO CANCELADO']);
+    const SITUACOES_EXCLUSIVAS_CONTROLE = new Set(['CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO']);
     const novoControleSit = SITUACOES_EXCLUSIVAS_CONTROLE.has(normSit(novaFase)) ? novaFase : (row.controle_situacao || null);
     const novaObs = req.body && req.body.observacao !== undefined
       ? String(req.body.observacao || '').trim()
@@ -57031,7 +57054,7 @@ app.put('/api/propostas/:id/controle', authenticateToken, async (req, res) => {
 
     if (row.aprovacao_id || row.aprov_entrega_status) {
       const novaFaseNormCtrl = String(novaFase || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-      if (novaFaseNormCtrl.includes('REPROVAD') || novaFaseNormCtrl.includes('CANCELAD') || novaFaseNormCtrl.includes('SEM RESPOSTA')) {
+      if (novaFaseNormCtrl.includes('REPROVAD') || novaFaseNormCtrl.includes('RECUSAD') || novaFaseNormCtrl.includes('CANCELAD') || novaFaseNormCtrl.includes('SEM RESPOSTA')) {
         await new Promise((resolve) => db.run("UPDATE propostas SET aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => resolve()));
       }
       sincronizarAprovacaoComercialDaProposta(proposalId, faseAntiga !== novaFase ? {
