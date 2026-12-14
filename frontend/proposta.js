@@ -7741,6 +7741,12 @@ function _renderFormPropostaInt() {
                     <button type="button" id="btn-prop-enviar-email" class="prop-btn-pos-salvo" onclick="window.enviarPropostaPorEmail(${id || 'null'})" style="background:#0ea5e9; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(isNovo || (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop))) ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#0284c7'" onmouseout="this.style.background='#0ea5e9'" onfocus="this.blur()">
                         <i class="ph ph-envelope-simple" style="font-size:1rem;"></i> Enviar E-mail
                     </button>
+                    <button type="button" id="btn-prop-enviar-abil" class="prop-btn-pos-salvo" onclick="window.enviarPropostaParaClienteAbil(${id || 'null'}, this)" title="${v('abil_opportunity_id') ? `Reenviar proposta atualizada ao cliente via CRM Abil (Oportunidade vinculada: ${_escHtmlProp(v('abil_opportunity_nome') || v('abil_opportunity_id'))})` : 'Envia o link da proposta para o contato na Abil e preenche automaticamente Nº da Proposta e Valor'}" style="background:#0f766e; color:white; border:1px solid #115e59; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; display:${(isNovo || window._modoTelaComercial === 'contrato') ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#115e59'" onmouseout="this.style.background='#0f766e'" onfocus="this.blur()">
+                        <i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> <span>Enviar Proposta para o Cliente</span>
+                    </button>
+                    <button type="button" id="btn-prop-config-abil" onclick="window.abrirModalConfiguracaoAbil()" title="Configurar integração CRM Abil (Token e Campos Personalizados)" style="background:#f8fafc; color:#0f766e; border:1px solid #99f6e4; padding:0.45rem 0.65rem; border-radius:6px; cursor:pointer; font-size:0.86rem; display:${(window._modoTelaComercial !== 'contrato' && window.usuarioEhGestorComercialAtivo && window.usuarioEhGestorComercialAtivo()) ? 'inline-flex' : 'none'}; align-items:center; justify-content:center;" onmouseover="this.style.background='#ccfbf1'" onmouseout="this.style.background='#f8fafc'" onfocus="this.blur()">
+                        <i class="ph ph-gear-six" style="font-size:1.02rem;"></i>
+                    </button>
                     <button type="button" id="btn-prop-copiar-link" class="prop-btn-pos-salvo" onclick="window.copiarLinkProposta(${id || 'null'})" title="Gera e copia o link seguro da proposta para enviar ao cliente" style="background:#7c3aed; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(isNovo || window._modoTelaComercial === 'contrato') ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#6d28d9'" onmouseout="this.style.background='#7c3aed'" onfocus="this.blur()">
                         <i class="ph ph-link" style="font-size:1rem;"></i> Copiar Link
                     </button>
@@ -9304,7 +9310,7 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
             btn.style.display = 'none';
             return;
         }
-        if (window._modoTelaComercial === 'contrato' && (btn.id === 'btn-prop-copiar-link' || btn.id === 'btn-prop-desativar-link')) {
+        if (window._modoTelaComercial === 'contrato' && (btn.id === 'btn-prop-copiar-link' || btn.id === 'btn-prop-desativar-link' || btn.id === 'btn-prop-enviar-abil')) {
             btn.style.display = 'none';
             return;
         }
@@ -9315,12 +9321,19 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
             btn.disabled = false;
             return;
         }
-        if (window._modoTelaComercial !== 'contrato' && isApOuPreAp && (btn.id === 'btn-prop-baixar-pdf' || btn.id === 'btn-prop-enviar-whatsapp' || btn.id === 'btn-prop-enviar-email')) {
+        if (window._modoTelaComercial !== 'contrato' && isApOuPreAp && (btn.id === 'btn-prop-baixar-pdf' || btn.id === 'btn-prop-enviar-whatsapp' || btn.id === 'btn-prop-enviar-email' || btn.id === 'btn-prop-enviar-abil')) {
             btn.style.display = 'none';
             return;
         }
         btn.style.display = mostrar ? 'inline-flex' : 'none';
     });
+
+    const btnCfgAbil = document.getElementById('btn-prop-config-abil');
+    if (btnCfgAbil) {
+        const podeVerCfgAbil = window._modoTelaComercial !== 'contrato'
+            && Boolean(window.usuarioEhGestorComercialAtivo && window.usuarioEhGestorComercialAtivo());
+        btnCfgAbil.style.display = podeVerCfgAbil ? 'inline-flex' : 'none';
+    }
 
     const btnEstornar = document.getElementById('btn-prop-estornar');
     if (btnEstornar) {
@@ -16962,6 +16975,493 @@ window.desativarLinkProposta = async function(id) {
         Swal.fire('Pronto', 'Link desativado.', 'success');
     } catch (e) {
         Swal.fire('Erro', 'Falha de comunicação ao desativar o link.', 'error');
+    }
+};
+
+// ════════════════════════════════════════════════════════════════════════════
+// INTEGRAÇÃO CRM ABIL — BOTÃO "ENVIAR PROPOSTA PARA O CLIENTE" + CONFIGURAÇÃO
+// ════════════════════════════════════════════════════════════════════════════
+window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, opportunityIdEscolhido = '') {
+    const propId = Number(id || _propostasEditandoId || 0);
+    if (!propId || window._propFormEditadoNaoSalvo) {
+        Swal.fire('Aviso', 'Salve a proposta antes de enviá-la para o cliente.', 'warning');
+        return;
+    }
+    const p = (_propostasData || []).find(pr => Number(pr.id) === propId) || null;
+    if (window._modoTelaComercial !== 'contrato' && typeof window.validarCamposObrigatoriosPropostaParaAcao === 'function') {
+        if (!window.validarCamposObrigatoriosPropostaParaAcao(p, 'enviar a proposta para o cliente')) return;
+    }
+
+    const btnAlvo = btnEl || document.getElementById('btn-prop-enviar-abil');
+    const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+
+    const executarEnvio = async () => {
+        const res = await fetch(`${API_URL}/propostas/${propId}/enviar-abil`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${tk}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                opportunity_id: opportunityIdEscolhido || undefined
+            })
+        });
+        const j = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+            if (j && j.codigo === 'ABIL_NAO_CONFIGURADA') {
+                const podeCfg = Boolean(window.usuarioEhGestorComercialAtivo && window.usuarioEhGestorComercialAtivo());
+                const rCfg = await Swal.fire({
+                    icon: 'warning',
+                    title: 'Configuração da Abil Pendente',
+                    html: podeCfg
+                        ? 'Informe o <strong>Token de Integração Privada da Abil</strong> e sincronize os campos personalizados para ativar o envio automático.'
+                        : 'A integração com o CRM Abil ainda não foi configurada pelo administrador.',
+                    showCancelButton: podeCfg,
+                    confirmButtonText: podeCfg ? 'Configurar Abil Agora' : 'Fechar',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#0f766e'
+                });
+                if (podeCfg && rCfg && rCfg.isConfirmed) {
+                    window.abrirModalConfiguracaoAbil();
+                }
+                return;
+            }
+
+            if (j && j.codigo === 'NENHUMA_OPORTUNIDADE_ABERTA') {
+                const cInfo = j.contato || {};
+                const detContatoHtml = (cInfo.contato_nome || cInfo.whatsapp || cInfo.email)
+                    ? `<div style="margin-top:10px; padding:9px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; text-align:left; font-size:0.81rem; color:#334155;">
+                        <div><strong>Contato verificado:</strong> ${_escHtmlProp(cInfo.contato_nome || '—')}</div>
+                        <div><strong>WhatsApp / Telefone:</strong> ${_escHtmlProp(cInfo.whatsapp || 'Não informado')}</div>
+                        <div><strong>E-mail:</strong> ${_escHtmlProp(cInfo.email || 'Não informado')}</div>
+                       </div>`
+                    : '';
+                await Swal.fire({
+                    icon: 'warning',
+                    title: 'Oportunidade não encontrada na Abil',
+                    html: `<div style="font-size:0.9rem; font-weight:700; color:#991b1b;">Nenhuma oportunidade aberta encontrada na Abil para este contato.</div>
+                           <div style="margin-top:6px; font-size:0.82rem; color:#475569;">Ajuste o WhatsApp/e-mail no cadastro do contato ou abra o lead correspondente na Abil antes de enviar a proposta.</div>
+                           ${detContatoHtml}`,
+                    confirmButtonText: 'Entendi',
+                    confirmButtonColor: '#0f766e'
+                });
+                return;
+            }
+
+            await Swal.fire('Aviso', (j && j.error) || 'Não foi possível enviar a proposta via Abil.', 'warning');
+            return;
+        }
+
+        if (j && j.precisa_escolher_oportunidade && Array.isArray(j.oportunidades)) {
+            window._abrirSeletorOportunidadesAbil(propId, j.oportunidades, j.contato || {});
+            return;
+        }
+
+        window._marcarPropostaComoEnviadaAuto(propId, false);
+        if (p) {
+            p.abil_opportunity_id = j.opportunity_id || p.abil_opportunity_id;
+            p.abil_opportunity_nome = j.opportunity_name || p.abil_opportunity_nome;
+            if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
+                if (j.aprov_entrega_disparada || !p.aprov_entrega_status) {
+                    p.aprov_entrega_status = 'aguardando_aprovador';
+                }
+                if (j.numero_aprovacao) {
+                    p.numero_aprovacao = j.numero_aprovacao;
+                }
+            }
+        }
+        if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+            window.atualizarVisibilidadeBotoesPosSalvoProposta();
+        }
+        if (typeof carregarPropostas === 'function') {
+            carregarPropostas().then(() => {
+                if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+                    window.atualizarVisibilidadeBotoesPosSalvoProposta();
+                }
+            }).catch(() => {});
+        }
+        if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+            window.atualizarBarraPendenciasUnificada(true);
+        }
+
+        const valorFmt = Number(j.valor_proposta || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        const avisoAprovAuto = j.aprov_entrega_disparada
+            ? '<div style="margin-top:8px; color:#0f766e; font-size:0.81rem; font-weight:700;">🚚 Solicitação de Aprovação de Entrega disparada automaticamente!</div>'
+            : '';
+
+        await Swal.fire({
+            icon: 'success',
+            title: 'Proposta enviada para o cliente!',
+            html: `
+                <div style="text-align:left; font-size:0.84rem; color:#1e293b; display:flex; flex-direction:column; gap:6px;">
+                    <div style="padding:10px 12px; background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px;">
+                        <div><strong>Oportunidade na Abil:</strong> ${_escHtmlProp(j.opportunity_name || j.opportunity_id || '—')}</div>
+                        <div style="margin-top:3px;"><strong>Nº da Proposta preenchido:</strong> ${_escHtmlProp(j.numero_proposta || '—')}</div>
+                        <div style="margin-top:3px;"><strong>Valor atualizado na Abil:</strong> ${_escHtmlProp(valorFmt)}</div>
+                    </div>
+                    <div style="font-size:0.78rem; color:#475569;">
+                        Link enviado: <input type="text" readonly onclick="this.select()" value="${_escHtmlProp(j.url || '')}" style="width:100%; margin-top:3px; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.77rem; box-sizing:border-box; text-transform:none;">
+                    </div>
+                    ${avisoAprovAuto}
+                </div>
+            `,
+            confirmButtonText: 'OK',
+            confirmButtonColor: '#0f766e'
+        });
+    };
+
+    try {
+        if (btnAlvo && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btnAlvo, 'Enviando...', executarEnvio);
+        } else {
+            await executarEnvio();
+        }
+    } catch (err) {
+        console.error('[ABIL-CRM] Erro ao enviar proposta:', err);
+        Swal.fire('Erro', err.message || 'Falha de comunicação ao enviar proposta para a Abil.', 'error');
+    }
+};
+
+window._abrirSeletorOportunidadesAbil = function(propId, oportunidades = [], contatoInfo = {}) {
+    const qtd = oportunidades.length;
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+    const renderItens = (filtro = '') => {
+        const q = norm(filtro);
+        const filtradas = q
+            ? oportunidades.filter(o => norm(`${o.name} ${o.contactName} ${o.monetaryValue}`).includes(q))
+            : oportunidades;
+        if (!filtradas.length) {
+            return '<div style="padding:16px; text-align:center; color:#64748b; font-size:0.82rem;">Nenhuma oportunidade encontrada para o filtro digitado.</div>';
+        }
+        return filtradas.map(op => {
+            const valFmt = Number(op.monetaryValue || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+            const idSafe = String(op.id || '').replace(/'/g, "\\'");
+            return `
+                <div style="padding:10px 12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                    <div style="text-align:left; min-width:0; flex:1;">
+                        <div style="font-size:0.86rem; font-weight:800; color:#0f172a;">${_escHtmlProp(op.name || 'Oportunidade')}</div>
+                        <div style="font-size:0.76rem; color:#475569; margin-top:2px;">
+                            Contato: ${_escHtmlProp(op.contactName || contatoInfo.contato_nome || '—')} · Valor atual: <strong>${_escHtmlProp(valFmt)}</strong>
+                        </div>
+                    </div>
+                    <button type="button" onclick="Swal.close(); window.enviarPropostaParaClienteAbil(${Number(propId)}, null, '${idSafe}');"
+                        style="background:#0f766e; color:#ffffff; border:none; padding:8px 14px; border-radius:7px; font-size:0.79rem; font-weight:800; cursor:pointer; white-space:nowrap; text-transform:none;">
+                        Vincular e Enviar
+                    </button>
+                </div>
+            `;
+        }).join('');
+    };
+
+    Swal.fire({
+        title: `Selecione a Oportunidade na Abil (${qtd} ${qtd === 1 ? 'aberta' : 'abertas'})`,
+        width: '620px',
+        html: `
+            <div style="text-align:left; font-family:'Inter',sans-serif; display:flex; flex-direction:column; gap:10px;">
+                <div style="font-size:0.82rem; color:#475569;">
+                    Encontramos ${qtd} ${qtd === 1 ? 'oportunidade aberta' : 'oportunidades abertas'} para <strong>${_escHtmlProp(contatoInfo.contato_nome || 'este contato')}</strong>. Escolha em qual delas preencher o número da proposta e enviar o link:
+                </div>
+                <input type="text" id="inp-busca-oport-abil" placeholder="Filtrar oportunidade por nome ou valor..."
+                    style="width:100%; padding:8px 11px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.83rem; box-sizing:border-box; text-transform:none;">
+                <div id="lista-oport-abil-box" style="display:flex; flex-direction:column; gap:8px; max-height:310px; overflow-y:auto;">
+                    ${renderItens('')}
+                </div>
+            </div>
+        `,
+        showConfirmButton: false,
+        showCancelButton: true,
+        cancelButtonText: 'Cancelar',
+        didOpen: () => {
+            const inp = document.getElementById('inp-busca-oport-abil');
+            const box = document.getElementById('lista-oport-abil-box');
+            if (inp && box) {
+                inp.addEventListener('input', () => { box.innerHTML = renderItens(inp.value); });
+                inp.focus();
+            }
+        }
+    });
+};
+
+window.abrirModalConfiguracaoAbil = async function() {
+    let ov = document.getElementById('modal-config-integracao-abil-overlay');
+    if (!ov) {
+        ov = document.createElement('div');
+        ov.id = 'modal-config-integracao-abil-overlay';
+        ov.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.65); z-index:225000; display:flex; align-items:center; justify-content:center; padding:16px; backdrop-filter:blur(2px);';
+        ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+        document.body.appendChild(ov);
+    }
+
+    ov.innerHTML = `
+        <div style="background:#ffffff; border-radius:14px; width:min(760px, 96vw); padding:24px; font-family:'Inter',sans-serif; text-align:center;">
+            <i class="ph ph-circle-notch ph-spin" style="font-size:1.5rem; color:#0f766e; display:inline-block;"></i>
+            <div style="margin-top:8px; font-weight:700; color:#0f172a;">Carregando configuração da integração Abil...</div>
+        </div>
+    `;
+
+    try {
+        const resp = await apiGet('/integracao/abil/config');
+        if (!resp || !resp.success) throw new Error((resp && resp.error) || 'Não foi possível carregar as configurações.');
+        const cfg = resp.config || {};
+        window._abilCamposCacheModal = [];
+
+        const atualizarVisibilidadeModoDisparo = () => {
+            const m = document.getElementById('abil-cfg-modo-disparo')?.value || 'tag_workflow';
+            const wTag = document.getElementById('abil-cfg-wrap-tag');
+            const wHook = document.getElementById('abil-cfg-wrap-webhook');
+            const wMsg = document.getElementById('abil-cfg-wrap-msg-direta');
+            if (wTag) wTag.style.display = (m === 'tag_workflow' || m === 'tag_e_webhook') ? 'block' : 'none';
+            if (wHook) wHook.style.display = (m === 'webhook_workflow' || m === 'tag_e_webhook') ? 'block' : 'none';
+            if (wMsg) wMsg.style.display = (m === 'mensagem_direta') ? 'block' : 'none';
+        };
+        window._abilAtualizarModoDisparoUi = atualizarVisibilidadeModoDisparo;
+
+        ov.innerHTML = `
+            <div style="background:#ffffff; border-radius:14px; width:min(780px, 96vw); max-height:92vh; display:flex; flex-direction:column; box-shadow:0 24px 60px rgba(15,23,42,0.35); overflow:hidden; font-family:'Inter',sans-serif;">
+                <div style="padding:16px 22px; background:#0f172a; color:#ffffff; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                    <div style="display:flex; align-items:center; gap:9px;">
+                        <i class="ph ph-plugs-connected" style="font-size:1.3rem; color:#2dd4bf;"></i>
+                        <div>
+                            <div style="font-size:1rem; font-weight:800;">Integração CRM Abil — Proposta, Contrato e OS</div>
+                            <div style="font-size:0.75rem; color:#94a3b8;">Preenche Valor nativo (monetaryValue), Nº da Proposta, Link, Nº do Contrato e Nº da OS</div>
+                        </div>
+                    </div>
+                    <button type="button" onclick="document.getElementById('modal-config-integracao-abil-overlay')?.remove()" style="background:rgba(255,255,255,0.14); color:#ffffff; border:none; width:34px; height:34px; border-radius:8px; cursor:pointer; font-size:1.1rem; font-weight:800;">✕</button>
+                </div>
+
+                <div style="padding:18px 22px; overflow-y:auto; display:flex; flex-direction:column; gap:14px;">
+                    <div style="display:grid; grid-template-columns:1.6fr 1fr; gap:12px;">
+                        <div>
+                            <label style="display:block; font-size:0.78rem; font-weight:800; color:#1e293b; margin-bottom:4px;">
+                                Token de Integração Privada da Abil (Private Integration Token) *
+                            </label>
+                            <input type="password" id="abil-cfg-token" placeholder="${cfg.possui_token ? `Token salvo (${_escHtmlProp(cfg.token_mascarado)}) — cole aqui apenas se quiser trocar` : 'Cole o token da Abil (ex.: pit-...)'}"
+                                style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.83rem; box-sizing:border-box; text-transform:none;">
+                            ${cfg.possui_token ? `<div style="font-size:0.73rem; color:#15803d; font-weight:700; margin-top:3px;">✅ Token configurado (${_escHtmlProp(cfg.token_mascarado)})</div>` : `<div style="font-size:0.73rem; color:#b45309; font-weight:700; margin-top:3px;">⚠️ Gere em Configurações → Integrações Privadas na Abil (escopos: Contacts e Opportunities)</div>`}
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.78rem; font-weight:800; color:#1e293b; margin-bottom:4px;">Location ID da Conta *</label>
+                            <input type="text" id="abil-cfg-location" value="${_escHtmlProp(cfg.location_id || 'jKMV7vDm5W16rbEry9H3')}"
+                                style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.83rem; box-sizing:border-box; text-transform:none;">
+                        </div>
+                    </div>
+
+                    <div style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                            <div>
+                                <div style="font-size:0.84rem; font-weight:800; color:#0f172a;">IDs dos Campos Personalizados na Oportunidade (Abil)</div>
+                                <div style="font-size:0.74rem; color:#0f766e; font-weight:700;">💰 O Valor da Proposta usa automaticamente o campo nativo monetaryValue da Oportunidade.</div>
+                            </div>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" onclick="window._sincronizarCamposAbilNoModal(this)"
+                                    style="background:#0284c7; color:#ffffff; border:none; padding:7px 12px; border-radius:7px; font-size:0.76rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                                    <i class="ph ph-arrows-clockwise"></i> Buscar IDs na Abil
+                                </button>
+                                <button type="button" onclick="window._criarCamposFaltantesAbilNoModal(this)"
+                                    style="background:#0f766e; color:#ffffff; border:none; padding:7px 12px; border-radius:7px; font-size:0.76rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                                    <i class="ph ph-magic-wand"></i> Criar Campos Faltantes (TEXT)
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="abil-cfg-status-campos" style="display:none; margin-bottom:10px; padding:8px 10px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:7px; font-size:0.77rem; color:#065f46;"></div>
+
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                            <div>
+                                <label style="display:block; font-size:0.76rem; font-weight:700; color:#334155; margin-bottom:3px;">ID do campo "Número da proposta"</label>
+                                <input type="text" id="abil-cfg-f-proposta" value="${_escHtmlProp(cfg.field_id_numero_proposta || '')}" placeholder="ID do campo na Abil"
+                                    style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.81rem; box-sizing:border-box; text-transform:none;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.76rem; font-weight:700; color:#334155; margin-bottom:3px;">ID do campo "Link da proposta"</label>
+                                <input type="text" id="abil-cfg-f-link" value="${_escHtmlProp(cfg.field_id_link_proposta || '')}" placeholder="ID do campo na Abil"
+                                    style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.81rem; box-sizing:border-box; text-transform:none;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.76rem; font-weight:700; color:#334155; margin-bottom:3px;">ID do campo "Número do contrato"</label>
+                                <input type="text" id="abil-cfg-f-contrato" value="${_escHtmlProp(cfg.field_id_numero_contrato || '')}" placeholder="ID do campo na Abil"
+                                    style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.81rem; box-sizing:border-box; text-transform:none;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.76rem; font-weight:700; color:#334155; margin-bottom:3px;">ID do campo "Número da OS"</label>
+                                <input type="text" id="abil-cfg-f-os" value="${_escHtmlProp(cfg.field_id_numero_os || '')}" placeholder="ID do campo na Abil"
+                                    style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.81rem; box-sizing:border-box; text-transform:none;">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="padding:12px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; display:flex; flex-direction:column; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:0.79rem; font-weight:800; color:#0f172a; margin-bottom:4px;">Como disparar o envio do link da proposta para o cliente na Abil</label>
+                            <select id="abil-cfg-modo-disparo" onchange="window._abilAtualizarModoDisparoUi()"
+                                style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.82rem; font-weight:700; color:#0f172a; background:#ffffff; text-transform:none;">
+                                <option value="tag_workflow" ${cfg.modo_disparo === 'tag_workflow' ? 'selected' : ''}>Opção A1 (Recomendado): Adicionar Tag no Contato para disparar Workflow da Abil</option>
+                                <option value="webhook_workflow" ${cfg.modo_disparo === 'webhook_workflow' ? 'selected' : ''}>Opção A2: Chamar Inbound Webhook de um Workflow da Abil</option>
+                                <option value="tag_e_webhook" ${cfg.modo_disparo === 'tag_e_webhook' ? 'selected' : ''}>Opção A1 + A2: Adicionar Tag + Chamar Inbound Webhook</option>
+                                <option value="mensagem_direta" ${cfg.modo_disparo === 'mensagem_direta' ? 'selected' : ''}>Opção B: Envio Direto de Mensagem pela API de Conversas da Abil</option>
+                            </select>
+                        </div>
+
+                        <div id="abil-cfg-wrap-tag">
+                            <label style="display:block; font-size:0.76rem; font-weight:700; color:#334155; margin-bottom:3px;">Tag aplicada no Contato ao clicar em Enviar Proposta</label>
+                            <input type="text" id="abil-cfg-tag" value="${_escHtmlProp(cfg.tag_envio_proposta || 'enviar-proposta')}" placeholder="enviar-proposta"
+                                style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.82rem; box-sizing:border-box; text-transform:none;">
+                            <div style="font-size:0.72rem; color:#64748b; margin-top:3px;">No Workflow da Abil, use o gatilho "Contact Tag Added = enviar-proposta" (com Allow Re-entry ativo).</div>
+                        </div>
+
+                        <div id="abil-cfg-wrap-webhook" style="display:none;">
+                            <label style="display:block; font-size:0.76rem; font-weight:700; color:#334155; margin-bottom:3px;">URL do Inbound Webhook do Workflow na Abil</label>
+                            <input type="text" id="abil-cfg-webhook" value="${_escHtmlProp(cfg.inbound_webhook_url || '')}" placeholder="https://services.leadconnectorhq.com/hooks/..."
+                                style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.82rem; box-sizing:border-box; text-transform:none;">
+                        </div>
+
+                        <div id="abil-cfg-wrap-msg-direta" style="display:none;">
+                            <div style="display:grid; grid-template-columns:160px 1fr; gap:8px; align-items:start;">
+                                <div>
+                                    <label style="display:block; font-size:0.76rem; font-weight:700; color:#334155; margin-bottom:3px;">Canal</label>
+                                    <select id="abil-cfg-canal-msg" style="width:100%; padding:7px 9px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.82rem; background:#ffffff; text-transform:none;">
+                                        <option value="WhatsApp" ${cfg.canal_mensagem_direta === 'WhatsApp' ? 'selected' : ''}>WhatsApp</option>
+                                        <option value="Email" ${cfg.canal_mensagem_direta === 'Email' ? 'selected' : ''}>E-mail</option>
+                                        <option value="SMS" ${cfg.canal_mensagem_direta === 'SMS' ? 'selected' : ''}>SMS</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label style="display:block; font-size:0.76rem; font-weight:700; color:#334155; margin-bottom:3px;">Texto da mensagem ({{contato_nome}}, {{numero_proposta}}, {{link_proposta}})</label>
+                                    <textarea id="abil-cfg-tpl-msg" rows="2" style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.81rem; box-sizing:border-box; resize:vertical; text-transform:none;">${_escHtmlProp(cfg.mensagem_direta_template || '')}</textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="padding:14px 22px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; justify-content:flex-end; gap:8px;">
+                    <button type="button" onclick="document.getElementById('modal-config-integracao-abil-overlay')?.remove()"
+                        style="background:#ffffff; color:#475569; border:1px solid #cbd5e1; padding:8px 16px; border-radius:8px; font-size:0.82rem; font-weight:700; cursor:pointer; text-transform:none;">
+                        Cancelar
+                    </button>
+                    <button type="button" onclick="window._salvarConfiguracaoAbilNoModal(this)"
+                        style="background:#0f766e; color:#ffffff; border:none; padding:8px 18px; border-radius:8px; font-size:0.83rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; text-transform:none;">
+                        <i class="ph ph-floppy-disk"></i> Salvar Configuração
+                    </button>
+                </div>
+            </div>
+        `;
+        atualizarVisibilidadeModoDisparo();
+    } catch (err) {
+        ov.remove();
+        Swal.fire('Erro', err.message || 'Erro ao abrir configurações da Abil.', 'error');
+    }
+};
+
+window._sincronizarCamposAbilNoModal = async function(btnEl) {
+    const executar = async () => {
+        const api_token = String(document.getElementById('abil-cfg-token')?.value || '').trim();
+        const location_id = String(document.getElementById('abil-cfg-location')?.value || '').trim();
+        const resp = await apiPost('/integracao/abil/campos-personalizados', { api_token, location_id });
+        if (!resp || !resp.success) throw new Error((resp && resp.error) || 'Falha ao consultar campos na Abil.');
+
+        const sug = resp.sugerido || {};
+        const setSeVazioOuAchou = (elId, val) => {
+            const el = document.getElementById(elId);
+            if (el && val) el.value = val;
+        };
+        setSeVazioOuAchou('abil-cfg-f-proposta', sug.field_id_numero_proposta);
+        setSeVazioOuAchou('abil-cfg-f-link', sug.field_id_link_proposta);
+        setSeVazioOuAchou('abil-cfg-f-contrato', sug.field_id_numero_contrato);
+        setSeVazioOuAchou('abil-cfg-f-os', sug.field_id_numero_os);
+
+        const stBox = document.getElementById('abil-cfg-status-campos');
+        if (stBox) {
+            const lista = Array.isArray(resp.campos) ? resp.campos : [];
+            const qtd = lista.length;
+            const resumoLista = lista.map(c => `<span style="display:inline-block; background:#ffffff; border:1px solid #a7f3d0; border-radius:5px; padding:2px 7px; margin:2px;"><strong>${_escHtmlProp(c.name)}</strong>: <code>${_escHtmlProp(c.id)}</code> (${_escHtmlProp(c.dataType)})</span>`).join(' ');
+            stBox.style.display = 'block';
+            stBox.innerHTML = `<div><strong>✅ Conexão com a Abil confirmada!</strong> ${qtd} ${qtd === 1 ? 'campo personalizado encontrado' : 'campos personalizados encontrados'} em Oportunidade:</div><div style="margin-top:5px;">${resumoLista || 'Nenhum campo personalizado cadastrado ainda em Oportunidade.'}</div>`;
+        }
+    };
+    try {
+        if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btnEl, 'Buscando...', executar);
+        } else {
+            await executar();
+        }
+    } catch (err) {
+        Swal.fire('Aviso', err.message || 'Erro ao buscar campos na Abil.', 'warning');
+    }
+};
+
+window._criarCamposFaltantesAbilNoModal = async function(btnEl) {
+    const executar = async () => {
+        const payload = {
+            api_token: String(document.getElementById('abil-cfg-token')?.value || '').trim() || undefined,
+            location_id: String(document.getElementById('abil-cfg-location')?.value || '').trim(),
+            field_id_numero_proposta: String(document.getElementById('abil-cfg-f-proposta')?.value || '').trim(),
+            field_id_link_proposta: String(document.getElementById('abil-cfg-f-link')?.value || '').trim(),
+            field_id_numero_contrato: String(document.getElementById('abil-cfg-f-contrato')?.value || '').trim(),
+            field_id_numero_os: String(document.getElementById('abil-cfg-f-os')?.value || '').trim()
+        };
+        const resp = await apiPost('/integracao/abil/criar-campos-faltantes', payload);
+        if (!resp || !resp.success) throw new Error((resp && resp.error) || 'Não foi possível criar os campos na Abil.');
+        const cfg = resp.config || {};
+        if (cfg.field_id_numero_proposta) document.getElementById('abil-cfg-f-proposta').value = cfg.field_id_numero_proposta;
+        if (cfg.field_id_link_proposta) document.getElementById('abil-cfg-f-link').value = cfg.field_id_link_proposta;
+        if (cfg.field_id_numero_contrato) document.getElementById('abil-cfg-f-contrato').value = cfg.field_id_numero_contrato;
+        if (cfg.field_id_numero_os) document.getElementById('abil-cfg-f-os').value = cfg.field_id_numero_os;
+
+        const stBox = document.getElementById('abil-cfg-status-campos');
+        if (stBox) {
+            const criados = Array.isArray(resp.criados) ? resp.criados : [];
+            stBox.style.display = 'block';
+            stBox.innerHTML = criados.length > 0
+                ? `<strong>✨ ${criados.length} ${criados.length === 1 ? 'campo criado' : 'campos criados'} na Abil como TEXT e IDs preenchidos automaticamente:</strong> ${criados.map(c => _escHtmlProp(c.name)).join(', ')}.`
+                : '<strong>✅ Todos os 4 campos personalizados já existem na Abil e seus IDs já estão preenchidos!</strong>';
+        }
+    };
+    try {
+        if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btnEl, 'Criando...', executar);
+        } else {
+            await executar();
+        }
+    } catch (err) {
+        Swal.fire('Aviso', err.message || 'Erro ao criar campos faltantes na Abil.', 'warning');
+    }
+};
+
+window._salvarConfiguracaoAbilNoModal = async function(btnEl) {
+    const executar = async () => {
+        const payload = {
+            api_token: String(document.getElementById('abil-cfg-token')?.value || '').trim() || undefined,
+            location_id: String(document.getElementById('abil-cfg-location')?.value || '').trim(),
+            field_id_numero_proposta: String(document.getElementById('abil-cfg-f-proposta')?.value || '').trim(),
+            field_id_link_proposta: String(document.getElementById('abil-cfg-f-link')?.value || '').trim(),
+            field_id_numero_contrato: String(document.getElementById('abil-cfg-f-contrato')?.value || '').trim(),
+            field_id_numero_os: String(document.getElementById('abil-cfg-f-os')?.value || '').trim(),
+            modo_disparo: String(document.getElementById('abil-cfg-modo-disparo')?.value || 'tag_workflow').trim(),
+            tag_envio_proposta: String(document.getElementById('abil-cfg-tag')?.value || '').trim(),
+            inbound_webhook_url: String(document.getElementById('abil-cfg-webhook')?.value || '').trim(),
+            canal_mensagem_direta: String(document.getElementById('abil-cfg-canal-msg')?.value || 'WhatsApp').trim(),
+            mensagem_direta_template: String(document.getElementById('abil-cfg-tpl-msg')?.value || '').trim()
+        };
+        const resp = await apiPut('/integracao/abil/config', payload);
+        if (!resp || !resp.success) throw new Error((resp && resp.error) || 'Não foi possível salvar a configuração.');
+        document.getElementById('modal-config-integracao-abil-overlay')?.remove();
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso('Configuração da integração CRM Abil salva com sucesso!');
+        } else {
+            Swal.fire('Sucesso', 'Configuração da integração CRM Abil salva com sucesso!', 'success');
+        }
+    };
+    try {
+        if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btnEl, 'Salvando...', executar);
+        } else {
+            await executar();
+        }
+    } catch (err) {
+        Swal.fire('Erro', err.message || 'Erro ao salvar configuração da Abil.', 'error');
     }
 };
 

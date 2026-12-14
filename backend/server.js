@@ -48931,6 +48931,14 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
               endereco_instalacao: prop.endereco_instalacao || endHeranca,
               titulo_contrato: prop.titulo_contrato || tituloAdOs
             });
+            if (typeof global.sincronizarPropostaComAbilSilencioso === 'function') {
+              global.sincronizarPropostaComAbilSilencioso(propId, {
+                motivo: `Geração da OS do Aditivo Nº ${numOsAditivo}`,
+                autor_nome: autor,
+                registrar_auditoria: true,
+                tentar_vincular_unico: true
+              });
+            }
             return res.json({
               success: true,
               ja_existia: false,
@@ -49085,6 +49093,14 @@ app.post('/api/propostas/:id/gerar-os-comercial', authenticateToken, async (req,
                 os_tipo_operacao: tipoOpInicial,
                 os_comercial_dados_json: dadosOsJsonReset
               });
+              if (typeof global.sincronizarPropostaComAbilSilencioso === 'function') {
+                global.sincronizarPropostaComAbilSilencioso(propId, {
+                  motivo: `Geração da OS Nº ${numOsParaGravar}`,
+                  autor_nome: autor,
+                  registrar_auditoria: true,
+                  tentar_vincular_unico: true
+                });
+              }
               res.json({
                 success: true,
                 ja_existia: false,
@@ -49154,6 +49170,14 @@ app.post('/api/propostas/:id/estornar-os-comercial', authenticateToken, async (r
             [autor, propId, `OS Nº ${numOs} (${statusAnt})`, `OS Nº ${numOs} (OS ESTORNADA)`, snap]
           );
           sincronizarContratoDaProposta(propId);
+          if (typeof global.sincronizarPropostaComAbilSilencioso === 'function') {
+            global.sincronizarPropostaComAbilSilencioso(propId, {
+              motivo: `Estorno da OS Nº ${numOs}`,
+              autor_nome: autor,
+              registrar_auditoria: false,
+              tentar_vincular_unico: false
+            });
+          }
           res.json({ success: true, numero_os: numOs, status_os: 'OS ESTORNADA' });
         }
       );
@@ -54729,6 +54753,14 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
 
         if (!ehOrigemPropostasPluralPost) {
           sincronizarContratoDaProposta(this.lastID);
+          if (contrato && typeof global.sincronizarPropostaComAbilSilencioso === 'function') {
+            global.sincronizarPropostaComAbilSilencioso(this.lastID, {
+              motivo: `Geração do Contrato Nº ${contrato}`,
+              autor_nome: usuarioLog,
+              registrar_auditoria: true,
+              tentar_vincular_unico: true
+            });
+          }
         }
         res.json({ success: true, id: this.lastID, codigo: codigoExibicao, contrato, origem_tela: origemTelaPostFinal });
       });
@@ -55534,6 +55566,18 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           });
         }
         sincronizarContratoDaProposta(proposalId);
+      }
+      if (typeof global.sincronizarPropostaComAbilSilencioso === 'function') {
+        const gerouNovoContratoAgora = Boolean(!ehOrigemPropostasPlural && contratoFinal && String(contratoFinal).trim() !== String(oldRow.contrato || '').trim());
+        const valorMudouAgora = Number(oldRow.valor_total || 0) !== Number(d.valor_total ?? oldRow.valor_total ?? 0);
+        if (gerouNovoContratoAgora || oldRow.abil_opportunity_id || valorMudouAgora) {
+          global.sincronizarPropostaComAbilSilencioso(proposalId, {
+            motivo: gerouNovoContratoAgora ? `Proposta virou Contrato Nº ${contratoFinal}` : 'Atualização da Proposta / Contrato',
+            autor_nome: nomeAutorAcao || usuarioLog,
+            registrar_auditoria: gerouNovoContratoAgora,
+            tentar_vincular_unico: gerouNovoContratoAgora
+          });
+        }
       }
       res.json({ success: true, contrato: contratoFinal, situacao_contrato: sitContratoFinal, origem_tela: ehOrigemPropostasPlural ? 'propostas' : 'proposta' });
     });
@@ -57282,6 +57326,261 @@ app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateTok
   }
 });
 
+// ════════════════════════════════════════════════════════════════════════════
+// INTEGRAÇÃO CRM ABIL — ENVIO DE PROPOSTA + SYNC AUTOMÁTICO DE VALOR, CONTRATO E OS
+// ════════════════════════════════════════════════════════════════════════════
+const abilCrm = require('./utils/abil_crm');
+db.serialize(() => {
+  abilCrm.inicializarTabelasAbil(db).catch((e) => {
+    console.warn('[ABIL-CRM] Aviso ao inicializar tabelas Abil:', e.message);
+  });
+});
+
+global.sincronizarPropostaComAbilSilencioso = function sincronizarPropostaComAbilSilencioso(propostaId, opcoes = {}) {
+  setImmediate(() => {
+    abilCrm.sincronizarCamposOportunidadeDaProposta(db, propostaId, opcoes).catch((err) => {
+      console.warn('[ABIL-CRM] Falha na sincronização em segundo plano:', err.message);
+    });
+  });
+};
+
+async function verificarPermissaoAdminConfigAbil(req) {
+  const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+  const ehAdminThais = Boolean(ctxUser && ctxUser.is_thais && !req.user?._simulando_usuario_normal);
+  const ehGestorCom = Boolean(ctxUser && ctxUser.is_gestor_comercial);
+  return {
+    permitido: Boolean(ehAdminThais || ehGestorCom),
+    eh_admin_thais: ehAdminThais,
+    autor_nome: String(ctxUser?.nome_colaborador || req.user?.nome || req.user?.username || 'Administrador').trim()
+  };
+}
+
+// GET /api/integracao/abil/config - Retorna status e mapeamento atual (sem expor token completo)
+app.get('/api/integracao/abil/config', authenticateToken, async (req, res) => {
+  try {
+    const perm = await verificarPermissaoAdminConfigAbil(req);
+    const cfg = await abilCrm.obterConfigAbil(db);
+    res.json({
+      success: true,
+      pode_editar: perm.permitido,
+      config: {
+        possui_token: cfg.possui_token,
+        token_mascarado: perm.permitido ? cfg.token_mascarado : '',
+        location_id: cfg.location_id,
+        field_id_numero_proposta: cfg.field_id_numero_proposta,
+        field_id_link_proposta: cfg.field_id_link_proposta,
+        field_id_numero_contrato: cfg.field_id_numero_contrato,
+        field_id_numero_os: cfg.field_id_numero_os,
+        modo_disparo: cfg.modo_disparo,
+        tag_envio_proposta: cfg.tag_envio_proposta,
+        inbound_webhook_url: perm.permitido ? cfg.inbound_webhook_url : '',
+        canal_mensagem_direta: cfg.canal_mensagem_direta,
+        mensagem_direta_template: cfg.mensagem_direta_template,
+        atualizado_em: cfg.atualizado_em,
+        atualizado_por: cfg.atualizado_por
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Erro ao carregar configuração da Abil.' });
+  }
+});
+
+// PUT /api/integracao/abil/config - Salva Token, Location ID, IDs dos campos personalizados e modo de disparo
+app.put('/api/integracao/abil/config', authenticateToken, async (req, res) => {
+  try {
+    const perm = await verificarPermissaoAdminConfigAbil(req);
+    if (!perm.permitido) {
+      return res.status(403).json({ error: 'Apenas o administrador ou gestor comercial pode alterar as configurações da integração Abil.' });
+    }
+    const cfgSalva = await abilCrm.salvarConfigAbil(db, req.body || {}, perm.autor_nome);
+    res.json({
+      success: true,
+      config: {
+        possui_token: cfgSalva.possui_token,
+        token_mascarado: cfgSalva.token_mascarado,
+        location_id: cfgSalva.location_id,
+        field_id_numero_proposta: cfgSalva.field_id_numero_proposta,
+        field_id_link_proposta: cfgSalva.field_id_link_proposta,
+        field_id_numero_contrato: cfgSalva.field_id_numero_contrato,
+        field_id_numero_os: cfgSalva.field_id_numero_os,
+        modo_disparo: cfgSalva.modo_disparo,
+        tag_envio_proposta: cfgSalva.tag_envio_proposta,
+        inbound_webhook_url: cfgSalva.inbound_webhook_url,
+        canal_mensagem_direta: cfgSalva.canal_mensagem_direta,
+        mensagem_direta_template: cfgSalva.mensagem_direta_template,
+        atualizado_em: cfgSalva.atualizado_em,
+        atualizado_por: cfgSalva.atualizado_por
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Erro ao salvar configuração da Abil.' });
+  }
+});
+
+// POST /api/integracao/abil/campos-personalizados - Consulta a API da Abil e auto-identifica os IDs dos campos da Oportunidade
+app.post('/api/integracao/abil/campos-personalizados', authenticateToken, async (req, res) => {
+  try {
+    const perm = await verificarPermissaoAdminConfigAbil(req);
+    if (!perm.permitido) {
+      return res.status(403).json({ error: 'Sem permissão para consultar campos personalizados da Abil.' });
+    }
+    const tokenReq = req.body && req.body.api_token ? String(req.body.api_token).trim() : '';
+    const locReq = req.body && req.body.location_id ? String(req.body.location_id).trim() : '';
+    const resultado = await abilCrm.listarCamposPersonalizadosOportunidadeAbil(db, tokenReq, locReq);
+    res.json({
+      success: true,
+      campos: resultado.campos,
+      sugerido: resultado.sugerido,
+      location_id: resultado.location_id
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Não foi possível consultar os campos personalizados na Abil.' });
+  }
+});
+
+// POST /api/integracao/abil/criar-campos-faltantes - Cria automaticamente na Abil os campos TEXT que ainda não existirem
+app.post('/api/integracao/abil/criar-campos-faltantes', authenticateToken, async (req, res) => {
+  try {
+    const perm = await verificarPermissaoAdminConfigAbil(req);
+    if (!perm.permitido) {
+      return res.status(403).json({ error: 'Sem permissão para criar campos personalizados na Abil.' });
+    }
+    const resultado = await abilCrm.criarCamposFaltantesOportunidadeAbil(db, req.body || {}, perm.autor_nome);
+    res.json({
+      success: true,
+      criados: resultado.criados,
+      campos: resultado.campos,
+      config: {
+        possui_token: resultado.config.possui_token,
+        token_mascarado: resultado.config.token_mascarado,
+        location_id: resultado.config.location_id,
+        field_id_numero_proposta: resultado.config.field_id_numero_proposta,
+        field_id_link_proposta: resultado.config.field_id_link_proposta,
+        field_id_numero_contrato: resultado.config.field_id_numero_contrato,
+        field_id_numero_os: resultado.config.field_id_numero_os
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Erro ao criar campos personalizados na Abil.' });
+  }
+});
+
+// POST /api/propostas/:id/enviar-abil - Gera o link público, preenche a Oportunidade na Abil e envia ao cliente
+app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) => {
+  try {
+    const proposalId = Number(req.params.id);
+    if (!proposalId) return res.status(400).json({ error: 'ID da proposta inválido.' });
+
+    const prop = await new Promise((resolve, reject) => {
+      db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
+    });
+    if (!prop) return res.status(404).json({ error: 'Proposta não encontrada. Salve a proposta antes de enviar.' });
+
+    const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
+    const autorNome = String(ctxUser?.nome_colaborador || req.user?.nome || req.user?.username || 'Usuário').trim();
+    const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+
+    // 1. Garantir token público ativo da proposta para montar o link
+    let tokenPub = String(prop.token_publico || '').trim();
+    const estavaRevogado = Boolean(tokenPub && Number(prop.token_publico_revogado) === 1);
+    if (!tokenPub || estavaRevogado) {
+      tokenPub = require('crypto').randomBytes(24).toString('base64url');
+      await new Promise((resolve, reject) => {
+        db.run(
+          'UPDATE propostas SET token_publico = ?, token_publico_criado_em = ?, token_publico_revogado = 0 WHERE id = ?',
+          [tokenPub, agoraBr, proposalId],
+          (err) => err ? reject(err) : resolve()
+        );
+      });
+    }
+    const baseLinkPub = String(process.env.PUBLIC_LINK_BASE || 'https://fluxoar.com.br').replace(/\/+$/, '');
+    const codUrlPub = obterCodigoExibicaoPropostaRow(prop) || prop.codigo || String(proposalId);
+    const urlLink = `${baseLinkPub}/proposta/${encodeURIComponent(codUrlPub)}/${tokenPub}`;
+
+    // 2. Enviar para a Abil (busca contato, verifica oportunidade aberta, atualiza campos e dispara workflow/mensagem)
+    const opportunityIdEscolhido = req.body && req.body.opportunity_id ? String(req.body.opportunity_id).trim() : '';
+    const resAbil = await abilCrm.enviarPropostaParaClienteAbil(db, {
+      proposta_id: proposalId,
+      link_proposta: urlLink,
+      opportunity_id: opportunityIdEscolhido,
+      autor_nome: autorNome
+    });
+
+    if (resAbil && resAbil.precisa_escolher_oportunidade) {
+      return res.json({
+        success: false,
+        precisa_escolher_oportunidade: true,
+        oportunidades: resAbil.oportunidades,
+        contato: resAbil.contato
+      });
+    }
+
+    // 3. Sucesso na Abil -> Atualizar fase para "Proposta Enviada" (se ainda Em Elaboração) e disparar aprovação de entrega em Propostas
+    const faseAtualNorm = String(prop.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+    if (!['APROVADA', 'APROVADO', 'PRE APROVADA', 'PROPOSTA ASSINADA', 'PROPOSTA ENVIADA'].includes(faseAtualNorm)) {
+      const faseAnt = String(prop.fase_negociacao || 'Em Elaboração');
+      await new Promise((resolve) => {
+        db.run("UPDATE propostas SET fase_negociacao = 'Proposta Enviada', atualizado_em = ? WHERE id = ?", [agoraBr, proposalId], () => resolve());
+      });
+      const snapEnv = JSON.stringify(Object.assign({}, prop, {
+        fase_negociacao: 'Proposta Enviada',
+        abil_opportunity_id: resAbil.opportunity_id,
+        abil_opportunity_nome: resAbil.opportunity_name
+      }));
+      db.run(
+        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+         VALUES (?, 'Proposta', 'Fase de Negociação', ?, 'Proposta Enviada', ?, ?)`,
+        [autorNome, faseAnt, proposalId, snapEnv],
+        () => {}
+      );
+    }
+
+    let aprovEntregaAuto = null;
+    if (String(prop.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
+      aprovEntregaAuto = await global.dispararSolicitacaoAprovacaoEntregaAutomatica(
+        proposalId,
+        req.user,
+        'Envio da proposta para o cliente via CRM Abil'
+      ).catch(() => null);
+    }
+
+    return res.json({
+      success: true,
+      url: urlLink,
+      opportunity_id: resAbil.opportunity_id,
+      opportunity_name: resAbil.opportunity_name,
+      contact_id: resAbil.contact_id,
+      numero_proposta: resAbil.numero_proposta,
+      valor_proposta: resAbil.valor_proposta,
+      detalhes_disparo: resAbil.detalhes_disparo || [],
+      aprov_entrega_disparada: Boolean(aprovEntregaAuto && aprovEntregaAuto.disparado),
+      numero_aprovacao: (aprovEntregaAuto && aprovEntregaAuto.numero_aprovacao) || prop.numero_aprovacao || null
+    });
+  } catch (err) {
+    if (err && err.codigo === 'NENHUMA_OPORTUNIDADE_ABERTA') {
+      return res.status(404).json({
+        error: 'Nenhuma oportunidade aberta encontrada na Abil para este contato',
+        codigo: 'NENHUMA_OPORTUNIDADE_ABERTA',
+        contato: err.detalhe_contato || null
+      });
+    }
+    if (err && (err.codigo === 'ABIL_NAO_CONFIGURADA' || err.codigo === 'ABIL_SEM_TOKEN')) {
+      return res.status(400).json({
+        error: err.message,
+        codigo: 'ABIL_NAO_CONFIGURADA'
+      });
+    }
+    if (err && err.codigo === 'CONTATO_SEM_TELEFONE_EMAIL') {
+      return res.status(400).json({
+        error: err.message,
+        codigo: 'CONTATO_SEM_TELEFONE_EMAIL'
+      });
+    }
+    console.error('[ABIL-CRM] Erro em POST /api/propostas/:id/enviar-abil:', err);
+    res.status(500).json({ error: err.message || 'Erro ao enviar proposta para o cliente via Abil.' });
+  }
+});
+
 // PUT /api/propostas/:id/controle - Atualiza Situação e Observação na aba Controle exclusiva da tela Propostas (sem afetar Proposta singular nem Contratos)
 app.put('/api/propostas/:id/controle', authenticateToken, async (req, res) => {
   try {
@@ -58337,6 +58636,14 @@ async function pollPropostasAditivoAssinafy(specificPropId = null) {
 
         if (!ehAssinafyTipoPoll && contratoAssinadoFinal) {
           sincronizarContratoDaProposta(prop.id);
+          if (typeof global.sincronizarPropostaComAbilSilencioso === 'function') {
+            global.sincronizarPropostaComAbilSilencioso(prop.id, {
+              motivo: `Contrato Nº ${contratoAssinadoFinal} assinado digitalmente`,
+              autor_nome: 'Assinafy (Automático)',
+              registrar_auditoria: true,
+              tentar_vincular_unico: true
+            });
+          }
           if (signedR2Key) {
             try {
               const numCtPoll = String(contratoAssinadoFinal || prop.codigo || prop.id).padStart(2, '0');

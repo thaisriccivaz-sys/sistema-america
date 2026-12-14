@@ -1,0 +1,1047 @@
+// ═══════════════════════════════════════════════════════════════════════════════
+// UTILITÁRIO DE INTEGRAÇÃO CRM ABIL (HighLevel / LeadConnector API v2)
+// - Busca Contato por WhatsApp/Telefone ou E-mail e localiza Oportunidade Aberta
+// - Preenche Valor nativo (monetaryValue), Nº da Proposta, Link da Proposta,
+//   Nº do Contrato e Nº da OS na Oportunidade da Abil
+// - Dispara envio do link da proposta ao cliente (Workflow via Tag, Inbound Webhook
+//   ou Mensagem Direta via API de Conversas)
+// ═══════════════════════════════════════════════════════════════════════════════
+"use strict";
+
+const ABIL_API_BASE = 'https://services.leadconnectorhq.com';
+const ABIL_API_VERSION = '2021-07-28';
+const DEFAULT_LOCATION_ID = 'jKMV7vDm5W16rbEry9H3';
+
+// Compatibilidade obrigatória com objeto `db` do SQLite ou funções promisificadas
+function _wrapDb(dbOrFn, secondFn) {
+    if (dbOrFn && typeof dbOrFn === 'object' && typeof dbOrFn.all === 'function') {
+        const db = dbOrFn;
+        const dbAll = (sql, params = []) => new Promise((resolve, reject) => {
+            db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows || []));
+        });
+        const dbGet = (sql, params = []) => new Promise((resolve, reject) => {
+            db.get(sql, params, (err, row) => err ? reject(err) : resolve(row || null));
+        });
+        const dbRun = (sql, params = []) => new Promise((resolve, reject) => {
+            db.run(sql, params, function (err) {
+                err ? reject(err) : resolve({ lastID: this.lastID, changes: this.changes });
+            });
+        });
+        return { dbAll, dbGet, dbRun };
+    }
+    if (typeof dbOrFn === 'function') {
+        const dbAll = dbOrFn;
+        const dbRun = typeof secondFn === 'function' ? secondFn : async () => ({ lastID: 0, changes: 0 });
+        const dbGet = async (sql, params = []) => {
+            const rows = await dbAll(sql, params);
+            return Array.isArray(rows) ? (rows[0] || null) : (rows || null);
+        };
+        return { dbAll, dbGet, dbRun };
+    }
+    throw new Error('[ABIL-CRM] Instância de banco de dados inválida em _wrapDb.');
+}
+
+function limparPrefixoEmojiCliente(nome) {
+    return String(nome || '').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+}
+
+function normalizarTextoComparacao(str) {
+    return String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+}
+
+function agoraBrSql() {
+    return new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+}
+
+function obterNumeroExibicaoProposta(prop) {
+    if (!prop) return '';
+    const ehPlural = String(prop.origem_tela || '').trim().toLowerCase() === 'propostas';
+    const bruto = ehPlural
+        ? (String(prop.numero_propostas_tela || '').trim() || String(prop.codigo || prop.id || '').trim())
+        : String(prop.codigo || prop.id || '').trim();
+    return /^\d+$/.test(bruto) ? bruto.padStart(2, '0') : bruto;
+}
+
+async function inicializarTabelasAbil(dbOrFn, secondFn) {
+    const { dbRun } = _wrapDb(dbOrFn, secondFn);
+    await dbRun(`
+        CREATE TABLE IF NOT EXISTS config_integracao_abil (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            api_token TEXT,
+            location_id TEXT DEFAULT 'jKMV7vDm5W16rbEry9H3',
+            field_id_numero_proposta TEXT,
+            field_id_link_proposta TEXT,
+            field_id_numero_contrato TEXT,
+            field_id_numero_os TEXT,
+            modo_disparo TEXT DEFAULT 'tag_workflow',
+            tag_envio_proposta TEXT DEFAULT 'enviar-proposta',
+            inbound_webhook_url TEXT,
+            canal_mensagem_direta TEXT DEFAULT 'WhatsApp',
+            mensagem_direta_template TEXT,
+            atualizado_em TEXT,
+            atualizado_por TEXT
+        )
+    `);
+
+    await dbRun(
+        `INSERT OR IGNORE INTO config_integracao_abil (
+            id, location_id, modo_disparo, tag_envio_proposta, canal_mensagem_direta, mensagem_direta_template
+        ) VALUES (
+            1, ?, 'tag_workflow', 'enviar-proposta', 'WhatsApp',
+            'Olá {{contato_nome}}, segue o link da sua Proposta Nº {{numero_proposta}} da América Rental: {{link_proposta}}'
+        )`,
+        [process.env.ABIL_LOCATION_ID || DEFAULT_LOCATION_ID]
+    );
+
+    const colsPropostas = [
+        'abil_contact_id TEXT',
+        'abil_opportunity_id TEXT',
+        'abil_opportunity_nome TEXT',
+        'abil_enviado_em TEXT',
+        'abil_ultimo_sync_em TEXT',
+        'abil_ultimo_erro TEXT'
+    ];
+    for (const colDef of colsPropostas) {
+        await dbRun(`ALTER TABLE propostas ADD COLUMN ${colDef}`).catch(() => {});
+    }
+}
+
+async function obterConfigAbil(dbOrFn, secondFn) {
+    const { dbGet } = _wrapDb(dbOrFn, secondFn);
+    const row = await dbGet('SELECT * FROM config_integracao_abil WHERE id = 1').catch(() => null);
+    const envToken = String(process.env.ABIL_API_TOKEN || '').trim();
+    const envLoc = String(process.env.ABIL_LOCATION_ID || '').trim();
+    const apiToken = String((row && row.api_token) || envToken || '').trim();
+    const locationId = String((row && row.location_id) || envLoc || DEFAULT_LOCATION_ID).trim();
+
+    return {
+        api_token: apiToken,
+        possui_token: Boolean(apiToken),
+        token_mascarado: apiToken
+            ? (apiToken.length > 10 ? `${apiToken.slice(0, 6)}...${apiToken.slice(-4)}` : '********')
+            : '',
+        location_id: locationId,
+        field_id_numero_proposta: String((row && row.field_id_numero_proposta) || process.env.ABIL_FIELD_NUMERO_PROPOSTA || '').trim(),
+        field_id_link_proposta: String((row && row.field_id_link_proposta) || process.env.ABIL_FIELD_LINK_PROPOSTA || '').trim(),
+        field_id_numero_contrato: String((row && row.field_id_numero_contrato) || process.env.ABIL_FIELD_NUMERO_CONTRATO || '').trim(),
+        field_id_numero_os: String((row && row.field_id_numero_os) || process.env.ABIL_FIELD_NUMERO_OS || '').trim(),
+        modo_disparo: String((row && row.modo_disparo) || 'tag_workflow').trim(),
+        tag_envio_proposta: String((row && row.tag_envio_proposta) ?? 'enviar-proposta').trim(),
+        inbound_webhook_url: String((row && row.inbound_webhook_url) || process.env.ABIL_INBOUND_WEBHOOK_URL || '').trim(),
+        canal_mensagem_direta: String((row && row.canal_mensagem_direta) || 'WhatsApp').trim(),
+        mensagem_direta_template: String(
+            (row && row.mensagem_direta_template) ||
+            'Olá {{contato_nome}}, segue o link da sua Proposta Nº {{numero_proposta}} da América Rental: {{link_proposta}}'
+        ).trim(),
+        atualizado_em: (row && row.atualizado_em) || '',
+        atualizado_por: (row && row.atualizado_por) || ''
+    };
+}
+
+async function salvarConfigAbil(dbOrFn, payload, autorNome = 'Administrador') {
+    const { dbGet, dbRun } = _wrapDb(dbOrFn);
+    await inicializarTabelasAbil(dbOrFn);
+    const atual = await dbGet('SELECT * FROM config_integracao_abil WHERE id = 1');
+
+    let novoToken = atual ? String(atual.api_token || '').trim() : '';
+    if (payload && payload.api_token !== undefined) {
+        const tReq = String(payload.api_token || '').trim();
+        if (tReq && !tReq.includes('...')) {
+            novoToken = tReq;
+        } else if (payload.limpar_token === true) {
+            novoToken = '';
+        }
+    }
+
+    const locationId = String((payload && payload.location_id) ?? (atual && atual.location_id) ?? DEFAULT_LOCATION_ID).trim() || DEFAULT_LOCATION_ID;
+    const fProp = String((payload && payload.field_id_numero_proposta) ?? (atual && atual.field_id_numero_proposta) ?? '').trim();
+    const fLink = String((payload && payload.field_id_link_proposta) ?? (atual && atual.field_id_link_proposta) ?? '').trim();
+    const fCtr = String((payload && payload.field_id_numero_contrato) ?? (atual && atual.field_id_numero_contrato) ?? '').trim();
+    const fOs = String((payload && payload.field_id_numero_os) ?? (atual && atual.field_id_numero_os) ?? '').trim();
+    const modo = String((payload && payload.modo_disparo) ?? (atual && atual.modo_disparo) ?? 'tag_workflow').trim() || 'tag_workflow';
+    const tagEnv = String((payload && payload.tag_envio_proposta) ?? (atual && atual.tag_envio_proposta) ?? 'enviar-proposta').trim();
+    const hookUrl = String((payload && payload.inbound_webhook_url) ?? (atual && atual.inbound_webhook_url) ?? '').trim();
+    const canalMsg = String((payload && payload.canal_mensagem_direta) ?? (atual && atual.canal_mensagem_direta) ?? 'WhatsApp').trim() || 'WhatsApp';
+    const tplMsg = String(
+        (payload && payload.mensagem_direta_template) ??
+        (atual && atual.mensagem_direta_template) ??
+        'Olá {{contato_nome}}, segue o link da sua Proposta Nº {{numero_proposta}} da América Rental: {{link_proposta}}'
+    ).trim();
+    const agora = agoraBrSql();
+
+    await dbRun(
+        `UPDATE config_integracao_abil
+         SET api_token = ?,
+             location_id = ?,
+             field_id_numero_proposta = ?,
+             field_id_link_proposta = ?,
+             field_id_numero_contrato = ?,
+             field_id_numero_os = ?,
+             modo_disparo = ?,
+             tag_envio_proposta = ?,
+             inbound_webhook_url = ?,
+             canal_mensagem_direta = ?,
+             mensagem_direta_template = ?,
+             atualizado_em = ?,
+             atualizado_por = ?
+         WHERE id = 1`,
+        [novoToken, locationId, fProp, fLink, fCtr, fOs, modo, tagEnv, hookUrl, canalMsg, tplMsg, agora, autorNome]
+    );
+
+    return obterConfigAbil(dbOrFn);
+}
+
+async function requisitarAbilApi(cfg, method, pathOrUrl, bodyObj = undefined, extraHeaders = {}) {
+    const token = String((cfg && cfg.api_token) || '').trim();
+    if (!token) {
+        const err = new Error('Integração Abil ainda não configurada: informe o Token de Integração Privada da Abil.');
+        err.codigo = 'ABIL_SEM_TOKEN';
+        throw err;
+    }
+
+    const url = pathOrUrl.startsWith('http')
+        ? pathOrUrl
+        : `${ABIL_API_BASE}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+
+    const headers = Object.assign({
+        'Authorization': `Bearer ${token}`,
+        'Version': ABIL_API_VERSION,
+        'Accept': 'application/json'
+    }, extraHeaders);
+
+    let bodyStr = undefined;
+    if (bodyObj !== undefined && bodyObj !== null) {
+        headers['Content-Type'] = 'application/json';
+        bodyStr = JSON.stringify(bodyObj);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 22000);
+    let resp;
+    let rawText = '';
+    try {
+        resp = await fetch(url, {
+            method,
+            headers,
+            body: bodyStr,
+            signal: controller.signal
+        });
+        rawText = await resp.text();
+    } catch (netErr) {
+        clearTimeout(timer);
+        const ehTimeout = netErr && netErr.name === 'AbortError';
+        throw new Error(ehTimeout
+            ? 'Tempo limite excedido ao comunicar com a API da Abil. Tente novamente.'
+            : `Falha de conexão com a API da Abil: ${netErr.message || netErr}`);
+    }
+    clearTimeout(timer);
+
+    let json = null;
+    try { json = rawText ? JSON.parse(rawText) : {}; } catch (_) { json = { raw: rawText }; }
+
+    if (!resp.ok) {
+        const msgOrig = (json && (json.message || json.error || json.msg))
+            ? (Array.isArray(json.message) ? json.message.join('; ') : String(json.message || json.error || json.msg))
+            : `HTTP ${resp.status}`;
+        if (resp.status === 401) {
+            throw new Error(`Token da Abil inválido ou revogado (HTTP 401). Verifique o Token nas configurações da integração. Detalhe: ${msgOrig}`);
+        }
+        if (resp.status === 403) {
+            throw new Error(`O Token da Abil não tem permissão para esta operação (HTTP 403). Habilite os escopos de Contatos e Oportunidades na Abil. Detalhe: ${msgOrig}`);
+        }
+        const err = new Error(`Erro retornado pela Abil (HTTP ${resp.status}): ${msgOrig}`);
+        err.status = resp.status;
+        err.detalhe_json = json;
+        throw err;
+    }
+
+    return json || {};
+}
+
+function sugerirMapeamentoCamposPersonalizados(customFields = []) {
+    const lista = Array.isArray(customFields) ? customFields : [];
+    const sugerido = {
+        field_id_numero_proposta: '',
+        field_id_link_proposta: '',
+        field_id_numero_contrato: '',
+        field_id_numero_os: ''
+    };
+
+    for (const cf of lista) {
+        if (!cf || !cf.id) continue;
+        const nm = normalizarTextoComparacao(cf.name || '');
+        const fk = normalizarTextoComparacao(String(cf.fieldKey || '').replace(/^opportunity\./i, ''));
+        const alvo = `${nm} ${fk}`.trim();
+
+        if (!sugerido.field_id_numero_proposta && (
+            nm === 'numero da proposta' ||
+            nm === 'numero proposta' ||
+            nm === 'n da proposta' ||
+            nm === 'num proposta' ||
+            fk.includes('numero_da_proposta') ||
+            (alvo.includes('numero') && alvo.includes('proposta') && !alvo.includes('link'))
+        )) {
+            sugerido.field_id_numero_proposta = String(cf.id);
+            continue;
+        }
+
+        if (!sugerido.field_id_link_proposta && (
+            nm === 'link da proposta' ||
+            nm === 'link proposta' ||
+            nm === 'url da proposta' ||
+            (alvo.includes('link') && alvo.includes('proposta')) ||
+            (alvo.includes('url') && alvo.includes('proposta'))
+        )) {
+            sugerido.field_id_link_proposta = String(cf.id);
+            continue;
+        }
+
+        if (!sugerido.field_id_numero_contrato && (
+            nm === 'numero do contrato' ||
+            nm === 'numero contrato' ||
+            nm === 'n do contrato' ||
+            nm === 'num contrato' ||
+            nm === 'contrato' ||
+            (alvo.includes('numero') && alvo.includes('contrato'))
+        )) {
+            sugerido.field_id_numero_contrato = String(cf.id);
+            continue;
+        }
+
+        if (!sugerido.field_id_numero_os && (
+            nm === 'numero da os' ||
+            nm === 'numero os' ||
+            nm === 'n da os' ||
+            nm === 'os' ||
+            nm === 'ordem de servico' ||
+            nm === 'numero ordem de servico' ||
+            (alvo.includes('numero') && /\bos\b/.test(alvo)) ||
+            alvo.includes('ordem de servico')
+        )) {
+            sugerido.field_id_numero_os = String(cf.id);
+        }
+    }
+
+    return sugerido;
+}
+
+async function listarCamposPersonalizadosOportunidadeAbil(dbOrFn, tokenOverride = '', locationOverride = '') {
+    const cfgBase = await obterConfigAbil(dbOrFn);
+    const cfg = Object.assign({}, cfgBase);
+    if (tokenOverride && !String(tokenOverride).includes('...')) {
+        cfg.api_token = String(tokenOverride).trim();
+    }
+    if (locationOverride) {
+        cfg.location_id = String(locationOverride).trim();
+    }
+    if (!cfg.location_id) {
+        throw new Error('Informe o Location ID da conta na Abil.');
+    }
+
+    const resp = await requisitarAbilApi(
+        cfg,
+        'GET',
+        `/locations/${encodeURIComponent(cfg.location_id)}/customFields?model=opportunity`
+    );
+    const rawArr = Array.isArray(resp.customFields)
+        ? resp.customFields
+        : (Array.isArray(resp.data) ? resp.data : []);
+
+    const campos = rawArr
+        .filter(c => c && c.id && (!c.model || String(c.model).toLowerCase() === 'opportunity'))
+        .map(c => ({
+            id: String(c.id),
+            name: String(c.name || ''),
+            fieldKey: String(c.fieldKey || ''),
+            dataType: String(c.dataType || 'TEXT')
+        }));
+
+    const sugerido = sugerirMapeamentoCamposPersonalizados(campos);
+    return {
+        campos,
+        sugerido,
+        location_id: cfg.location_id
+    };
+}
+
+async function criarCamposFaltantesOportunidadeAbil(dbOrFn, opcoes = {}, autorNome = 'Administrador') {
+    const cfgBase = await obterConfigAbil(dbOrFn);
+    const cfg = Object.assign({}, cfgBase);
+    if (opcoes.api_token && !String(opcoes.api_token).includes('...')) {
+        cfg.api_token = String(opcoes.api_token).trim();
+    }
+    if (opcoes.location_id) {
+        cfg.location_id = String(opcoes.location_id).trim();
+    }
+
+    const descoberta = await listarCamposPersonalizadosOportunidadeAbil(dbOrFn, cfg.api_token, cfg.location_id);
+    const mapIds = {
+        field_id_numero_proposta: cfg.field_id_numero_proposta || descoberta.sugerido.field_id_numero_proposta || '',
+        field_id_link_proposta: cfg.field_id_link_proposta || descoberta.sugerido.field_id_link_proposta || '',
+        field_id_numero_contrato: cfg.field_id_numero_contrato || descoberta.sugerido.field_id_numero_contrato || '',
+        field_id_numero_os: cfg.field_id_numero_os || descoberta.sugerido.field_id_numero_os || ''
+    };
+
+    const definicoes = [
+        { chave: 'field_id_numero_proposta', nome: 'Número da proposta' },
+        { chave: 'field_id_link_proposta', nome: 'Link da proposta' },
+        { chave: 'field_id_numero_contrato', nome: 'Número do contrato' },
+        { chave: 'field_id_numero_os', nome: 'Número da OS' }
+    ];
+
+    const criados = [];
+    for (const def of definicoes) {
+        const idExistenteValido = mapIds[def.chave] && descoberta.campos.some(c => c.id === mapIds[def.chave]);
+        if (idExistenteValido) continue;
+
+        const respCreate = await requisitarAbilApi(
+            cfg,
+            'POST',
+            `/locations/${encodeURIComponent(cfg.location_id)}/customFields`,
+            {
+                name: def.nome,
+                dataType: 'TEXT',
+                model: 'opportunity'
+            }
+        );
+        const novoCampo = (respCreate && (respCreate.customField || respCreate.data || respCreate)) || {};
+        if (novoCampo && novoCampo.id) {
+            mapIds[def.chave] = String(novoCampo.id);
+            criados.push({ chave: def.chave, id: String(novoCampo.id), name: def.nome });
+        }
+    }
+
+    const cfgSalva = await salvarConfigAbil(
+        dbOrFn,
+        Object.assign({}, opcoes, mapIds, { location_id: cfg.location_id }),
+        autorNome
+    );
+    const listaAtualizada = await listarCamposPersonalizadosOportunidadeAbil(dbOrFn, cfg.api_token, cfg.location_id);
+
+    return {
+        config: cfgSalva,
+        criados,
+        campos: listaAtualizada.campos
+    };
+}
+
+function extrairDigitosTelefone(tel) {
+    let d = String(tel || '').replace(/\D+/g, '');
+    if (!d) return '';
+    if (d.startsWith('0055')) d = d.slice(4);
+    else if (d.startsWith('55') && d.length >= 12) d = d.slice(2);
+    if (d.startsWith('0') && d.length >= 11) d = d.slice(1);
+    return d;
+}
+
+function gerarVariantesBuscaTelefone(tel) {
+    const nac = extrairDigitosTelefone(tel);
+    if (nac.length < 10) return [];
+    const set = new Set();
+    set.add(`+55${nac}`);
+    set.add(`55${nac}`);
+    set.add(nac);
+    if (nac.length === 11 && nac[2] === '9') {
+        const sem9 = nac.slice(0, 2) + nac.slice(3);
+        set.add(`+55${sem9}`);
+        set.add(sem9);
+    } else if (nac.length === 10) {
+        const com9 = nac.slice(0, 2) + '9' + nac.slice(2);
+        set.add(`+55${com9}`);
+        set.add(com9);
+    }
+    return Array.from(set);
+}
+
+function telefoneBateComContatoAbil(telProposta, telContatoAbil) {
+    const a = extrairDigitosTelefone(telProposta);
+    const b = extrairDigitosTelefone(telContatoAbil);
+    if (a.length < 8 || b.length < 8) return false;
+    if (a === b) return true;
+    const dddA = a.slice(0, 2);
+    const dddB = b.slice(0, 2);
+    if (dddA !== dddB) return false;
+    return a.slice(-8) === b.slice(-8);
+}
+
+async function resolverDadosContatoDaProposta(dbOrFn, prop) {
+    const { dbGet, dbAll } = _wrapDb(dbOrFn);
+    const clienteLimpo = limparPrefixoEmojiCliente(prop.cliente_nome || '');
+    const contatoNome = String(prop.contato_nome || '').trim();
+
+    let clienteRow = null;
+    if (clienteLimpo) {
+        const ehPlural = String(prop.origem_tela || '').trim().toLowerCase() === 'propostas';
+        if (ehPlural) {
+            clienteRow = await dbGet(
+                `SELECT * FROM clientes
+                 WHERE (UPPER(TRIM(nome_razao_social)) = UPPER(?) OR UPPER(TRIM(nome_fantasia)) = UPPER(?))
+                 ORDER BY CASE WHEN LOWER(TRIM(COALESCE(origem_cadastro, ''))) = 'propostas' THEN 0 ELSE 1 END, id DESC
+                 LIMIT 1`,
+                [clienteLimpo, clienteLimpo]
+            );
+        } else {
+            clienteRow = await dbGet(
+                `SELECT * FROM clientes
+                 WHERE (UPPER(TRIM(nome_razao_social)) = UPPER(?) OR UPPER(TRIM(nome_fantasia)) = UPPER(?))
+                 ORDER BY id DESC
+                 LIMIT 1`,
+                [clienteLimpo, clienteLimpo]
+            );
+        }
+    }
+
+    let contatoRow = null;
+    if (clienteRow && clienteRow.id && contatoNome) {
+        const contatosCli = await dbAll(
+            'SELECT * FROM clientes_contatos WHERE cliente_id = ? ORDER BY id DESC',
+            [clienteRow.id]
+        );
+        const alvoNorm = normalizarTextoComparacao(contatoNome);
+        contatoRow = contatosCli.find(c => normalizarTextoComparacao(c.nome) === alvoNorm)
+            || contatosCli.find(c => {
+                const cn = normalizarTextoComparacao(c.nome);
+                return cn && alvoNorm && (cn.includes(alvoNorm) || alvoNorm.includes(cn));
+            })
+            || null;
+    }
+
+    if (!contatoRow && contatoNome) {
+        contatoRow = await dbGet(
+            'SELECT * FROM clientes_contatos WHERE UPPER(TRIM(nome)) = UPPER(TRIM(?)) ORDER BY id DESC LIMIT 1',
+            [contatoNome]
+        );
+    }
+
+    const whatsapp = String(
+        (contatoRow && (contatoRow.whatsapp || contatoRow.celular || contatoRow.telefone)) ||
+        (clienteRow && (clienteRow.whatsapp || clienteRow.celular || clienteRow.telefone)) ||
+        ''
+    ).trim();
+
+    const email = String(
+        (contatoRow && contatoRow.email) ||
+        (clienteRow && clienteRow.email) ||
+        ''
+    ).trim();
+
+    return {
+        cliente_nome_limpo: clienteLimpo,
+        contato_nome: contatoNome || (contatoRow && contatoRow.nome) || clienteLimpo,
+        whatsapp,
+        email,
+        cliente_id: clienteRow ? clienteRow.id : null,
+        contato_id: contatoRow ? contatoRow.id : null
+    };
+}
+
+async function buscarContatosNaAbil(cfg, dadosContato) {
+    const encontradosMap = new Map();
+    const emailAlvo = String(dadosContato.email || '').trim().toLowerCase();
+    const variantesTel = gerarVariantesBuscaTelefone(dadosContato.whatsapp);
+
+    const consultas = [];
+    if (variantesTel.length > 0) {
+        consultas.push(variantesTel[0]);
+        if (variantesTel[2]) consultas.push(variantesTel[2]);
+    }
+    if (emailAlvo && emailAlvo.includes('@')) {
+        consultas.push(emailAlvo);
+    }
+
+    for (const q of consultas) {
+        const resp = await requisitarAbilApi(
+            cfg,
+            'GET',
+            `/contacts/?locationId=${encodeURIComponent(cfg.location_id)}&query=${encodeURIComponent(q)}&limit=20`
+        );
+        const lista = Array.isArray(resp.contacts) ? resp.contacts : [];
+        for (const c of lista) {
+            if (!c || !c.id) continue;
+            const telC = String(c.phone || c.whatsapp || '').trim();
+            const emC = String(c.email || '').trim().toLowerCase();
+            const bateTel = dadosContato.whatsapp && telefoneBateComContatoAbil(dadosContato.whatsapp, telC);
+            const bateEmail = emailAlvo && emC && emC === emailAlvo;
+            if (bateTel || bateEmail) {
+                encontradosMap.set(String(c.id), c);
+            }
+        }
+        if (encontradosMap.size > 0 && variantesTel.length > 0 && q === variantesTel[0]) {
+            break;
+        }
+    }
+
+    return Array.from(encontradosMap.values());
+}
+
+async function buscarOportunidadesAbertasPorContatos(cfg, contatosAbil = []) {
+    const oportMap = new Map();
+    for (const c of contatosAbil) {
+        if (!c || !c.id) continue;
+        const resp = await requisitarAbilApi(
+            cfg,
+            'GET',
+            `/opportunities/search?location_id=${encodeURIComponent(cfg.location_id)}&contact_id=${encodeURIComponent(c.id)}&status=open`
+        );
+        const lista = Array.isArray(resp.opportunities) ? resp.opportunities : [];
+        for (const op of lista) {
+            if (!op || !op.id) continue;
+            const st = String(op.status || 'open').trim().toLowerCase();
+            if (st !== 'open') continue;
+            oportMap.set(String(op.id), {
+                id: String(op.id),
+                name: String(op.name || 'Oportunidade sem título'),
+                status: st,
+                monetaryValue: Number(op.monetaryValue || 0),
+                pipelineId: String(op.pipelineId || ''),
+                pipelineStageId: String(op.pipelineStageId || ''),
+                contactId: String((op.contact && op.contact.id) || op.contactId || c.id),
+                contactName: String((op.contact && op.contact.name) || c.contactName || c.name || `${c.firstName || ''} ${c.lastName || ''}`.trim() || ''),
+                createdAt: String(op.createdAt || '')
+            });
+        }
+    }
+    return Array.from(oportMap.values());
+}
+
+function montarCustomFieldsPayload(cfg, valores, propKeyName = 'field_value') {
+    const customFields = [];
+    const pushSeConfigurado = (fieldId, val) => {
+        const idLimpo = String(fieldId || '').trim();
+        if (!idLimpo) return;
+        if (val === undefined || val === null) return;
+        customFields.push({
+            id: idLimpo,
+            [propKeyName]: String(val)
+        });
+    };
+
+    if (valores.numero_proposta !== undefined) {
+        pushSeConfigurado(cfg.field_id_numero_proposta, valores.numero_proposta);
+    }
+    if (valores.link_proposta !== undefined) {
+        pushSeConfigurado(cfg.field_id_link_proposta, valores.link_proposta);
+    }
+    if (valores.numero_contrato !== undefined) {
+        pushSeConfigurado(cfg.field_id_numero_contrato, valores.numero_contrato);
+    }
+    if (valores.numero_os !== undefined) {
+        pushSeConfigurado(cfg.field_id_numero_os, valores.numero_os);
+    }
+    return customFields;
+}
+
+async function atualizarOportunidadeNaAbil(cfg, opportunityId, valores) {
+    const valorNum = Number(Number(valores.valor_proposta || 0).toFixed(2));
+    const montarBody = (propKey) => {
+        const body = {};
+        if (!isNaN(valorNum) && valores.valor_proposta !== undefined) {
+            body.monetaryValue = valorNum;
+        }
+        const cf = montarCustomFieldsPayload(cfg, valores, propKey);
+        if (cf.length > 0) {
+            body.customFields = cf;
+        }
+        return body;
+    };
+
+    try {
+        return await requisitarAbilApi(
+            cfg,
+            'PUT',
+            `/opportunities/${encodeURIComponent(opportunityId)}`,
+            montarBody('field_value')
+        );
+    } catch (err1) {
+        const msg1 = String(err1 && err1.message ? err1.message : '');
+        if ((err1.status === 400 || err1.status === 422) && msg1.includes('field_value')) {
+            return await requisitarAbilApi(
+                cfg,
+                'PUT',
+                `/opportunities/${encodeURIComponent(opportunityId)}`,
+                montarBody('fieldValue')
+            );
+        }
+        throw err1;
+    }
+}
+
+async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio) {
+    const modo = String(cfg.modo_disparo || 'tag_workflow').trim();
+    const resultadosDisparo = [];
+
+    // 1. Tag no Contato para disparar Workflow da Abil (remove antes para garantir reentrada em reenvios)
+    if ((modo === 'tag_workflow' || modo === 'tag_e_webhook') && cfg.tag_envio_proposta && contextoEnvio.contact_id) {
+        const tag = cfg.tag_envio_proposta;
+        await requisitarAbilApi(
+            cfg,
+            'DELETE',
+            `/contacts/${encodeURIComponent(contextoEnvio.contact_id)}/tags`,
+            { tags: [tag] }
+        ).catch(() => {});
+
+        await requisitarAbilApi(
+            cfg,
+            'POST',
+            `/contacts/${encodeURIComponent(contextoEnvio.contact_id)}/tags`,
+            { tags: [tag] }
+        );
+        resultadosDisparo.push(`Tag "${tag}" aplicada no contato para disparar o Workflow da Abil`);
+    }
+
+    // 2. Inbound Webhook do Workflow da Abil (caso configurado)
+    if ((modo === 'webhook_workflow' || modo === 'tag_e_webhook' || cfg.inbound_webhook_url) && cfg.inbound_webhook_url) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+            const rHook = await fetch(cfg.inbound_webhook_url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(contextoEnvio),
+                signal: controller.signal
+            });
+            if (!rHook.ok) {
+                const txtH = await rHook.text().catch(() => '');
+                throw new Error(`Webhook do Workflow Abil retornou HTTP ${rHook.status}${txtH ? ': ' + txtH.slice(0, 140) : ''}`);
+            }
+            resultadosDisparo.push('Webhook do Workflow da Abil acionado com sucesso');
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // 3. Envio direto via API de Conversas da Abil (Opção B opcional)
+    if (modo === 'mensagem_direta' && contextoEnvio.contact_id) {
+        const tpl = cfg.mensagem_direta_template || 'Olá {{contato_nome}}, segue o link da sua Proposta Nº {{numero_proposta}}: {{link_proposta}}';
+        const msgFinal = tpl
+            .replace(/\{\{\s*contato_nome\s*\}\}/gi, contextoEnvio.contato_nome || '')
+            .replace(/\{\{\s*cliente_nome\s*\}\}/gi, contextoEnvio.cliente_nome || '')
+            .replace(/\{\{\s*numero_proposta\s*\}\}/gi, contextoEnvio.numero_proposta || '')
+            .replace(/\{\{\s*link_proposta\s*\}\}/gi, contextoEnvio.link_proposta || '')
+            .replace(/\{\{\s*valor_proposta\s*\}\}/gi, Number(contextoEnvio.valor_proposta || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+
+        const payloadMsg = {
+            type: cfg.canal_mensagem_direta || 'WhatsApp',
+            contactId: contextoEnvio.contact_id,
+            message: msgFinal
+        };
+        if (String(payloadMsg.type).toLowerCase() === 'email') {
+            payloadMsg.subject = `Proposta Comercial Nº ${contextoEnvio.numero_proposta} - América Rental`;
+            payloadMsg.html = msgFinal.replace(/\n/g, '<br>');
+        }
+        await requisitarAbilApi(cfg, 'POST', '/conversations/messages', payloadMsg);
+        resultadosDisparo.push(`Mensagem enviada diretamente via ${payloadMsg.type} na Abil`);
+    }
+
+    return resultadosDisparo;
+}
+
+async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
+    const { dbGet, dbRun } = _wrapDb(dbOrFn);
+    const propostaId = Number(opcoes.proposta_id);
+    if (!propostaId) throw new Error('ID da proposta inválido.');
+
+    const cfg = await obterConfigAbil(dbOrFn);
+    if (!cfg.possui_token) {
+        const err = new Error('A integração com o CRM Abil ainda não está configurada com o Token da API.');
+        err.codigo = 'ABIL_NAO_CONFIGURADA';
+        throw err;
+    }
+
+    // Auto-descobrir IDs de campos personalizados na 1ª vez caso ainda estejam em branco
+    if (!cfg.field_id_numero_proposta || !cfg.field_id_link_proposta) {
+        try {
+            const desc = await listarCamposPersonalizadosOportunidadeAbil(dbOrFn);
+            const patchAuto = {};
+            if (!cfg.field_id_numero_proposta && desc.sugerido.field_id_numero_proposta) {
+                patchAuto.field_id_numero_proposta = desc.sugerido.field_id_numero_proposta;
+                cfg.field_id_numero_proposta = desc.sugerido.field_id_numero_proposta;
+            }
+            if (!cfg.field_id_link_proposta && desc.sugerido.field_id_link_proposta) {
+                patchAuto.field_id_link_proposta = desc.sugerido.field_id_link_proposta;
+                cfg.field_id_link_proposta = desc.sugerido.field_id_link_proposta;
+            }
+            if (!cfg.field_id_numero_contrato && desc.sugerido.field_id_numero_contrato) {
+                patchAuto.field_id_numero_contrato = desc.sugerido.field_id_numero_contrato;
+                cfg.field_id_numero_contrato = desc.sugerido.field_id_numero_contrato;
+            }
+            if (!cfg.field_id_numero_os && desc.sugerido.field_id_numero_os) {
+                patchAuto.field_id_numero_os = desc.sugerido.field_id_numero_os;
+                cfg.field_id_numero_os = desc.sugerido.field_id_numero_os;
+            }
+            if (Object.keys(patchAuto).length > 0) {
+                await salvarConfigAbil(dbOrFn, patchAuto, 'Auto-descoberta Abil');
+            }
+        } catch (_) {}
+    }
+
+    const prop = await dbGet('SELECT * FROM propostas WHERE id = ?', [propostaId]);
+    if (!prop) throw new Error('Proposta não encontrada.');
+
+    const linkProposta = String(opcoes.link_proposta || '').trim();
+    if (!linkProposta) throw new Error('Não foi possível obter o link público da proposta.');
+
+    const dadosContato = await resolverDadosContatoDaProposta(dbOrFn, prop);
+    if (!dadosContato.whatsapp && !dadosContato.email) {
+        const err = new Error(`O contato "${dadosContato.contato_nome || 'selecionado'}" não possui WhatsApp/telefone nem e-mail cadastrado no sistema. Atualize o contato antes de enviar.`);
+        err.codigo = 'CONTATO_SEM_TELEFONE_EMAIL';
+        throw err;
+    }
+
+    const contatosAbil = await buscarContatosNaAbil(cfg, dadosContato);
+    if (!contatosAbil.length) {
+        const err = new Error('Nenhuma oportunidade aberta encontrada na Abil para este contato');
+        err.codigo = 'NENHUMA_OPORTUNIDADE_ABERTA';
+        err.detalhe_contato = dadosContato;
+        throw err;
+    }
+
+    const oportunidadesAbertas = await buscarOportunidadesAbertasPorContatos(cfg, contatosAbil);
+    if (!oportunidadesAbertas.length) {
+        const err = new Error('Nenhuma oportunidade aberta encontrada na Abil para este contato');
+        err.codigo = 'NENHUMA_OPORTUNIDADE_ABERTA';
+        err.detalhe_contato = dadosContato;
+        throw err;
+    }
+
+    const idEscolhido = String(opcoes.opportunity_id || '').trim();
+    const idJaVinculado = String(prop.abil_opportunity_id || '').trim();
+    let oportAlvo = null;
+
+    if (idEscolhido) {
+        oportAlvo = oportunidadesAbertas.find(o => o.id === idEscolhido) || null;
+    }
+    if (!oportAlvo && idJaVinculado) {
+        oportAlvo = oportunidadesAbertas.find(o => o.id === idJaVinculado) || null;
+    }
+    if (!oportAlvo) {
+        if (oportunidadesAbertas.length === 1) {
+            oportAlvo = oportunidadesAbertas[0];
+        } else {
+            return {
+                ok: false,
+                precisa_escolher_oportunidade: true,
+                oportunidades: oportunidadesAbertas,
+                contato: dadosContato
+            };
+        }
+    }
+
+    const ehPlural = String(prop.origem_tela || '').trim().toLowerCase() === 'propostas';
+    const numeroProposta = obterNumeroExibicaoProposta(prop);
+    const numeroContrato = (!ehPlural && prop.contrato && String(prop.contrato).trim())
+        ? String(prop.contrato).trim().padStart(2, '0')
+        : undefined;
+    const statusOsNorm = String(prop.status_os || '').trim().toUpperCase();
+    const numeroOs = (!ehPlural && prop.numero_os && String(prop.numero_os).trim() && statusOsNorm !== 'OS ESTORNADA')
+        ? String(prop.numero_os).trim().padStart(2, '0')
+        : undefined;
+    const valorProposta = Number(prop.valor_total || 0);
+
+    await atualizarOportunidadeNaAbil(cfg, oportAlvo.id, {
+        valor_proposta: valorProposta,
+        numero_proposta: numeroProposta,
+        link_proposta: linkProposta,
+        numero_contrato: numeroContrato,
+        numero_os: numeroOs
+    });
+
+    const contextoEnvio = {
+        evento: 'enviar_proposta_cliente',
+        proposta_id: propostaId,
+        origem_tela: ehPlural ? 'propostas' : 'proposta',
+        opportunity_id: oportAlvo.id,
+        opportunity_name: oportAlvo.name,
+        contact_id: oportAlvo.contactId,
+        numero_proposta: numeroProposta,
+        link_proposta: linkProposta,
+        valor_proposta: valorProposta,
+        numero_contrato: numeroContrato || '',
+        numero_os: numeroOs || '',
+        cliente_nome: dadosContato.cliente_nome_limpo,
+        contato_nome: dadosContato.contato_nome,
+        contato_whatsapp: dadosContato.whatsapp,
+        contato_email: dadosContato.email,
+        atendente: String(prop.atendente || opcoes.autor_nome || '').trim()
+    };
+
+    const detalhesDisparo = await dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio);
+    const agora = agoraBrSql();
+
+    await dbRun(
+        `UPDATE propostas
+         SET abil_contact_id = ?,
+             abil_opportunity_id = ?,
+             abil_opportunity_nome = ?,
+             abil_enviado_em = ?,
+             abil_ultimo_sync_em = ?,
+             abil_ultimo_erro = NULL
+         WHERE id = ?`,
+        [oportAlvo.contactId, oportAlvo.id, oportAlvo.name, agora, agora, propostaId]
+    );
+
+    const autorAudit = String(opcoes.autor_nome || prop.atendente || 'Sistema').trim();
+    const resumoAudit = `Proposta Nº ${numeroProposta} enviada via CRM Abil para ${dadosContato.contato_nome} (Oportunidade: "${oportAlvo.name}" · Valor: R$ ${valorProposta.toFixed(2)} · Link: ${linkProposta})`;
+    await dbRun(
+        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
+         VALUES (?, 'Proposta', 'Enviar Proposta (CRM Abil)', ?, ?, ?)`,
+        [autorAudit, prop.abil_opportunity_id ? `Oportunidade ${prop.abil_opportunity_id}` : 'Não enviada à Abil', resumoAudit, propostaId]
+    ).catch(() => {});
+
+    return {
+        ok: true,
+        opportunity_id: oportAlvo.id,
+        opportunity_name: oportAlvo.name,
+        contact_id: oportAlvo.contactId,
+        numero_proposta: numeroProposta,
+        link_proposta: linkProposta,
+        valor_proposta: valorProposta,
+        detalhes_disparo: detalhesDisparo
+    };
+}
+
+// Sincronização silenciosa e automática quando a Proposta muda de valor, vira Contrato ou gera OS
+async function sincronizarCamposOportunidadeDaProposta(dbOrFn, propostaId, opcoes = {}) {
+    try {
+        const { dbGet, dbRun } = _wrapDb(dbOrFn);
+        const pid = Number(propostaId);
+        if (!pid) return { sincronizado: false, motivo: 'id_invalido' };
+
+        const prop = await dbGet('SELECT * FROM propostas WHERE id = ?', [pid]);
+        if (!prop) return { sincronizado: false, motivo: 'proposta_nao_encontrada' };
+
+        let opportunityId = String(prop.abil_opportunity_id || '').trim();
+        let contactId = String(prop.abil_contact_id || '').trim();
+        let opportunityName = String(prop.abil_opportunity_nome || '').trim();
+
+        const cfg = await obterConfigAbil(dbOrFn);
+        if (!cfg.possui_token) {
+            return { sincronizado: false, motivo: 'abil_sem_token' };
+        }
+
+        // Caso a proposta tenha sido aprovada/virado contrato sem ter abil_opportunity_id salvo ainda,
+        // tenta localizar se existe exatamente 1 oportunidade aberta para o contato na Abil
+        if (!opportunityId && opcoes.tentar_vincular_unico !== false) {
+            const dadosContato = await resolverDadosContatoDaProposta(dbOrFn, prop);
+            if (dadosContato.whatsapp || dadosContato.email) {
+                const contatos = await buscarContatosNaAbil(cfg, dadosContato).catch(() => []);
+                if (contatos.length > 0) {
+                    const abertas = await buscarOportunidadesAbertasPorContatos(cfg, contatos).catch(() => []);
+                    if (abertas.length === 1) {
+                        opportunityId = abertas[0].id;
+                        contactId = abertas[0].contactId;
+                        opportunityName = abertas[0].name;
+                    }
+                }
+            }
+        }
+
+        if (!opportunityId) {
+            return { sincronizado: false, motivo: 'sem_oportunidade_vinculada' };
+        }
+
+        // Auto-descobrir IDs de Contrato e OS caso tenham sido criados depois na Abil
+        if ((!cfg.field_id_numero_contrato && prop.contrato) || (!cfg.field_id_numero_os && prop.numero_os)) {
+            try {
+                const desc = await listarCamposPersonalizadosOportunidadeAbil(dbOrFn);
+                const patch = {};
+                if (!cfg.field_id_numero_proposta && desc.sugerido.field_id_numero_proposta) {
+                    patch.field_id_numero_proposta = desc.sugerido.field_id_numero_proposta;
+                    cfg.field_id_numero_proposta = desc.sugerido.field_id_numero_proposta;
+                }
+                if (!cfg.field_id_numero_contrato && desc.sugerido.field_id_numero_contrato) {
+                    patch.field_id_numero_contrato = desc.sugerido.field_id_numero_contrato;
+                    cfg.field_id_numero_contrato = desc.sugerido.field_id_numero_contrato;
+                }
+                if (!cfg.field_id_numero_os && desc.sugerido.field_id_numero_os) {
+                    patch.field_id_numero_os = desc.sugerido.field_id_numero_os;
+                    cfg.field_id_numero_os = desc.sugerido.field_id_numero_os;
+                }
+                if (Object.keys(patch).length > 0) {
+                    await salvarConfigAbil(dbOrFn, patch, 'Auto-descoberta Abil');
+                }
+            } catch (_) {}
+        }
+
+        const ehPlural = String(prop.origem_tela || '').trim().toLowerCase() === 'propostas';
+        const numeroProposta = obterNumeroExibicaoProposta(prop);
+        const valorProposta = Number(prop.valor_total || 0);
+        const temContrato = !ehPlural && prop.contrato && String(prop.contrato).trim();
+        const numeroContrato = temContrato ? String(prop.contrato).trim().padStart(2, '0') : undefined;
+
+        const statusOsNorm = String(prop.status_os || '').trim().toUpperCase();
+        const temOsAtiva = !ehPlural && prop.numero_os && String(prop.numero_os).trim() && statusOsNorm !== 'OS ESTORNADA';
+        const numeroOs = temOsAtiva ? String(prop.numero_os).trim().padStart(2, '0') : (statusOsNorm === 'OS ESTORNADA' ? '' : undefined);
+
+        await atualizarOportunidadeNaAbil(cfg, opportunityId, {
+            valor_proposta: valorProposta,
+            numero_proposta: numeroProposta,
+            numero_contrato: numeroContrato,
+            numero_os: numeroOs
+        });
+
+        const agora = agoraBrSql();
+        await dbRun(
+            `UPDATE propostas
+             SET abil_contact_id = COALESCE(NULLIF(TRIM(abil_contact_id), ''), ?),
+                 abil_opportunity_id = ?,
+                 abil_opportunity_nome = COALESCE(NULLIF(TRIM(abil_opportunity_nome), ''), ?),
+                 abil_ultimo_sync_em = ?,
+                 abil_ultimo_erro = NULL
+             WHERE id = ?`,
+            [contactId || null, opportunityId, opportunityName || null, agora, pid]
+        );
+
+        if (opcoes.registrar_auditoria) {
+            const partes = [`Proposta Nº ${numeroProposta}`, `Valor R$ ${valorProposta.toFixed(2)}`];
+            if (numeroContrato) partes.push(`Contrato Nº ${numeroContrato}`);
+            if (numeroOs) partes.push(`OS Nº ${numeroOs}`);
+            await dbRun(
+                `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
+                 VALUES (?, 'Proposta', 'Sincronização Automática (CRM Abil)', ?, ?, ?)`,
+                [
+                    String(opcoes.autor_nome || 'Sistema'),
+                    String(opcoes.motivo || 'Atualização'),
+                    `Oportunidade Abil atualizada (${partes.join(' · ')})`,
+                    pid
+                ]
+            ).catch(() => {});
+        }
+
+        return {
+            sincronizado: true,
+            opportunity_id: opportunityId,
+            numero_proposta: numeroProposta,
+            numero_contrato: numeroContrato || null,
+            numero_os: numeroOs || null,
+            valor_proposta: valorProposta
+        };
+    } catch (err) {
+        try {
+            const { dbRun } = _wrapDb(dbOrFn);
+            await dbRun(
+                'UPDATE propostas SET abil_ultimo_erro = ? WHERE id = ?',
+                [String(err.message || err).slice(0, 300), Number(propostaId)]
+            );
+        } catch (_) {}
+        console.warn('[ABIL-CRM] Aviso ao sincronizar proposta/contrato/OS com a Abil:', err.message);
+        return { sincronizado: false, error: err.message };
+    }
+}
+
+module.exports = {
+    _wrapDb,
+    inicializarTabelasAbil,
+    obterConfigAbil,
+    salvarConfigAbil,
+    listarCamposPersonalizadosOportunidadeAbil,
+    criarCamposFaltantesOportunidadeAbil,
+    resolverDadosContatoDaProposta,
+    enviarPropostaParaClienteAbil,
+    sincronizarCamposOportunidadeDaProposta
+};
