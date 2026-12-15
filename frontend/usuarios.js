@@ -97,7 +97,8 @@ const TELAS_SISTEMA = [
     { modulo: 'Comercial', pagina_id: 'comercial-padrao-edicao', pagina_nome: 'Padrão (edição)', icone: 'ph-pencil-simple' },
     { modulo: 'Comercial', pagina_id: 'comercial-padrao-visualizacao', pagina_nome: 'Padrão (visualização)', icone: 'ph-eye' },
     { modulo: 'Comercial', pagina_id: 'comercial-comissao', pagina_nome: 'Comissão', icone: 'ph-currency-circle-dollar' },
-    { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-logistica', pagina_nome: 'Aprovação Logística', icone: 'ph-truck' },
+    { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-logistica-solicitacao', pagina_nome: 'Aprovação Logística (Solicitação)', icone: 'ph-truck' },
+    { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-logistica-aprovacao', pagina_nome: 'Aprovação Logística (Aprovação)', icone: 'ph-seal-check' },
     { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-valores-usuario', pagina_nome: 'Aprovação de Valores (Usuário)', icone: 'ph-currency-circle-dollar' },
     { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-valores-gestor', pagina_nome: 'Aprovação de Valores (Gestor)', icone: 'ph-seal-check' },
     // Módulo Administrativo
@@ -166,10 +167,13 @@ async function carregarResumoUsuariosTelas() {
             const gid = p.grupo_id;
             if (!gid) return;
             if (!_resumoPermsPorGrupo[gid]) {
-                _resumoPermsPorGrupo[gid] = { _temChaveNovaLic: false };
+                _resumoPermsPorGrupo[gid] = { _temChaveNovaLic: false, _temChaveLogSplit: false };
             }
             if (licKeys.includes(p.pagina_id)) {
                 _resumoPermsPorGrupo[gid]._temChaveNovaLic = true;
+            }
+            if (p.pagina_id === 'comercial-aprovacao-logistica-solicitacao' || p.pagina_id === 'comercial-aprovacao-logistica-aprovacao') {
+                _resumoPermsPorGrupo[gid]._temChaveLogSplit = true;
             }
             const v = p.visualizar;
             if (v === 1 || v === '1' || v === true || v === 'true') {
@@ -213,6 +217,9 @@ function obterUsuariosComPermissaoNaTela(telaId) {
             liberado = true;
         }
         if (!liberado && telaId === 'comercial-padrao-edicao' && gMap['comercial-padrao']) {
+            liberado = true;
+        }
+        if (!liberado && telaId === 'comercial-aprovacao-logistica-solicitacao' && !gMap._temChaveLogSplit && gMap['comercial-aprovacao-logistica']) {
             liberado = true;
         }
         if (liberado) {
@@ -906,7 +913,7 @@ const MENU_HIERARQUIA = [
         grupos: [
             { titulo: 'Relatórios', telas: ['comercial-dashboard', 'comercial-rel-clientes', 'comercial-rel-enderecos', 'comercial-rel-propostas', 'comercial-rel-contratos', 'comercial-rel-os'] },
             { titulo: 'Administração', telas: ['comercial-modelos-propostas', 'comercial-modelos-contrato', 'comercial-tabela-precos', 'estoque-equipamentos', 'comercial-valores-avarias'] },
-            { titulo: 'Telas', telas: ['comercial-proposta', 'comercial-propostas-nova', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-padrao-edicao', 'comercial-padrao-visualizacao', 'comercial-comissao', 'comercial-credenciamento', 'comercial-aprovacao-logistica', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor'] },
+            { titulo: 'Telas', telas: ['comercial-proposta', 'comercial-propostas-nova', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-padrao-edicao', 'comercial-padrao-visualizacao', 'comercial-comissao', 'comercial-credenciamento', 'comercial-aprovacao-logistica-solicitacao', 'comercial-aprovacao-logistica-aprovacao', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor'] },
             { titulo: 'Cadastros', telas: ['comercial-prospeccao', 'comercial-clientes', 'comercial-eventos'] }
         ]
     },
@@ -965,10 +972,14 @@ async function carregarArvorePermissoesUsuario(grupoId) {
             const leg = _permissoesFormAtivas['licencas'];
             licKeys.forEach(k => { _permissoesFormAtivas[k] = { ...leg }; });
         }
-        const aprovKeys = ['comercial-aprovacao-logistica', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor'];
+        const aprovKeys = ['comercial-aprovacao-logistica', 'comercial-aprovacao-logistica-solicitacao', 'comercial-aprovacao-logistica-aprovacao', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor'];
         const temChaveNovaAprov = (permsExistentes || []).some(p => aprovKeys.includes(p.pagina_id));
         if (!temChaveNovaAprov && _permissoesFormAtivas['comercial-aprovacao'] && _permissoesFormAtivas['comercial-aprovacao'].visualizar) {
-            _permissoesFormAtivas['comercial-aprovacao-logistica'] = { ..._permissoesFormAtivas['comercial-aprovacao'] };
+            _permissoesFormAtivas['comercial-aprovacao-logistica-solicitacao'] = { ..._permissoesFormAtivas['comercial-aprovacao'] };
+        }
+        const temChaveLogSplit = (permsExistentes || []).some(p => p.pagina_id === 'comercial-aprovacao-logistica-solicitacao' || p.pagina_id === 'comercial-aprovacao-logistica-aprovacao');
+        if (!temChaveLogSplit && _permissoesFormAtivas['comercial-aprovacao-logistica'] && _permissoesFormAtivas['comercial-aprovacao-logistica'].visualizar) {
+            _permissoesFormAtivas['comercial-aprovacao-logistica-solicitacao'] = { ..._permissoesFormAtivas['comercial-aprovacao-logistica'] };
         }
         const temChaveValSplit = (permsExistentes || []).some(p => p.pagina_id === 'comercial-aprovacao-valores-usuario' || p.pagina_id === 'comercial-aprovacao-valores-gestor');
         if (!temChaveValSplit && _permissoesFormAtivas['comercial-aprovacao-valores'] && _permissoesFormAtivas['comercial-aprovacao-valores'].visualizar) {

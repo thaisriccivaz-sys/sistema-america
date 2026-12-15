@@ -96,18 +96,18 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
     db.run('ALTER TABLE comercial_aprovacoes_valores ADD COLUMN frete_fob_aprovado INTEGER DEFAULT 0', () => {});
     db.run('ALTER TABLE comercial_aprovacoes_valores ADD COLUMN frete_fob_alvo_json TEXT DEFAULT "{}"', () => {});
 
-    // Migração automática de permissão: quem já tinha 'comercial-aprovacao' recebe 'comercial-aprovacao-logistica' sem perder acesso
+    // Migração automática de permissão: quem já tinha 'comercial-aprovacao' recebe 'comercial-aprovacao-logistica-solicitacao' sem perder acesso
     db.all("SELECT grupo_id, modulo, visualizar, alterar, incluir, excluir FROM permissoes_grupo WHERE pagina_id = 'comercial-aprovacao' AND visualizar = 1", [], (errP, rowsP) => {
       if (errP || !Array.isArray(rowsP) || !rowsP.length) return;
       rowsP.forEach(r => {
         db.get(
-          "SELECT 1 AS ok FROM permissoes_grupo WHERE grupo_id = ? AND pagina_id IN ('comercial-aprovacao-logistica', 'comercial-aprovacao-valores', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor') LIMIT 1",
+          "SELECT 1 AS ok FROM permissoes_grupo WHERE grupo_id = ? AND pagina_id IN ('comercial-aprovacao-logistica', 'comercial-aprovacao-logistica-solicitacao', 'comercial-aprovacao-logistica-aprovacao', 'comercial-aprovacao-valores', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor') LIMIT 1",
           [r.grupo_id],
           (eChk, jaTem) => {
             if (eChk || jaTem) return;
             db.run(
               `INSERT INTO permissoes_grupo (grupo_id, modulo, pagina_id, pagina_nome, visualizar, alterar, incluir, excluir)
-               VALUES (?, ?, 'comercial-aprovacao-logistica', 'Aprovação Logística', ?, ?, ?, ?)`,
+               VALUES (?, ?, 'comercial-aprovacao-logistica-solicitacao', 'Aprovação Logística (Solicitação)', ?, ?, ?, ?)`,
               [r.grupo_id, r.modulo || 'Comercial', r.visualizar ? 1 : 0, r.alterar ? 1 : 0, r.incluir ? 1 : 0, r.excluir ? 1 : 0],
               () => {}
             );
@@ -115,6 +115,46 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         );
       });
     });
+
+    // Migração da chave 'comercial-aprovacao-logistica' para 'comercial-aprovacao-logistica-solicitacao' / 'comercial-aprovacao-logistica-aprovacao'
+    db.all(
+      `SELECT pg.grupo_id, pg.modulo, pg.visualizar, pg.alterar, pg.incluir, pg.excluir, gp.nome AS grupo_nome
+       FROM permissoes_grupo pg
+       LEFT JOIN grupos_permissao gp ON gp.id = pg.grupo_id
+       WHERE pg.pagina_id = 'comercial-aprovacao-logistica' AND pg.visualizar = 1`,
+      [],
+      (errPl, rowsPl) => {
+        if (errPl || !Array.isArray(rowsPl) || !rowsPl.length) return;
+        rowsPl.forEach(r => {
+          db.get(
+            "SELECT 1 AS ok FROM permissoes_grupo WHERE grupo_id = ? AND pagina_id IN ('comercial-aprovacao-logistica-solicitacao', 'comercial-aprovacao-logistica-aprovacao') LIMIT 1",
+            [r.grupo_id],
+            (eChkL, jaTemL) => {
+              if (eChkL || jaTemL) return;
+              db.all(
+                "SELECT departamento FROM usuarios WHERE grupo_permissao_id = ? AND COALESCE(ativo, 1) = 1",
+                [r.grupo_id],
+                (eUs, uRowsGrp) => {
+                  const deps = Array.isArray(uRowsGrp) ? uRowsGrp.map(u => normStr(u.departamento || '')) : [];
+                  const gNormL = normStr(r.grupo_nome || '');
+                  const todosLogistica = deps.length > 0
+                    ? deps.every(d => d.includes('logistic')) && !deps.some(d => d.includes('comercial'))
+                    : (gNormL.includes('logistic') && !gNormL.includes('comercial'));
+                  const novaPagIdL = todosLogistica ? 'comercial-aprovacao-logistica-aprovacao' : 'comercial-aprovacao-logistica-solicitacao';
+                  const novaPagNomeL = todosLogistica ? 'Aprovação Logística (Aprovação)' : 'Aprovação Logística (Solicitação)';
+                  db.run(
+                    `INSERT INTO permissoes_grupo (grupo_id, modulo, pagina_id, pagina_nome, visualizar, alterar, incluir, excluir)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [r.grupo_id, r.modulo || 'Comercial', novaPagIdL, novaPagNomeL, r.visualizar ? 1 : 0, r.alterar ? 1 : 0, r.incluir ? 1 : 0, r.excluir ? 1 : 0],
+                    () => {}
+                  );
+                }
+              );
+            }
+          );
+        });
+      }
+    );
 
     // Migração da chave intermediária 'comercial-aprovacao-valores' para 'comercial-aprovacao-valores-usuario' / 'comercial-aprovacao-valores-gestor'
     db.all(

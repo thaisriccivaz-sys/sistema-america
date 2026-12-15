@@ -51755,7 +51755,7 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
             acaoPanelHtml = `
                 <div style="padding:14px; background:#fffbeb; border:1px solid #fde68a; border-radius:10px;">
                     <div style="font-size:0.85rem; font-weight:800; color:#b45309; margin-bottom:6px;">
-                        ⏳ Esta solicitação está aguardando resposta dos responsáveis no quadro "Aprovação pela tela Propostas".
+                        ⏳ Esta solicitação está aguardando aprovação dos responsáveis com permissão "Aprovação Logística (Aprovação)".
                     </div>
                     <div style="font-size:0.79rem; color:#475569; margin-bottom:8px;">Deseja complementar com mais alguma observação?</div>
                     <textarea id="txt-nova-obs-solicitante-ent" rows="2" placeholder="Adicionar observação complementar..." style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.84rem; color:#0f172a; resize:vertical; margin-bottom:8px; text-transform:none;"></textarea>

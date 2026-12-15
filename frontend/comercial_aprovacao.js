@@ -101,20 +101,24 @@
 
     function obterPermissoesAbasAprovacao() {
         if (ehUsuarioThaisRicci()) {
-            return { logistica: true, valores: true, valoresUsuario: true, valoresGestor: true };
+            return { logistica: true, logisticaSolicitacao: true, logisticaAprovacao: true, valores: true, valoresUsuario: true, valoresGestor: true };
         }
         const perms = window.comercialAprovacaoPerms;
         if (perms && typeof perms === 'object') {
+            const lAprov = Boolean(perms.logisticaAprovacao);
+            const lSolic = Boolean(perms.logisticaSolicitacao || perms.logistica);
             const vGestor = Boolean(perms.valoresGestor);
             const vUser = Boolean(perms.valoresUsuario || perms.valores);
             return {
-                logistica: Boolean(perms.logistica),
+                logistica: Boolean(lSolic || lAprov),
+                logisticaSolicitacao: lSolic,
+                logisticaAprovacao: lAprov,
                 valores: Boolean(vUser || vGestor),
                 valoresUsuario: vUser,
                 valoresGestor: vGestor
             };
         }
-        return { logistica: true, valores: true, valoresUsuario: true, valoresGestor: false };
+        return { logistica: true, logisticaSolicitacao: true, logisticaAprovacao: false, valores: true, valoresUsuario: true, valoresGestor: false };
     }
 
     function obterNomeMeuUsuarioLogadoAprovacao() {
@@ -146,7 +150,7 @@
             return true;
         }
         const p = obterPermissoesAbasAprovacao();
-        if (p.valoresGestor) return true;
+        if (p.valoresGestor || p.logisticaAprovacao) return true;
         const u = window.currentUser || {};
         if (u.role === 'admin' || u.departamento === 'Diretoria' || normStr(u.grupo_nome || '').includes('gestor') || normStr(u.grupo_nome || '').includes('diretor')) {
             return true;

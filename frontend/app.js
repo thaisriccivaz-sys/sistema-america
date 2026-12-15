@@ -1381,7 +1381,7 @@ window.carregarPermissoesOnline = async function () {
         window.isUniAmericaAdmin = false;
         window.uniAmericaPerms = { isAdmin: false, isUsuario: false };
         window.comercialPadraoPerms = { podeEditar: !simulandoSoLeituraThais, podeVisualizar: true };
-        window.comercialAprovacaoPerms = { logistica: true, valores: true, valoresUsuario: true, valoresGestor: false };
+        window.comercialAprovacaoPerms = { logistica: true, logisticaSolicitacao: true, logisticaAprovacao: false, valores: true, valoresUsuario: true, valoresGestor: false };
         window.activeUserPerms = {
             'sac': true,
             'sac-atribuidos': simulandoSoLeituraThais,
@@ -1394,6 +1394,8 @@ window.carregarPermissoesOnline = async function () {
             'comercial-padrao-visualizacao': true,
             'comercial-aprovacao': true,
             'comercial-aprovacao-logistica': true,
+            'comercial-aprovacao-logistica-solicitacao': true,
+            'comercial-aprovacao-logistica-aprovacao': false,
             'comercial-aprovacao-valores': true,
             'comercial-aprovacao-valores-usuario': true,
             'comercial-aprovacao-valores-gestor': false,
@@ -1426,7 +1428,7 @@ window.carregarPermissoesOnline = async function () {
         window.isUniAmericaAdmin = true;
         window.uniAmericaPerms = { isAdmin: true, isUsuario: false };
         window.comercialPadraoPerms = { podeEditar: true, podeVisualizar: true };
-        window.comercialAprovacaoPerms = { logistica: true, valores: true, valoresUsuario: true, valoresGestor: true };
+        window.comercialAprovacaoPerms = { logistica: true, logisticaSolicitacao: true, logisticaAprovacao: true, valores: true, valoresUsuario: true, valoresGestor: true };
         document.querySelectorAll('.nav-item').forEach(el => {
             const tgt = el.getAttribute('data-target');
             if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(tgt)) {
@@ -1537,14 +1539,28 @@ window.carregarPermissoesOnline = async function () {
         };
         mapPerms['comercial-padrao'] = (_hasPadraoEdicao || _hasPadraoVisualizacao);
 
-        // Aprovação (Comercial): Aprovação Logística + Aprovação de Valores (Usuário) + Aprovação de Valores (Gestor)
-        const _aprovKeys = ['comercial-aprovacao-logistica', 'comercial-aprovacao-valores', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor'];
+        // Aprovação (Comercial): Aprovação Logística (Solicitação / Aprovação) + Aprovação de Valores (Usuário / Gestor)
+        const _aprovKeys = [
+            'comercial-aprovacao-logistica',
+            'comercial-aprovacao-logistica-solicitacao',
+            'comercial-aprovacao-logistica-aprovacao',
+            'comercial-aprovacao-valores',
+            'comercial-aprovacao-valores-usuario',
+            'comercial-aprovacao-valores-gestor'
+        ];
         const _temChavesNovasAprov = permissoes.some(p => _aprovKeys.includes(p.pagina_id));
         if (_temChavesNovasAprov) {
+            const _temSplitLog = permissoes.some(p => p.pagina_id === 'comercial-aprovacao-logistica-solicitacao' || p.pagina_id === 'comercial-aprovacao-logistica-aprovacao');
+            const _hasLogAprov = !!mapPerms['comercial-aprovacao-logistica-aprovacao'];
+            const _hasLogSolic = _temSplitLog
+                ? !!mapPerms['comercial-aprovacao-logistica-solicitacao']
+                : !!mapPerms['comercial-aprovacao-logistica'];
             const _hasValGestor = !!mapPerms['comercial-aprovacao-valores-gestor'];
             const _hasValUsuario = !!(mapPerms['comercial-aprovacao-valores-usuario'] || mapPerms['comercial-aprovacao-valores']);
             window.comercialAprovacaoPerms = {
-                logistica: !!mapPerms['comercial-aprovacao-logistica'],
+                logistica: Boolean(_hasLogSolic || _hasLogAprov),
+                logisticaSolicitacao: _hasLogSolic,
+                logisticaAprovacao: _hasLogAprov,
                 valores: Boolean(_hasValUsuario || _hasValGestor),
                 valoresUsuario: _hasValUsuario,
                 valoresGestor: _hasValGestor
@@ -1553,6 +1569,8 @@ window.carregarPermissoesOnline = async function () {
             const _legAprov = !!mapPerms['comercial-aprovacao'];
             window.comercialAprovacaoPerms = {
                 logistica: _legAprov,
+                logisticaSolicitacao: _legAprov,
+                logisticaAprovacao: false,
                 valores: false,
                 valoresUsuario: false,
                 valoresGestor: false

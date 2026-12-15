@@ -53882,8 +53882,7 @@ app.put('/api/comercial/aprovacoes/:id', authenticateToken, async (req, res) => 
                      aprov_entrega_adiado_ate_ms = NULL,
                      aprov_entrega_enviado_cliente_em = CASE WHEN ? = 'Aguardando Cliente' THEN COALESCE(NULLIF(TRIM(aprov_entrega_enviado_cliente_em), ''), ?) ELSE aprov_entrega_enviado_cliente_em END,
                      atualizado_em = ?
-                 WHERE id = ?
-                   AND LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'`,
+                 WHERE id = ?`,
                 [novoStEnt, novaLib, coluna, agora, agora, propId]
               );
             }
@@ -56852,7 +56851,43 @@ async function resolverContextoAprovacaoEntrega(req, row) {
 
   const notifRows = await dbAllLoc("SELECT DISTINCT usuario_id FROM config_notificacoes WHERE tipo = 'aprovacao_tela_propostas'");
   const idsQuadro = new Set(notifRows.map(r => Number(r.usuario_id)).filter(Boolean));
-  const estaNoQuadroAprovador = Boolean(myUserId && idsQuadro.has(myUserId));
+
+  let temPermAprovacaoLogistica = false;
+  if (!req.user?._simulando_usuario_normal) {
+    if (ehAdminEfetivo) {
+      temPermAprovacaoLogistica = true;
+    } else {
+      const unameReq = String(req.user?.username || '').trim();
+      const uRows = await dbAllLoc(
+        `SELECT u.id, u.username, u.role, u.departamento, u.grupo_permissao_id, g.nome AS grupo_nome
+         FROM usuarios u
+         LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id
+         WHERE (? > 0 AND u.id = ?) OR (TRIM(?) != '' AND LOWER(TRIM(u.username)) = LOWER(TRIM(?)))
+         LIMIT 1`,
+        [Number(myUserId || 0), Number(myUserId || 0), unameReq, unameReq]
+      );
+      const uPerm = uRows[0] || null;
+      const ehTopAdminDb = Boolean(
+        uPerm && (
+          uPerm.role === 'Diretoria' ||
+          uPerm.role === 'Administrador' ||
+          uPerm.departamento === 'Diretoria' ||
+          String(uPerm.grupo_nome || '').trim().toLowerCase() === 'diretoria' ||
+          String(uPerm.username || '').trim().toLowerCase() === 'thais.ricci'
+        )
+      );
+      if (ehTopAdminDb) {
+        temPermAprovacaoLogistica = true;
+      } else if (uPerm && uPerm.grupo_permissao_id) {
+        const pRows = await dbAllLoc(
+          `SELECT visualizar FROM permissoes_grupo WHERE grupo_id = ? AND pagina_id = 'comercial-aprovacao-logistica-aprovacao' LIMIT 1`,
+          [Number(uPerm.grupo_permissao_id)]
+        );
+        const pRow = pRows[0];
+        temPermAprovacaoLogistica = Boolean(pRow && (pRow.visualizar === 1 || pRow.visualizar === '1' || pRow.visualizar === true));
+      }
+    }
+  }
 
   const meusNomes = new Set([
     normLoc(autorNome),
@@ -56875,7 +56910,7 @@ async function resolverContextoAprovacaoEntrega(req, row) {
     ehAdminEfetivo,
     ehGestorComercial,
     idsQuadro: Array.from(idsQuadro),
-    pode_responder_aprovador: Boolean(estaNoQuadroAprovador || ehAdminEfetivo),
+    pode_responder_aprovador: Boolean(temPermAprovacaoLogistica),
     pode_agir_solicitante: Boolean(souSolicitante || ehGestorComercial || (ctxUser && ctxUser.is_gestor_departamento) || ehAdminEfetivo)
   };
 }
@@ -57582,7 +57617,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
 
     const perm = await resolverContextoAprovacaoEntrega(req, row);
     if (!perm.pode_responder_aprovador) {
-      return res.status(403).json({ error: 'Apenas usuários marcados no quadro "Aprovação pela tela Propostas" podem responder esta solicitação.' });
+      return res.status(403).json({ error: 'Apenas usuários com a permissão "Aprovação Logística (Aprovação)" podem aprovar ou responder esta solicitação.' });
     }
 
     const resultado = String((req.body && req.body.resultado) || '').trim().toLowerCase();
