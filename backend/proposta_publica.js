@@ -199,8 +199,9 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                 ).catch(() => {});
             }
             let aprovEntregaAuto = null;
-            if ((!req.body || req.body.registrar_historico !== false) && String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
-                aprovEntregaAuto = await global.dispararSolicitacaoAprovacaoEntregaAutomatica(p.id, req.user, 'Envio do link da proposta para assinatura do cliente').catch(() => null);
+            const fnAprovLink = global.registrarEnvioPropostaAoClienteAprovacaoEntrega || global.dispararSolicitacaoAprovacaoEntregaAutomatica;
+            if ((!req.body || req.body.registrar_historico !== false) && String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof fnAprovLink === 'function') {
+                aprovEntregaAuto = await fnAprovLink(p.id, req.user, 'Envio do link da proposta para assinatura do cliente').catch(() => null);
             }
             if ((!req.body || req.body.registrar_historico !== false) && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
                 await global.notificarEnvioPropostaAprovacaoValores(p.id, nomeColab, 'Envio do link da proposta ao cliente').catch(() => null);
@@ -214,6 +215,7 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                 expira_em: st.expira_em || null,
                 motivo: st.motivo || null,
                 aprov_entrega_disparada: Boolean(aprovEntregaAuto && aprovEntregaAuto.disparado),
+                aprov_entrega_status: (aprovEntregaAuto && aprovEntregaAuto.aprov_entrega_status) || p.aprov_entrega_status || null,
                 numero_aprovacao: (aprovEntregaAuto && aprovEntregaAuto.numero_aprovacao) || p.numero_aprovacao || null
             });
         } catch (e) {

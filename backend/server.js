@@ -45426,6 +45426,7 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
     }
     const deveMudarFase = Boolean(mudar_para_enviada || apenas_mudar_fase || acaoNorm.includes('pdf') || acaoNorm.includes('whatsapp') || acaoNorm.includes('e-mail') || acaoNorm.includes('email') || acaoNorm.includes('copiar link'));
     let novaFase = null;
+    let resEnvAprovReg = null;
     if (deveMudarFase) {
       const propRow = await new Promise((resolve) => {
         db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (e, r) => resolve(r || null));
@@ -45449,8 +45450,9 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
             [autor, String(propRow.fase_negociacao || 'Em Elaboração'), faseDestinoEnvio, proposalId, snapEnv]
           );
         }
-        if (String(propRow.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
-          await global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, acao || 'Envio da proposta ao cliente').catch(() => {});
+        const fnAprovEnvio = global.registrarEnvioPropostaAoClienteAprovacaoEntrega || global.dispararSolicitacaoAprovacaoEntregaAutomatica;
+        if (String(propRow.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof fnAprovEnvio === 'function') {
+          resEnvAprovReg = await fnAprovEnvio(proposalId, req.user, acao || 'Envio da proposta ao cliente').catch(() => null);
         }
         if ((mudar_para_enviada || apenas_mudar_fase || acaoNorm.includes('whatsapp') || acaoNorm.includes('e-mail') || acaoNorm.includes('email') || acaoNorm.includes('copiar link') || acaoNorm.includes('enviar')) && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
           await global.notificarEnvioPropostaAprovacaoValores(proposalId, autor, acao || 'Envio da proposta ao cliente').catch(() => {});
@@ -45459,7 +45461,11 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
     }
 
     if (apenas_mudar_fase) {
-      return res.json({ success: true, fase_negociacao: novaFase || 'Proposta Enviada' });
+      return res.json({
+        success: true,
+        fase_negociacao: novaFase || 'Proposta Enviada',
+        aprov_entrega_status: (resEnvAprovReg && resEnvAprovReg.aprov_entrega_status) || undefined
+      });
     }
 
     db.run(
@@ -45467,7 +45473,11 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
       [autor, String(acao).trim(), String(detalhe || acao).trim(), proposalId],
       (err) => {
         if (err) return res.status(500).json({ error: err.message });
-        res.json({ success: true, fase_negociacao: novaFase || 'Proposta Enviada' });
+        res.json({
+          success: true,
+          fase_negociacao: novaFase || 'Proposta Enviada',
+          aprov_entrega_status: (resEnvAprovReg && resEnvAprovReg.aprov_entrega_status) || undefined
+        });
       }
     );
   } catch (e) {
@@ -55583,23 +55593,15 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         }
         if (isNovaAprovacaoTelaPropostasPlural) {
           if (!dispensaAprovLogPut) {
-            if (String(oldRow.aprov_entrega_status || '').trim().toLowerCase() === 'aguardando_solicitante' || Number(oldRow.aprov_entrega_liberada || 0) !== 1) {
-              db.run("UPDATE propostas SET aprov_entrega_status = 'encerrada_aprovada', aprov_entrega_liberada = 1, aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
-                if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
-                  sincronizarAprovacaoComercialDaProposta(proposalId, {
-                    usuario: nomeAutorAcao || usuarioLog,
-                    acao: 'Proposta Aprovada',
-                    detalhe: 'Proposta aprovada na tela Propostas — aprovação movida para Aprovado.'
-                  }).catch(() => {});
-                }
-              });
-            } else if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
-              sincronizarAprovacaoComercialDaProposta(proposalId, {
-                usuario: nomeAutorAcao || usuarioLog,
-                acao: 'Proposta Aprovada',
-                detalhe: 'Proposta aprovada na tela Propostas — aprovação movida para Aprovado.'
-              }).catch(() => {});
-            }
+            db.run("UPDATE propostas SET aprov_entrega_status = 'encerrada_aprovada', aprov_entrega_liberada = 1, aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
+              if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                sincronizarAprovacaoComercialDaProposta(proposalId, {
+                  usuario: nomeAutorAcao || usuarioLog,
+                  acao: 'Proposta Aprovada',
+                  detalhe: 'Proposta aprovada na tela Propostas — aprovação movida para Aprovado.'
+                }).catch(() => {});
+              }
+            });
           } else if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
             sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
           }
@@ -55616,7 +55618,14 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
               return (Array.isArray(arr) ? arr : []).reduce((acc, x) => acc + (!x || x._substituido_por_aditivo || x.eh_servico ? 0 : (parseInt(x.quantidade ?? x.qtde ?? 1, 10) || 1)), 0);
             } catch (_) { return 0; }
           };
-          const mesmaDataAprovada = String(d.periodo_inicio || oldRow.periodo_inicio || '').trim().slice(0, 10) === String(oldRow.periodo_inicio || '').trim().slice(0, 10);
+          const dataInicioSalva = String(d.periodo_inicio || oldRow.periodo_inicio || '').trim().slice(0, 10);
+          const listaDatasSugOld = typeof parseDatasSugeridasAprovEntrega === 'function'
+            ? parseDatasSugeridasAprovEntrega(oldRow.aprov_entrega_datas_sugeridas_json, oldRow.aprov_entrega_data_sugerida)
+            : [];
+          const dataBateComSugerida = String(oldRow.aprov_entrega_resultado || '').trim().toLowerCase() === 'nao_outra_data'
+            && Boolean(dataInicioSalva && listaDatasSugOld.includes(dataInicioSalva));
+          const mesmaDataAprovada = (dataInicioSalva === String(oldRow.periodo_inicio || '').trim().slice(0, 10) && Number(oldRow.aprov_entrega_data_aceita || 0) === 1)
+            || dataBateComSugerida;
           const mesmoEnderecoAprovado = String(d.endereco_instalacao ?? oldRow.endereco_instalacao ?? '').trim().toUpperCase() === String(oldRow.endereco_instalacao || '').trim().toUpperCase();
           const qtdNaoAumentou = somaQtdItens(d.itens !== undefined ? d.itens : oldRow.itens) <= Math.max(1, somaQtdItens(oldRow.itens));
 
@@ -55633,18 +55642,20 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
               });
             });
           } else if (
-            Number(oldRow.aprov_entrega_data_aceita || 0) === 1 &&
             Number(oldRow.aprov_entrega_liberada || 0) !== 1 &&
-            String(oldRow.aprov_entrega_manut_status || '').trim().toLowerCase() === 'outra_quantidade' &&
+            (String(oldRow.aprov_entrega_manut_status || '').trim().toLowerCase() === 'outra_quantidade' || dataBateComSugerida) &&
             !checkManutPosSave.excede &&
             mesmaDataAprovada &&
             mesmoEnderecoAprovado &&
             qtdNaoAumentou
           ) {
-            const detAjusteManut = `Equipamento ajustado na proposta para ${checkManutPosSave.max_atual || checkManutPosSave.qtd_aprovada}x de manutenção por semana (conforme aprovado pela Logística) — aprovação liberada.`;
+            const stManterPosAjuste = String(oldRow.aprov_entrega_status || '').trim().toLowerCase() === 'aguardando_cliente'
+              ? 'aguardando_cliente'
+              : 'aguardando_solicitante';
+            const detAjusteManut = `Proposta ajustada conforme retorno da Logística — aprovação liberada (ao reenviar a proposta ao cliente, seguirá para Aguardando Cliente).`;
             db.run(
-              "UPDATE propostas SET aprov_entrega_liberada = 1, aprov_entrega_status = 'encerrada_aprovada', aprov_entrega_adiado_ate_ms = NULL WHERE id = ?",
-              [proposalId],
+              "UPDATE propostas SET aprov_entrega_liberada = 1, aprov_entrega_data_aceita = 1, aprov_entrega_status = ?, aprov_entrega_adiado_ate_ms = NULL WHERE id = ?",
+              [stManterPosAjuste, proposalId],
               () => {
                 db.run(
                   `INSERT INTO propostas_aprovacao_entrega_eventos (
@@ -55658,7 +55669,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
                     Number(req.user?.id || 0) || null,
                     nomeAutorAcao || usuarioLog,
                     oldRow.aprov_entrega_resultado || null,
-                    String(d.periodo_inicio || oldRow.periodo_inicio || '').slice(0, 10) || null,
+                    dataInicioSalva || null,
                     oldRow.aprov_entrega_horario_resposta || oldRow.aprov_entrega_horario_solicitado || null,
                     oldRow.aprov_entrega_manut_status || null,
                     oldRow.aprov_entrega_qtd_manut_solicitada || null,
@@ -55673,7 +55684,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
                   sincronizarAprovacaoComercialDaProposta(proposalId, {
                     usuario: nomeAutorAcao || usuarioLog,
                     departamento: 'Comercial',
-                    acao: 'Manutenção Ajustada na Proposta — Aprovado',
+                    acao: 'Ajuste Aplicado na Proposta',
                     detalhe: detAjusteManut,
                     comentario: detAjusteManut
                   }).catch(() => {});
@@ -55992,7 +56003,9 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
 
   const stEnt = String(row.aprov_entrega_status || '').trim().toLowerCase();
   const resEnt = String(row.aprov_entrega_resultado || '').trim().toLowerCase();
+  const manutStEnt = String(row.aprov_entrega_manut_status || '').trim().toLowerCase();
   const libEnt = Number(row.aprov_entrega_liberada || 0) === 1;
+  const teveAjusteLogistica = (resEnt === 'nao_outra_data' || manutStEnt === 'outra_quantidade');
   const faseNorm = String(row.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
   const propCanceladaOuReprovada = faseNorm.includes('REPROVAD') || faseNorm.includes('RECUSAD') || faseNorm.includes('CANCELAD') || faseNorm.includes('SEM RESPOSTA');
   let colunaAlvo = 'Solicitação';
@@ -56001,7 +56014,7 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
   } else if (
     ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) ||
     stEnt === 'encerrada_aprovada' ||
-    (stEnt === 'aguardando_solicitante' && libEnt)
+    (stEnt === 'aguardando_solicitante' && libEnt && !teveAjusteLogistica)
   ) {
     colunaAlvo = 'Aprovado';
   } else if (stEnt === 'encerrada_negada') {
@@ -56932,6 +56945,113 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
   };
 };
 
+// Ao reenviar a proposta ajustada ao cliente (Enviar Proposta para o Cliente, Baixar PDF ou Copiar Link),
+// move automaticamente a aprovação da coluna "Respondida" para "Aguardando Cliente" (e dispara na 1ª vez se ainda não solicitada)
+global.registrarEnvioPropostaAoClienteAprovacaoEntrega = async function registrarEnvioPropostaAoClienteAprovacaoEntrega(propostaId, reqUser, canalEnvio = '') {
+  const pid = Number(propostaId);
+  if (!pid) return { disparado: false };
+
+  const row = await new Promise((resolve) => {
+    db.get('SELECT * FROM propostas WHERE id = ?', [pid], (err, r) => resolve(err ? null : r));
+  });
+  if (!row) return { disparado: false };
+  if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
+    return { disparado: false };
+  }
+  if (global.tipoPropostaDispensaAprovacaoLogisticaServer(row.tipo)) {
+    return { disparado: false, dispensado_por_tipo: true };
+  }
+
+  const faseUp = String(row.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseUp) || faseUp.includes('REPROVAD') || faseUp.includes('RECUSAD') || faseUp.includes('CANCELAD') || faseUp.includes('SEM RESPOSTA')) {
+    return { disparado: false, aprov_entrega_status: row.aprov_entrega_status || null };
+  }
+
+  const stAtual = String(row.aprov_entrega_status || '').trim().toLowerCase();
+  const resEnt = String(row.aprov_entrega_resultado || '').trim().toLowerCase();
+  const manutSt = String(row.aprov_entrega_manut_status || '').trim().toLowerCase();
+  const teveAjusteLogistica = (resEnt === 'nao_outra_data' || manutSt === 'outra_quantidade');
+
+  if (stAtual === 'aguardando_solicitante' && teveAjusteLogistica) {
+    const checkManut = propostaObraExcedeManutAprovadaServer(row);
+    const listaDatasValidas = parseDatasSugeridasAprovEntrega(row.aprov_entrega_datas_sugeridas_json, row.aprov_entrega_data_sugerida);
+    const iniProp = String(row.periodo_inicio || '').trim().slice(0, 10);
+    const dataJaAjustada = (resEnt !== 'nao_outra_data') || Number(row.aprov_entrega_data_aceita || 0) === 1 || Boolean(iniProp && listaDatasValidas.includes(iniProp));
+
+    if (!checkManut.excede && dataJaAjustada) {
+      const perm = await resolverContextoAprovacaoEntrega({ user: reqUser || {} }, row);
+      const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+      const canalTxt = String(canalEnvio || 'Envio da proposta ao cliente').trim();
+      const obsEnvCli = `Proposta ajustada e enviada ao cliente (${canalTxt}) — movida automaticamente para Aguardando Cliente.`;
+
+      await new Promise((resolve, reject) => {
+        db.run(
+          `UPDATE propostas
+           SET aprov_entrega_status = 'aguardando_cliente',
+               aprov_entrega_liberada = 1,
+               aprov_entrega_data_aceita = 1,
+               aprov_entrega_adiado_ate_ms = NULL,
+               atualizado_em = ?
+           WHERE id = ?`,
+          [agoraBr, pid],
+          (err) => err ? reject(err) : resolve()
+        );
+      });
+
+      await new Promise((resolve) => {
+        db.run(
+          `INSERT INTO propostas_aprovacao_entrega_eventos (
+            proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
+            resultado, data_proposta_ref, data_sugerida, horario_periodo, observacao, criado_em
+          ) VALUES (?, 'enviado_cliente', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            pid,
+            perm.myUserId,
+            perm.autorNome,
+            perm.autorFotoUrl,
+            row.aprov_entrega_resultado || null,
+            iniProp || null,
+            row.aprov_entrega_data_sugerida || null,
+            row.aprov_entrega_horario_resposta || row.aprov_entrega_horario_solicitado || null,
+            obsEnvCli,
+            agoraBr
+          ],
+          () => resolve()
+        );
+      });
+
+      db.run(
+        `UPDATE notificacoes_usuarios
+         SET lida = 1
+         WHERE tipo = 'aprovacao_tela_propostas_retorno'
+           AND lida = 0
+           AND dados LIKE ?`,
+        [`%"proposta_id":${pid}%`],
+        () => {}
+      );
+
+      const syncCli = await sincronizarAprovacaoComercialDaProposta(pid, {
+        usuario: perm.autorNome,
+        foto_url: perm.autorFotoUrl,
+        departamento: 'Comercial',
+        acao: 'Enviado para o Cliente (Aguardando Cliente)',
+        detalhe: obsEnvCli,
+        comentario: obsEnvCli
+      }).catch(() => null);
+
+      return {
+        disparado: false,
+        movido_aguardando_cliente: true,
+        aprov_entrega_status: 'aguardando_cliente',
+        numero_aprovacao: (syncCli && syncCli.numero_aprovacao) || row.numero_aprovacao || null,
+        aprovacao_id: (syncCli && syncCli.id) || row.aprovacao_id || null
+      };
+    }
+  }
+
+  return global.dispararSolicitacaoAprovacaoEntregaAutomatica(propostaId, reqUser, canalEnvio);
+};
+
 // POST /api/propostas/:id/aprovacao-entrega/solicitar - Envia solicitação inicial ou nova observação do solicitante
 app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, async (req, res) => {
   try {
@@ -57403,10 +57523,12 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
 
       const checkManutAceite = propostaObraExcedeManutAprovadaServer(row);
       const liberadaAposData = checkManutAceite.excede ? 0 : 1;
-      const novoStatusAposData = checkManutAceite.excede ? 'aguardando_solicitante' : 'encerrada_aprovada';
+      const novoStatusAposData = String(row.aprov_entrega_status || '').trim().toLowerCase() === 'aguardando_cliente'
+        ? 'aguardando_cliente'
+        : 'aguardando_solicitante';
       const obsEventoAceite = checkManutAceite.excede
         ? `Data sugerida (${fmtIso(novaData)}) aceita e aplicada no Período Início da proposta. Falta alterar o produto na proposta para ${checkManutAceite.qtd_aprovada}x de manutenção por semana${checkManutAceite.dias_aprovados ? ' (' + checkManutAceite.dias_aprovados + ')' : ''} para liberar a aprovação.`
-        : `Data sugerida (${fmtIso(novaData)}) aceita e aplicada no Período Início da proposta.`;
+        : `Data sugerida (${fmtIso(novaData)}) aceita e aplicada no Período Início da proposta (ao reenviar a proposta ao cliente, seguirá para Aguardando Cliente).`;
 
       await new Promise((resolve, reject) => {
         db.run(
@@ -57872,8 +57994,9 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
     }
 
     let aprovEntregaAuto = null;
-    if (String(prop.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
-      aprovEntregaAuto = await global.dispararSolicitacaoAprovacaoEntregaAutomatica(
+    const fnAprovAbil = global.registrarEnvioPropostaAoClienteAprovacaoEntrega || global.dispararSolicitacaoAprovacaoEntregaAutomatica;
+    if (String(prop.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof fnAprovAbil === 'function') {
+      aprovEntregaAuto = await fnAprovAbil(
         proposalId,
         req.user,
         'Envio da proposta para o cliente via CRM Abil'
@@ -57893,6 +58016,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
       valor_proposta: resAbil.valor_proposta,
       detalhes_disparo: resAbil.detalhes_disparo || [],
       aprov_entrega_disparada: Boolean(aprovEntregaAuto && aprovEntregaAuto.disparado),
+      aprov_entrega_status: (aprovEntregaAuto && aprovEntregaAuto.aprov_entrega_status) || prop.aprov_entrega_status || null,
       numero_aprovacao: (aprovEntregaAuto && aprovEntregaAuto.numero_aprovacao) || prop.numero_aprovacao || null
     });
   } catch (err) {

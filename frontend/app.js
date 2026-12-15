@@ -26973,13 +26973,8 @@ setInterval(() => {
         const formJustifAberto = !ehCardRetornoAprovEntrega && podeJustificar && state.justificativasAbertasIds.has(idUnicoStr);
         const rascunhoAtual = state.rascunhosJustificativa[idUnicoStr] || '';
 
-        const btnToggleJustifHtml = (ehCardRetornoAprovEntrega && propIdAprovRet > 0)
-            ? `<button type="button" onclick="window.enviarAprovacaoParaClienteCardBarra(${propIdAprovRet}, this)"
-                title="Move a aprovação para a coluna Aguardando Cliente e retira esta pendência"
-                style="background:#2563eb; color:#ffffff; border:1.5px solid #1d4ed8; border-radius:8px; padding:7px 14px; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;"
-                onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
-                <i class="ph ph-paper-plane-tilt" style="font-size:0.95rem;"></i> Enviar para o Cliente
-               </button>`
+        const btnToggleJustifHtml = ehCardRetornoAprovEntrega
+            ? ''
             : (podeJustificar
                 ? `<button type="button" onclick="window.toggleFormJustificativaCardBarra('${escH(idUnicoStr)}')"
                     style="background:${formJustifAberto ? '#fef3c7' : '#ffffff'}; color:#b45309; border:1.5px solid #f59e0b; border-radius:8px; padding:7px 14px; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; text-transform:none;">
