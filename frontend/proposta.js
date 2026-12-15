@@ -7879,7 +7879,7 @@ function _renderFormPropostaInt() {
                             <span id="lbl-btn-prop-aditivo-operacao">${window._propAditivoOperacao === 'substituir' ? 'Substituir' : (window._propAditivoOperacao === 'adicionar_manutencao' ? 'Adicionar Manutenção' : 'Adicionar')}</span>
                         </button>
                         <span id="badge-prop-manut-sabado" title="Aprovação de entrega com manutenção no sábado" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(prop)) ? 'inline-flex' : 'none'}; background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:0.42rem 0.78rem; border-radius:6px; font-weight:800; font-size:0.8rem; align-items:center; gap:4px; white-space:nowrap;">⚠️Manutenção Sab.</span>
-                        <button type="button" id="btn-prop-aprovacao-comercial" onclick="if(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()){ window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId || ${id || 'null'}); }" title="${v('numero_aprovacao') ? `Abrir Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação de Entrega'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && Boolean(v('numero_aprovacao') || v('aprov_entrega_status'))) ? 'inline-flex' : 'none'}; background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'" onfocus="this.blur()">
+                        <button type="button" id="btn-prop-aprovacao-comercial" onclick="window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId || ${id || 'null'})" title="${v('numero_aprovacao') ? `Abrir Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação de Entrega'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && !(window.tipoPropostaDispensaAprovacaoLogistica && window.tipoPropostaDispensaAprovacaoLogistica(null, prop)) && Boolean(v('numero_aprovacao') || v('aprov_entrega_status'))) ? 'inline-flex' : 'none'}; background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'" onfocus="this.blur()">
                             <i class="ph ph-seal-check" style="font-size:1rem;"></i> <span id="lbl-btn-prop-aprovacao-comercial">${v('numero_aprovacao') ? `Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))}` : 'Aprovação'}</span>
                         </button>
                         <button type="button" id="btn-prop-aprovacao-valores" onclick="if(typeof window.abrirModalAprovacaoValoresDaProposta === 'function') window.abrirModalAprovacaoValoresDaProposta(_propostasEditandoId || ${id || 'null'}, ${Number(v('aprovacao_valores_id') || 0) || 'null'});" title="${v('numero_aprovacao_valores') ? `Abrir Aprovação Valores Nº ${_escHtmlProp(String(v('numero_aprovacao_valores')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação Valores'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && Boolean(v('numero_aprovacao_valores') || v('aprovacao_valores_id'))) ? 'inline-flex' : 'none'}; background:#0f766e; color:#ffffff; border:1px solid #115e59; padding:0.45rem 0.95rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#115e59'" onmouseout="this.style.background='#0f766e'" onfocus="this.blur()">
@@ -8846,13 +8846,15 @@ function _renderFormPropostaInt() {
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; user-select:none;">
                             <h4 style="margin:0; font-size:0.82rem; color:#854d0e; font-weight:800; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em; flex-wrap:wrap;">
                                 <i class="ph ph-paperclip" style="font-size:1.05rem; color:#ca8a04;"></i> Anexos
-                                <span id="prop-anexos-contrato-count-badge" style="background:#fef08a; color:#854d0e; border:1px solid #facc15; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:800;">0 anexo(s)</span>
+                                <span id="prop-anexos-contrato-count-badge" style="background:#fef08a; color:#854d0e; border:1px solid #facc15; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:800;">0 anexos</span>
                                 <span id="prop-anexos-pf-header-badge"></span>
+                                <span id="prop-anexos-manut-sabado-header-badge"></span>
                                 <span id="prop-anexos-comprovante-header-badge"></span>
                             </h4>
                         </div>
                         <div id="prop-secao-anexos-body" style="display:block; margin-top:0.6rem;">
                             <div id="prop-anexos-pf-obrigatorios-box" style="margin-bottom:0.6rem;"></div>
+                            <div id="prop-anexos-manut-sabado-box" style="margin-bottom:0.6rem;"></div>
                             <div id="prop-anexos-comprovante-pix-box" style="margin-bottom:0.6rem;"></div>
                             <div id="prop-anexo-contrato-upload-box" style="background:#ffffff; border:1px solid #fde047; border-radius:8px; padding:0.65rem 0.85rem; margin-bottom:0.6rem;">
                                 <div style="display:grid; grid-template-columns:1fr auto; gap:0.6rem; align-items:end;">
@@ -9036,7 +9038,7 @@ function _renderFormPropostaInt() {
                 const onchangeStr = String(el.getAttribute('onchange') || '');
                 if (el.id === 'prop-codigo' || onclickStr.includes('pesquisarPropostaPorCodigoInput')) return;
                 if (onclickStr.includes('toggleSecaoContratoAccordion') || onclickStr.includes('abrirArquivoAnexoContrato') || onclickStr.includes('visualizarPdfAssinaturaContrato')) return;
-                if (!temOsAtivaProp && (onclickStr.includes('clicarInputComprovantePagamento') || onchangeStr.includes('anexarComprovantePagamentoQuadroAnexos'))) return;
+                if (!temOsAtivaProp && (onclickStr.includes('clicarInputComprovantePagamento') || onchangeStr.includes('anexarComprovantePagamentoQuadroAnexos') || onclickStr.includes('clicarInputAutorizacaoManutSabado') || onchangeStr.includes('anexarAutorizacaoManutencaoSabado'))) return;
                 if (permiteMudarParaReprovada && (el.id === 'prop-fase' || el.id === 'prop-fase-custom-btn' || el.id === 'prop-motivo-reprovacao')) return;
                 el.disabled = true;
                 if (el.tagName === 'BUTTON') el.style.pointerEvents = 'none';
@@ -9599,19 +9601,21 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
         window.renderizarAvisoContratoSemOsLogistica(prop);
     }
 
+    const dispensaAprovLogBtn = Boolean(
+        typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' &&
+        window.tipoPropostaDispensaAprovacaoLogistica(null, prop)
+    );
+
     const btnAprovCom = document.getElementById('btn-prop-aprovacao-comercial');
     if (btnAprovCom) {
-        const dispensaAprovLogBtn = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function'
-            && window.tipoPropostaDispensaAprovacaoLogistica(null, prop);
-        const temAprovGeradaPlural = Boolean(
+        const temAprovGerada = Boolean(
             !dispensaAprovLogBtn &&
             window._modoTelaComercial !== 'contrato' &&
             _propostasEditandoId &&
-            ehTelaPropostasNovaAtu &&
             prop &&
             (String(prop.numero_aprovacao || '').trim() || String(prop.aprov_entrega_status || '').trim())
         );
-        if (temAprovGeradaPlural) {
+        if (temAprovGerada) {
             const numApFmt = prop.numero_aprovacao ? String(prop.numero_aprovacao).trim().padStart(2, '0') : '';
             const lblAp = document.getElementById('lbl-btn-prop-aprovacao-comercial');
             if (lblAp) lblAp.textContent = numApFmt ? `Aprovação Nº ${numApFmt}` : 'Aprovação';
@@ -9636,6 +9640,10 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
             window.propostaTemManutencaoSabadoAprovada(prop)
         );
         badgeManutSabEl.style.display = mostrarSab ? 'inline-flex' : 'none';
+    }
+
+    if (typeof window.renderizarBlocoAutorizacaoManutSabadoNoQuadroAnexos === 'function') {
+        window.renderizarBlocoAutorizacaoManutSabadoNoQuadroAnexos();
     }
 
     const btnAprovVal = document.getElementById('btn-prop-aprovacao-valores');
@@ -15741,46 +15749,78 @@ window.aprovarPropostaEdicao = async function() {
     }
     if (window._modoTelaComercial !== 'contrato') {
         const propCheckAprovEnt = (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null;
-        if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(propCheckAprovEnt)) {
-            const tipoFormAprov = String(document.getElementById('prop-tipo')?.value || propCheckAprovEnt?.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
-            const dispensaAprovLogAprovar = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function'
-                && window.tipoPropostaDispensaAprovacaoLogistica(tipoFormAprov, propCheckAprovEnt);
-            const ehObraCheck = tipoFormAprov.includes('OBRA');
-            const manutStProp = String(propCheckAprovEnt?.aprov_entrega_manut_status || '').trim().toLowerCase();
-            const qtdManutAprvProp = Number(propCheckAprovEnt?.aprov_entrega_qtd_manut_aprovada || 0);
-            const diasManutAprvProp = String(propCheckAprovEnt?.aprov_entrega_dias_manut_aprovados || '').trim();
-            const maxManutAtualProp = ehObraCheck && typeof window._extrairMaxManutObraListaItens === 'function'
-                ? window._extrairMaxManutObraListaItens(window._propProdutosAdicionados, tipoFormAprov)
-                : 0;
-            const excedeManutAprovada = Boolean(!dispensaAprovLogAprovar && ehObraCheck && manutStProp === 'outra_quantidade' && qtdManutAprvProp > 0 && maxManutAtualProp > qtdManutAprvProp);
+        const ehPluralCheck = Boolean(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(propCheckAprovEnt));
+        const nomeTelaCheck = ehPluralCheck ? 'Propostas' : 'Proposta';
+        const tipoFormAprov = String(document.getElementById('prop-tipo')?.value || propCheckAprovEnt?.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
+        const dispensaAprovLogAprovar = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function'
+            && window.tipoPropostaDispensaAprovacaoLogistica(tipoFormAprov, propCheckAprovEnt);
+        const ehObraCheck = tipoFormAprov.includes('OBRA');
+        const manutStProp = String(propCheckAprovEnt?.aprov_entrega_manut_status || '').trim().toLowerCase();
+        const qtdManutAprvProp = Number(propCheckAprovEnt?.aprov_entrega_qtd_manut_aprovada || 0);
+        const diasManutAprvProp = String(propCheckAprovEnt?.aprov_entrega_dias_manut_aprovados || '').trim();
+        const maxManutAtualProp = ehObraCheck && typeof window._extrairMaxManutObraListaItens === 'function'
+            ? window._extrairMaxManutObraListaItens(window._propProdutosAdicionados, tipoFormAprov)
+            : 0;
+        const excedeManutAprovada = Boolean(!dispensaAprovLogAprovar && ehObraCheck && manutStProp === 'outra_quantidade' && qtdManutAprvProp > 0 && maxManutAtualProp > qtdManutAprvProp);
 
-            if (!dispensaAprovLogAprovar && (excedeManutAprovada || Number(propCheckAprovEnt?.aprov_entrega_liberada || 0) !== 1)) {
-                const stEnt = String(propCheckAprovEnt?.aprov_entrega_status || '').trim().toLowerCase();
-                const resEnt = String(propCheckAprovEnt?.aprov_entrega_resultado || '').trim().toLowerCase();
-                let msgBloq = 'Para aprovar uma proposta na tela <strong>Propostas</strong>, envie a proposta ao cliente para disparar automaticamente a <strong>Aprovação de Entrega</strong> e aguarde o retorno.';
-                if (excedeManutAprovada) {
-                    const diasTxtSwal = diasManutAprvProp ? ` (dias disponíveis: <strong>${_escHtmlProp(diasManutAprvProp)}</strong>)` : '';
-                    msgBloq = `A Logística aprovou no máximo <strong>${qtdManutAprvProp}x de manutenção por semana</strong>${diasTxtSwal}, mas a proposta ainda possui equipamento com <strong>${maxManutAtualProp}x por semana</strong>.<br><br>Altere o produto na proposta para <strong>${qtdManutAprvProp}x</strong> e clique em <strong>Salvar</strong> antes de aprovar (ou solicite nova avaliação).`;
-                } else if (stEnt === 'aguardando_aprovador') {
-                    msgBloq = 'Esta proposta está <strong>aguardando resposta da Aprovação de Entrega</strong>. Aguarde o retorno antes de aprovar.';
-                } else if ((stEnt === 'aguardando_solicitante' || stEnt === 'aguardando_cliente') && resEnt === 'nao_outra_data') {
-                    msgBloq = 'A equipe informou uma <strong>nova data disponível para entrega</strong>. Abra a resposta para aceitar a data sugerida (atualizando a proposta) antes de aprovar.';
-                } else if (stEnt === 'aguardando_solicitante' || stEnt === 'aguardando_cliente' || stEnt === 'encerrada_negada') {
-                    msgBloq = 'A entrega solicitada para esta proposta <strong>não foi aprovada</strong>. Verifique o retorno da aprovação de entrega.';
+        if (!dispensaAprovLogAprovar && (excedeManutAprovada || Number(propCheckAprovEnt?.aprov_entrega_liberada || 0) !== 1)) {
+            const stEnt = String(propCheckAprovEnt?.aprov_entrega_status || '').trim().toLowerCase();
+            const resEnt = String(propCheckAprovEnt?.aprov_entrega_resultado || '').trim().toLowerCase();
+            let msgBloq = `Para aprovar uma proposta na tela <strong>${nomeTelaCheck}</strong>, envie a proposta ao cliente para disparar automaticamente a <strong>Aprovação de Entrega</strong> e aguarde o retorno.`;
+            if (excedeManutAprovada) {
+                const diasTxtSwal = diasManutAprvProp ? ` (dias disponíveis: <strong>${_escHtmlProp(diasManutAprvProp)}</strong>)` : '';
+                msgBloq = `A Logística aprovou no máximo <strong>${qtdManutAprvProp}x de manutenção por semana</strong>${diasTxtSwal}, mas a proposta ainda possui equipamento com <strong>${maxManutAtualProp}x por semana</strong>.<br><br>Altere o produto na proposta para <strong>${qtdManutAprvProp}x</strong> e clique em <strong>Salvar</strong> antes de aprovar (ou solicite nova avaliação).`;
+            } else if (stEnt === 'aguardando_aprovador') {
+                msgBloq = 'Esta proposta está <strong>aguardando resposta da Aprovação de Entrega</strong>. Aguarde o retorno antes de aprovar.';
+            } else if ((stEnt === 'aguardando_solicitante' || stEnt === 'aguardando_cliente') && resEnt === 'nao_outra_data') {
+                msgBloq = 'A equipe informou uma <strong>nova data disponível para entrega</strong>. Abra a resposta para aceitar a data sugerida (atualizando a proposta) antes de aprovar.';
+            } else if (stEnt === 'aguardando_solicitante' || stEnt === 'aguardando_cliente' || stEnt === 'encerrada_negada') {
+                msgBloq = 'A entrega solicitada para esta proposta <strong>não foi aprovada</strong>. Verifique o retorno da aprovação de entrega.';
+            }
+            const rSwal = await Swal.fire({
+                icon: 'warning',
+                title: excedeManutAprovada ? 'Ajuste a Quantidade de Manutenções' : 'Aprovação de Entrega Obrigatória',
+                html: msgBloq,
+                showCancelButton: Boolean(stEnt),
+                showConfirmButton: true,
+                confirmButtonColor: stEnt ? '#0d9488' : '#64748b',
+                cancelButtonColor: '#64748b',
+                confirmButtonText: stEnt ? 'Ver Acompanhamento da Entrega' : 'Fechar',
+                cancelButtonText: 'Fechar'
+            });
+            if (stEnt && rSwal && rSwal.isConfirmed && typeof window.abrirModalAprovacaoEntregaPropostas === 'function') {
+                window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId);
+            }
+            return;
+        }
+
+        if (!dispensaAprovLogAprovar && window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(propCheckAprovEnt)) {
+            try {
+                const rowsAnxSab = await apiGet(`/propostas/${_propostasEditandoId}/anexos-contrato`);
+                if (Array.isArray(rowsAnxSab)) {
+                    window._anexosContratoCache = rowsAnxSab;
+                    if (typeof window.renderizarListaAnexosContrato === 'function') {
+                        window.renderizarListaAnexosContrato(rowsAnxSab);
+                    }
                 }
-                const rSwal = await Swal.fire({
+            } catch (_) {}
+            const infoAutSab = typeof window.obterInfoAutorizacaoManutencaoSabado === 'function'
+                ? window.obterInfoAutorizacaoManutencaoSabado(propCheckAprovEnt, window._anexosContratoCache)
+                : { exige: true, ok: false };
+            if (!infoAutSab.ok) {
+                const rSab = await Swal.fire({
                     icon: 'warning',
-                    title: excedeManutAprovada ? 'Ajuste a Quantidade de Manutenções' : 'Aprovação de Entrega Obrigatória',
-                    html: msgBloq,
-                    showCancelButton: Boolean(stEnt),
-                    showConfirmButton: true,
-                    confirmButtonColor: stEnt ? '#0d9488' : '#64748b',
+                    title: 'Autorização de Manutenção de Sábado Obrigatória',
+                    html: 'Esta proposta possui <strong>⚠️Manutenção Sab.</strong> aprovada.<br><br>Para aprovar a proposta, anexe no quadro <strong>Anexos</strong> o comprovante/autorização do cliente concordando com a manutenção de sábado (aceita imagem, áudio, vídeo ou qualquer formato de documento).',
+                    showCancelButton: true,
+                    confirmButtonColor: '#ea580c',
                     cancelButtonColor: '#64748b',
-                    confirmButtonText: stEnt ? 'Ver Acompanhamento da Entrega' : 'Fechar',
+                    confirmButtonText: 'Ir para Anexos e Anexar',
                     cancelButtonText: 'Fechar'
                 });
-                if (stEnt && rSwal && rSwal.isConfirmed && typeof window.abrirModalAprovacaoEntregaPropostas === 'function') {
-                    window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId);
+                if (rSab && rSab.isConfirmed) {
+                    const secAnx = document.getElementById('prop-anexos-manut-sabado-box') || document.getElementById('prop-secao-anexos');
+                    if (secAnx) secAnx.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 }
                 return;
             }
@@ -16379,6 +16419,14 @@ window.abrirPropostaDiretoId = async function(id, forcarNovaAba = false) {
             const listaPlural = await apiGet('/propostas?origem_tela=propostas');
             if (Array.isArray(listaPlural)) {
                 preMatch = listaPlural.find(p => Number(p.id) === targetId) || null;
+            }
+        } catch (_) {}
+    }
+    if (!preMatch) {
+        try {
+            const listaSingular = await apiGet('/propostas?origem_tela=proposta');
+            if (Array.isArray(listaSingular)) {
+                preMatch = listaSingular.find(p => Number(p.id) === targetId) || null;
             }
         } catch (_) {}
     }
@@ -17536,7 +17584,7 @@ window.baixarPdfProposta = async function(id = null) {
                 acao: 'Download de PDF',
                 detalhe: 'PDF da proposta Nº ' + cod + ' baixado pelo usuário'
             }).then((respRegPdf) => {
-                if (p && window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
+                if (p && window._modoTelaComercial !== 'contrato') {
                     const dispensaPdf = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, p);
                     if (!dispensaPdf) {
                         if (respRegPdf && respRegPdf.aprov_entrega_status) {
@@ -17545,7 +17593,9 @@ window.baixarPdfProposta = async function(id = null) {
                             p.aprov_entrega_status = 'aguardando_aprovador';
                         }
                     }
-                    if (typeof carregarPropostas === 'function') carregarPropostas().catch(() => {});
+                    if (typeof carregarPropostas === 'function') carregarPropostas().then(() => {
+                        if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') window.atualizarVisibilidadeBotoesPosSalvoProposta();
+                    }).catch(() => {});
                     if (typeof window._carregarComercialAprovacoes === 'function') window._carregarComercialAprovacoes(true);
                     if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
                 }
@@ -17625,7 +17675,7 @@ window.copiarLinkProposta = async function(id) {
             return;
         }
         window._marcarPropostaComoEnviadaAuto(propId, false);
-        if (p && window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
+        if (p && window._modoTelaComercial !== 'contrato') {
             const dispensaLink = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, p);
             if (!dispensaLink && resp.aprov_entrega_status) {
                 p.aprov_entrega_status = resp.aprov_entrega_status;
@@ -17773,7 +17823,7 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
         if (p) {
             p.abil_opportunity_id = j.opportunity_id || p.abil_opportunity_id;
             p.abil_opportunity_nome = j.opportunity_name || p.abil_opportunity_nome;
-            if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
+            if (window._modoTelaComercial !== 'contrato') {
                 const dispensaAbil = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, p);
                 if (!dispensaAbil && j.aprov_entrega_status) {
                     p.aprov_entrega_status = j.aprov_entrega_status;
@@ -40525,9 +40575,9 @@ window._iconePorArquivoAnexoContrato = function(nomeArquivo, mimeType) {
     const ext = String(nomeArquivo || '').split('.').pop().toLowerCase();
     const mime = String(mimeType || '').toLowerCase();
     if (ext === 'pdf' || mime.includes('pdf')) return { icon: 'ph-file-pdf', color: '#dc2626', bg: '#fef2f2', label: 'PDF', kind: 'pdf' };
-    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'].includes(ext) || mime.startsWith('image/')) return { icon: 'ph-image', color: '#0284c7', bg: '#f0f9ff', label: (ext || 'IMG').toUpperCase(), kind: 'image' };
-    if (['mp4', 'webm', 'mov', 'avi', 'mkv'].includes(ext) || mime.startsWith('video/')) return { icon: 'ph-video-camera', color: '#7c3aed', bg: '#f5f3ff', label: (ext || 'VID').toUpperCase(), kind: 'video' };
-    if (['mp3', 'wav', 'ogg', 'm4a'].includes(ext) || mime.startsWith('audio/')) return { icon: 'ph-speaker-high', color: '#0891b2', bg: '#ecfeff', label: (ext || 'AUD').toUpperCase(), kind: 'audio' };
+    if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'heic', 'heif', 'jfif', 'avif'].includes(ext) || mime.startsWith('image/')) return { icon: 'ph-image', color: '#0284c7', bg: '#f0f9ff', label: (ext || 'IMG').toUpperCase(), kind: 'image' };
+    if (['mp4', 'webm', 'mov', 'avi', 'mkv', 'm4v', '3gp', '3gpp', 'mpeg', 'mpg', 'ogv'].includes(ext) || mime.startsWith('video/')) return { icon: 'ph-video-camera', color: '#7c3aed', bg: '#f5f3ff', label: (ext || 'VID').toUpperCase(), kind: 'video' };
+    if (['mp3', 'wav', 'ogg', 'opus', 'm4a', 'aac', 'flac', 'amr', 'wma'].includes(ext) || mime.startsWith('audio/')) return { icon: 'ph-speaker-high', color: '#0891b2', bg: '#ecfeff', label: (ext || 'AUD').toUpperCase(), kind: 'audio' };
     if (['xls', 'xlsx', 'csv'].includes(ext) || mime.includes('spreadsheet') || mime.includes('excel')) return { icon: 'ph-file-xls', color: '#16a34a', bg: '#f0fdf4', label: (ext || 'XLS').toUpperCase(), kind: 'doc' };
     if (['doc', 'docx'].includes(ext) || mime.includes('word')) return { icon: 'ph-file-doc', color: '#2563eb', bg: '#eff6ff', label: (ext || 'DOC').toUpperCase(), kind: 'doc' };
     if (['ppt', 'pptx'].includes(ext) || mime.includes('presentation')) return { icon: 'ph-file-ppt', color: '#ea580c', bg: '#fff7ed', label: (ext || 'PPT').toUpperCase(), kind: 'doc' };
@@ -40749,6 +40799,127 @@ window.anexarComprovantePagamentoQuadroAnexos = async function(slot, fileList, b
     }
 };
 
+window.obterInfoAutorizacaoManutencaoSabado = function(propOverride = null, listaAnexosOpcional = null) {
+    const prop = propOverride || (_propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null) || null;
+    const dispensa = Boolean(typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, prop));
+    const exige = Boolean(!dispensa && prop && typeof window.propostaTemManutencaoSabadoAprovada === 'function' && window.propostaTemManutencaoSabadoAprovada(prop));
+    const lista = Array.isArray(listaAnexosOpcional) ? listaAnexosOpcional : (window._anexosContratoCache || []);
+    const anexosSab = lista.filter(a => a && !a.automatico && String(a.categoria_anexo || '').trim().toLowerCase() === 'autorizacao_manutencao_sabado');
+    return {
+        exige,
+        qtdAnexada: anexosSab.length,
+        ok: !exige || anexosSab.length >= 1,
+        anexos: anexosSab
+    };
+};
+
+window.clicarInputAutorizacaoManutSabado = function() {
+    if (!_propostasEditandoId) {
+        Swal.fire('Aviso', 'Salve a proposta antes de anexar a autorização do cliente.', 'warning');
+        return;
+    }
+    const inp = document.getElementById('inp-anexo-autorizacao-manut-sabado');
+    if (inp) inp.click();
+};
+
+window.anexarAutorizacaoManutencaoSabado = async function(fileList, btnId = 'btn-anexar-autorizacao-manut-sabado') {
+    const files = Array.from(fileList || []);
+    const inpEl = document.getElementById('inp-anexo-autorizacao-manut-sabado');
+    if (!files.length) return;
+
+    const propId = Number(_propostasEditandoId);
+    if (!propId) {
+        if (inpEl) inpEl.value = '';
+        Swal.fire('Aviso', 'Salve a proposta antes de anexar a autorização do cliente.', 'warning');
+        return;
+    }
+
+    const btnEl = btnId ? document.getElementById(btnId) : null;
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Anexando...');
+    }
+
+    try {
+        const fd = new FormData();
+        files.forEach(f => fd.append('arquivos', f));
+        fd.append('categoria_anexo', 'autorizacao_manutencao_sabado');
+        fd.append('titulo', 'Autorização do Cliente - Manutenção de Sábado');
+
+        const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('rh_token') || localStorage.getItem('token') || sessionStorage.getItem('token') || '';
+        const resp = await fetch(`/api/propostas/${propId}/anexos-contrato`, {
+            method: 'POST',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            body: fd
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.error) {
+            throw new Error(data.error || `Falha no envio (HTTP ${resp.status})`);
+        }
+        if (inpEl) inpEl.value = '';
+        await window.carregarAnexosContratoAtivo(propId);
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso('Autorização de manutenção de sábado anexada com sucesso!');
+        }
+    } catch (e) {
+        if (inpEl) inpEl.value = '';
+        Swal.fire('Erro ao anexar autorização', e.message || 'Não foi possível enviar o arquivo.', 'error');
+    } finally {
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
+    }
+};
+
+window.renderizarBlocoAutorizacaoManutSabadoNoQuadroAnexos = function(listaAnexosOpcional = null) {
+    const box = document.getElementById('prop-anexos-manut-sabado-box');
+    const hdrBadge = document.getElementById('prop-anexos-manut-sabado-header-badge');
+    if (window._modoTelaComercial === 'contrato' || !_propostasEditandoId) {
+        if (hdrBadge) hdrBadge.innerHTML = '';
+        if (box) box.innerHTML = '';
+        return;
+    }
+
+    const info = window.obterInfoAutorizacaoManutencaoSabado(null, listaAnexosOpcional);
+    if (!info.exige && info.qtdAnexada === 0) {
+        if (hdrBadge) hdrBadge.innerHTML = '';
+        if (box) box.innerHTML = '';
+        return;
+    }
+
+    const textoQtd = `${info.qtdAnexada} ${info.qtdAnexada === 1 ? 'arquivo anexado' : 'arquivos anexados'}`;
+    if (hdrBadge) {
+        hdrBadge.innerHTML = info.ok
+            ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">✓ Autorização Manut. Sáb. OK (${info.qtdAnexada})</span>`
+            : `<span style="background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">⚠️ Autorização Manut. Sáb. Obrigatória</span>`;
+    }
+
+    if (!box) return;
+    box.innerHTML = `
+        <div style="background:${info.ok ? '#f0fdf4' : '#fff7ed'}; border:1.5px solid ${info.ok ? '#86efac' : '#fb923c'}; border-radius:8px; padding:0.65rem 0.85rem; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+            <div style="flex:1 1 280px;">
+                <div style="font-size:0.8rem; font-weight:800; color:${info.ok ? '#15803d' : '#c2410c'}; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <i class="ph ${info.ok ? 'ph-check-circle' : 'ph-warning'}" style="font-size:1.05rem;"></i>
+                    <span>⚠️Manutenção Sab. — Autorização do Cliente Obrigatória *</span>
+                    ${info.qtdAnexada > 0 ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800;">${textoQtd} ✓</span>` : ''}
+                </div>
+                <div style="font-size:0.73rem; color:#475569; margin-top:3px;">
+                    ${info.ok
+                        ? 'Autorização do cliente para manutenção de sábado anexada. O botão Aprovar já está liberado quanto a este requisito.'
+                        : 'Anexe a imagem, áudio, vídeo ou documento com a confirmação do cliente autorizando a manutenção no sábado para liberar a aprovação da proposta.'}
+                </div>
+            </div>
+            <div>
+                <input type="file" id="inp-anexo-autorizacao-manut-sabado" multiple style="display:none;" onchange="window.anexarAutorizacaoManutencaoSabado(this.files, 'btn-anexar-autorizacao-manut-sabado')">
+                <button type="button" id="btn-anexar-autorizacao-manut-sabado" onclick="window.clicarInputAutorizacaoManutSabado()"
+                    style="background:${info.ok ? '#16a34a' : '#ea580c'}; color:#ffffff; border:none; height:34px; padding:0 14px; border-radius:6px; font-weight:800; font-size:0.78rem; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap;">
+                    <i class="ph ${info.ok ? 'ph-check-circle' : 'ph-upload-simple'}" style="font-size:0.98rem;"></i>
+                    ${info.ok ? 'Anexar Outro Arquivo (Manut. Sáb.)' : 'Anexar Autorização (Manut. Sáb.)'}
+                </button>
+            </div>
+        </div>
+    `;
+};
+
 window.renderizarBlocoComprovanteNoQuadroAnexos = function(listaAnexosOpcional = null) {
     const box = document.getElementById('prop-anexos-comprovante-pix-box');
     const hdrBadge = document.getElementById('prop-anexos-comprovante-header-badge');
@@ -40759,6 +40930,9 @@ window.renderizarBlocoComprovanteNoQuadroAnexos = function(listaAnexosOpcional =
     // Regra obrigatória: o selo e o bloco de Comprovante PIX aparecem APENAS na tela de Contrato
     if (typeof window.renderizarBlocoDocumentosPfNoQuadroAnexos === 'function') {
         window.renderizarBlocoDocumentosPfNoQuadroAnexos();
+    }
+    if (typeof window.renderizarBlocoAutorizacaoManutSabadoNoQuadroAnexos === 'function') {
+        window.renderizarBlocoAutorizacaoManutSabadoNoQuadroAnexos(listaAnexosOpcional);
     }
     if (window._modoTelaComercial !== 'contrato') {
         if (hdrBadge) hdrBadge.innerHTML = '';
@@ -40900,7 +41074,7 @@ window.carregarAnexosContratoAtivo = async function(propIdOpcional) {
 window.renderizarListaAnexosContrato = function(lista) {
     const arr = Array.isArray(lista) ? lista : (window._anexosContratoCache || []);
     const badge = document.getElementById('prop-anexos-contrato-count-badge');
-    if (badge) badge.textContent = `${arr.length} anexo(s)`;
+    if (badge) badge.textContent = `${arr.length} ${arr.length === 1 ? 'anexo' : 'anexos'}`;
 
     const wrap = document.getElementById('prop-anexos-contrato-lista-wrap');
     if (!wrap) return;
@@ -40938,9 +41112,16 @@ window.renderizarListaAnexosContrato = function(lista) {
                 const ehAuto = Boolean(a.automatico || String(a.id || '').startsWith('auto_'));
                 const idJsSafe = _escHtmlProp(String(a.id || '')).replace(/'/g, "\\'");
                 const metaParts = [a.nome_arquivo, tamStr, dtStr ? `${ehAuto ? 'Assinado em' : 'Incluído em'} ${dtStr}` : '', a.criado_por ? `por ${a.criado_por}` : ''].filter(Boolean);
-                const ehCompAnx = ['comprovante_pagamento', 'comprovante_pagamento_1', 'comprovante_pagamento_2'].includes(String(a.categoria_anexo || '').trim().toLowerCase());
+                const catAnxNorm = String(a.categoria_anexo || '').trim().toLowerCase();
+                const ehCompAnx = ['comprovante_pagamento', 'comprovante_pagamento_1', 'comprovante_pagamento_2'].includes(catAnxNorm);
+                const ehAutSabAnx = catAnxNorm === 'autorizacao_manutencao_sabado';
                 const badgeCompHtml = (!ehAuto && ehCompAnx)
                     ? `<span style="font-size:0.68rem; font-weight:800; color:#15803d; background:#dcfce7; border:1px solid #86efac; padding:1px 7px; border-radius:999px; white-space:nowrap;">Comprovante PIX</span>`
+                    : ((!ehAuto && ehAutSabAnx)
+                        ? `<span style="font-size:0.68rem; font-weight:800; color:#c2410c; background:#ffedd5; border:1px solid #fb923c; padding:1px 8px; border-radius:999px; white-space:nowrap;">⚠️ Autorização Manutenção Sáb.</span>`
+                        : '');
+                const urlAudioInline = (ic.kind === 'audio' && typeof window._obterUrlArquivoAnexoContrato === 'function')
+                    ? window._obterUrlArquivoAnexoContrato(a.id, false, a.proposta_id)
                     : '';
                 const badgeTipoAuto = ehAuto
                     ? (a.tipo_automatico === 'aditivo_assinado'
@@ -40966,11 +41147,13 @@ window.renderizarListaAnexosContrato = function(lista) {
                                             onblur="window.salvarTituloAnexoContrato('${idJsSafe}', this.value)"
                                             onkeydown="if(event.key==='Enter'){ event.preventDefault(); this.blur(); }"
                                             style="flex:1; min-width:160px; padding:0.38rem 0.55rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.82rem; font-weight:600; color:#0f172a; background:#fff; box-sizing:border-box; text-transform:uppercase !important;">
+                                        ${badgeCompHtml}
                                         <span id="prop-anexo-status-${a.id}" style="font-size:0.72rem; font-weight:700; color:#16a34a; white-space:nowrap; display:none;">Salvo ✓</span>`}
                                 </div>
                                 <div style="font-size:0.73rem; color:#64748b; margin-top:3px; word-break:break-all;">
                                     ${_escHtmlProp(metaParts.join(' • '))}
                                 </div>
+                                ${urlAudioInline ? `<audio controls preload="metadata" src="${_escHtmlProp(urlAudioInline)}" style="height:30px; max-width:260px; margin-top:5px; display:block;"></audio>` : ''}
                             </div>
                         </div>
                         <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
@@ -50854,7 +51037,12 @@ window.tipoPropostaDispensaAprovacaoLogistica = function(tipoOpcional = null, pr
         t.startsWith('VENDA ') ||
         t === 'EQUIPAMENTOS' ||
         t === 'EQUIPAMENTO' ||
-        t.startsWith('EQUIPAMENTO')
+        t.startsWith('EQUIPAMENTO') ||
+        t === 'ADITIVO' ||
+        t.startsWith('ADITIVO') ||
+        t === 'AVARIA' ||
+        t === 'AVARIAS' ||
+        t.startsWith('AVARIA')
     );
 };
 
@@ -50982,6 +51170,9 @@ window._sincronizarPosAcaoAprovacaoEntrega = async function(propostaId, recarreg
             } else {
                 if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
                     window.atualizarVisibilidadeBotoesPosSalvoProposta();
+                }
+                if (typeof window.renderizarBlocoAutorizacaoManutSabadoNoQuadroAnexos === 'function') {
+                    window.renderizarBlocoAutorizacaoManutSabadoNoQuadroAnexos();
                 }
                 if (typeof atualizarResumoProposta === 'function') {
                     atualizarResumoProposta();
@@ -51379,7 +51570,10 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                             <div style="margin-top:8px; margin-bottom:10px;">
                                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:5px;">
                                     <label style="display:block; font-size:0.76rem; font-weight:700; color:#475569;">Dias da semana disponíveis para manutenção * <span style="font-weight:600; color:#64748b;">(máx. ${qtdManutSolicResp} ${qtdManutSolicResp === 1 ? 'dia' : 'dias'})</span></label>
-                                    <span id="badge-contagem-dias-manut-aprov" style="display:none; background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:800;"></span>
+                                    <span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                        <span id="badge-form-manut-sab-live" style="display:none; background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:800; align-items:center; gap:3px;">⚠️Manutenção Sab.</span>
+                                        <span id="badge-contagem-dias-manut-aprov" style="display:none; background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:800;"></span>
+                                    </span>
                                 </div>
                                 <div id="wrap-chips-dias-manut-aprov" style="display:flex; flex-wrap:wrap; gap:6px;">
                                     ${diasSemanaOpcoes.map(dia => `
@@ -51557,7 +51751,7 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                             ${r.tipo ? `<span style="font-weight:600; color:#94a3b8; font-size:0.88rem;">(${_escHtmlProp(r.tipo)})</span>` : ''}
                         </span>
                         ${badgeStatusHtml}
-                        ${(window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(ap)) ? `<span style="background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:4px 10px; border-radius:999px; font-size:0.76rem; font-weight:800; display:inline-flex; align-items:center; gap:4px;">⚠️Manutenção Sab.</span>` : ''}
+                        <span id="badge-header-manut-sab-modal" data-salvo-sab="${(window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(ap)) ? '1' : '0'}" style="display:${(window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(ap)) ? 'inline-flex' : 'none'}; background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:4px 10px; border-radius:999px; font-size:0.76rem; font-weight:800; align-items:center; gap:4px;">⚠️Manutenção Sab.</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; flex-shrink:0; margin-left:auto;">
                         <button type="button" onclick="window.abrirPropostaAPartirDoModalAprovacaoEntrega(${pid})" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; height:34px; padding:0 12px; border-radius:8px; cursor:pointer; font-size:0.78rem; font-weight:700; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
@@ -51690,6 +51884,25 @@ window._sincronizarRadiosManutPelosDiasAprovEntrega = function() {
         }
     }
 
+    const temSabChipAtivo = chipsAtivos.some(c => /\bsab/.test(
+        String(c.getAttribute('data-dia') || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+    ));
+    const selEntrega = document.querySelector('input[name="rad-resp-aprov-entrega"]:checked');
+    const valEntrega = selEntrega ? selEntrega.value : 'sim_data_proposta';
+    const ehOpcaoEntregaAtiva = (valEntrega === 'sim_data_proposta' || valEntrega === 'nao_outra_data');
+
+    const badgeFormSab = document.getElementById('badge-form-manut-sab-live');
+    if (badgeFormSab) {
+        badgeFormSab.style.display = (ehOpcaoEntregaAtiva && temSabChipAtivo) ? 'inline-flex' : 'none';
+    }
+    const badgeHdrSab = document.getElementById('badge-header-manut-sab-modal');
+    if (badgeHdrSab && wrapManut) {
+        badgeHdrSab.style.display = (ehOpcaoEntregaAtiva && temSabChipAtivo) ? 'inline-flex' : 'none';
+    }
+
     const radSim = document.querySelector('input[name="rad-resp-aprov-manut"][value="sim_solicitada"]');
     const radOutra = document.querySelector('input[name="rad-resp-aprov-manut"][value="outra_quantidade"]');
     if (qtdChips === 0) {
@@ -51774,6 +51987,14 @@ window._atualizarCamposRespostaAprovEntrega = function() {
     if (wrapHor) wrapHor.style.display = 'none';
     if (wrapManut) wrapManut.style.display = ehOpcaoEntrega ? 'block' : 'none';
     if (wrapManutOutra) wrapManutOutra.style.display = 'none';
+    if (wrapManut) {
+        const chipsSabAtivo = Array.from(document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov[data-ativo="1"]'))
+            .some(c => /\bsab/.test(String(c.getAttribute('data-dia') || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()));
+        const badgeFormSab = document.getElementById('badge-form-manut-sab-live');
+        if (badgeFormSab) badgeFormSab.style.display = (ehOpcaoEntrega && chipsSabAtivo) ? 'inline-flex' : 'none';
+        const badgeHdrSab = document.getElementById('badge-header-manut-sab-modal');
+        if (badgeHdrSab) badgeHdrSab.style.display = (ehOpcaoEntrega && chipsSabAtivo) ? 'inline-flex' : 'none';
+    }
     if (lblObs) {
         if (val === 'solicitar_mais_informacoes') {
             lblObs.textContent = 'Informações solicitadas *';

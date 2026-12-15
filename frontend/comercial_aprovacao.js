@@ -3398,7 +3398,7 @@
             if (!aprv) return;
             const numAprv = String(aprv.numero_aprovacao || aprv.id).padStart(2, '0');
             const propId = Number(aprv.proposta_id) || 0;
-            if (propId > 0 && String(aprv.prop_origem_tela || '').trim().toLowerCase() === 'propostas' && typeof window.abrirModalAprovacaoEntregaPropostas === 'function') {
+            if (propId > 0 && typeof window.abrirModalAprovacaoEntregaPropostas === 'function') {
                 return window.abrirModalAprovacaoEntregaPropostas(propId);
             }
             const propCod = String(aprv.prop_codigo_real || aprv.proposta_codigo || '').trim().padStart(2, '0');

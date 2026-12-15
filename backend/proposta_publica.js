@@ -200,7 +200,7 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
             }
             let aprovEntregaAuto = null;
             const fnAprovLink = global.registrarEnvioPropostaAoClienteAprovacaoEntrega || global.dispararSolicitacaoAprovacaoEntregaAutomatica;
-            if ((!req.body || req.body.registrar_historico !== false) && String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof fnAprovLink === 'function') {
+            if ((!req.body || req.body.registrar_historico !== false) && typeof fnAprovLink === 'function') {
                 aprovEntregaAuto = await fnAprovLink(p.id, req.user, 'Envio do link da proposta para assinatura do cliente').catch(() => null);
             }
             if ((!req.body || req.body.registrar_historico !== false) && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {

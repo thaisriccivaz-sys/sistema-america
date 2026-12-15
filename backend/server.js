@@ -45451,7 +45451,7 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
           );
         }
         const fnAprovEnvio = global.registrarEnvioPropostaAoClienteAprovacaoEntrega || global.dispararSolicitacaoAprovacaoEntregaAutomatica;
-        if (String(propRow.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof fnAprovEnvio === 'function') {
+        if (typeof fnAprovEnvio === 'function') {
           resEnvAprovReg = await fnAprovEnvio(proposalId, req.user, acao || 'Envio da proposta ao cliente').catch(() => null);
         }
         if ((mudar_para_enviada || apenas_mudar_fase || acaoNorm.includes('whatsapp') || acaoNorm.includes('e-mail') || acaoNorm.includes('email') || acaoNorm.includes('copiar link') || acaoNorm.includes('enviar')) && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
@@ -46395,7 +46395,7 @@ async function sincronizarStatusOsComComprovantePixServer(propId, autorOpcional 
 
 const uploadAnexosContratoMem = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 50 * 1024 * 1024 }
+  limits: { fileSize: 150 * 1024 * 1024 }
 });
 
 // GET /api/propostas/:id/anexos-contrato - Listar anexos do contrato (incluindo automaticamente o Contrato Assinado e Aditivos Assinados)
@@ -46610,23 +46610,14 @@ app.post('/api/propostas/:id/anexos-contrato', authenticateToken, uploadAnexosCo
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       if (!f || !f.buffer) continue;
-      let nomeOriginal = f.originalname || `anexo_${i + 1}`;
-      try {
-        if (/[\xC2\xC3][\x80-\xBF]/.test(nomeOriginal)) {
-          nomeOriginal = Buffer.from(nomeOriginal, 'latin1').toString('utf8');
-        }
-      } catch (_) {}
+      let nomeOriginal = normalizarNomeArquivo(f.originalname || `anexo_${i + 1}`);
 
       const tituloAnexo = (titulosArr[i] !== undefined && String(titulosArr[i] || '').trim() !== '')
         ? String(titulosArr[i]).trim()
         : (files.length === 1 && tituloUnico ? tituloUnico : (tituloUnico ? `${tituloUnico} (${i + 1})` : ''));
 
-      const extRaw = path.extname(nomeOriginal || '').replace('.', '').toLowerCase() || 'bin';
-      const baseClean = path.basename(nomeOriginal, path.extname(nomeOriginal))
-        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-        .slice(0, 50) || 'anexo';
+      const extRaw = path.extname(nomeOriginal || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'bin';
+      const baseClean = sanitizarNomeParaStorage(path.basename(nomeOriginal, path.extname(nomeOriginal)), 'anexo').slice(0, 50) || 'anexo';
       const hash = require('crypto').randomBytes(4).toString('hex');
       const r2Key = `Comercial/Contratos/${propId}/Anexos/${yyyy}/${mm}/${dd}_${Date.now()}_${hash}_${baseClean}.${extRaw}`;
       const mimeType = f.mimetype || 'application/octet-stream';
@@ -50771,9 +50762,12 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       const ehTelaPropostasPlural = String(p.origem_tela || '').trim().toLowerCase() === 'propostas';
       const faseNorm = String(p.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
 
-      // Fonte 2: Propostas aprovadas na tela Propostas aguardando clicar em "Enviado Pós-Venda" + Aprovação de Entrega (tela Propostas)
+      const codPropExib = ehTelaPropostasPlural
+        ? String(p.numero_propostas_tela || p.codigo || p.id).padStart(2, '0')
+        : String(p.codigo || p.id).padStart(2, '0');
+
+      // Fonte 2A: Propostas aprovadas na tela Propostas aguardando clicar em "Enviado Pós-Venda"
       if (ehTelaPropostasPlural) {
-        const codPropPlural = String(p.numero_propostas_tela || p.codigo || p.id).padStart(2, '0');
         const respAtend = resolverRespComercial(p.atendente || p.criado_por);
 
         if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseNorm) && Number(p.enviado_pos_venda || 0) !== 1) {
@@ -50789,26 +50783,25 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
             responsavel_foto_url: respGestorFoto,
             cliente_nome: p.cliente_nome || '',
             cliente_grupo: resolverGrupoCli(p.cliente_nome),
-            titulo: `Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
+            titulo: `Proposta Nº ${codPropExib}${p.tipo ? ' - ' + p.tipo : ''}`,
             urgencia_badge: '🟣 APROVADA — AGUARDANDO ENVIADO PÓS-VENDA',
             urgencia_cor: 'roxo',
             subtitulo: `Atendente: ${respAtend.nome} · Condição: ${p.condicao_pagamento || '—'}${p.periodo_inicio ? ' · Início: ' + fmtIsoBr(p.periodo_inicio) : ''}`,
             detalhe_direita: 'Proposta aprovada aguardando envio ao Pós-Venda',
             justificada_ativa: false,
-            acao_label: `Abrir Proposta Nº ${codPropPlural}`,
+            acao_label: `Abrir Proposta Nº ${codPropExib}`,
             acao_tipo: 'abrir_proposta_plural',
             acao_payload: { id: Number(p.id) }
           }, ehGestorComercial, true);
         }
+      }
 
-        if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('RECUSAD') && !faseNorm.includes('CANCELAD') && !faseNorm.includes('SEM RESPOSTA')) {
-          if (typeof global.tipoPropostaDispensaAprovacaoLogisticaServer === 'function' && global.tipoPropostaDispensaAprovacaoLogisticaServer(p.tipo)) {
-            continue;
-          }
-          const stAprovEnt = String(p.aprov_entrega_status || '').trim().toLowerCase();
-          if (stAprovEnt === 'aguardando_cliente' || setPropIdsAguardandoCliente.has(Number(p.id))) {
-            continue;
-          }
+      // Fonte 2B: Aprovação de Entrega (ambas as telas: Comercial → Proposta e Comercial → Propostas)
+      if (!['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm) && !faseNorm.includes('REPROVAD') && !faseNorm.includes('RECUSAD') && !faseNorm.includes('CANCELAD') && !faseNorm.includes('SEM RESPOSTA')) {
+        const dispensaLogBarra = typeof global.tipoPropostaDispensaAprovacaoLogisticaServer === 'function' && global.tipoPropostaDispensaAprovacaoLogisticaServer(p.tipo);
+        const stAprovEnt = String(p.aprov_entrega_status || '').trim().toLowerCase();
+        const emAguardandoCliBarra = stAprovEnt === 'aguardando_cliente' || setPropIdsAguardandoCliente.has(Number(p.id));
+        if (!dispensaLogBarra && !emAguardandoCliBarra) {
           const numAprovBadgeTxt = p.numero_aprovacao ? `Aprovação Nº ${String(p.numero_aprovacao).trim().padStart(2, '0')} · ` : '';
           if (stAprovEnt === 'aguardando_aprovador') {
             const respQuadroAprov = obterPrimeiroResponsavelQuadro('aprovacao_tela_propostas', 'Aprovação de Entrega', ['logistica', 'comercial']);
@@ -50827,7 +50820,7 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
               responsaveis_lista: respQuadroAprov.lista,
               cliente_nome: p.cliente_nome || '',
               cliente_grupo: resolverGrupoCli(p.cliente_nome),
-              titulo: `${numAprovBadgeTxt}Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
+              titulo: `${numAprovBadgeTxt}Proposta Nº ${codPropExib}${p.tipo ? ' - ' + p.tipo : ''}`,
               urgencia_badge: '🚚 SOLICITAÇÃO DE APROVAÇÃO DE ENTREGA',
               urgencia_cor: 'vermelho',
               subtitulo: `Solicitado por: ${respSolic.nome} · ${iniTxt}${horTxt}${obsTxt}`,
@@ -50839,95 +50832,97 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
             }, euEstouNoQuadro('aprovacao_tela_propostas'), true);
           } else if (stAprovEnt === 'aguardando_solicitante') {
             const adiadoClienteAteMs = Number(p.aprov_entrega_adiado_ate_ms || 0);
-            if (adiadoClienteAteMs > agoraEpochMs) {
-              continue;
+            if (adiadoClienteAteMs <= agoraEpochMs) {
+              const respSolic = resolverRespComercial(p.atendente || p.criado_por || p.aprov_entrega_solicitante_nome);
+              const souSolicitante = Boolean(
+                (myUserId && Number(p.aprov_entrega_solicitante_id || 0) === Number(myUserId)) ||
+                (p.aprov_entrega_solicitante_nome && (
+                  meusNomesNorm.has(normTxt(p.aprov_entrega_solicitante_nome)) ||
+                  meusNomesNorm.has(normExato(p.aprov_entrega_solicitante_nome))
+                )) ||
+                usuarioEhDonoProp(p)
+              );
+              const resTipo = String(p.aprov_entrega_resultado || '').trim().toLowerCase();
+              const ehSolicMaisInfo = resTipo === 'solicitar_mais_informacoes';
+              const manutStBarra = String(p.aprov_entrega_manut_status || '').trim().toLowerCase();
+              const qtdManutAprvBarra = Number(p.aprov_entrega_qtd_manut_aprovada || 0);
+              const diasManutAprvBarra = String(p.aprov_entrega_dias_manut_aprovados || '').trim();
+              const dataJaAceitaBarra = Number(p.aprov_entrega_data_aceita || 0) === 1;
+              const temRestricaoManutBarra = manutStBarra === 'outra_quantidade' && qtdManutAprvBarra > 0;
+              const sufixoManutBadgeBarra = temRestricaoManutBarra
+                ? ` · 🔧 MANUT. ${qtdManutAprvBarra}X/SEM${diasManutAprvBarra ? ' (' + diasManutAprvBarra.toUpperCase() + ')' : ''}`
+                : '';
+              const sufixoManutDetBarra = temRestricaoManutBarra
+                ? ` · 🔧 Manutenção disponível: ${qtdManutAprvBarra}x/sem${diasManutAprvBarra ? ' (' + diasManutAprvBarra + ')' : ''}`
+                : '';
+              let badgeRet = '💬 RETORNO DA APROVAÇÃO DE ENTREGA';
+              let detalheRet = 'Verifique a resposta da entrega para encerrar ou responder';
+              if (temRestricaoManutBarra && dataJaAceitaBarra && Number(p.aprov_entrega_liberada || 0) !== 1) {
+                badgeRet = `🔧 AJUSTAR MANUTENÇÃO NA PROPOSTA (${qtdManutAprvBarra}X/SEM${diasManutAprvBarra ? ' · ' + diasManutAprvBarra.toUpperCase() : ''})`;
+                detalheRet = `📅 Data aprovada · Altere o equipamento na proposta para ${qtdManutAprvBarra}x/sem${diasManutAprvBarra ? ' (' + diasManutAprvBarra + ')' : ''}`;
+              } else if (resTipo === 'sim_data_proposta') {
+                badgeRet = `✅ ENTREGA APROVADA NA DATA DA PROPOSTA${sufixoManutBadgeBarra}`;
+                detalheRet = `✅ Possível entregar na data da proposta${temRestricaoManutBarra ? sufixoManutDetBarra : ' — confirme retorno'}`;
+              } else if (resTipo === 'nao_outra_data') {
+                const datasSugLista = parseDatasSugeridasAprovEntrega(p.aprov_entrega_datas_sugeridas_json, p.aprov_entrega_data_sugerida);
+                const datasBr = datasSugLista.map(fmtIsoBr).filter(Boolean);
+                const dtSugJoin = datasBr.length ? datasBr.join(', ') : fmtIsoBr(p.aprov_entrega_data_sugerida);
+                badgeRet = (datasBr.length > 1
+                  ? `📅 NOVAS DATAS DE ENTREGA SUGERIDAS (${dtSugJoin})`
+                  : `📅 NOVA DATA DE ENTREGA SUGERIDA (${dtSugJoin})`) + sufixoManutBadgeBarra;
+                detalheRet = (datasBr.length > 1
+                  ? `📅 Não disponível na data original — opções: ${dtSugJoin}`
+                  : `📅 Não disponível na data original — nova data: ${dtSugJoin}`) + sufixoManutDetBarra;
+              } else if (resTipo === 'regiao_apenas_hidraulicos') {
+                badgeRet = '⚠️ REGIÃO ATENDIDA APENAS COM HIDRÁULICOS';
+                detalheRet = '⚠️ Não atendemos a região com químicos, apenas hidráulicos';
+              } else if (resTipo === 'regiao_nao_atendida') {
+                badgeRet = '❌ REGIÃO NÃO ATENDIDA';
+                detalheRet = '❌ Não atendemos a região com nenhum tipo de equipamento';
+              } else if (ehSolicMaisInfo) {
+                badgeRet = '❓ MAIS INFORMAÇÕES SOLICITADAS';
+                detalheRet = '❓ Aguardando mais informações do responsável / gestor';
+              }
+              const listaRespRet = [respSolic];
+              if (ehSolicMaisInfo && colabGestorComercial && colabGestorComercial.nome_completo) {
+                listaRespRet.push({
+                  nome: colabGestorComercial.nome_completo,
+                  foto_url: fotoDeColab(colabGestorComercial) || ''
+                });
+              }
+              const paraMimRet = ehSolicMaisInfo
+                ? Boolean(souSolicitante || ehGestorComercial)
+                : souSolicitante;
+              const respAprov = resolverRespComercial(p.aprov_entrega_aprovador_nome || 'Aprovador');
+              const horRespTxt = p.aprov_entrega_horario_resposta ? ` · Horário: ${p.aprov_entrega_horario_resposta}` : '';
+              const obsRespTxt = p.aprov_entrega_ultima_obs ? ` · Obs: ${String(p.aprov_entrega_ultima_obs).slice(0, 90)}` : '';
+              pushItem({
+                id_unico: `com_aprov_ent_ret_${p.id}`,
+                setor: 'comercial',
+                setor_label: 'Comercial',
+                subtipo: 'propostas_aprovacao_entrega_retorno',
+                tela_origem: 'Comercial → Aprovação',
+                responsavel_nome: respSolic.nome,
+                responsavel_foto_url: respSolic.foto_url,
+                responsaveis_lista: listaRespRet,
+                cliente_nome: p.cliente_nome || '',
+                cliente_grupo: resolverGrupoCli(p.cliente_nome),
+                titulo: `${numAprovBadgeTxt}Proposta Nº ${codPropExib}${p.tipo ? ' - ' + p.tipo : ''}`,
+                urgencia_badge: badgeRet,
+                urgencia_cor: 'vermelho',
+                subtitulo: `Respondido por: ${respAprov.nome}${horRespTxt}${obsRespTxt}`,
+                detalhe_direita: detalheRet,
+                justificada_ativa: false,
+                acao_label: ehSolicMaisInfo ? 'Responder Informações Solicitadas' : 'Ver Resposta da Entrega',
+                acao_tipo: 'abrir_aprovacao_entrega_propostas',
+                acao_payload: { id: Number(p.id) }
+              }, paraMimRet, true);
             }
-            const respSolic = resolverRespComercial(p.atendente || p.criado_por || p.aprov_entrega_solicitante_nome);
-            const souSolicitante = Boolean(
-              (myUserId && Number(p.aprov_entrega_solicitante_id || 0) === Number(myUserId)) ||
-              (p.aprov_entrega_solicitante_nome && (
-                meusNomesNorm.has(normTxt(p.aprov_entrega_solicitante_nome)) ||
-                meusNomesNorm.has(normExato(p.aprov_entrega_solicitante_nome))
-              )) ||
-              usuarioEhDonoProp(p)
-            );
-            const resTipo = String(p.aprov_entrega_resultado || '').trim().toLowerCase();
-            const ehSolicMaisInfo = resTipo === 'solicitar_mais_informacoes';
-            const manutStBarra = String(p.aprov_entrega_manut_status || '').trim().toLowerCase();
-            const qtdManutAprvBarra = Number(p.aprov_entrega_qtd_manut_aprovada || 0);
-            const diasManutAprvBarra = String(p.aprov_entrega_dias_manut_aprovados || '').trim();
-            const dataJaAceitaBarra = Number(p.aprov_entrega_data_aceita || 0) === 1;
-            const temRestricaoManutBarra = manutStBarra === 'outra_quantidade' && qtdManutAprvBarra > 0;
-            const sufixoManutBadgeBarra = temRestricaoManutBarra
-              ? ` · 🔧 MANUT. ${qtdManutAprvBarra}X/SEM${diasManutAprvBarra ? ' (' + diasManutAprvBarra.toUpperCase() + ')' : ''}`
-              : '';
-            const sufixoManutDetBarra = temRestricaoManutBarra
-              ? ` · 🔧 Manutenção disponível: ${qtdManutAprvBarra}x/sem${diasManutAprvBarra ? ' (' + diasManutAprvBarra + ')' : ''}`
-              : '';
-            let badgeRet = '💬 RETORNO DA APROVAÇÃO DE ENTREGA';
-            let detalheRet = 'Verifique a resposta da entrega para encerrar ou responder';
-            if (temRestricaoManutBarra && dataJaAceitaBarra && Number(p.aprov_entrega_liberada || 0) !== 1) {
-              badgeRet = `🔧 AJUSTAR MANUTENÇÃO NA PROPOSTA (${qtdManutAprvBarra}X/SEM${diasManutAprvBarra ? ' · ' + diasManutAprvBarra.toUpperCase() : ''})`;
-              detalheRet = `📅 Data aprovada · Altere o equipamento na proposta para ${qtdManutAprvBarra}x/sem${diasManutAprvBarra ? ' (' + diasManutAprvBarra + ')' : ''}`;
-            } else if (resTipo === 'sim_data_proposta') {
-              badgeRet = `✅ ENTREGA APROVADA NA DATA DA PROPOSTA${sufixoManutBadgeBarra}`;
-              detalheRet = `✅ Possível entregar na data da proposta${temRestricaoManutBarra ? sufixoManutDetBarra : ' — confirme retorno'}`;
-            } else if (resTipo === 'nao_outra_data') {
-              const datasSugLista = parseDatasSugeridasAprovEntrega(p.aprov_entrega_datas_sugeridas_json, p.aprov_entrega_data_sugerida);
-              const datasBr = datasSugLista.map(fmtIsoBr).filter(Boolean);
-              const dtSugJoin = datasBr.length ? datasBr.join(', ') : fmtIsoBr(p.aprov_entrega_data_sugerida);
-              badgeRet = (datasBr.length > 1
-                ? `📅 NOVAS DATAS DE ENTREGA SUGERIDAS (${dtSugJoin})`
-                : `📅 NOVA DATA DE ENTREGA SUGERIDA (${dtSugJoin})`) + sufixoManutBadgeBarra;
-              detalheRet = (datasBr.length > 1
-                ? `📅 Não disponível na data original — opções: ${dtSugJoin}`
-                : `📅 Não disponível na data original — nova data: ${dtSugJoin}`) + sufixoManutDetBarra;
-            } else if (resTipo === 'regiao_apenas_hidraulicos') {
-              badgeRet = '⚠️ REGIÃO ATENDIDA APENAS COM HIDRÁULICOS';
-              detalheRet = '⚠️ Não atendemos a região com químicos, apenas hidráulicos';
-            } else if (resTipo === 'regiao_nao_atendida') {
-              badgeRet = '❌ REGIÃO NÃO ATENDIDA';
-              detalheRet = '❌ Não atendemos a região com nenhum tipo de equipamento';
-            } else if (ehSolicMaisInfo) {
-              badgeRet = '❓ MAIS INFORMAÇÕES SOLICITADAS';
-              detalheRet = '❓ Aguardando mais informações do responsável / gestor';
-            }
-            const listaRespRet = [respSolic];
-            if (ehSolicMaisInfo && colabGestorComercial && colabGestorComercial.nome_completo) {
-              listaRespRet.push({
-                nome: colabGestorComercial.nome_completo,
-                foto_url: fotoDeColab(colabGestorComercial) || ''
-              });
-            }
-            const paraMimRet = ehSolicMaisInfo
-              ? Boolean(souSolicitante || ehGestorComercial)
-              : souSolicitante;
-            const respAprov = resolverRespComercial(p.aprov_entrega_aprovador_nome || 'Aprovador');
-            const horRespTxt = p.aprov_entrega_horario_resposta ? ` · Horário: ${p.aprov_entrega_horario_resposta}` : '';
-            const obsRespTxt = p.aprov_entrega_ultima_obs ? ` · Obs: ${String(p.aprov_entrega_ultima_obs).slice(0, 90)}` : '';
-            pushItem({
-              id_unico: `com_aprov_ent_ret_${p.id}`,
-              setor: 'comercial',
-              setor_label: 'Comercial',
-              subtipo: 'propostas_aprovacao_entrega_retorno',
-              tela_origem: 'Comercial → Aprovação',
-              responsavel_nome: respSolic.nome,
-              responsavel_foto_url: respSolic.foto_url,
-              responsaveis_lista: listaRespRet,
-              cliente_nome: p.cliente_nome || '',
-              cliente_grupo: resolverGrupoCli(p.cliente_nome),
-              titulo: `${numAprovBadgeTxt}Proposta Nº ${codPropPlural}${p.tipo ? ' - ' + p.tipo : ''}`,
-              urgencia_badge: badgeRet,
-              urgencia_cor: 'vermelho',
-              subtitulo: `Respondido por: ${respAprov.nome}${horRespTxt}${obsRespTxt}`,
-              detalhe_direita: detalheRet,
-              justificada_ativa: false,
-              acao_label: ehSolicMaisInfo ? 'Responder Informações Solicitadas' : 'Ver Resposta da Entrega',
-              acao_tipo: 'abrir_aprovacao_entrega_propostas',
-              acao_payload: { id: Number(p.id) }
-            }, paraMimRet, true);
           }
         }
+      }
+
+      if (ehTelaPropostasPlural) {
         continue;
       }
 
@@ -53468,7 +53463,7 @@ app.get('/api/comercial/aprovacoes', authenticateToken, (req, res) => {
      FROM comercial_aprovacoes a
      LEFT JOIN propostas p ON p.id = a.proposta_id
      WHERE (a.proposta_id IS NULL OR COALESCE(p.status, 'Ativa') != 'Excluída')
-       AND (p.id IS NULL OR UPPER(TRIM(REPLACE(COALESCE(p.tipo, ''), 'PROPOSTA ', ''))) NOT IN ('VENDA', 'VENDAS', 'VENDA DE EQUIPAMENTO', 'VENDA DE EQUIPAMENTOS', 'EQUIPAMENTOS', 'EQUIPAMENTO'))
+       AND (p.id IS NULL OR UPPER(TRIM(REPLACE(COALESCE(p.tipo, ''), 'PROPOSTA ', ''))) NOT IN ('VENDA', 'VENDAS', 'VENDA DE EQUIPAMENTO', 'VENDA DE EQUIPAMENTOS', 'EQUIPAMENTOS', 'EQUIPAMENTO', 'ADITIVO', 'AVARIA', 'AVARIAS'))
      ORDER BY a.urgente DESC, a.id DESC`,
     [],
     (err, rows) => {
@@ -54957,7 +54952,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
   const usuarioLog = req.user?.username || req.user?.nome || d.criado_por || 'unknown';
   const agora = new Date(new Date().getTime() - 3*60*60*1000).toISOString().replace('T',' ').substring(0,19);
 
-  db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, oldRow) => {
+  db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], async (err, oldRow) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!oldRow) return res.status(404).json({ error: 'Proposta não encontrada' });
 
@@ -55034,6 +55029,14 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
 
     const reqFaseAfterCheck = String(d.fase_negociacao || '').trim().toUpperCase();
     const isAgoraAprovada = reqFaseAfterCheck === 'APROVADA' || reqFaseAfterCheck === 'PROPOSTA ASSINADA' || reqFaseAfterCheck === 'APROVADO - ADITIVO ASSINADO';
+    const isNovaAprovacaoProposta = Boolean(
+      !d.modo_contrato &&
+      !d.acao_estornar &&
+      !ehAditivoPut &&
+      !ehFluxoAssinafyPut &&
+      isAgoraAprovada &&
+      !['APROVADA', 'PROPOSTA ASSINADA', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper)
+    );
     const isNovaAprovacaoTelaPropostasPlural = Boolean(
       ehOrigemPropostasPlural &&
       !d.acao_estornar &&
@@ -55042,7 +55045,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     );
     const dispensaAprovLogPut = typeof global.tipoPropostaDispensaAprovacaoLogisticaServer === 'function'
       && global.tipoPropostaDispensaAprovacaoLogisticaServer(d.tipo || oldRow.tipo);
-    if (isNovaAprovacaoTelaPropostasPlural && !dispensaAprovLogPut) {
+    if (isNovaAprovacaoProposta && !dispensaAprovLogPut) {
       const checkManutAprovPut = typeof propostaObraExcedeManutAprovadaServer === 'function'
         ? propostaObraExcedeManutAprovadaServer(oldRow, d.itens !== undefined ? d.itens : oldRow.itens, d.tipo || oldRow.tipo)
         : { excede: false };
@@ -55055,8 +55058,31 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       const dataJaAceitaEPronta = Number(oldRow.aprov_entrega_data_aceita || 0) === 1 && !checkManutAprovPut.excede;
       if (Number(oldRow.aprov_entrega_liberada || 0) !== 1 && !dataJaAceitaEPronta) {
         return res.status(400).json({
-          error: 'Para aprovar pela tela Propostas é obrigatório ter uma Aprovação de Entrega liberada (enviada automaticamente ao enviar a proposta ao cliente).'
+          error: 'Para aprovar a proposta é obrigatório ter uma Aprovação de Entrega liberada (enviada automaticamente ao enviar a proposta ao cliente).'
         });
+      }
+      const resAprovSabPut = String(oldRow.aprov_entrega_resultado || '').trim().toLowerCase();
+      const stAprovSabPut = String(oldRow.aprov_entrega_status || '').trim().toLowerCase();
+      const diasAprovSabNorm = String(oldRow.aprov_entrega_dias_manut_aprovados || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const temManutSabadoAprovadaPut = Boolean(
+        ['sim_data_proposta', 'nao_outra_data'].includes(resAprovSabPut) &&
+        !['aguardando_aprovador', 'encerrada_negada'].includes(stAprovSabPut) &&
+        /\bsab/.test(diasAprovSabNorm)
+      );
+      if (temManutSabadoAprovadaPut) {
+        const qtdAutSab = await new Promise((resolve) => {
+          db.get(
+            "SELECT COUNT(*) AS total FROM comercial_contratos_anexos WHERE proposta_id = ? AND LOWER(TRIM(COALESCE(categoria_anexo, ''))) = 'autorizacao_manutencao_sabado'",
+            [proposalId],
+            (errAnxSab, rowAnxSab) => resolve(errAnxSab || !rowAnxSab ? 0 : Number(rowAnxSab.total || 0))
+          );
+        });
+        if (qtdAutSab < 1) {
+          return res.status(400).json({
+            error: 'Esta proposta possui Manutenção de Sábado aprovada (⚠️Manutenção Sab.). Para aprovar a proposta é obrigatório anexar no quadro Anexos a autorização do cliente para manutenção de sábado (imagem, áudio, vídeo ou documento).'
+          });
+        }
       }
     }
     const isReaprovacaoContrato = !ehOrigemPropostasPlural && !d.modo_contrato && !ehFluxoAssinafyPut && reqFaseAfterCheck === 'APROVADA' && oldFaseUpper !== 'APROVADA';
@@ -55592,20 +55618,31 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           );
         }
         if (isNovaAprovacaoTelaPropostasPlural) {
+          notificarGestorComercialPropostaAprovada(proposalId, nomeAutorAcao, agora);
+        }
+      }
+
+      if (oldRow.aprovacao_id && d.atendente) {
+        db.run('UPDATE comercial_aprovacoes SET criado_por = ?, atualizado_em = ? WHERE id = ?', [String(d.atendente).trim(), agora, Number(oldRow.aprovacao_id)]);
+      }
+
+      if (!d.modo_contrato) {
+        if (isNovaAprovacaoProposta || isNovaAprovacaoTelaPropostasPlural) {
           if (!dispensaAprovLogPut) {
             db.run("UPDATE propostas SET aprov_entrega_status = 'encerrada_aprovada', aprov_entrega_liberada = 1, aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
               if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
                 sincronizarAprovacaoComercialDaProposta(proposalId, {
                   usuario: nomeAutorAcao || usuarioLog,
                   acao: 'Proposta Aprovada',
-                  detalhe: 'Proposta aprovada na tela Propostas — aprovação movida para Aprovado.'
+                  detalhe: ehOrigemPropostasPlural
+                    ? 'Proposta aprovada na tela Propostas — aprovação movida para Aprovado.'
+                    : 'Proposta aprovada na tela Proposta — aprovação movida para Aprovado.'
                 }).catch(() => {});
               }
             });
           } else if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
             sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
           }
-          notificarGestorComercialPropostaAprovada(proposalId, nomeAutorAcao, agora);
         } else if (!d.acao_estornar && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
           const reqFaseNormEnv = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
           const ehFaseReprovOuCancel = reqFaseNormEnv.includes('REPROVAD') || reqFaseNormEnv.includes('RECUSAD') || reqFaseNormEnv.includes('CANCELAD') || reqFaseNormEnv.includes('SEM RESPOSTA');
@@ -55724,23 +55761,9 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
             sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
           }
         }
-      } else {
-        if (oldRow.aprovacao_id && d.atendente) {
-          db.run('UPDATE comercial_aprovacoes SET criado_por = ?, atualizado_em = ? WHERE id = ?', [String(d.atendente).trim(), agora, Number(oldRow.aprovacao_id)]);
-        }
-        const reqFaseNormSing = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-        const ehFaseReprovSing = reqFaseNormSing.includes('REPROVAD') || reqFaseNormSing.includes('RECUSAD') || reqFaseNormSing.includes('CANCELAD') || reqFaseNormSing.includes('SEM RESPOSTA');
-        if (ehFaseReprovSing && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
-          db.get("SELECT id FROM comercial_aprovacoes WHERE proposta_id = ? LIMIT 1", [proposalId], (errApS, rowApS) => {
-            if (oldRow.aprovacao_id || (rowApS && rowApS.id)) {
-              sincronizarAprovacaoComercialDaProposta(proposalId, {
-                usuario: nomeAutorAcao || usuarioLog,
-                acao: 'Proposta Recusada / Sem Resposta',
-                detalhe: `Proposta alterada para "${d.fase_negociacao}" — aprovação movida automaticamente para Reprovado (Recusado Cliente).`
-              }).catch(() => {});
-            }
-          });
-        }
+      }
+
+      if (!ehOrigemPropostasPlural) {
         sincronizarContratoDaProposta(proposalId);
       }
       if (d.aprov_valores_json !== undefined) {
@@ -55913,22 +55936,20 @@ db.serialize(() => {
     db.run(`ALTER TABLE propostas ADD COLUMN ${colDef}`, () => {});
   });
 
-  // Backfill automático: propostas da tela Propostas que já têm solicitação de aprovação de entrega
+  // Backfill automático: propostas que já têm solicitação de aprovação de entrega
   // são sincronizadas para aparecerem em Comercial → Aprovação com número gerado automaticamente.
   setTimeout(() => {
     db.run(
       `UPDATE propostas
        SET aprov_entrega_status = 'aguardando_cliente',
            aprov_entrega_adiado_ate_ms = NULL
-       WHERE LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'
-         AND LOWER(TRIM(COALESCE(aprov_entrega_status, ''))) = 'aguardando_solicitante'
+       WHERE LOWER(TRIM(COALESCE(aprov_entrega_status, ''))) = 'aguardando_solicitante'
          AND COALESCE(aprov_entrega_adiado_ate_ms, 0) > ?`,
       [Date.now()],
       () => {
         db.all(
           `SELECT id FROM propostas
-           WHERE LOWER(TRIM(COALESCE(origem_tela, ''))) = 'propostas'
-             AND COALESCE(status, 'Ativa') != 'Excluída'
+           WHERE COALESCE(status, 'Ativa') != 'Excluída'
              AND aprov_entrega_status IS NOT NULL
              AND TRIM(aprov_entrega_status) != ''
            ORDER BY id ASC`,
@@ -55947,6 +55968,15 @@ db.serialize(() => {
   }, 1800);
 });
 
+function resolverCodigoExibPropostaAprov(row) {
+  if (!row) return '00';
+  const ehPlural = String(row.origem_tela || '').trim().toLowerCase() === 'propostas';
+  const bruto = ehPlural
+    ? (row.numero_propostas_tela || row.codigo || row.id || '')
+    : (row.codigo || row.id || '');
+  return String(bruto).trim().padStart(2, '0');
+}
+
 global.tipoPropostaDispensaAprovacaoLogisticaServer = function tipoPropostaDispensaAprovacaoLogisticaServer(tipoRaw) {
   const t = String(tipoRaw || '')
     .normalize('NFD')
@@ -55961,7 +55991,12 @@ global.tipoPropostaDispensaAprovacaoLogisticaServer = function tipoPropostaDispe
     t.startsWith('VENDA ') ||
     t === 'EQUIPAMENTOS' ||
     t === 'EQUIPAMENTO' ||
-    t.startsWith('EQUIPAMENTO')
+    t.startsWith('EQUIPAMENTO') ||
+    t === 'ADITIVO' ||
+    t.startsWith('ADITIVO') ||
+    t === 'AVARIA' ||
+    t === 'AVARIAS' ||
+    t.startsWith('AVARIA')
   );
 };
 
@@ -55994,7 +56029,7 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
 
   const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
   const agoraMs = Date.now();
-  const codProp = String(row.numero_propostas_tela || row.codigo || row.id || '').trim().padStart(2, '0');
+  const codProp = resolverCodigoExibPropostaAprov(row);
   const tipoProp = String(row.tipo || 'OBRA MENSAL').trim().toUpperCase();
   const cliLimpo = String(row.cliente_nome || '').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim().toUpperCase() || 'CLIENTE';
   const contatoNome = String(row.contato_nome || '').trim().toUpperCase();
@@ -56349,8 +56384,7 @@ function formatarResultadoAprovacaoEntregaLabel(resultado, dataSugeridaIso, data
 setTimeout(() => {
   db.all(
     `SELECT * FROM propostas
-     WHERE origem_tela = 'propostas'
-       AND LOWER(TRIM(COALESCE(aprov_entrega_manut_status, ''))) = 'sim_solicitada'
+     WHERE LOWER(TRIM(COALESCE(aprov_entrega_manut_status, ''))) = 'sim_solicitada'
        AND TRIM(COALESCE(aprov_entrega_dias_manut_aprovados, '')) != ''`,
     [],
     async (errRep, rowsRep) => {
@@ -56419,7 +56453,7 @@ function montarResumoPropostaSemValores(row, clienteRow = null, contatoRow = nul
     }
   };
 
-  const codExib = String(row.numero_propostas_tela || row.codigo || row.id || '').padStart(2, '0');
+  const codExib = resolverCodigoExibPropostaAprov(row);
   const itensRaw = parseJsonArr(row.itens);
   const servsRaw = parseJsonArr(row.itens_servicos);
   const diasEventoArr = parseJsonArr(row.dias_evento);
@@ -56543,6 +56577,7 @@ function montarResumoPropostaSemValores(row, clienteRow = null, contatoRow = nul
 
   return {
     id: Number(row.id),
+    origem_tela: String(row.origem_tela || 'proposta').trim().toLowerCase(),
     numero_proposta: codExib,
     tipo: String(row.tipo || '').trim(),
     fase_negociacao: String(row.fase_negociacao || '').trim(),
@@ -56674,9 +56709,6 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
       db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
     });
     if (!row) return res.status(404).json({ error: 'Proposta não encontrada.' });
-    if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
-      return res.status(400).json({ error: 'A Solicitação de Aprovação de Entrega é exclusiva da tela Propostas.' });
-    }
 
     const cliLimpo = String(row.cliente_nome || '').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
     const clienteRow = cliLimpo
@@ -56802,9 +56834,6 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
     db.get('SELECT * FROM propostas WHERE id = ?', [pid], (err, r) => resolve(err ? null : r));
   });
   if (!row) return { disparado: false };
-  if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
-    return { disparado: false };
-  }
   if (global.tipoPropostaDispensaAprovacaoLogisticaServer(row.tipo)) {
     return { disparado: false, dispensado_por_tipo: true };
   }
@@ -56821,7 +56850,7 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
 
   const perm = await resolverContextoAprovacaoEntrega({ user: reqUser || {} }, row);
   const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
-  const codProp = String(row.numero_propostas_tela || row.codigo || row.id).padStart(2, '0');
+  const codProp = resolverCodigoExibPropostaAprov(row);
   const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : 'A definir');
   const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
 
@@ -56955,9 +56984,6 @@ global.registrarEnvioPropostaAoClienteAprovacaoEntrega = async function registra
     db.get('SELECT * FROM propostas WHERE id = ?', [pid], (err, r) => resolve(err ? null : r));
   });
   if (!row) return { disparado: false };
-  if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
-    return { disparado: false };
-  }
   if (global.tipoPropostaDispensaAprovacaoLogisticaServer(row.tipo)) {
     return { disparado: false, dispensado_por_tipo: true };
   }
@@ -57062,9 +57088,6 @@ app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, as
       db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
     });
     if (!row) return res.status(404).json({ error: 'Proposta não encontrada.' });
-    if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
-      return res.status(400).json({ error: 'Esta funcionalidade é exclusiva da tela Propostas.' });
-    }
     if (global.tipoPropostaDispensaAprovacaoLogisticaServer(row.tipo)) {
       return res.status(400).json({ error: 'Propostas do tipo Venda e Equipamentos não geram aprovação de logística.' });
     }
@@ -57082,7 +57105,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, as
 
     const perm = await resolverContextoAprovacaoEntrega(req, row);
     const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
-    const codProp = String(row.numero_propostas_tela || row.codigo || row.id).padStart(2, '0');
+    const codProp = resolverCodigoExibPropostaAprov(row);
     const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : 'A definir');
     const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
 
@@ -57220,9 +57243,6 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
     });
     if (!row) return res.status(404).json({ error: 'Proposta não encontrada.' });
-    if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
-      return res.status(400).json({ error: 'Esta funcionalidade é exclusiva da tela Propostas.' });
-    }
     if (global.tipoPropostaDispensaAprovacaoLogisticaServer(row.tipo)) {
       return res.status(400).json({ error: 'Propostas do tipo Venda e Equipamentos não geram aprovação de logística.' });
     }
@@ -57285,7 +57305,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
     const manutJaAtendeNaProposta = !exigeAprovacaoManutObra || manutStatus !== 'outra_quantidade' || (infoManutProp.max_qtd_manut <= qtdManutAprovada);
     const liberadaImediato = (dataAceitaAgora === 1 && manutJaAtendeNaProposta) ? 1 : 0;
     const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
-    const codProp = String(row.numero_propostas_tela || row.codigo || row.id).padStart(2, '0');
+    const codProp = resolverCodigoExibPropostaAprov(row);
     const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
 
     await new Promise((resolve, reject) => {
@@ -57467,9 +57487,6 @@ app.post('/api/propostas/:id/aprovacao-entrega/retorno-solicitante', authenticat
       db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
     });
     if (!row) return res.status(404).json({ error: 'Proposta não encontrada.' });
-    if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
-      return res.status(400).json({ error: 'Esta funcionalidade é exclusiva da tela Propostas.' });
-    }
     if (global.tipoPropostaDispensaAprovacaoLogisticaServer(row.tipo)) {
       return res.status(400).json({ error: 'Propostas do tipo Venda e Equipamentos não geram aprovação de logística.' });
     }
@@ -57672,9 +57689,6 @@ app.post('/api/propostas/:id/aprovacao-entrega/enviado-cliente', authenticateTok
       db.get('SELECT * FROM propostas WHERE id = ?', [proposalId], (err, r) => err ? reject(err) : resolve(r));
     });
     if (!row) return res.status(404).json({ error: 'Proposta não encontrada.' });
-    if (String(row.origem_tela || '').trim().toLowerCase() !== 'propostas') {
-      return res.status(400).json({ error: 'Esta funcionalidade é exclusiva da tela Propostas.' });
-    }
     if (global.tipoPropostaDispensaAprovacaoLogisticaServer(row.tipo)) {
       return res.status(400).json({ error: 'Propostas do tipo Venda e Equipamentos não geram aprovação de logística.' });
     }
@@ -57979,7 +57993,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
 
     let aprovEntregaAuto = null;
     const fnAprovAbil = global.registrarEnvioPropostaAoClienteAprovacaoEntrega || global.dispararSolicitacaoAprovacaoEntregaAutomatica;
-    if (String(prop.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof fnAprovAbil === 'function') {
+    if (typeof fnAprovAbil === 'function') {
       aprovEntregaAuto = await fnAprovAbil(
         proposalId,
         req.user,
@@ -59674,7 +59688,7 @@ app.post('/api/propostas/:id/aprovar-aditivo-assinafy', authenticateToken, async
 
       if (ehContratoAssinafy) {
         sincronizarContratoDaProposta(p.id);
-      } else if (String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
+      } else if (typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
         await global.dispararSolicitacaoAprovacaoEntregaAutomatica(p.id, req.user, 'Envio da proposta para assinatura digital (Assinafy)').catch(() => {});
       }
 
