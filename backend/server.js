@@ -71792,11 +71792,10 @@ app.patch('/api/sac/tickets/:id/conferido', authenticateToken, (req, res) => {
     const uid = Number(req.user?.id || 0);
     const uname = String(req.user?.username || '').trim();
     db.get(
-        `SELECT u.id, u.username, u.nome, u.role, u.departamento, u.grupo_permissao_id,
-                g.nome AS grupo_nome, c.nome_completo AS colaborador_nome
+        `SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id,
+                g.nome AS grupo_nome
          FROM usuarios u
          LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id
-         LEFT JOIN colaboradores c ON c.id = u.colaborador_id
          WHERE (? > 0 AND u.id = ?) OR (TRIM(?) != '' AND LOWER(TRIM(u.username)) = LOWER(TRIM(?)))
          LIMIT 1`,
         [uid, uid, uname, uname],
@@ -71814,16 +71813,31 @@ app.patch('/api/sac/tickets/:id/conferido', authenticateToken, (req, res) => {
 
             const aplicarConferencia = () => {
                 const { conferido } = req.body || {};
-                const nomeAutor = String((uRow && (uRow.colaborador_nome || uRow.nome || uRow.username)) || req.user?.nome || uname || 'Usuário').trim();
-                const conferidoPor = conferido ? nomeAutor : null;
-                const conferidoAt = conferido ? new Date().toISOString() : null;
+                const flagConf = conferido ? 1 : 0;
+                const nomeAutor = String((uRow && (uRow.nome || uRow.username)) || req.user?.nome || uname || 'Usuário').trim();
+                const conferidoPor = flagConf ? nomeAutor : null;
+                const agoraIso = new Date().toISOString();
+                const conferidoAt = flagConf ? agoraIso : null;
                 db.run(
-                    `UPDATE sac_tickets SET conferido = ?, conferido_por = ?, conferido_at = ? WHERE id = ?`,
-                    [conferido ? 1 : 0, conferidoPor, conferidoAt, req.params.id],
+                    `UPDATE sac_tickets
+                     SET conferido = ?,
+                         conferido_por = ?,
+                         conferido_at = ?,
+                         stage = CASE WHEN ? = 1 THEN 'concluido' ELSE stage END,
+                         close_date = CASE WHEN ? = 1 AND (close_date IS NULL OR TRIM(close_date) = '') THEN ? ELSE close_date END,
+                         updated_at = CURRENT_TIMESTAMP
+                     WHERE id = ?`,
+                    [flagConf, conferidoPor, conferidoAt, flagConf, flagConf, agoraIso, req.params.id],
                     function(errUp) {
                         if (errUp) return res.status(500).json({ error: errUp.message });
                         if (this.changes === 0) return res.status(404).json({ error: 'Chamado não encontrado.' });
-                        res.json({ success: true, conferido: !!conferido, conferidoPor, conferidoAt });
+                        res.json({
+                            success: true,
+                            conferido: !!flagConf,
+                            conferidoPor,
+                            conferidoAt,
+                            stage: flagConf ? 'concluido' : undefined
+                        });
                     }
                 );
             };

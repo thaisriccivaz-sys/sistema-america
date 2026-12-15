@@ -974,23 +974,26 @@
 
         // Na coluna concluido: separar conferidos dos não-conferidos
         const isConcluido = stage.id === 'concluido';
-        const cards         = isConcluido ? allCards.filter(t => !t.conferido) : allCards;
-        const conferidos    = isConcluido ? allCards.filter(t => t.conferido)  : [];
+        const cards         = isConcluido ? allCards.filter(t => !t.conferido) : allCards.filter(t => !t.conferido);
+        const conferidos    = isConcluido
+          ? filtered.filter(t => t.conferido).slice().sort((a, b) => String(b.conferidoAt || b.closeDate || b.openDate || '').localeCompare(String(a.conferidoAt || a.closeDate || a.openDate || '')))
+          : [];
         const _capOn   = isConcluido && !_searchTerm;
         const _limCards = _capOn ? (_stageLimit[stage.id] || 40) : Infinity;
         const _limConf  = _capOn ? (_stageLimit['conferidos'] || 20) : Infinity;
-        const totalColuna   = allCards.length;
+        const totalColuna   = isConcluido ? (cards.length + conferidos.length) : cards.length;
+        const _confAberto   = Boolean(window._sacConferidosOpenMap && window._sacConferidosOpenMap[stage.id]);
 
         const conferidosHtml = conferidos.length === 0 ? '' : `
           <div id="sac-conferidos-section-${stage.id}" style="border-top:1px solid #e2e8f0;margin-top:8px;padding-top:4px;">
             <button
               onclick="SAC.toggleConferidosSection('${stage.id}')"
               style="display:flex;align-items:center;gap:6px;width:100%;background:none;border:none;cursor:pointer;padding:8px 4px;font-size:0.78rem;font-weight:700;color:#64748b;text-align:left;">
-              <i class="ph ph-caret-down" id="sac-conferidos-caret-${stage.id}" style="transition:transform 0.2s;transform:rotate(-90deg);"></i>
+              <i class="ph ph-caret-down" id="sac-conferidos-caret-${stage.id}" style="transition:transform 0.2s;transform:${_confAberto ? 'rotate(0deg)' : 'rotate(-90deg)'};"></i>
               Conferidos
               <span style="background:#64748b;color:#fff;border-radius:20px;padding:1px 7px;font-size:0.72rem;font-weight:700;margin-left:2px;">${conferidos.length}</span>
             </button>
-            <div id="sac-conferidos-list-${stage.id}" style="display:none;">
+            <div id="sac-conferidos-list-${stage.id}" style="display:${_confAberto ? 'block' : 'none'};">
               ${conferidos.slice(0, _limConf).map(t => renderCard(t, stage, true)).join('')}${conferidos.length > _limConf ? moreBtn('conferidos', conferidos.length - _limConf) : ''}
             </div>
           </div>`;
@@ -2510,9 +2513,9 @@
 
         <!-- COLUNA DIREITA -->
         <div style="display:flex;flex-direction:column;height:100%;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
                 <!-- COMENTÁRIOS / HISTÓRICO -->
-                <div style="display:flex;align-items:center;gap:8px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <div style="font-size:0.75rem;font-weight:700;color:#94a3b8;text-transform:uppercase;">Comentários</div>
                     ${(window.isTopAdmin || (window.activeUserPerms||{})['sac'] === true) ? `<button onclick="if(confirm('Tem certeza que deseja EXCLUIR este chamado? Esta ação não pode ser desfeita!'))SAC.deleteTicket('${t.id}')" style="font-size:0.72rem;font-weight:700;color:#dc2626;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:3px 8px;cursor:pointer;display:flex;align-items:center;gap:4px;"><i class="ph ph-trash"></i> Excluir</button>` : ''}
                     <button onclick="SAC.duplicateTicket('${t.id}')" style="font-size:0.72rem;font-weight:700;color:#0369a1;background:#e0f2fe;border:1px solid #bae6fd;border-radius:6px;padding:3px 8px;cursor:pointer;display:flex;align-items:center;gap:4px;"><i class="ph ph-copy"></i> Duplicar</button>
@@ -3251,8 +3254,9 @@
         return;
       }
       const novoValor = checkboxEl ? Boolean(checkboxEl.checked) : !t.conferido;
+      window._sacLastSaveMs = Date.now();
       try {
-        const token = localStorage.getItem('erp_token') || sessionStorage.getItem('erp_token');
+        const token = localStorage.getItem('erp_token') || sessionStorage.getItem('erp_token') || localStorage.getItem('token');
         const r = await fetch(`/api/sac/tickets/${id}/conferido`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -3265,12 +3269,17 @@
           return;
         }
         const data = await r.json();
-        t.conferido   = data.conferido;
-        t.conferidoPor = data.conferidoPor;
-        t.conferidoAt  = data.conferidoAt;
+        window._sacLastSaveMs = Date.now();
+        t.conferido = Boolean(data.conferido);
+        t.conferidoPor = data.conferidoPor || null;
+        t.conferidoAt = data.conferidoAt || null;
+        if (t.conferido) {
+          t.stage = data.stage || 'concluido';
+          if (!t.closeDate && data.conferidoAt) t.closeDate = data.conferidoAt;
+        }
         if (_selectedTicket && _selectedTicket.id === id) renderDetailModal();
         renderAll();
-        showToast(novoValor ? 'Chamado marcado como Conferido ✓' : 'Conferência removida', 'success');
+        showToast(novoValor ? 'Chamado movido para Conferidos ✓' : 'Conferência removida', 'success');
       } catch(e) {
         if (checkboxEl) checkboxEl.checked = !!t.conferido;
         showToast('Erro de conexão', 'error');
@@ -3281,8 +3290,11 @@
       const caret = document.getElementById(`sac-conferidos-caret-${stageId}`);
       if (!list) return;
       const isOpen = list.style.display !== 'none';
-      list.style.display  = isOpen ? 'none' : 'block';
-      if (caret) caret.style.transform = isOpen ? 'rotate(-90deg)' : 'rotate(0deg)';
+      const nextOpen = !isOpen;
+      if (!window._sacConferidosOpenMap) window._sacConferidosOpenMap = {};
+      window._sacConferidosOpenMap[stageId] = nextOpen;
+      list.style.display = nextOpen ? 'block' : 'none';
+      if (caret) caret.style.transform = nextOpen ? 'rotate(0deg)' : 'rotate(-90deg)';
     },
     async duplicateTicket(id) {
       const t = _tickets.find(x => x.id === id);
