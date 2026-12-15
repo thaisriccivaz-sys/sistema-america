@@ -8728,7 +8728,7 @@ function _renderFormPropostaInt() {
                             </div>
                             <div>
                                 <label class="prop-lbl">Tipo de Frete</label>
-                                <select id="prop-tipo-frete" style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;">
+                                <select id="prop-tipo-frete" data-prev-frete="${_escHtmlProp(v('tipo_frete'))}" onfocus="this.setAttribute('data-prev-frete', this.value || '')" onchange="if(typeof window.onChangeTipoFreteProposta==='function') window.onChangeTipoFreteProposta(this)" style="width:100%;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;">
                                     ${PROP_FRETES.map(f => `<option value="${f}" ${v('tipo_frete')===f?'selected':''}>${f||'— Nenhum —'}</option>`).join('')}
                                 </select>
                             </div>
@@ -47121,6 +47121,214 @@ window._condicaoPagamentoJaAprovadaNaPropostaAtual = function(condTestar) {
     return false;
 };
 
+window._freteFobJaAprovadoNaPropostaAtual = function() {
+    if (window._propAprovValoresAtivo && Boolean(window._propAprovValoresAtivo.frete_fob_aprovado)) {
+        return true;
+    }
+    if (Array.isArray(window._propServicosAdicionados) && window._propServicosAdicionados.some(s => s && !s._substituido_por_aditivo && Boolean(s._fob_aprovado_valores))) {
+        return true;
+    }
+    return false;
+};
+
+window._montarAlvoSolicitacaoFreteFobAtual = function(opcoes = {}) {
+    const alvo = {
+        usar_tipo_frete: opcoes.origem === 'tipo_frete' || String(document.getElementById('prop-tipo-frete')?.value || '').trim().toUpperCase() === 'FOB',
+        servicos_indices: [],
+        servico_rascunho: null,
+        resumo: ''
+    };
+    const nomesResumo = [];
+    if (opcoes.origem === 'item_servico' && Number.isInteger(Number(opcoes.idxServico))) {
+        const idx = Number(opcoes.idxServico);
+        const sv = (window._propServicosAdicionados || [])[idx];
+        alvo.servicos_indices = [idx];
+        if (sv) nomesResumo.push(String(sv.servico || sv.descricao || 'Serviço').trim());
+    } else {
+        (window._propServicosAdicionados || []).forEach((sv, idx) => {
+            if (!sv || sv._substituido_por_aditivo) return;
+            const nm = String(sv.servico || sv.descricao || '').trim();
+            if (typeof window.servicoPermiteFreteFob === 'function' && window.servicoPermiteFreteFob(nm, sv.codigo)) {
+                alvo.servicos_indices.push(idx);
+                nomesResumo.push(nm);
+            }
+        });
+    }
+    const inpServ = document.getElementById('prop-serv-codigo');
+    const rawServ = String(inpServ?.getAttribute('data-nome') || inpServ?.value || '').trim();
+    const codServ = String(inpServ?.getAttribute('data-codigo') || '').trim();
+    if (rawServ && typeof window.servicoPermiteFreteFob === 'function' && window.servicoPermiteFreteFob(rawServ, codServ)) {
+        const unitEl = document.getElementById('prop-serv-valor');
+        const baseAttr = parseFloat(unitEl?.getAttribute('data-preco-base') || '0') || 0;
+        alvo.servico_rascunho = {
+            codigo: codServ || '—',
+            nome: rawServ.replace(/^\d+\s*-\s*/, '').trim(),
+            observacao: String(document.getElementById('prop-serv-obs')?.value || '').trim(),
+            valor_base: baseAttr
+        };
+        if (!nomesResumo.includes(alvo.servico_rascunho.nome)) {
+            nomesResumo.push(alvo.servico_rascunho.nome);
+        }
+    }
+    if (alvo.usar_tipo_frete) nomesResumo.push('Tipo de Frete: FOB');
+    alvo.resumo = nomesResumo.join(', ') || 'Frete FOB';
+    return alvo;
+};
+
+window.validarELiberarFreteFobProposta = async function(opcoes = {}) {
+    if (window._freteFobJaAprovadoNaPropostaAtual()) return true;
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    let scoreSt = await window._obterStatusScoreClienteAtualProposta();
+    if (!scoreSt.temDocumento) {
+        await Swal.fire({
+            icon: 'warning',
+            title: 'Consulta de CPF / CNPJ Obrigatória',
+            html: 'Para liberar <strong>Frete FOB</strong>, o cliente precisa ter <strong>CPF ou CNPJ válido</strong> cadastrado e <strong>Consulta de Score CreditHub</strong> realizada com <strong>Nota A ou B</strong>.'
+        });
+        return false;
+    }
+
+    if (!scoreSt.cached) {
+        const ask = await Swal.fire({
+            icon: 'warning',
+            title: 'Consulta de Score Obrigatória (Frete FOB)',
+            html: `
+                <div style="text-align:left; font-size:0.86rem; color:#334155; line-height:1.5;">
+                    <p style="margin:0 0 10px;">Para liberar <strong>Frete FOB</strong>, é obrigatória a consulta de Score do CPF/CNPJ do cliente na CreditHub:</p>
+                    <div style="background:#fff7ed; border:1px solid #fdba74; border-radius:8px; padding:9px 12px; color:#9a3412; font-size:0.81rem;">
+                        • <strong>Nota A ou B:</strong> Frete FOB liberado imediatamente.<br>
+                        • <strong>Abaixo de B (C, D, E ou F):</strong> obrigatório abrir um <strong>Pedido de Aprovação de Valores</strong>.
+                    </div>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: '<i class="ph ph-shield-check"></i> Consultar Score Agora',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#0284c7'
+        });
+        if (!ask || !ask.isConfirmed) return false;
+
+        try {
+            Swal.fire({
+                title: 'Consultando Score CreditHub...',
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading()
+            });
+            const resp = await apiPost('/credithub/consultar', { documento: scoreSt.documento, forcarNova: false });
+            Swal.close();
+            if (!resp || !resp.ok) {
+                throw new Error((resp && resp.error) || 'Não foi possível realizar a consulta de Score.');
+            }
+            if (!window._credithubStatusCacheFront) window._credithubStatusCacheFront = {};
+            window._credithubStatusCacheFront[scoreSt.documento] = {
+                cached: true,
+                documento: scoreSt.documento,
+                consultadoEm: resp.consultadoEm,
+                expiraEm: resp.expiraEm,
+                diasRestantes: resp.diasRestantes,
+                notaScore: resp.notaScore,
+                pontosScore: resp.pontosScore
+            };
+            if (typeof window.atualizarEstadoBotaoCreditHubContrato === 'function') {
+                await window.atualizarEstadoBotaoCreditHubContrato();
+            }
+            scoreSt = {
+                temDocumento: true,
+                documento: scoreSt.documento,
+                cached: true,
+                notaScore: String(resp.notaScore || '').toUpperCase()
+            };
+        } catch (err) {
+            Swal.close();
+            await Swal.fire('Erro na Consulta CreditHub', err.message || 'Falha ao consultar Score.', 'error');
+            return false;
+        }
+    }
+
+    const nota = String(scoreSt.notaScore || '').toUpperCase();
+    if (nota === 'A' || nota === 'B') {
+        return true;
+    }
+
+    const corNota = (window._credithubCoresPorNota && window._credithubCoresPorNota[nota]) || '#dc2626';
+    const ehContrato = window._modoTelaComercial === 'contrato';
+    const alvoFob = window._montarAlvoSolicitacaoFreteFobAtual(opcoes);
+
+    if (ehContrato) {
+        await Swal.fire({
+            icon: 'error',
+            title: 'Aprovação de Valores Obrigatória (Frete FOB)',
+            html: `
+                <div style="text-align:left; font-size:0.86rem; color:#334155; line-height:1.5;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; background:#fef2f2; border:1px solid #fca5a5; border-radius:8px; padding:9px 12px; color:#991b1b; margin-bottom:10px;">
+                        <strong>🚫 Score CreditHub abaixo de B</strong>
+                        <span style="background:${corNota}; color:#fff; font-weight:900; padding:2px 10px; border-radius:999px; font-size:0.76rem;">Nota ${esc(nota || '—')}</span>
+                    </div>
+                    <p style="margin:0;">Para liberar <strong>Frete FOB</strong> quando o Score é menor que B, é obrigatório abrir e aprovar um <strong>Pedido de Aprovação de Valores</strong> na Proposta.</p>
+                </div>
+            `
+        });
+        return false;
+    }
+
+    const resPed = await Swal.fire({
+        icon: 'warning',
+        title: 'Pedido de Aprovação de Valores Obrigatório',
+        width: '540px',
+        html: `
+            <div style="text-align:left; font-size:0.86rem; color:#334155; line-height:1.5;">
+                <div style="display:flex; align-items:center; justify-content:space-between; background:#fef2f2; border:1px solid #fca5a5; border-radius:8px; padding:9px 12px; color:#991b1b; margin-bottom:10px;">
+                    <strong>🚫 Score CreditHub abaixo de B (exigido A ou B)</strong>
+                    <span style="background:${corNota}; color:#fff; font-weight:900; padding:2px 10px; border-radius:999px; font-size:0.76rem;">Nota ${esc(nota || '—')}</span>
+                </div>
+                <p style="margin:0 0 8px;">Como o cliente possui <strong>Nota ${esc(nota || '—')}</strong>, o <strong>Frete FOB</strong> não pode ser liberado diretamente.</p>
+                <p style="margin:0; color:#475569; font-size:0.82rem;">Clique abaixo para abrir o <strong>Pedido de Aprovação de Valores (Frete FOB)</strong> ao Gestor Comercial.</p>
+            </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: '<i class="ph ph-paper-plane-tilt"></i> Abrir Pedido de Aprovação de Valores',
+        cancelButtonText: 'Fechar',
+        confirmButtonColor: '#6d28d9'
+    });
+
+    if (resPed && resPed.isConfirmed) {
+        if (!_propostasEditandoId) {
+            await Swal.fire({
+                icon: 'info',
+                title: 'Salve a Proposta Primeiro',
+                html: 'Adicione o serviço com o valor de tabela, clique em <strong>Salvar</strong> na proposta e em seguida abra a aba inferior <strong>Comentários → Frete FOB</strong> para enviar o pedido de aprovação ao Gestor.'
+            });
+        } else if (typeof window.abrirDrawerSolicitarAprovacaoValoresProposta === 'function') {
+            setTimeout(() => {
+                window.abrirDrawerSolicitarAprovacaoValoresProposta({
+                    tipo: 'frete_fob',
+                    freteFobAlvo: alvoFob
+                });
+            }, 120);
+        }
+    }
+    return false;
+};
+
+window.onChangeTipoFreteProposta = async function(selEl) {
+    const el = selEl || document.getElementById('prop-tipo-frete');
+    if (!el) return;
+    const novoVal = String(el.value || '').trim();
+    const prevVal = String(el.getAttribute('data-prev-frete') || '');
+    if (novoVal.toUpperCase() === 'FOB') {
+        const ok = await window.validarELiberarFreteFobProposta({ origem: 'tipo_frete' });
+        if (!ok) {
+            el.value = prevVal.toUpperCase() === 'FOB' ? '' : prevVal;
+            if (typeof window.calcularValorTotalProposta === 'function') window.calcularValorTotalProposta();
+            return;
+        }
+    }
+    el.setAttribute('data-prev-frete', el.value || '');
+    if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
+    if (typeof window.calcularValorTotalProposta === 'function') window.calcularValorTotalProposta();
+};
+
 window._obterStatusScoreClienteAtualProposta = async function() {
     const cli = await window._resolverClienteObjetoContratoCreditHub();
     const doc = cli && cli.cpf_cnpj ? String(cli.cpf_cnpj).replace(/\D/g, '') : '';
@@ -47717,6 +47925,25 @@ window.validarRegrasCreditoEEnvioContrato = async function(propIdOpcional = null
     let exigeSenhaGestor = false;
     let mensagemBloqueioCondicao = '';
     let orientacaoAlternativaSemSenha = '';
+
+    if (ehFreteFob && notaDeCParaBaixo && !window._freteFobJaAprovadoNaPropostaAtual()) {
+        await Swal.fire({
+            icon: 'error',
+            title: 'Aprovação de Valores Obrigatória (Frete FOB)',
+            width: '540px',
+            html: `
+                <div style="text-align:left;font-size:0.86rem;color:#334155;line-height:1.5;">
+                    <div style="background:#fef2f2;border:1px solid #fecaca;padding:10px 12px;border-radius:8px;color:#991b1b;margin-bottom:10px;">
+                        Este contrato possui <strong>Frete FOB</strong> e o cliente obteve <strong>Nota ${esc(notaScore)}</strong> no Score CreditHub (abaixo de B).
+                    </div>
+                    <p style="margin:0;color:#475569;font-size:0.82rem;">
+                        Para liberar <strong>Frete FOB</strong> com Score abaixo de B, é obrigatório possuir um <strong>Pedido de Aprovação de Valores</strong> aprovado pelo Gestor Comercial na proposta (ou remover o Frete FOB antes de enviar o contrato).
+                    </p>
+                </div>
+            `
+        });
+        return false;
+    }
 
     if (ehObraComRestricaoProdutoOuFob && notaDeCParaBaixo) {
         if (!ehPixAntecipado) {
@@ -52740,7 +52967,9 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         descontoTotalTipo: 'valor', // 'valor' | 'pct'
         descontoTotalValorStr: '0,00',
         descontoTotalPctStr: '',
-        itensDraft: {} // key `${tipo}_${idx}` -> { valorUnitStr }
+        itensDraft: {}, // key `${tipo}_${idx}` -> { valorUnitStr }
+        solicitaFreteFob: false,
+        freteFobAlvo: null
     };
 
     function normSemAcento(s) {
@@ -52862,7 +53091,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
     window._possuiSolicitacaoEstruturadaDrawerAtiva = function () {
         return Boolean(
             window._modoTelaComercial !== 'contrato' &&
-            (stateDrawerVal.solicitaCondicao || stateDrawerVal.solicitaDesconto)
+            (stateDrawerVal.solicitaCondicao || stateDrawerVal.solicitaDesconto || stateDrawerVal.solicitaFreteFob)
         );
     };
 
@@ -52910,10 +53139,12 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
 
         const btnEnviar = document.getElementById('prop-btn-enviar-comentario-contrato');
         if (btnEnviar) {
-            btnEnviar.innerHTML = (stateDrawerVal.solicitaCondicao || stateDrawerVal.solicitaDesconto)
+            btnEnviar.innerHTML = (stateDrawerVal.solicitaCondicao || stateDrawerVal.solicitaDesconto || stateDrawerVal.solicitaFreteFob)
                 ? '<i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> Enviar Solicitação ao Gestor'
                 : '<i class="ph ph-paper-plane-right" style="font-size:1rem;"></i> Enviar Comentário';
         }
+
+        const alvoFobAtual = stateDrawerVal.freteFobAlvo || (typeof window._montarAlvoSolicitacaoFreteFobAtual === 'function' ? window._montarAlvoSolicitacaoFreteFobAtual() : { resumo: 'Frete FOB' });
 
         wrap.innerHTML = `
             <div style="background:#f8fafc; border:1px solid #ddd6fe; border-radius:10px; padding:8px 10px; display:flex; flex-direction:column; gap:8px;">
@@ -52930,8 +53161,24 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                             style="height:27px; padding:0 10px; border-radius:999px; font-size:0.73rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; border:1.5px solid ${stateDrawerVal.solicitaDesconto ? '#16a34a' : '#cbd5e1'}; background:${stateDrawerVal.solicitaDesconto ? '#dcfce7' : '#ffffff'}; color:${stateDrawerVal.solicitaDesconto ? '#15803d' : '#475569'};">
                             <i class="ph ${stateDrawerVal.solicitaDesconto ? 'ph-check-circle-fill' : 'ph-tag'}"></i> Desconto / Valor Especial
                         </button>
+                        <button type="button" onclick="window._toggleOpcaoDrawerAprovValores('frete_fob')"
+                            style="height:27px; padding:0 10px; border-radius:999px; font-size:0.73rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; border:1.5px solid ${stateDrawerVal.solicitaFreteFob ? '#d97706' : '#cbd5e1'}; background:${stateDrawerVal.solicitaFreteFob ? '#fef3c7' : '#ffffff'}; color:${stateDrawerVal.solicitaFreteFob ? '#b45309' : '#475569'};">
+                            <i class="ph ${stateDrawerVal.solicitaFreteFob ? 'ph-check-circle-fill' : 'ph-truck'}"></i> Frete FOB
+                        </button>
                     </div>
                 </div>
+
+                ${stateDrawerVal.solicitaFreteFob ? `
+                    <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:8px 11px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:0.76rem; color:#92400e;">
+                        <div>
+                            <strong>🚚 Solicitação de Liberação de Frete FOB:</strong>
+                            <span>${escH(alvoFobAtual.resumo || 'Serviço de Mobilização / Desmobilização')}</span>
+                        </div>
+                        <span style="background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:800;">
+                            Aplicado automaticamente na proposta quando aprovado
+                        </span>
+                    </div>
+                ` : ''}
 
                 ${stateDrawerVal.solicitaCondicao ? `
                     <div style="background:#ffffff; border:1px solid #bae6fd; border-radius:8px; padding:8px 10px; display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
@@ -53102,8 +53349,18 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
     window._toggleOpcaoDrawerAprovValores = function (qual) {
         if (qual === 'condicao') stateDrawerVal.solicitaCondicao = !stateDrawerVal.solicitaCondicao;
         if (qual === 'desconto') stateDrawerVal.solicitaDesconto = !stateDrawerVal.solicitaDesconto;
+        if (qual === 'frete_fob') {
+            stateDrawerVal.solicitaFreteFob = !stateDrawerVal.solicitaFreteFob;
+            stateDrawerVal.freteFobAlvo = stateDrawerVal.solicitaFreteFob && typeof window._montarAlvoSolicitacaoFreteFobAtual === 'function'
+                ? window._montarAlvoSolicitacaoFreteFobAtual()
+                : null;
+        }
         window.renderizarPainelSolicitacaoValoresNoDrawer();
-        if ((qual === 'condicao' && stateDrawerVal.solicitaCondicao) || (qual === 'desconto' && stateDrawerVal.solicitaDesconto)) {
+        if (
+            (qual === 'condicao' && stateDrawerVal.solicitaCondicao) ||
+            (qual === 'desconto' && stateDrawerVal.solicitaDesconto) ||
+            (qual === 'frete_fob' && stateDrawerVal.solicitaFreteFob)
+        ) {
             _rolarDrawerParaBaseSolicitacao();
         }
     };
@@ -53200,7 +53457,10 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
     }
 
     window.abrirDrawerSolicitarAprovacaoValoresProposta = function (contexto = {}) {
-        if (contexto.tipo === 'condicao') {
+        if (contexto.tipo === 'frete_fob') {
+            stateDrawerVal.solicitaFreteFob = true;
+            stateDrawerVal.freteFobAlvo = contexto.freteFobAlvo || (typeof window._montarAlvoSolicitacaoFreteFobAtual === 'function' ? window._montarAlvoSolicitacaoFreteFobAtual() : null);
+        } else if (contexto.tipo === 'condicao') {
             stateDrawerVal.solicitaCondicao = true;
             if (contexto.condicaoSolicitada) {
                 const infoPix = typeof window.extrairDadosCondicaoPixFaturado === 'function'
@@ -53350,6 +53610,10 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                     desconto_total_tipo: stateDrawerVal.descontoTotalTipo,
                     desconto_total_solicitado_pct: descTotPctPayload,
                     desconto_total_solicitado_rs: descTotRsPayload,
+                    solicita_frete_fob: Boolean(stateDrawerVal.solicitaFreteFob),
+                    frete_fob_alvo: stateDrawerVal.solicitaFreteFob
+                        ? (stateDrawerVal.freteFobAlvo || (typeof window._montarAlvoSolicitacaoFreteFobAtual === 'function' ? window._montarAlvoSolicitacaoFreteFobAtual() : {}))
+                        : null,
                     comentario: texto,
                     anexos_json: anexosInseridos
                 })
@@ -53365,6 +53629,8 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
             stateDrawerVal.itensDraft = {};
             stateDrawerVal.descontoTotalValorStr = '0,00';
             stateDrawerVal.descontoTotalPctStr = '';
+            stateDrawerVal.solicitaFreteFob = false;
+            stateDrawerVal.freteFobAlvo = null;
 
             window.limparArquivosPendentesComentarioContrato('main');
             window.renderizarPainelSolicitacaoValoresNoDrawer();

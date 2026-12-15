@@ -2547,6 +2547,21 @@
             }
         }
 
+        let fobHtml = '';
+        if (Number(a.solicita_frete_fob) === 1) {
+            let resumoFobCard = '';
+            try {
+                const parsedAlvo = typeof a.frete_fob_alvo_json === 'string' ? JSON.parse(a.frete_fob_alvo_json || '{}') : (a.frete_fob_alvo_json || {});
+                if (parsedAlvo && parsedAlvo.resumo) resumoFobCard = String(parsedAlvo.resumo).trim();
+            } catch (_) {}
+            const jaLibFobCard = Number(a.frete_fob_aprovado) === 1 && (colNorm === 'Aprovado' || colNorm === 'Aguardando Comercial');
+            fobHtml = `
+                <div style="background:${jaLibFobCard ? '#dcfce7' : '#fffbeb'}; border:1px solid ${jaLibFobCard ? '#86efac' : '#fde68a'}; border-radius:6px; padding:4px 7px; font-size:0.7rem; color:${jaLibFobCard ? '#166534' : '#92400e'}; font-weight:800;">
+                    🚚 Frete FOB: <strong>${jaLibFobCard ? 'Liberado' : 'Solicitado'}</strong>${resumoFobCard ? ` <span style="font-weight:600;">(${esc(resumoFobCard)})</span>` : ''}
+                </div>
+            `;
+        }
+
         let slaHtml = '';
         if (colNorm === 'Solicitação') {
             const startMs = resolverSlaStartMs(a);
@@ -2616,6 +2631,7 @@
                 ` : ''}
 
                 ${condHtml}
+                ${fobHtml}
                 ${descHtml}
 
                 ${msgPreview ? `
@@ -4552,7 +4568,10 @@
 
             const condSolicOriginal = String(aprv.condicao_solicitada || aprv.condicao_aprovada || '').trim();
             const exigeScoreNaSolicitada = Boolean(Number(aprv.solicita_condicao_pagamento) === 1 && condSolicOriginal && condicaoExigeScoreABFront(condSolicOriginal));
-            const bloqAprovarDiretoPorScore = exigeScoreNaSolicitada && (!sc.cached || !scoreEhAB);
+            const temSolicFreteFobModal = Number(aprv.solicita_frete_fob) === 1;
+            let alvoFobModal = {};
+            try { alvoFobModal = typeof aprv.frete_fob_alvo_json === 'string' ? JSON.parse(aprv.frete_fob_alvo_json || '{}') : (aprv.frete_fob_alvo_json || {}); } catch (_) {}
+            const bloqAprovarDiretoPorScore = (exigeScoreNaSolicitada && (!sc.cached || !scoreEhAB)) || (temSolicFreteFobModal && !sc.cached);
 
             let bannerScoreRegraHtml = '';
             if (Number(aprv.solicita_condicao_pagamento) === 1 && condSolicOriginal) {
@@ -4572,10 +4591,16 @@
                     const corNotaBanner = (window._credithubCoresPorNota && window._credithubCoresPorNota[notaScore]) || CORES_SCORE_CREDITHUB[notaScore] || '#dc2626';
                     bannerScoreRegraHtml = `
                         <div style="background:#fef2f2; border:1.5px solid ${corNotaBanner}; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#991b1b;">
-                            <strong>🚫 Score CreditHub Nota ${esc(notaScore)} (exigido A ou B):</strong> Não é permitido aprovar condição faturada (<strong>${esc(condSolicOriginal)}</strong>). Se houver desconto solicitado junto, você pode usar <strong>Aprovar com Ajuste</strong> mantendo <strong>PIX 100% ANTECIPADO</strong> ou <strong>BOLETO ANTECIPADO</strong>.
+                            <strong>🚫 Score CreditHub Nota ${esc(notaScore)} (exigido A ou B):</strong> Não é permitido aprovar condição faturada (<strong>${esc(condSolicOriginal)}</strong>). Se houver desconto ou Frete FOB solicitado junto, você pode usar <strong>Aprovar com Ajuste</strong> mantendo <strong>PIX</strong> ou <strong>BOLETO ANTECIPADO</strong>.
                         </div>
                     `;
                 }
+            } else if (temSolicFreteFobModal && (!sc.cached || !notaScore)) {
+                bannerScoreRegraHtml = `
+                    <div style="background:#fff7ed; border:1.5px solid #fb923c; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#9a3412;">
+                        <strong>🛡️ Consulta de Score Obrigatória:</strong> Clique em <strong>Consultar Score</strong> ao lado antes de decidir sobre a liberação do <strong>Frete FOB</strong>.
+                    </div>
+                `;
             }
 
             const subtotalTab = Number(aprv.subtotal_tabela_proposta || aprv.prop_valor_total || 0);
@@ -4642,6 +4667,15 @@
                             }
                         }
                         payload.condicao_aprovada = condAj;
+                    }
+                    if (temSolicFreteFobModal) {
+                        const chkFobAj = document.getElementById('caprv-val-aj-fob');
+                        const aprovarFobAj = chkFobAj ? Boolean(chkFobAj.checked) : true;
+                        if (aprovarFobAj && !sc.cached) {
+                            Swal.fire('Consulte o Score Primeiro', 'Clique em Consultar Score acima antes de aprovar a liberação de Frete FOB.', 'warning');
+                            return;
+                        }
+                        payload.frete_fob_aprovado = aprovarFobAj;
                     }
                     if (Number(aprv.solicita_desconto) === 1) {
                         payload.escopo_desconto = aprv.escopo_desconto;
@@ -4795,6 +4829,20 @@
                             </div>
                         ` : ''}
 
+                        ${temSolicFreteFobModal ? `
+                            <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:9px 12px; font-size:0.82rem; color:#92400e; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                                <div>
+                                    <strong>🚚 Liberação de Frete FOB:</strong>
+                                    <span>${esc((alvoFobModal && alvoFobModal.resumo) || 'Solicitado pelo Comercial (Score abaixo de B)')}</span>
+                                </div>
+                                ${Number(aprv.frete_fob_aprovado) === 1 ? `
+                                    <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 9px; border-radius:999px; font-size:0.74rem; font-weight:800;">
+                                        Frete FOB Liberado
+                                    </span>
+                                ` : ''}
+                            </div>
+                        ` : ''}
+
                         ${Number(aprv.solicita_desconto) === 1 ? (
                             aprv.escopo_desconto === 'total' ? `
                                 <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:9px 12px; font-size:0.82rem; color:#14532d; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
@@ -4847,7 +4895,7 @@
                             `
                         ) : ''}
 
-                        ${(Number(aprv.solicita_condicao_pagamento) !== 1 && Number(aprv.solicita_desconto) !== 1) ? `
+                        ${(Number(aprv.solicita_condicao_pagamento) !== 1 && Number(aprv.solicita_desconto) !== 1 && !temSolicFreteFobModal) ? `
                             <div style="font-size:0.8rem; color:#475569; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:7px; padding:8px 11px;">
                                 Comentário / Solicitação geral enviada na proposta (veja o histórico de mensagens abaixo).
                             </div>
@@ -4870,6 +4918,13 @@
                                         ${(!opcoesCondLista.includes(condAjusteIni) && condAjusteIni) ? `<option value="${esc(condAjusteIni)}" selected>${esc(condAjusteIni)}</option>` : ''}
                                     </select>
                                 </div>
+                            ` : ''}
+
+                            ${temSolicFreteFobModal ? `
+                                <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.8rem; font-weight:800; color:#92400e; background:#fffbeb; border:1px solid #fcd34d; border-radius:7px; padding:7px 11px; cursor:pointer;">
+                                    <input type="checkbox" id="caprv-val-aj-fob" ${(aprv.frete_fob_aprovado === undefined || aprv.frete_fob_aprovado === null || Number(aprv.frete_fob_aprovado) === 1 || aprv.coluna === 'Solicitação') ? 'checked' : ''} style="width:16px; height:16px; margin:0;">
+                                    <span>🚚 Liberar Frete FOB nesta proposta (${esc((alvoFobModal && alvoFobModal.resumo) || 'Mobilização / Desmobilização')})</span>
+                                </label>
                             ` : ''}
 
                             ${Number(aprv.solicita_desconto) === 1 ? (

@@ -255,8 +255,16 @@
         }
     };
 
-    window.alternarFreteFobServicoProposta = function () {
-        const fob = !!document.getElementById('prop-serv-fob')?.checked;
+    window.alternarFreteFobServicoProposta = async function (pularValidacaoScore = false) {
+        const chkEl = document.getElementById('prop-serv-fob');
+        let fob = !!chkEl?.checked;
+        if (fob && !pularValidacaoScore && typeof window.validarELiberarFreteFobProposta === 'function') {
+            const okFob = await window.validarELiberarFreteFobProposta({ origem: 'rascunho_servico' });
+            if (!okFob) {
+                if (chkEl) chkEl.checked = false;
+                fob = false;
+            }
+        }
         const lbl = document.getElementById('prop-serv-valor-lbl');
         const obrig = window.tipoPropostaServicoObrigatorio();
         if (lbl) lbl.textContent = fob ? 'Valor (R$) — FOB' : (obrig ? 'Valor (R$) *' : 'Valor (R$)');
@@ -836,7 +844,7 @@
         }
     };
 
-    window.atualizarItemServicoProposta = function (idx, campo, valorNovo, reRender = true) {
+    window.atualizarItemServicoProposta = async function (idx, campo, valorNovo, reRender = true) {
         const item = (window._propServicosAdicionados || [])[idx];
         if (!item) return;
         item.quantidade = 1;
@@ -863,15 +871,31 @@
         } else if (campo === 'observacao') {
             item.observacao = String(valorNovo || '');
         } else if (campo === 'frete_fob') {
-            item.frete_fob = !!valorNovo;
+            const querFob = !!valorNovo;
+            if (querFob && !item.frete_fob && !item._fob_aprovado_valores && typeof window.validarELiberarFreteFobProposta === 'function') {
+                const okFobGrid = await window.validarELiberarFreteFobProposta({ origem: 'item_servico', idxServico: idx });
+                if (!okFobGrid) {
+                    item.frete_fob = false;
+                    if (reRender) window.renderizarServicosPropostaGrid();
+                    return;
+                }
+            }
+            item.frete_fob = querFob;
             if (item.frete_fob) {
+                if (!(Number(item.valor_base) > 0)) {
+                    item.valor_base = Number(item.valor ?? item.valor_unitario ?? item.valor_total ?? 0) || 0;
+                }
                 item.valor = 0;
                 item.valor_unitario = 0;
-                item.valor_base = 0;
                 item.valor_total = 0;
                 item.desconto_tipo = '';
                 item.desconto_pct = 0;
                 item.desconto_rs = 0;
+            } else {
+                const vbRest = Number(item.valor_base) > 0 ? Number(item.valor_base) : 0;
+                item.valor = vbRest;
+                item.valor_unitario = vbRest;
+                item.valor_total = vbRest;
             }
         }
         if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();

@@ -66,6 +66,9 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       desconto_total_aprovado_pct REAL DEFAULT 0,
       desconto_total_aprovado_rs REAL DEFAULT 0,
       valor_total_aprovado REAL DEFAULT 0,
+      solicita_frete_fob INTEGER DEFAULT 0,
+      frete_fob_aprovado INTEGER DEFAULT 0,
+      frete_fob_alvo_json TEXT DEFAULT '{}',
       ultimo_comentario TEXT DEFAULT '',
       resposta_gestor TEXT DEFAULT '',
       respondido_por TEXT DEFAULT '',
@@ -89,6 +92,9 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
     db.run('ALTER TABLE propostas ADD COLUMN aprovacao_valores_id INTEGER', () => {});
     db.run('ALTER TABLE propostas ADD COLUMN numero_aprovacao_valores TEXT', () => {});
     db.run('ALTER TABLE propostas ADD COLUMN aprov_valores_json TEXT', () => {});
+    db.run('ALTER TABLE comercial_aprovacoes_valores ADD COLUMN solicita_frete_fob INTEGER DEFAULT 0', () => {});
+    db.run('ALTER TABLE comercial_aprovacoes_valores ADD COLUMN frete_fob_aprovado INTEGER DEFAULT 0', () => {});
+    db.run('ALTER TABLE comercial_aprovacoes_valores ADD COLUMN frete_fob_alvo_json TEXT DEFAULT "{}"', () => {});
 
     // Migração automática de permissão: quem já tinha 'comercial-aprovacao' recebe 'comercial-aprovacao-logistica' sem perder acesso
     db.all("SELECT grupo_id, modulo, visualizar, alterar, incluir, excluir FROM permissoes_grupo WHERE pagina_id = 'comercial-aprovacao' AND visualizar = 1", [], (errP, rowsP) => {
@@ -399,7 +405,16 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
     return ins ? ins.lastID : null;
   }
 
-  // ── 3. Aplica automaticamente na Proposta os Valores/Descontos e/ou Condição aprovados pelo Gestor ──
+  function servicoPermiteFreteFobServer(nomeServico, codigoServico) {
+    const s = normStr(nomeServico || '');
+    const c = normStr(codigoServico || '');
+    const comb = `${s} ${c}`.trim();
+    if (/\b(des)?montag/.test(comb)) return false;
+    if (!/(des)?mobilizac/.test(comb)) return false;
+    return /z[cva]\s*$/i.test(s) || /z[cva]\s*$/i.test(c);
+  }
+
+  // ── 3. Aplica automaticamente na Proposta os Valores/Descontos, Condição e/ou Frete FOB aprovados pelo Gestor ──
   async function aplicarValoresECondicaoNaProposta({
     propRow,
     aprvRow,
@@ -409,6 +424,8 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
     descontoTotalTipo,
     descontoTotalPct,
     descontoTotalRs,
+    aprovarFreteFob,
+    freteFobAlvo,
     comAjuste,
     autorNome
   }) {
@@ -585,6 +602,67 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       }
     }
 
+    // Aplicar liberação de Frete FOB nos serviços elegíveis e/ou no tipo_frete
+    let novoServFreteFob = Number(propRow.servico_frete_fob || 0) ? 1 : 0;
+    let novoTipoFrete = String(propRow.tipo_frete || '').trim();
+    const alvoFobObj = (freteFobAlvo && typeof freteFobAlvo === 'object') ? freteFobAlvo : {};
+    if (aprovarFreteFob) {
+      const indicesAlvo = Array.isArray(alvoFobObj.servicos_indices)
+        ? alvoFobObj.servicos_indices.map(n => Number(n)).filter(n => Number.isInteger(n) && n >= 0)
+        : [];
+      let marcouAlgumServFob = false;
+      listaServs.forEach((s, idx) => {
+        if (!s || s._substituido_por_aditivo) return;
+        const nomeS = String(s.servico || s.descricao || s.nome || '').trim();
+        if (!servicoPermiteFreteFobServer(nomeS, s.codigo)) return;
+        if (indicesAlvo.length === 0 || indicesAlvo.includes(idx)) {
+          if (!(Number(s.valor_base) > 0)) {
+            s.valor_base = Number(s.valor ?? s.valor_unitario ?? s.valor_total ?? 0) || 0;
+          }
+          s.frete_fob = true;
+          s.cortesia = false;
+          s.valor = 0;
+          s.valor_unitario = 0;
+          s.valor_total = 0;
+          s.desconto_tipo = '';
+          s.desconto_pct = 0;
+          s.desconto_rs = 0;
+          s._fob_aprovado_valores = true;
+          marcouAlgumServFob = true;
+        }
+      });
+      if (!marcouAlgumServFob && alvoFobObj.servico_rascunho && alvoFobObj.servico_rascunho.nome) {
+        const sr = alvoFobObj.servico_rascunho;
+        if (servicoPermiteFreteFobServer(sr.nome, sr.codigo)) {
+          listaServs.push({
+            codigo: String(sr.codigo || '—'),
+            servico: String(sr.nome).trim(),
+            descricao: String(sr.nome).trim(),
+            observacao: String(sr.observacao || '').trim(),
+            quantidade: 1,
+            frete_fob: true,
+            cortesia: false,
+            valor_base: Number(sr.valor_base || 0) || 0,
+            tem_valor_tabela: Number(sr.valor_base || 0) > 0,
+            desconto_tipo: '',
+            desconto_pct: 0,
+            desconto_rs: 0,
+            valor: 0,
+            valor_unitario: 0,
+            valor_total: 0,
+            _fob_aprovado_valores: true
+          });
+          marcouAlgumServFob = true;
+        }
+      }
+      if (marcouAlgumServFob || ehObra) {
+        novoServFreteFob = 1;
+      }
+      if (alvoFobObj.usar_tipo_frete || tipoUp.includes('VENDA') || normUp(novoTipoFrete) === 'FOB') {
+        novoTipoFrete = 'FOB';
+      }
+    }
+
     // Recalcular valor_total final exato da proposta
     let novoValorTotal = 0;
     listaProds.forEach(p => {
@@ -642,6 +720,9 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       }))
     ];
 
+    const prevMetaProp = parseJsonSafe(propRow.aprov_valores_json, {}) || {};
+    const freteFobLiberadoMeta = Boolean(aprovarFreteFob || prevMetaProp.frete_fob_aprovado);
+
     const aprovValoresMeta = {
       aprovacao_id: Number(aprvRow.id),
       numero_aprovacao: String(aprvRow.numero_aprovacao || aprvRow.id).padStart(2, '0'),
@@ -654,6 +735,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       desconto_total_aprovado_pct: Number(novoDescPctHeader || 0),
       desconto_total_aprovado_rs: Number(novoDescRsHeader || 0),
       valor_total_aprovado: novoValorTotal,
+      frete_fob_aprovado: freteFobLiberadoMeta,
       baseline_itens: baselineItens
     };
 
@@ -662,6 +744,8 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         condicao_pagamento = ?,
         itens = ?,
         itens_servicos = ?,
+        servico_frete_fob = ?,
+        tipo_frete = ?,
         desconto_percent = ?,
         desconto_reais = ?,
         valor_total = ?,
@@ -676,6 +760,8 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         condFinal,
         JSON.stringify(listaProds),
         JSON.stringify(listaServs),
+        novoServFreteFob,
+        novoTipoFrete,
         Number(novoDescPctHeader || 0),
         Number(novoDescRsHeader || 0),
         novoValorTotal,
@@ -693,6 +779,9 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
     const detalhesAudit = [];
     if (condicaoFinalAprovada && normUp(condicaoFinalAprovada) !== normUp(propRow.condicao_pagamento)) {
       detalhesAudit.push(`Condição: ${propRow.condicao_pagamento || '—'} → ${condFinal}`);
+    }
+    if (aprovarFreteFob) {
+      detalhesAudit.push('Frete FOB: Liberado pelo Gestor');
     }
     if (Number(propRow.valor_total || 0) !== novoValorTotal) {
       detalhesAudit.push(`Valor Total: R$ ${Number(propRow.valor_total || 0).toFixed(2)} → R$ ${novoValorTotal.toFixed(2)}`);
@@ -772,6 +861,11 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       valTotSolic = Math.max(0, Number((subtotalTab - economiaItens).toFixed(2)));
     }
 
+    const solicitaFreteFob = Boolean(payload.solicita_frete_fob);
+    const freteFobAlvoJson = solicitaFreteFob && payload.frete_fob_alvo && typeof payload.frete_fob_alvo === 'object'
+      ? JSON.stringify(payload.frete_fob_alvo)
+      : '{}';
+
     const textoCom = String(payload.comentario || '').trim();
 
     let existente = await dbGet(
@@ -786,7 +880,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         usuario: ctx.nome_colaborador || atendInfo.nome,
         de_coluna: '—',
         para_coluna: 'Solicitação',
-        acao: (solicitaCond || solicitaDesc) ? 'Solicitação de Aprovação de Valores / Condição' : 'Comentário na Proposta',
+        acao: (solicitaCond || solicitaDesc || solicitaFreteFob) ? 'Solicitação de Aprovação de Valores / Condição / Frete FOB' : 'Comentário na Proposta',
         detalhe: textoCom || 'Solicitação aberta pelo Comercial'
       }];
 
@@ -798,15 +892,17 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
           solicita_condicao_pagamento, condicao_atual, condicao_solicitada, condicao_aprovada,
           solicita_desconto, escopo_desconto, itens_solicitados_json,
           subtotal_tabela_proposta, desconto_total_tipo, desconto_total_solicitado_pct, desconto_total_solicitado_rs, valor_total_solicitado,
+          solicita_frete_fob, frete_fob_aprovado, frete_fob_alvo_json,
           ultimo_comentario, criado_por, criado_por_usuario_id, criado_por_colaborador_id, criado_por_foto_url,
           historico_json, sla_inicio_em, sla_inicio_ms, criado_em, atualizado_em
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Solicitação', 'aguardando_gestor', 0, '', 0, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Solicitação', 'aguardando_gestor', 0, '', 0, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           novoNum, pid, codProp, origemTela, String(propRow.tipo || '').trim().toUpperCase(),
           cliInfo.nome, cliInfo.cpf_cnpj, cliInfo.grupo, String(propRow.contato_nome || '').trim().toUpperCase(),
           solicitaCond ? 1 : 0, condAtual, condSolic,
           solicitaDesc ? 1 : 0, escopoDesc, JSON.stringify(itensSolic),
           subtotalTab, descTotTipo, descTotPct, descTotRs, valTotSolic,
+          solicitaFreteFob ? 1 : 0, freteFobAlvoJson,
           textoCom, atendInfo.nome, atendInfo.usuario_id, atendInfo.colaborador_id, atendInfo.foto_url,
           JSON.stringify(histIni), agora, agoraMs, agora, agora
         ]
@@ -828,7 +924,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       usuario: ctx.nome_colaborador || atendInfo.nome,
       de_coluna: colAnt,
       para_coluna: 'Solicitação',
-      acao: (solicitaCond || solicitaDesc) ? 'Nova Solicitação / Atualização Comercial' : 'Novo Comentário do Comercial',
+      acao: (solicitaCond || solicitaDesc || solicitaFreteFob) ? 'Nova Solicitação / Atualização Comercial' : 'Novo Comentário do Comercial',
       detalhe: textoCom || 'Solicitação reenviada ao Gestor Comercial'
     });
 
@@ -842,6 +938,8 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
     const descPctUpd = solicitaDesc ? descTotPct : (Number(existente.desconto_total_solicitado_pct) || 0);
     const descRsUpd = solicitaDesc ? descTotRs : (Number(existente.desconto_total_solicitado_rs) || 0);
     const valSolicUpd = solicitaDesc ? valTotSolic : (Number(existente.valor_total_solicitado) || subtotalTab);
+    const manterSolicFob = solicitaFreteFob ? 1 : Number(existente.solicita_frete_fob || 0);
+    const alvoFobUpd = solicitaFreteFob ? freteFobAlvoJson : (existente.frete_fob_alvo_json || '{}');
 
     await dbRun(
       `UPDATE comercial_aprovacoes_valores SET
@@ -862,6 +960,8 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         desconto_total_solicitado_pct = ?,
         desconto_total_solicitado_rs = ?,
         valor_total_solicitado = ?,
+        solicita_frete_fob = ?,
+        frete_fob_alvo_json = ?,
         ultimo_comentario = ?,
         criado_por = ?,
         criado_por_usuario_id = ?,
@@ -886,6 +986,8 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         descPctUpd,
         descRsUpd,
         valSolicUpd,
+        manterSolicFob,
+        alvoFobUpd,
         textoCom || existente.ultimo_comentario || '',
         atendInfo.nome,
         atendInfo.usuario_id,
@@ -1340,13 +1442,20 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       const textoLivre = String(b.comentario || '').trim();
       const solicitaCond = Boolean(b.solicita_condicao_pagamento && String(b.condicao_solicitada || '').trim());
       const solicitaDesc = Boolean(b.solicita_desconto && (b.escopo_desconto === 'itens' || b.escopo_desconto === 'total'));
+      const solicitaFreteFob = Boolean(b.solicita_frete_fob);
 
-      if (!textoLivre && !solicitaCond && !solicitaDesc && !(Array.isArray(b.anexos_json) && b.anexos_json.length > 0)) {
+      if (!textoLivre && !solicitaCond && !solicitaDesc && !solicitaFreteFob && !(Array.isArray(b.anexos_json) && b.anexos_json.length > 0)) {
         return res.status(400).json({ error: 'Informe a solicitação ou digite um comentário antes de enviar.' });
       }
 
       // Monta resumo estruturado no histórico de Comentários da Proposta para rastreabilidade completa
       const linhasResumo = [];
+      if (solicitaFreteFob) {
+        const descAlvoFob = b.frete_fob_alvo && b.frete_fob_alvo.resumo
+          ? ` (${String(b.frete_fob_alvo.resumo).trim()})`
+          : '';
+        linhasResumo.push(`🚚 Liberação de Frete FOB solicitada${descAlvoFob}`);
+      }
       if (solicitaCond) {
         linhasResumo.push(`💳 Condição de Pagamento solicitada: ${propRow.condicao_pagamento || '—'} → ${String(b.condicao_solicitada).trim()}`);
       }
@@ -1504,9 +1613,14 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       const condicaoFinal = temTrocaCondicao
         ? String((comAjuste && b.condicao_aprovada ? b.condicao_aprovada : aprv.condicao_solicitada) || '').trim()
         : '';
+      const temSolicFreteFob = Number(aprv.solicita_frete_fob) === 1;
+      const freteFobFinalAprovado = comAjuste && b.frete_fob_aprovado !== undefined
+        ? Boolean(b.frete_fob_aprovado)
+        : temSolicFreteFob;
 
-      // ── VALIDAÇÃO OBRIGATÓRIA DE SCORE CREDITHUB (NOTA A ou B) PARA CONDIÇÕES PÓS-PAGAS / FATURADAS ──
-      if (condicaoFinal && condicaoExigeScoreABServer(condicaoFinal)) {
+      // ── VALIDAÇÃO OBRIGATÓRIA DE CONSULTA DE SCORE CREDITHUB (CPF / CNPJ) ──
+      const exigeValidacaoCondFaturada = Boolean(condicaoFinal && condicaoExigeScoreABServer(condicaoFinal));
+      if (exigeValidacaoCondFaturada || freteFobFinalAprovado) {
         const cliInfo = await resolverDadosClienteDaProposta(propRow);
         const docDigits = cliInfo.cpf_cnpj_digits || String(aprv.cliente_cpf_cnpj || '').replace(/\D/g, '');
         if (docDigits.length !== 11 && docDigits.length !== 14) {
@@ -1518,18 +1632,22 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         const scoreCache = await credithubUtil.obterConsultaCache90Dias(db, docDigits).catch(() => null);
         if (!scoreCache) {
           return res.status(400).json({
-            error: `Para aprovar a condição faturada "${condicaoFinal}", é obrigatório realizar primeiro a busca de Score CreditHub do cliente (clique no botão Consultar Score acima).`,
+            error: exigeValidacaoCondFaturada
+              ? `Para aprovar a condição faturada "${condicaoFinal}", é obrigatório realizar primeiro a busca de Score CreditHub do cliente (clique no botão Consultar Score acima).`
+              : 'Para aprovar a liberação de Frete FOB, é obrigatório realizar primeiro a consulta de Score do CPF/CNPJ do cliente (clique no botão Consultar Score acima).',
             codigo: 'SCORE_NAO_CONSULTADO',
             documento: docDigits
           });
         }
-        const notaUp = String(scoreCache.notaScore || '').trim().toUpperCase();
-        if (notaUp !== 'A' && notaUp !== 'B') {
-          return res.status(400).json({
-            error: `Não é permitido aprovar a condição faturada "${condicaoFinal}" porque o Score CreditHub deste cliente é Nota ${notaUp || '—'} (exigido Score A ou B). Para Score C ou inferior, utilize apenas PIX Antecipado ou Boleto Antecipado.`,
-            codigo: 'SCORE_INSUFICIENTE',
-            notaScore: notaUp
-          });
+        if (exigeValidacaoCondFaturada) {
+          const notaUp = String(scoreCache.notaScore || '').trim().toUpperCase();
+          if (notaUp !== 'A' && notaUp !== 'B') {
+            return res.status(400).json({
+              error: `Não é permitido aprovar a condição faturada "${condicaoFinal}" porque o Score CreditHub deste cliente é Nota ${notaUp || '—'} (exigido Score A ou B). Para Score C ou inferior, utilize apenas PIX ou Boleto Antecipado.`,
+              codigo: 'SCORE_INSUFICIENTE',
+              notaScore: notaUp
+            });
+          }
         }
       }
 
@@ -1570,6 +1688,8 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         descontoTotalTipo: descTipoFinal,
         descontoTotalPct: descPctFinal,
         descontoTotalRs: descRsFinal,
+        aprovarFreteFob: freteFobFinalAprovado,
+        freteFobAlvo: parseJsonSafe(aprv.frete_fob_alvo_json, {}),
         comAjuste,
         autorNome
       });
@@ -1583,6 +1703,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
 
       const resumoMsgPartes = [];
       if (condicaoFinal) resumoMsgPartes.push(`Condição aprovada: ${condicaoFinal}`);
+      if (temSolicFreteFob) resumoMsgPartes.push(freteFobFinalAprovado ? 'Frete FOB: Liberado' : 'Frete FOB: Não liberado no ajuste');
       if (temDesc) resumoMsgPartes.push(`Novo Total da Proposta: R$ ${Number(resultadoProp.valor_total || 0).toFixed(2)}`);
       if (resultadoProp.voltou_em_elaboracao) resumoMsgPartes.push('Proposta retornada para Em Elaboração para reenvio ao cliente');
       if (observacaoGestor) resumoMsgPartes.push(`Obs: ${observacaoGestor}`);
@@ -1615,6 +1736,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
           desconto_total_aprovado_pct = ?,
           desconto_total_aprovado_rs = ?,
           valor_total_aprovado = ?,
+          frete_fob_aprovado = ?,
           resposta_gestor = ?,
           respondido_por = ?,
           respondido_em = ?,
@@ -1633,6 +1755,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
           descPctFinal,
           descRsFinal,
           resultadoProp.valor_total,
+          freteFobFinalAprovado ? 1 : 0,
           observacaoGestor || resumoFinalTxt,
           autorNome,
           agora,
