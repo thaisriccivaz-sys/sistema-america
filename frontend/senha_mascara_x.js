@@ -42,21 +42,35 @@
         }
     };
 
-    window.obterModoVisualizacaoThais = function () {
-        if (!window.ehContaRealThaisRicci()) return 'admin';
+    window.obterUsuarioSimuladoThais = function () {
+        if (!window.ehContaRealThaisRicci()) return null;
         try {
-            const m = String(localStorage.getItem('erp_modo_vis_thais') || 'admin').trim().toLowerCase();
-            if (m === 'usuario_operacional' || m === 'usuario_leitura') return m;
+            const raw = localStorage.getItem('erp_usuario_simulado_thais');
+            if (!raw) return null;
+            const obj = JSON.parse(raw);
+            if (obj && Number(obj.id) > 0 && String(obj.username || '').trim().toLowerCase() !== 'thais.ricci') {
+                return obj;
+            }
         } catch (_) {}
-        return 'admin';
+        return null;
     };
 
+    window.estaVisualizandoComoOutroUsuarioThais = function () {
+        return Boolean(window.ehContaRealThaisRicci() && window.obterUsuarioSimuladoThais());
+    };
+
+    window.obterModoVisualizacaoThais = function () {
+        if (!window.ehContaRealThaisRicci()) return 'admin';
+        return window.estaVisualizandoComoOutroUsuarioThais() ? 'usuario_especifico' : 'admin';
+    };
+
+    // Mantidos retornando false para que todas as permissões reais do usuário selecionado sejam respeitadas fielmente
     window.estaSimulandoUsuarioNormalThais = function () {
-        return window.ehContaRealThaisRicci() && window.obterModoVisualizacaoThais() !== 'admin';
+        return false;
     };
 
     window.estaSimulandoSomenteLeituraThais = function () {
-        return window.ehContaRealThaisRicci() && window.obterModoVisualizacaoThais() === 'usuario_leitura';
+        return false;
     };
 
     if (typeof window.fetch === 'function' && !window._fetchModoVisThaisInstalado) {
@@ -76,19 +90,21 @@
                     || urlStr.includes(window.location.origin + '/api/');
                 metodoUp = String((init && init.method) || (input && input.method) || 'GET').trim().toUpperCase();
 
-                if (ehApiInterna && window.estaSimulandoUsuarioNormalThais()) {
-                    const modoVis = window.obterModoVisualizacaoThais();
-                    const nextInit = Object.assign({}, init || {});
-                    if (typeof Headers !== 'undefined' && nextInit.headers instanceof Headers) {
-                        const hClone = new Headers(nextInit.headers);
-                        hClone.set('X-Modo-Visualizacao-Thais', modoVis);
-                        nextInit.headers = hClone;
-                    } else {
-                        nextInit.headers = Object.assign({}, nextInit.headers || {}, {
-                            'X-Modo-Visualizacao-Thais': modoVis
-                        });
+                if (ehApiInterna && !urlStr.includes('/api/auth/login') && window.estaVisualizandoComoOutroUsuarioThais()) {
+                    const uSim = window.obterUsuarioSimuladoThais();
+                    if (uSim && Number(uSim.id) > 0) {
+                        const nextInit = Object.assign({}, init || {});
+                        if (typeof Headers !== 'undefined' && nextInit.headers instanceof Headers) {
+                            const hClone = new Headers(nextInit.headers);
+                            hClone.set('X-Simular-Usuario-Id', String(uSim.id));
+                            nextInit.headers = hClone;
+                        } else {
+                            nextInit.headers = Object.assign({}, nextInit.headers || {}, {
+                                'X-Simular-Usuario-Id': String(uSim.id)
+                            });
+                        }
+                        finalInit = nextInit;
                     }
-                    finalInit = nextInit;
                 }
             } catch (_) {}
 
@@ -390,6 +406,9 @@
     }
 
     function ehUsuarioThaisRicci() {
+        if (typeof window.estaVisualizandoComoOutroUsuarioThais === 'function' && window.estaVisualizandoComoOutroUsuarioThais()) {
+            return false;
+        }
         if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
             return false;
         }

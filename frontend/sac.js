@@ -30,7 +30,7 @@
     tipo_teste:          { name: 'TIPO TESTE',             sla: (2/60), icon: '🧪' }
   };
 
-  const POPUP_CLOSERS = { some(fn) { const arr = (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) ? ['renata.comercial'] : ['Thais.Ricci', 'renata.comercial']; return arr.some(fn); } };
+  const POPUP_CLOSERS = { some(fn) { const arr = ((typeof window.estaVisualizandoComoOutroUsuarioThais === 'function' && window.estaVisualizandoComoOutroUsuarioThais()) || (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) ? ['renata.comercial'] : ['Thais.Ricci', 'renata.comercial']; return arr.some(fn); } };
   let _sacSlaNotificadosIds = [];
 
   let OCCURRENCES_BY_TYPE = {
@@ -3241,6 +3241,29 @@
       renderAll();
       showToast('Dados atualizados', 'success');
       if (btn) btn.innerHTML = '<i class="ph ph-arrows-clockwise"></i>';
+    },
+    async reavaliarBloqueiosUsuarioAtual() {
+      try {
+        _slaPendingShown.clear();
+        _followupShown.clear();
+        _aguardShown.clear();
+        const modalEl = document.getElementById('sac-modal-container');
+        if (modalEl) modalEl.style.display = 'none';
+        _selectedTicket = null;
+        const permsSac = window.activeUserPerms || {};
+        if (!window.isTopAdmin && !permsSac['sac'] && !permsSac['sac-atribuidos'] && !permsSac['sac-gestao']) {
+          return;
+        }
+        await loadTickets();
+        const sacView = document.getElementById('view-sac');
+        if (sacView && sacView.classList.contains('active')) {
+          renderAll();
+        }
+        checkFollowUpAlerts();
+        checkSLAOverdue();
+      } catch (e) {
+        console.warn('[SAC] Erro ao reavaliar bloqueios do usuário:', e.message);
+      }
     },
     async toggleConferido(id, checkboxEl = null) {
       const t = _tickets.find(x => x.id === id);

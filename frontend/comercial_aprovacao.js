@@ -264,6 +264,9 @@
     }
 
     function ehUsuarioThaisRicci() {
+        if (typeof window.estaVisualizandoComoOutroUsuarioThais === 'function' && window.estaVisualizandoComoOutroUsuarioThais()) {
+            return false;
+        }
         try {
             const candidatos = [];
             if (window.currentUser) {

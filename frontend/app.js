@@ -47,6 +47,41 @@ window._obterPayloadJwtRealThais = function () {
     return null;
 };
 
+window._listaUsuariosSimulacaoThaisCache = [];
+
+window._garantirRealUserSalvoThais = function (baseUserOpcional = null) {
+    let realUser = null;
+    try {
+        realUser = JSON.parse(localStorage.getItem('erp_real_user_thais') || 'null');
+    } catch (_) {}
+
+    const candBase = baseUserOpcional || currentUser || window.currentUser;
+    const candEhThaisReal = candBase
+        && !candBase._impersonated_by_thais
+        && String(candBase.username || '').trim().toLowerCase() === 'thais.ricci';
+
+    if (candEhThaisReal) {
+        realUser = Object.assign({}, candBase);
+        delete realUser._impersonated_by_thais;
+        delete realUser._simulando_usuario_normal;
+        delete realUser._modo_visualizacao_teste;
+        localStorage.setItem('erp_real_user_thais', JSON.stringify(realUser));
+    } else if (!realUser || String(realUser.username || '').trim().toLowerCase() !== 'thais.ricci') {
+        const jwtPay = window._obterPayloadJwtRealThais() || {};
+        realUser = {
+            id: jwtPay.id || 1,
+            username: jwtPay.username || 'Thais.Ricci',
+            nome: 'Thais Ricci Vaz',
+            role: jwtPay.role || 'Diretoria',
+            grupo_permissao_id: jwtPay.grupo_permissao_id || 19,
+            departamento: jwtPay.departamento || 'Diretoria',
+            grupo_nome: jwtPay.grupo_nome || 'Diretoria'
+        };
+        localStorage.setItem('erp_real_user_thais', JSON.stringify(realUser));
+    }
+    return realUser;
+};
+
 window.sincronizarUsuarioConformeModoVisThais = function (baseUserOpcional = null) {
     const ehRealThais = typeof window.ehContaRealThaisRicci === 'function' && window.ehContaRealThaisRicci();
     if (!ehRealThais) {
@@ -55,55 +90,205 @@ window.sincronizarUsuarioConformeModoVisThais = function (baseUserOpcional = nul
         return currentUser;
     }
 
-    let realUser = null;
-    try {
-        realUser = JSON.parse(localStorage.getItem('erp_real_user_thais') || 'null');
-    } catch (_) {}
+    const realUser = window._garantirRealUserSalvoThais(baseUserOpcional);
+    const uSim = typeof window.obterUsuarioSimuladoThais === 'function' ? window.obterUsuarioSimuladoThais() : null;
 
-    const candBase = baseUserOpcional || currentUser || window.currentUser;
-    if (candBase && (candBase.role === 'Diretoria' || candBase.role === 'Administrador')) {
-        realUser = Object.assign({}, candBase);
-        localStorage.setItem('erp_real_user_thais', JSON.stringify(realUser));
-    } else if (!realUser) {
-        const jwtPay = window._obterPayloadJwtRealThais() || {};
-        realUser = Object.assign({}, candBase || {}, {
-            id: (candBase && candBase.id) || jwtPay.id || 1,
-            username: (candBase && candBase.username) || jwtPay.username || 'Thais.Ricci',
-            role: jwtPay.role || 'Diretoria',
-            grupo_permissao_id: jwtPay.grupo_permissao_id || (candBase && candBase.grupo_permissao_id) || 19,
-            departamento: jwtPay.departamento || 'Diretoria',
-            grupo_nome: jwtPay.grupo_nome || 'Diretoria'
-        });
-        localStorage.setItem('erp_real_user_thais', JSON.stringify(realUser));
-    }
-
-    const modo = typeof window.obterModoVisualizacaoThais === 'function' ? window.obterModoVisualizacaoThais() : 'admin';
-    if (modo === 'usuario_operacional' || modo === 'usuario_leitura') {
-        const soLeitura = (modo === 'usuario_leitura');
-        currentUser = Object.assign({}, realUser, {
-            role: 'Colaborador',
-            nivel_acesso: 'comum',
-            departamento: 'Comercial',
-            grupo_nome: soLeitura ? 'Somente Leitura' : 'Operacional',
-            _simulando_usuario_normal: true,
-            _modo_visualizacao_teste: modo
-        });
+    if (uSim && Number(uSim.id) > 0) {
+        // Se baseUserOpcional veio fresco de /api/auth/me para o mesmo usuário simulado, atualiza atributos do grupo/permissão
+        let mergedSim = Object.assign({}, uSim);
+        if (baseUserOpcional && Number(baseUserOpcional.id) === Number(uSim.id)) {
+            mergedSim = Object.assign({}, uSim, baseUserOpcional, {
+                nome_colaborador: uSim.nome_colaborador || baseUserOpcional.nome || uSim.nome,
+                foto_url: uSim.foto_url || ''
+            });
+            localStorage.setItem('erp_usuario_simulado_thais', JSON.stringify(mergedSim));
+        }
+        currentUser = {
+            id: mergedSim.id,
+            username: mergedSim.username,
+            nome: mergedSim.nome_colaborador || mergedSim.nome || mergedSim.username,
+            email: mergedSim.email || '',
+            role: mergedSim.role || 'Colaborador',
+            departamento: mergedSim.departamento || '',
+            grupo_permissao_id: mergedSim.grupo_permissao_id || null,
+            grupo_nome: mergedSim.grupo_nome || '',
+            page_bookmarks: mergedSim.page_bookmarks || '[]',
+            estoque_enderecos_permitidos: mergedSim.estoque_enderecos_permitidos || '',
+            _impersonated_by_thais: true
+        };
     } else {
         currentUser = Object.assign({}, realUser);
+        delete currentUser._impersonated_by_thais;
         delete currentUser._simulando_usuario_normal;
         delete currentUser._modo_visualizacao_teste;
     }
+
     window.currentUser = currentUser;
     localStorage.setItem('erp_user', JSON.stringify(currentUser));
     window.atualizarUiModoVisualizacaoThais();
     return currentUser;
 };
 
+window._normBuscaSimulacaoThais = function (s) {
+    return String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+};
+
+window._escHtmlSimulacaoThais = function (s) {
+    return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+};
+
+window._truncar15SimulacaoThais = function (nome) {
+    const limpo = String(nome || '').trim();
+    if (!limpo) return '';
+    return limpo.length > 15 ? limpo.slice(0, 15) : limpo;
+};
+
+window.carregarListaUsuariosSimulacaoThais = async function (forcar = false) {
+    if (typeof window.ehContaRealThaisRicci !== 'function' || !window.ehContaRealThaisRicci()) return [];
+    if (!forcar && Array.isArray(window._listaUsuariosSimulacaoThaisCache) && window._listaUsuariosSimulacaoThaisCache.length > 0) {
+        return window._listaUsuariosSimulacaoThaisCache;
+    }
+    const tk = currentToken || window.currentToken || localStorage.getItem('erp_token') || '';
+    if (!tk) return [];
+    try {
+        const res = await fetch(`${API_URL}/admin/usuarios-simulacao`, {
+            headers: { Authorization: `Bearer ${tk}` },
+            cache: 'no-store'
+        });
+        if (!res.ok) return window._listaUsuariosSimulacaoThaisCache || [];
+        const data = await res.json();
+        if (data && Array.isArray(data.usuarios)) {
+            window._listaUsuariosSimulacaoThaisCache = data.usuarios;
+        }
+    } catch (e) {
+        console.warn('[Simulação Usuário] Falha ao carregar lista:', e.message);
+    }
+    return window._listaUsuariosSimulacaoThaisCache || [];
+};
+
+window.renderizarListaDropdownUsuariosSimulacaoThais = function (termoBusca = '') {
+    const box = document.getElementById('lista-usuarios-sim-thais');
+    if (!box) return;
+    const esc = window._escHtmlSimulacaoThais;
+    const q = window._normBuscaSimulacaoThais(termoBusca);
+    const lista = Array.isArray(window._listaUsuariosSimulacaoThaisCache) ? window._listaUsuariosSimulacaoThaisCache : [];
+    const uSimAtual = typeof window.obterUsuarioSimuladoThais === 'function' ? window.obterUsuarioSimuladoThais() : null;
+
+    const filtrados = lista.filter(u => {
+        if (!q) return true;
+        const alvo = window._normBuscaSimulacaoThais(`${u.nome_colaborador || ''} ${u.nome || ''} ${u.username || ''} ${u.departamento || ''} ${u.grupo_nome || ''} ${u.cargo || ''}`);
+        return alvo.includes(q);
+    });
+
+    let html = '';
+    if (uSimAtual) {
+        html += `
+            <div onclick="window.selecionarUsuarioSimulacaoThais('admin')"
+                onmouseover="this.style.background='#fef3c7'" onmouseout="this.style.background='#fffbeb'"
+                style="padding:9px 12px; margin:2px 6px 6px; border-radius:8px; background:#fffbeb; border:1px solid #fcd34d; cursor:pointer; display:flex; align-items:center; gap:9px; font-size:0.79rem; font-weight:800; color:#92400e;">
+                <span style="width:28px; height:28px; border-radius:50%; background:#1e293b; color:#fbbf24; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+                    <i class="ph ph-crown" style="font-size:0.95rem;"></i>
+                </span>
+                <div style="flex:1; min-width:0;">
+                    <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Voltar para Administrador</div>
+                    <div style="font-size:0.69rem; font-weight:600; color:#b45309;">Restaurar sua visão completa (Thais Ricci)</div>
+                </div>
+            </div>
+        `;
+    }
+
+    if (filtrados.length === 0) {
+        html += `<div style="padding:16px 12px; text-align:center; color:#64748b; font-size:0.8rem;">Nenhum usuário encontrado.</div>`;
+        box.innerHTML = html;
+        return;
+    }
+
+    html += filtrados.map(u => {
+        const ativo = Boolean(uSimAtual && Number(uSimAtual.id) === Number(u.id));
+        const nomeCompleto = String(u.nome_colaborador || u.nome || u.username || '').trim();
+        const inicial = (nomeCompleto.charAt(0) || 'U').toUpperCase();
+        const subInfo = [u.departamento, u.grupo_nome].filter(Boolean).join(' · ') || u.username || '';
+        const avatarHtml = u.foto_url
+            ? `<img src="${esc(u.foto_url)}" alt="" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" style="width:30px; height:30px; border-radius:50%; object-fit:cover; flex-shrink:0; border:1.5px solid ${ativo ? '#d97706' : '#e2e8f0'};"><span style="display:none; width:30px; height:30px; border-radius:50%; background:#e2e8f0; color:#334155; font-size:0.78rem; font-weight:800; align-items:center; justify-content:center; flex-shrink:0;">${esc(inicial)}</span>`
+            : `<span style="display:inline-flex; width:30px; height:30px; border-radius:50%; background:#e2e8f0; color:#334155; font-size:0.78rem; font-weight:800; align-items:center; justify-content:center; flex-shrink:0;">${esc(inicial)}</span>`;
+        return `
+            <div onclick="window.selecionarUsuarioSimulacaoThais(${Number(u.id)})"
+                onmouseover="if(!${ativo}) this.style.background='#f8fafc'" onmouseout="if(!${ativo}) this.style.background='transparent'"
+                style="padding:7px 12px; cursor:pointer; display:flex; align-items:center; gap:9px; background:${ativo ? '#fff7ed' : 'transparent'}; border-left:3px solid ${ativo ? '#d97706' : 'transparent'}; transition:background 0.12s;">
+                ${avatarHtml}
+                <div style="flex:1; min-width:0;">
+                    <div title="${esc(nomeCompleto)}" style="font-size:0.8rem; font-weight:${ativo ? '800' : '600'}; color:${ativo ? '#9a3412' : '#0f172a'}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform:none;">
+                        ${esc(nomeCompleto)}
+                    </div>
+                    <div title="${esc(subInfo)}" style="font-size:0.7rem; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform:none;">
+                        ${esc(subInfo)}
+                    </div>
+                </div>
+                ${ativo ? '<i class="ph-fill ph-check-circle" style="color:#d97706; font-size:1rem; flex-shrink:0;"></i>' : ''}
+            </div>
+        `;
+    }).join('');
+
+    box.innerHTML = html;
+};
+
+window.filtrarListaUsuariosSimulacaoThais = function (valor) {
+    window.renderizarListaDropdownUsuariosSimulacaoThais(valor || '');
+};
+
+window.fecharDropdownUsuariosSimulacaoThais = function () {
+    const drop = document.getElementById('drop-usuarios-sim-thais');
+    if (drop) drop.style.display = 'none';
+};
+
+window.toggleDropdownUsuariosSimulacaoThais = async function (ev) {
+    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    const drop = document.getElementById('drop-usuarios-sim-thais');
+    if (!drop) return;
+    const aberto = drop.style.display !== 'none' && drop.style.display !== '';
+    if (aberto) {
+        drop.style.display = 'none';
+        return;
+    }
+    drop.style.display = 'block';
+    const inp = document.getElementById('inp-busca-usuario-sim-thais');
+    if (inp) {
+        inp.value = '';
+        setTimeout(() => { try { inp.focus(); } catch (_) {} }, 20);
+    }
+    await window.carregarListaUsuariosSimulacaoThais(true);
+    window.renderizarListaDropdownUsuariosSimulacaoThais(inp ? inp.value : '');
+};
+
+// Fechar automaticamente o seletor de usuário ao clicar fora ou focar em outro campo (fase de captura = true)
+if (!window._listenerOutsideDropSimulacaoThaisInstalado) {
+    window._listenerOutsideDropSimulacaoThaisInstalado = true;
+    const _fecharSeForaSimThais = function (e) {
+        const wrap = document.getElementById('wrap-select-usuario-sim-thais');
+        const drop = document.getElementById('drop-usuarios-sim-thais');
+        if (!drop || drop.style.display === 'none') return;
+        if (!wrap || !wrap.contains(e.target)) {
+            drop.style.display = 'none';
+        }
+    };
+    document.addEventListener('mousedown', _fecharSeForaSimThais, true);
+    document.addEventListener('focusin', _fecharSeForaSimThais, true);
+}
+
 window.atualizarUiModoVisualizacaoThais = function () {
     const wrap = document.getElementById('topbar-modo-vis-thais-wrap');
     const btnAdm = document.getElementById('btn-modo-vis-thais-admin');
     const btnUsr = document.getElementById('btn-modo-vis-thais-user');
-    const selSub = document.getElementById('sel-submodo-vis-thais');
+    const lblUsr = document.getElementById('lbl-modo-vis-thais-user');
+    const icoUsr = document.getElementById('ico-modo-vis-thais-user');
     const ehRealThais = typeof window.ehContaRealThaisRicci === 'function' && window.ehContaRealThaisRicci();
     if (!wrap) return;
     if (!ehRealThais) {
@@ -113,79 +298,254 @@ window.atualizarUiModoVisualizacaoThais = function () {
         return;
     }
     wrap.style.display = 'inline-flex';
-    const modo = typeof window.obterModoVisualizacaoThais === 'function' ? window.obterModoVisualizacaoThais() : 'admin';
-    const ehNormal = (modo !== 'admin');
-    wrap.style.background = ehNormal ? '#fffbeb' : '#f1f5f9';
-    wrap.style.borderColor = ehNormal ? '#f59e0b' : '#cbd5e1';
+    const uSim = typeof window.obterUsuarioSimuladoThais === 'function' ? window.obterUsuarioSimuladoThais() : null;
+    const estaSimulando = Boolean(uSim && Number(uSim.id) > 0);
+    const esc = window._escHtmlSimulacaoThais;
+
+    wrap.style.background = estaSimulando ? '#fffbeb' : '#f1f5f9';
+    wrap.style.borderColor = estaSimulando ? '#f59e0b' : '#cbd5e1';
 
     if (btnAdm) {
-        btnAdm.style.background = !ehNormal ? '#1e293b' : 'transparent';
-        btnAdm.style.color = !ehNormal ? '#fbbf24' : '#64748b';
-        btnAdm.style.boxShadow = !ehNormal ? '0 1px 4px rgba(15,23,42,0.25)' : 'none';
+        btnAdm.style.background = !estaSimulando ? '#1e293b' : 'transparent';
+        btnAdm.style.color = !estaSimulando ? '#fbbf24' : '#64748b';
+        btnAdm.style.boxShadow = !estaSimulando ? '0 1px 4px rgba(15,23,42,0.25)' : 'none';
     }
     if (btnUsr) {
-        btnUsr.style.background = ehNormal ? '#d97706' : 'transparent';
-        btnUsr.style.color = ehNormal ? '#ffffff' : '#64748b';
-        btnUsr.style.boxShadow = ehNormal ? '0 1px 4px rgba(217,119,6,0.3)' : 'none';
-    }
-    if (selSub) {
-        selSub.style.display = ehNormal ? 'inline-block' : 'none';
-        if (ehNormal) selSub.value = modo;
+        btnUsr.style.background = estaSimulando ? '#d97706' : 'transparent';
+        btnUsr.style.color = estaSimulando ? '#ffffff' : '#64748b';
+        btnUsr.style.boxShadow = estaSimulando ? '0 1px 4px rgba(217,119,6,0.3)' : 'none';
+        if (estaSimulando) {
+            const nomeCompleto = String(uSim.nome_colaborador || uSim.nome || uSim.username || '').trim();
+            const nome15 = window._truncar15SimulacaoThais(nomeCompleto);
+            btnUsr.title = `Visualizando exatamente como: ${nomeCompleto}${uSim.departamento ? ' (' + uSim.departamento + ')' : ''} — clique para trocar de usuário`;
+            if (lblUsr) lblUsr.textContent = nome15;
+            if (icoUsr) icoUsr.className = 'ph-fill ph-eye';
+        } else {
+            btnUsr.title = 'Selecionar um usuário para ver exatamente a visualização dele no sistema';
+            if (lblUsr) lblUsr.textContent = 'Visualizar como...';
+            if (icoUsr) icoUsr.className = 'ph ph-eye';
+        }
     }
 
     let fl = document.getElementById('badge-flutuante-voltar-admin-thais');
-    if (ehNormal) {
+    if (estaSimulando) {
         if (!fl) {
             fl = document.createElement('div');
             fl.id = 'badge-flutuante-voltar-admin-thais';
-            fl.style.cssText = 'position:fixed; bottom:38px; right:16px; z-index:2147483645; background:#fffbeb; color:#92400e; border:1.5px solid #f59e0b; border-radius:999px; padding:5px 12px; font-size:0.74rem; font-weight:800; box-shadow:0 6px 18px rgba(0,0,0,0.22); display:inline-flex; align-items:center; gap:8px; font-family:Inter,sans-serif;';
             document.body.appendChild(fl);
         }
-        const rotSub = modo === 'usuario_leitura' ? 'Só Visualização' : 'Operacional';
+        // z-index máximo (2147483647) e pointer-events:auto garantem que o botão fique SEMPRE clicável acima de qualquer popup de bloqueio
+        fl.style.cssText = 'position:fixed; bottom:38px; right:16px; z-index:2147483647 !important; pointer-events:auto !important; background:#fffbeb; color:#92400e; border:2px solid #f59e0b; border-radius:999px; padding:5px 8px 5px 12px; font-size:0.75rem; font-weight:800; box-shadow:0 8px 24px rgba(0,0,0,0.32); display:inline-flex; align-items:center; gap:8px; font-family:Inter,sans-serif;';
+        const nomeCompleto = String(uSim.nome_colaborador || uSim.nome || uSim.username || '').trim();
+        const nome15 = window._truncar15SimulacaoThais(nomeCompleto);
+        const deptoTxt = uSim.departamento ? ` · ${uSim.departamento}` : '';
         fl.innerHTML = `
-            <span><i class="ph ph-user"></i> Modo Teste: Usuário Normal (${rotSub})</span>
-            <button type="button" onclick="window.definirModoVisualizacaoThais('admin')"
-                style="background:#1e293b; color:#fbbf24; border:none; border-radius:999px; padding:3px 10px; font-size:0.72rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px; text-transform:none;">
+            <span title="${esc(nomeCompleto + deptoTxt)}" style="display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                <i class="ph-fill ph-eye" style="color:#d97706; font-size:0.95rem;"></i>
+                <span>Visão: <strong>${esc(nome15)}</strong>${esc(deptoTxt)}</span>
+            </span>
+            <button type="button" id="btn-flutuante-voltar-admin-thais"
+                style="background:#1e293b; color:#fbbf24; border:none; border-radius:999px; padding:4px 11px; font-size:0.73rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px; text-transform:none; pointer-events:auto;">
                 <i class="ph ph-crown"></i> Voltar p/ Admin
             </button>
         `;
+        const btnVoltar = fl.querySelector('#btn-flutuante-voltar-admin-thais');
+        if (btnVoltar) {
+            btnVoltar.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                window.selecionarUsuarioSimulacaoThais('admin');
+            });
+        }
     } else if (fl) {
         fl.remove();
     }
 };
 
-window.definirModoVisualizacaoThais = async function (novoModo) {
-    if (typeof window.ehContaRealThaisRicci !== 'function' || !window.ehContaRealThaisRicci()) return;
-    let modoFinal = String(novoModo || 'admin').trim().toLowerCase();
-    if (!['admin', 'usuario_operacional', 'usuario_leitura'].includes(modoFinal)) {
-        modoFinal = 'admin';
+window.usuarioAtualTemAcessoATela = function (target) {
+    if (!target || target === 'login') return true;
+    const isRealThaisAdmin = Boolean(
+        window.isTopAdmin
+        && currentUser
+        && !currentUser._impersonated_by_thais
+        && String(currentUser.username || '').trim().toLowerCase() === 'thais.ricci'
+    );
+    if (target === 'gestao-sorteio') return isRealThaisAdmin;
+    if (window.isTopAdmin) return true;
+
+    const perms = window.activeUserPerms || {};
+    if (target === 'feedback-gestor' || target === 'experiencia-gestor') {
+        const isMgr = Array.isArray(window._myManagedDeptsGlob) && window._myManagedDeptsGlob.length > 0;
+        return Boolean(isMgr || perms[target]);
     }
-    const modoAnterior = window.obterModoVisualizacaoThais();
-    if (modoAnterior === modoFinal) {
+    if (target === 'form-usuario') return Boolean(perms['usuarios-permissoes']);
+    if (target === 'form-colaborador' || target.startsWith('colab-') || target.startsWith('pront-')) {
+        return Boolean(perms['colaboradores'] || perms['colaboradores-total'] || perms['colaboradores-parcial']);
+    }
+    if (perms[target] === true) return true;
+
+    const navEl = document.querySelector(`.nav-item[data-target="${target}"]`);
+    if (navEl) {
+        return navEl.style.display !== 'none';
+    }
+    return Boolean(perms[target]);
+};
+
+window.selecionarUsuarioSimulacaoThais = async function (alvo) {
+    if (typeof window.ehContaRealThaisRicci !== 'function' || !window.ehContaRealThaisRicci()) return;
+    window.fecharDropdownUsuariosSimulacaoThais();
+
+    const uSimAnterior = typeof window.obterUsuarioSimuladoThais === 'function' ? window.obterUsuarioSimuladoThais() : null;
+    const voltarAdmin = (alvo === 'admin' || !alvo);
+
+    if (voltarAdmin && !uSimAnterior) {
         window.atualizarUiModoVisualizacaoThais();
         return;
     }
-    localStorage.setItem('erp_modo_vis_thais', modoFinal);
+
+    let novoUsuarioSim = null;
+    if (!voltarAdmin) {
+        const idNum = typeof alvo === 'object' ? Number(alvo.id) : Number(alvo);
+        if (uSimAnterior && Number(uSimAnterior.id) === idNum) {
+            window.atualizarUiModoVisualizacaoThais();
+            return;
+        }
+        if (typeof alvo === 'object' && alvo.id) {
+            novoUsuarioSim = alvo;
+        } else {
+            const lista = await window.carregarListaUsuariosSimulacaoThais(false);
+            novoUsuarioSim = (lista || []).find(u => Number(u.id) === idNum) || null;
+        }
+        if (!novoUsuarioSim) {
+            showToast('Usuário selecionado não encontrado.', 'error');
+            return;
+        }
+    }
+
+    // Salva os favoritos reais da Thais antes de entrar na visão de outro usuário
+    if (!uSimAnterior && novoUsuarioSim) {
+        localStorage.setItem('erp_real_bookmarks_thais', JSON.stringify(window._pageBookmarks || []));
+    }
+
+    if (voltarAdmin) {
+        localStorage.removeItem('erp_usuario_simulado_thais');
+        localStorage.removeItem('erp_modo_vis_thais');
+        try {
+            const bksReais = JSON.parse(localStorage.getItem('erp_real_bookmarks_thais') || 'null');
+            if (Array.isArray(bksReais)) {
+                window._pageBookmarks = bksReais;
+                localStorage.setItem('pageBookmarks', JSON.stringify(bksReais));
+            }
+        } catch (_) {}
+    } else {
+        localStorage.setItem('erp_usuario_simulado_thais', JSON.stringify(novoUsuarioSim));
+        localStorage.removeItem('erp_modo_vis_thais');
+        try {
+            const bksUser = JSON.parse(novoUsuarioSim.page_bookmarks || '[]');
+            window._pageBookmarks = Array.isArray(bksUser) ? bksUser : [];
+        } catch (_) {
+            window._pageBookmarks = [];
+        }
+    }
+
+    // 1. Troca a identidade ativa da sessão (currentUser / erp_user)
     window.sincronizarUsuarioConformeModoVisThais();
 
-    // Limpar estados de popups/banners anteriores para refletir o novo modo imediatamente
+    // 2. Atualiza nome (máx. 15 caracteres) e foto na Topbar imediatamente
+    const nameEl = document.getElementById('logged-user-name');
+    if (nameEl && currentUser) {
+        const nmCompleto = String(currentUser.nome || currentUser.username || '').trim();
+        nameEl.textContent = window._truncar15SimulacaoThais(nmCompleto);
+        nameEl.title = nmCompleto;
+    }
+    const imgAvatar = document.getElementById('user-avatar-img');
+    const iconAvatar = document.getElementById('user-avatar-icon');
+    if (imgAvatar && iconAvatar) {
+        imgAvatar.style.display = 'none';
+        iconAvatar.style.display = '';
+    }
+    if (typeof window.carregarFotoUsuarioTopbar === 'function') {
+        window.carregarFotoUsuarioTopbar();
+    }
+
+    // 3. Limpa imediatamente todos os popups/banners/travas da visualização anterior
     const stackGestor = document.getElementById('stack-banners-gestor-comercial');
     if (stackGestor) stackGestor.remove();
     const modalFerias = document.getElementById('modal-retorno-ferias-escala');
     if (modalFerias) modalFerias.remove();
     const popupSenhasThais = document.getElementById('popup-senhas-exclusao-thais');
     if (popupSenhasThais) popupSenhasThais.remove();
+    const modalPendUnif = document.getElementById('modal-pendencias-unificadas-overlay');
+    if (modalPendUnif) modalPendUnif.remove();
+    const sacModal = document.getElementById('sac-modal-container');
+    if (sacModal) sacModal.style.display = 'none';
+
     if (window._bloqueioOsComercialState) {
+        window._bloqueioOsComercialState.resolucaoAtivaPropostaId = null;
         window._bloqueioOsComercialState.popupAbertoGestor = false;
         window._bloqueioOsComercialState.fechadoPeloGestorChaves = new Set();
+    }
+    if (typeof window._removerBarraModoResolucaoBloqueioOs === 'function') {
+        try { window._removerBarraModoResolucaoBloqueioOs(); } catch (_) {}
     }
     const modalBloqOs = document.getElementById('modal-bloqueio-os-100pct');
     if (modalBloqOs) modalBloqOs.style.display = 'none';
 
     window._contextoUsuarioComercial = null;
+
+    // 4. Carrega 100% fielmente as permissões, menus laterais, submenus e busca de telas do usuário selecionado
     if (typeof window.carregarPermissoesOnline === 'function') {
         await window.carregarPermissoesOnline();
     }
+    if (typeof window.renderBookmarks === 'function') {
+        try { window.renderBookmarks(); } catch (_) {}
+    }
+
+    // 5. Filtra abas abertas que o usuário selecionado não tem acesso e navega para uma tela permitida
+    try {
+        if (typeof appOpenTabs !== 'undefined' && Array.isArray(appOpenTabs)) {
+            const abasPermitidas = appOpenTabs.filter(t => {
+                if (t.isColabTab || t.isProntuarioTab) {
+                    return window.usuarioAtualTemAcessoATela('colaboradores');
+                }
+                return window.usuarioAtualTemAcessoATela(t.target);
+            });
+            appOpenTabs.length = 0;
+            abasPermitidas.forEach(t => appOpenTabs.push(t));
+
+            let abaAtiva = appOpenTabs.find(t => t.active) || appOpenTabs[appOpenTabs.length - 1] || null;
+            if (abaAtiva && typeof navigateToTab === 'function') {
+                appOpenTabs.forEach(t => { t.active = (t.tabId === abaAtiva.tabId); });
+                renderAppTabs();
+                navigateToTab(abaAtiva.tabId);
+            } else {
+                renderAppTabs();
+                let destinoInicial = 'dashboard';
+                if (!window.isTopAdmin) {
+                    if (window.usuarioAtualTemAcessoATela('dashboard')) {
+                        destinoInicial = 'dashboard';
+                    } else if (window.usuarioAtualTemAcessoATela('logistica-pipeline')) {
+                        destinoInicial = 'logistica-pipeline';
+                    } else if (window.usuarioAtualTemAcessoATela('logistica-rota-redonda')) {
+                        destinoInicial = 'logistica-rota-redonda';
+                    } else {
+                        const primeiroNavVisivel = Array.from(document.querySelectorAll('.nav-item[data-target]'))
+                            .find(el => el.style.display !== 'none' && el.getAttribute('data-target') && !el.getAttribute('data-target').includes('em-breve'));
+                        destinoInicial = primeiroNavVisivel ? primeiroNavVisivel.getAttribute('data-target') : '';
+                    }
+                }
+                if (destinoInicial) {
+                    navigateTo(destinoInicial);
+                } else {
+                    document.querySelectorAll('.content-view').forEach(el => el.classList.remove('active'));
+                }
+            }
+        }
+    } catch (eNav) {
+        console.warn('[Simulação Usuário] Erro ao ajustar abas:', eNav.message);
+    }
+
+    // 6. Dispara verificações fiéis de contexto, barra de pendências e popups de bloqueio do usuário selecionado
     if (typeof window.carregarContextoUsuarioComercial === 'function') {
         try { await window.carregarContextoUsuarioComercial(true); } catch (_) {}
     }
@@ -195,29 +555,28 @@ window.definirModoVisualizacaoThais = async function (novoModo) {
     if (typeof window.aplicarPermissaoDescontoPropostaDOM === 'function') {
         try { window.aplicarPermissaoDescontoPropostaDOM(); } catch (_) {}
     }
-    if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
-        try { window.verificarPendenciasBloqueioOsComercial(true); } catch (_) {}
-    }
     if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
         try { window.atualizarBarraPendenciasUnificada(true); } catch (_) {}
     }
+    if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
+        try { window.verificarPendenciasBloqueioOsComercial(true); } catch (_) {}
+    }
+    if (window.SAC && typeof window.SAC.reavaliarBloqueiosUsuarioAtual === 'function') {
+        try { window.SAC.reavaliarBloqueiosUsuarioAtual(); } catch (_) {}
+    }
 
-    // Re-renderizar a aba ativa para aplicar imediatamente travas/botões da tela aberta
-    try {
-        const activeTab = (typeof appOpenTabs !== 'undefined' && Array.isArray(appOpenTabs))
-            ? appOpenTabs.find(t => t.active)
-            : null;
-        if (activeTab && typeof navigateToTab === 'function') {
-            navigateToTab(activeTab.tabId);
-        }
-    } catch (_) {}
-
-    const msgToast = modoFinal === 'admin'
-        ? 'Visualização de Administrador ativada.'
-        : (modoFinal === 'usuario_leitura'
-            ? 'Visualização de Usuário Normal (Só Visualização) ativada.'
-            : 'Visualização de Usuário Normal (Operacional) ativada.');
+    const msgToast = voltarAdmin
+        ? 'Visualização de Administrador restaurada.'
+        : `Visualizando o sistema como: ${novoUsuarioSim.nome_colaborador || novoUsuarioSim.nome || novoUsuarioSim.username}`;
     showToast(msgToast, 'success');
+};
+
+// Compatibilidade com chamadas legadas
+window.definirModoVisualizacaoThais = async function (novoModo) {
+    if (novoModo === 'admin') {
+        return window.selecionarUsuarioSimulacaoThais('admin');
+    }
+    return window.toggleDropdownUsuariosSimulacaoThais();
 };
 
 // --- FUNÇÃO GLOBAL: GERAR FEEDBACK IA ---
@@ -624,6 +983,8 @@ if (btnLogout) {
         localStorage.removeItem('erp_login_time');
         localStorage.removeItem('erp_modo_vis_thais');
         localStorage.removeItem('erp_real_user_thais');
+        localStorage.removeItem('erp_usuario_simulado_thais');
+        localStorage.removeItem('erp_real_bookmarks_thais');
         window.location.reload();
     });
 }
@@ -699,6 +1060,8 @@ if (btnLogout) {
             localStorage.removeItem('erp_login_time');
             localStorage.removeItem('erp_modo_vis_thais');
             localStorage.removeItem('erp_real_user_thais');
+            localStorage.removeItem('erp_usuario_simulado_thais');
+            localStorage.removeItem('erp_real_bookmarks_thais');
             window.location.reload();
         });
     }
@@ -1324,7 +1687,11 @@ window.carregarPermissoesOnline = async function () {
         } else if (resMe.ok) {
             const dataMe = await resMe.json();
             if (dataMe && dataMe.user) {
-                if (dataMe.token) {
+                const estaSimulandoOutro = Boolean(
+                    dataMe.impersonated
+                    || (typeof window.estaVisualizandoComoOutroUsuarioThais === 'function' && window.estaVisualizandoComoOutroUsuarioThais())
+                );
+                if (dataMe.token && !estaSimulandoOutro) {
                     currentToken = dataMe.token;
                     window.currentToken = currentToken;
                     localStorage.setItem('erp_token', currentToken);
@@ -1360,13 +1727,23 @@ window.carregarPermissoesOnline = async function () {
         window.atualizarUiModoVisualizacaoThais();
     }
 
-    // Remove qualquer display-none forçado das categorias primeiro (exceto Gestão, que depende de ser gestor ou Diretoria)
+    // Remove qualquer display-none forçado das categorias, subgrupos e títulos de seção primeiro (exceto Gestão, que depende de ser gestor ou Diretoria)
     document.querySelectorAll('.dept-item').forEach(el => {
         if (el.id === 'dept-item-gestao') {
             el.style.setProperty('display', (isTopAdmin || isThaisRicciUser || simulandoUsuarioNormalThais) ? 'flex' : 'none', 'important');
         } else {
             el.style.display = '';
         }
+    });
+    document.querySelectorAll('.nav-group').forEach(group => {
+        group.style.display = '';
+    });
+    document.querySelectorAll('.dept-submenu').forEach(submenu => {
+        Array.from(submenu.children).forEach(el => {
+            if (el.tagName === 'DIV' && el.children.length === 0) {
+                el.style.display = '';
+            }
+        });
     });
 
     if (simulandoUsuarioNormalThais) {
@@ -1421,6 +1798,9 @@ window.carregarPermissoesOnline = async function () {
     if (isTopAdmin) {
         // Regra fixa solicitada: Ocultar módulos nunca se aplica a liderança da Diretoria.
         // Eles têm acesso automático e irrestrito a todas as telas visualmente.
+        window.activeUserPerms = null;
+        window.isColaboradoresParcial = false;
+        window.frotaPerms = { gestao: true, manutencao: true };
         window.estoquePerms = { itens: true, equipamentos: true };
         window.licencasPerms = { 'america-rental': true, 'attend-ambiental': true, 'brk': true, 'outras-licencas': true };
         window.isAcademiaLideresAdminFull = true;
@@ -1439,6 +1819,11 @@ window.carregarPermissoesOnline = async function () {
                 el.style.display = '';
             }
         });
+        const navSortAdm = document.getElementById('nav-gestao-sorteio-item');
+        if (navSortAdm) {
+            navSortAdm.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
+        }
+        if (typeof window.aplicarPermissoesProntuario === 'function') window.aplicarPermissoesProntuario();
         if (typeof window.aplicarPermissoesAbasEstoque === 'function') window.aplicarPermissoesAbasEstoque();
         if (typeof window.aplicarPermissoesAbasLicencas === 'function') window.aplicarPermissoesAbasLicencas();
         if (typeof window.verificarRetornoFeriasEscala === 'function') setTimeout(() => window.verificarRetornoFeriasEscala(), 600);
@@ -1712,63 +2097,64 @@ window.carregarPermissoesOnline = async function () {
 
         // Lógica especial para o menu "Gestão" (exclusivo para gestores de departamento)
         // Usa o mesmo padrão do SAC: lê nome completo do erp_user e compara com responsavel_nome
-        fetch('/api/departamentos', { headers: { 'Authorization': `Bearer ${window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || ''}` } })
-            .then(r => r.ok ? r.json() : [])
-            .then(depts => {
-                let isManager = false;
-                // Lê dados do usuário logado — mesmo padrão do SAC
-                let cUserId = null, cNome = '', cUsername = '';
-                try {
-                    const erpUser = JSON.parse(localStorage.getItem('erp_user'));
-                    if (erpUser) {
-                        cUserId = erpUser.id ? String(erpUser.id) : null;
-                        cNome   = (erpUser.nome || '').toLowerCase().trim();
-                        cUsername = (erpUser.username || '').toLowerCase().trim();
-                    }
-                } catch(e) {}
-                // Fallback para window.currentUser
-                if (!cUserId && window.currentUser) {
-                    cUserId = window.currentUser.id ? String(window.currentUser.id) : null;
-                    cNome   = (window.currentUser.nome || '').toLowerCase().trim();
-                    cUsername = (window.currentUser.username || '').toLowerCase().trim();
+        try {
+            const rDepts = await fetch('/api/departamentos', { headers: { 'Authorization': `Bearer ${window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || ''}` } });
+            const depts = rDepts.ok ? await rDepts.json() : [];
+            let isManager = false;
+            // Lê dados do usuário logado — mesmo padrão do SAC
+            let cUserId = null, cNome = '', cUsername = '';
+            try {
+                const erpUser = JSON.parse(localStorage.getItem('erp_user'));
+                if (erpUser) {
+                    cUserId = erpUser.id ? String(erpUser.id) : null;
+                    cNome   = (erpUser.nome || '').toLowerCase().trim();
+                    cUsername = (erpUser.username || '').toLowerCase().trim();
                 }
+            } catch(e) {}
+            // Fallback para window.currentUser
+            if (!cUserId && window.currentUser) {
+                cUserId = window.currentUser.id ? String(window.currentUser.id) : null;
+                cNome   = (window.currentUser.nome || '').toLowerCase().trim();
+                cUsername = (window.currentUser.username || '').toLowerCase().trim();
+            }
 
-                const cleanStr = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
-                const meuNome = cleanStr(cNome);
-                const meuUser = cleanStr(cUsername);
-                const myManagedDepts = depts.filter(d => {
-                    const gestorUserId = d.responsavel_usuario_id ? String(d.responsavel_usuario_id).trim() : null;
-                    const gestorNome = cleanStr(d.responsavel_nome);
-                    const gestorUsername = cleanStr(d.responsavel_username);
-                    // IMPORTANTE: comparar apenas responsavel_usuario_id (usuarios.id), NUNCA responsavel_id (colaboradores.id)
-                    return (gestorUserId && cUserId && gestorUserId === cUserId) ||
-                           (gestorUsername && meuUser && gestorUsername === meuUser) ||
-                           (gestorNome && meuNome && meuNome.length > 3 && gestorNome === meuNome);
-                });
+            const cleanStr = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+            const meuNome = cleanStr(cNome);
+            const meuUser = cleanStr(cUsername);
+            const myManagedDepts = (Array.isArray(depts) ? depts : []).filter(d => {
+                const gestorUserId = d.responsavel_usuario_id ? String(d.responsavel_usuario_id).trim() : null;
+                const gestorNome = cleanStr(d.responsavel_nome);
+                const gestorUsername = cleanStr(d.responsavel_username);
+                // IMPORTANTE: comparar apenas responsavel_usuario_id (usuarios.id), NUNCA responsavel_id (colaboradores.id)
+                return (gestorUserId && cUserId && gestorUserId === cUserId) ||
+                       (gestorUsername && meuUser && gestorUsername === meuUser) ||
+                       (gestorNome && meuNome && meuNome.length > 3 && gestorNome === meuNome);
+            });
 
-                if (myManagedDepts.length > 0 && !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) {
-                    isManager = true;
-                }
-                // Salvar para o feedback_gestor.js usar
-                window._myManagedDeptsGlob = (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
-                    ? []
-                    : myManagedDepts.map(d => d.nome);
+            if (myManagedDepts.length > 0 && !(typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) {
+                isManager = true;
+            }
+            // Salvar para o feedback_gestor.js usar
+            window._myManagedDeptsGlob = (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())
+                ? []
+                : myManagedDepts.map(d => d.nome);
 
-                const gestaoMenu = document.getElementById('dept-item-gestao');
-                if (gestaoMenu) {
-                    if (isManager || window.isTopAdmin || isThaisRicciUser || (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) {
-                        // Mostra o menu Gestão explicitamente (sobrescreve o display:none do HTML)
-                        gestaoMenu.style.setProperty('display', 'flex', 'important');
-                    } else {
-                        gestaoMenu.style.setProperty('display', 'none', 'important');
-                    }
+            const gestaoMenu = document.getElementById('dept-item-gestao');
+            if (gestaoMenu) {
+                if (isManager || window.isTopAdmin || isThaisRicciUser || (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais())) {
+                    // Mostra o menu Gestão explicitamente (sobrescreve o display:none do HTML)
+                    gestaoMenu.style.setProperty('display', 'flex', 'important');
+                } else {
+                    gestaoMenu.style.setProperty('display', 'none', 'important');
                 }
-                const navSortEl = document.getElementById('nav-gestao-sorteio-item');
-                if (navSortEl) {
-                    navSortEl.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
-                }
-            })
-            .catch(err => console.error('Erro Gestao', err));
+            }
+            const navSortEl = document.getElementById('nav-gestao-sorteio-item');
+            if (navSortEl) {
+                navSortEl.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
+            }
+        } catch (err) {
+            console.error('Erro Gestao', err);
+        }
 
         // Aplica permissões no Prontuário Digital
         if (window.aplicarPermissoesProntuario) {
@@ -20611,7 +20997,9 @@ window.toggleBookmarkCurrentPage = function () {
     } else {
         window._pageBookmarks.push(window.currentBreadcrumbKey);
     }
-    localStorage.setItem('pageBookmarks', JSON.stringify(window._pageBookmarks));
+    if (!(typeof window.estaVisualizandoComoOutroUsuarioThais === 'function' && window.estaVisualizandoComoOutroUsuarioThais())) {
+        localStorage.setItem('pageBookmarks', JSON.stringify(window._pageBookmarks));
+    }
     
     const tk = window.currentToken || localStorage.getItem('erp_token');
     if (tk) {
@@ -20640,6 +21028,9 @@ window.renderBookmarks = function () {
     list.innerHTML = window._pageBookmarks.map(key => {
         const obj = BREADCRUMB_MAP[key];
         if (!obj) return ''; // entrada não mapeada - ignorar com segurança
+        if (!window.isTopAdmin && typeof window.usuarioAtualTemAcessoATela === 'function' && !window.usuarioAtualTemAcessoATela(key)) {
+            return '';
+        }
 
         // Ignorar tabs ou caminhos com setas, a menos que seja exceções
         if ((obj.path.includes('→') && key !== 'usuarios-permissoes' && key !== 'form-usuario' && key !== 'logistica-videos-os' && key !== 'logistica-rota-redonda' && key !== 'logistica-pipeline' && key !== 'logistica-resumo-rota' && key !== 'rh-logistica-sinistros' && key !== 'rh-logistica-multas' && key !== 'assinaturas-adm' && key !== 'satisfacao-rh' && key !== 'fechamento' && key !== 'compras-gestao-frota' && key !== 'compras-corretivas' && key !== 'compras-revisao') || key.startsWith('tab:')) return '';

@@ -4578,6 +4578,41 @@ app.post('/api/assinafy/upload', async (req, res) => {
     }
 });
 
+// Cache rápido em memória para simulação fiel de usuários (exclusivo conta real Thais.Ricci)
+const _cacheUsuariosSimulacaoThais = {
+    loadedAt: 0,
+    byId: new Map()
+};
+global._invalidarCacheUsuariosSimulacaoThais = function () {
+    _cacheUsuariosSimulacaoThais.loadedAt = 0;
+    _cacheUsuariosSimulacaoThais.byId.clear();
+};
+function _obterUsuarioParaSimulacaoThais(simUserId, callback) {
+    const idNum = Number(simUserId);
+    if (!Number.isFinite(idNum) || idNum <= 0) return callback(null);
+    const agora = Date.now();
+    if (_cacheUsuariosSimulacaoThais.loadedAt > 0 && (agora - _cacheUsuariosSimulacaoThais.loadedAt) < 4000) {
+        return callback(_cacheUsuariosSimulacaoThais.byId.get(idNum) || null);
+    }
+    db.all(
+        `SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id, u.ativo,
+                u.estoque_enderecos_permitidos, g.nome AS grupo_nome
+         FROM usuarios u
+         LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id`,
+        [],
+        (err, rows) => {
+            if (err || !Array.isArray(rows)) {
+                return callback(_cacheUsuariosSimulacaoThais.byId.get(idNum) || null);
+            }
+            const nextMap = new Map();
+            rows.forEach(r => nextMap.set(Number(r.id), r));
+            _cacheUsuariosSimulacaoThais.byId = nextMap;
+            _cacheUsuariosSimulacaoThais.loadedAt = Date.now();
+            return callback(nextMap.get(idNum) || null);
+        }
+    );
+}
+
 // Middleware de Autenticação (Bypass tempor??rio para facilitar dev do frontend)
 function authenticateToken(req, res, next) {
     const authHeader = req.headers['authorization'];
@@ -4589,6 +4624,33 @@ function authenticateToken(req, res, next) {
     jwt.verify(token, SECRET_KEY, (err, user) => {
         if (err) return res.status(403).json({ error: 'Token inválido' });
         const realUsernameLow = String((user && user.username) || '').trim().toLowerCase();
+        const simUserIdRaw = req.headers['x-simular-usuario-id'] || req.query.simular_usuario_id || '';
+        const simUserId = parseInt(String(simUserIdRaw).trim(), 10);
+
+        if (realUsernameLow === 'thais.ricci' && Number.isFinite(simUserId) && simUserId > 0 && simUserId !== Number(user.id)) {
+            return _obterUsuarioParaSimulacaoThais(simUserId, (targetUser) => {
+                if (targetUser) {
+                    req.user = {
+                        id: targetUser.id,
+                        username: targetUser.username,
+                        nome: targetUser.nome,
+                        email: targetUser.email,
+                        role: targetUser.role,
+                        departamento: targetUser.departamento,
+                        grupo_permissao_id: targetUser.grupo_permissao_id,
+                        grupo_nome: targetUser.grupo_nome,
+                        estoque_enderecos_permitidos: targetUser.estoque_enderecos_permitidos,
+                        _impersonated_by_thais: true,
+                        _real_admin_id: user.id,
+                        _real_admin_username: user.username
+                    };
+                } else {
+                    req.user = user;
+                }
+                return next();
+            });
+        }
+
         const modoVisHeader = String(req.headers['x-modo-visualizacao-thais'] || req.query.modo_vis_thais || '').trim().toLowerCase();
         if (realUsernameLow === 'thais.ricci' && (modoVisHeader === 'usuario_operacional' || modoVisHeader === 'usuario_leitura')) {
             req.user = Object.assign({}, user, {
@@ -4890,8 +4952,9 @@ app.get('/api/auth/me', authenticateToken, (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     const uid = req.user && req.user.id;
     if (!uid) return res.status(401).json({ error: 'Usuário não autenticado' });
+    const ehImpersonadoThais = Boolean(req.user && req.user._impersonated_by_thais);
     db.get(
-        `SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id, u.ativo, u.page_bookmarks, g.nome AS grupo_nome
+        `SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id, u.ativo, u.page_bookmarks, u.estoque_enderecos_permitidos, g.nome AS grupo_nome
          FROM usuarios u
          LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id
          WHERE u.id = ? LIMIT 1`,
@@ -4899,21 +4962,28 @@ app.get('/api/auth/me', authenticateToken, (req, res) => {
         (err, user) => {
             if (err) return res.status(500).json({ error: err.message });
             if (!user) return res.status(404).json({ error: 'Usuário não encontrado' });
-            if (user.ativo === 0) return res.status(403).json({ error: 'Conta inativa. Acesso bloqueado.', inativo: true });
-            const token = jwt.sign(
-                {
-                    id: user.id,
-                    username: user.username,
-                    role: user.role,
-                    grupo_permissao_id: user.grupo_permissao_id,
-                    departamento: user.departamento,
-                    grupo_nome: user.grupo_nome
-                },
-                SECRET_KEY,
-                { expiresIn: '8h' }
-            );
+            if (user.ativo === 0 && !ehImpersonadoThais) {
+                return res.status(403).json({ error: 'Conta inativa. Acesso bloqueado.', inativo: true });
+            }
+            // IMPORTANTE: Quando Thais.Ricci está visualizando como outro usuário, NUNCA emitir token novo
+            // para não sobrescrever o JWT real de Administrador no navegador dela.
+            const token = ehImpersonadoThais
+                ? null
+                : jwt.sign(
+                    {
+                        id: user.id,
+                        username: user.username,
+                        role: user.role,
+                        grupo_permissao_id: user.grupo_permissao_id,
+                        departamento: user.departamento,
+                        grupo_nome: user.grupo_nome
+                    },
+                    SECRET_KEY,
+                    { expiresIn: '8h' }
+                );
             res.json({
                 token,
+                impersonated: ehImpersonadoThais,
                 user: {
                     id: user.id,
                     username: user.username,
@@ -4924,9 +4994,110 @@ app.get('/api/auth/me', authenticateToken, (req, res) => {
                     departamento: user.departamento,
                     grupo_nome: user.grupo_nome,
                     ativo: user.ativo,
-                    page_bookmarks: user.page_bookmarks
+                    page_bookmarks: user.page_bookmarks,
+                    estoque_enderecos_permitidos: user.estoque_enderecos_permitidos,
+                    _impersonated_by_thais: ehImpersonadoThais
                 }
             });
+        }
+    );
+});
+
+app.get('/api/admin/usuarios-simulacao', authenticateToken, (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const realUsernameLow = String((req.user && (req.user._real_admin_username || req.user.username)) || '').trim().toLowerCase();
+    if (realUsernameLow !== 'thais.ricci') {
+        return res.status(403).json({ error: 'Recurso exclusivo da Administradora.' });
+    }
+    db.all(
+        `SELECT u.id, u.username, u.nome, u.email, u.role, u.departamento, u.grupo_permissao_id, u.ativo,
+                u.page_bookmarks, u.estoque_enderecos_permitidos, g.nome AS grupo_nome
+         FROM usuarios u
+         LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id
+         WHERE COALESCE(u.ativo, 1) = 1
+           AND LOWER(TRIM(COALESCE(u.username, ''))) != 'debora.rh'
+         ORDER BY COALESCE(NULLIF(TRIM(u.nome), ''), u.username)`,
+        [],
+        (errU, usuarios) => {
+            if (errU) return res.status(500).json({ error: errU.message });
+            db.all(
+                `/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, departamento, cargo, status,
+                        CASE WHEN (foto_base64 IS NOT NULL AND TRIM(foto_base64) != '')
+                               OR (foto_path IS NOT NULL AND TRIM(foto_path) != '')
+                             THEN 1 ELSE 0 END AS tem_foto
+                 FROM colaboradores`,
+                [],
+                (errC, colabs) => {
+                    const listaColabs = (!errC && Array.isArray(colabs)) ? colabs : [];
+                    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+                    const getTokens = (s) => norm(s).replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+                    const contagemEmailUsers = new Map();
+                    (usuarios || []).forEach(u => {
+                        const em = norm(u.email);
+                        if (em) contagemEmailUsers.set(em, (contagemEmailUsers.get(em) || 0) + 1);
+                    });
+                    const contagemEmailColabs = new Map();
+                    listaColabs.forEach(c => {
+                        const s = new Set([norm(c.email_corporativo), norm(c.email)].filter(Boolean));
+                        s.forEach(em => contagemEmailColabs.set(em, (contagemEmailColabs.get(em) || 0) + 1));
+                    });
+                    const acharColab = (u) => {
+                        const uNome = norm(u.nome);
+                        if (uNome && uNome.length >= 3) {
+                            const exact = listaColabs.filter(c => norm(c.nome_completo) === uNome);
+                            if (exact.length === 1) return exact[0];
+                            if (exact.length > 1) return exact.find(c => !/desligad/i.test(String(c.status || ''))) || exact[0];
+                        }
+                        const uTokens = getTokens(u.nome);
+                        if (uTokens.length >= 2) {
+                            const pref = listaColabs.filter(c => {
+                                const ct = getTokens(c.nome_completo);
+                                return ct.length >= 2 && ct[0] === uTokens[0] && uTokens.slice(1).every(t => ct.includes(t));
+                            });
+                            if (pref.length === 1) return pref[0];
+                            if (pref.length > 1) return pref.find(c => !/desligad/i.test(String(c.status || ''))) || pref[0];
+                        }
+                        const userParts = String(u.username || '').split(/[._-]+/).map(p => norm(p)).filter(p => p && p.length >= 2 && !['rh', 'adm', 'logistica', 'comercial', 'financeiro', 'diretoria', 'processos'].includes(p));
+                        if (userParts.length >= 2) {
+                            const byUser = listaColabs.filter(c => {
+                                const ct = getTokens(c.nome_completo);
+                                return ct.length >= 2 && ct[0] === userParts[0] && ct.some(t => t === userParts[1] || t.startsWith(userParts[1]));
+                            });
+                            if (byUser.length === 1) return byUser[0];
+                            if (byUser.length > 1) return byUser.find(c => !/desligad/i.test(String(c.status || ''))) || byUser[0];
+                        }
+                        const uEmail = norm(u.email);
+                        if (uEmail && (contagemEmailColabs.get(uEmail) || 0) === 1 && (contagemEmailUsers.get(uEmail) || 0) <= 1) {
+                            return listaColabs.find(c => norm(c.email_corporativo) === uEmail || norm(c.email) === uEmail) || null;
+                        }
+                        return null;
+                    };
+                    const resultado = (usuarios || [])
+                        .filter(u => String(u.username || '').trim().toLowerCase() !== 'thais.ricci')
+                        .map(u => {
+                            const colab = acharColab(u);
+                            const nomeColab = String((colab && colab.nome_completo) || u.nome || u.username || '').trim();
+                            return {
+                                id: u.id,
+                                username: u.username,
+                                nome: u.nome || nomeColab,
+                                nome_colaborador: nomeColab,
+                                email: u.email || (colab && (colab.email_corporativo || colab.email)) || '',
+                                role: u.role || 'Colaborador',
+                                departamento: u.departamento || (colab && colab.departamento) || '',
+                                cargo: (colab && colab.cargo) || '',
+                                grupo_permissao_id: u.grupo_permissao_id,
+                                grupo_nome: u.grupo_nome || '',
+                                page_bookmarks: u.page_bookmarks || '[]',
+                                estoque_enderecos_permitidos: u.estoque_enderecos_permitidos || '',
+                                colaborador_id: colab ? colab.id : null,
+                                foto_url: colab ? `/api/colaboradores/foto/${colab.id}` : ''
+                            };
+                        })
+                        .sort((a, b) => a.nome_colaborador.localeCompare(b.nome_colaborador, 'pt-BR'));
+                    res.json({ usuarios: resultado });
+                }
+            );
         }
     );
 });
@@ -21536,6 +21707,7 @@ app.put('/api/usuarios/:id', authenticateToken, (req, res) => {
     values.push(req.params.id);
     db.run(`UPDATE usuarios SET ${updates.join(', ')} WHERE id = ?`, values, function (err) {
         if (err) return res.status(400).json({ error: err.message });
+        if (global._invalidarCacheUsuariosSimulacaoThais) global._invalidarCacheUsuariosSimulacaoThais();
         res.json({ message: 'Usuário atualizado com sucesso' });
     });
 });

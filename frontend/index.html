@@ -25,7 +25,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-    <script src="senha_mascara_x.js?v=20261210v2"></script>
+    <script src="senha_mascara_x.js?v=20261215v3"></script>
     <script src="filenames_utf8.js?v=20261202v2"></script>
     <script src="btn_salvar_loading.js?v=20261202v1"></script>
     <script src="miniatura_anexos.js?v=20261207v1"></script>
@@ -695,24 +695,38 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
                     </div>
                 </div>
                 <div class="topbar-user">
-                    <!-- Alternador de Visualização (Exclusivo Thais.Ricci) -->
-                    <div id="topbar-modo-vis-thais-wrap" style="display:none; align-items:center; gap:4px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:999px; padding:3px 5px; margin-right:8px;">
-                        <button type="button" id="btn-modo-vis-thais-admin" onclick="window.definirModoVisualizacaoThais('admin')"
-                            title="Visualização de Administrador (vê tudo e sem travas)"
+                    <!-- Alternador de Visualização por Usuário (Exclusivo Thais.Ricci) -->
+                    <div id="topbar-modo-vis-thais-wrap" style="display:none; align-items:center; gap:4px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:999px; padding:3px 5px; margin-right:8px; position:relative;">
+                        <button type="button" id="btn-modo-vis-thais-admin" onclick="window.selecionarUsuarioSimulacaoThais('admin')"
+                            title="Sua visualização real de Administradora (vê tudo e sem travas)"
                             style="border:none; border-radius:999px; padding:4px 10px; font-size:0.74rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:all 0.15s; text-transform:none;">
                             <i class="ph ph-crown"></i> <span>Administrador</span>
                         </button>
-                        <button type="button" id="btn-modo-vis-thais-user" onclick="window.definirModoVisualizacaoThais('usuario_operacional')"
-                            title="Visualização de Usuário Normal (aplica todos os bloqueios e senhas de usuário comum)"
-                            style="border:none; border-radius:999px; padding:4px 10px; font-size:0.74rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px; transition:all 0.15s; text-transform:none;">
-                            <i class="ph ph-user"></i> <span>Usuário Normal</span>
-                        </button>
-                        <select id="sel-submodo-vis-thais" onchange="window.definirModoVisualizacaoThais(this.value)"
-                            title="Nível do Usuário Normal nas telas com 2 perfis (Colaboradores, Padrão e SAC)"
-                            style="display:none; border:1px solid #f59e0b; background:#fffbeb; color:#92400e; border-radius:999px; padding:2px 8px; font-size:0.71rem; font-weight:700; cursor:pointer; outline:none; text-transform:none;">
-                            <option value="usuario_operacional">Operacional</option>
-                            <option value="usuario_leitura">Só Visualização</option>
-                        </select>
+                        <div id="wrap-select-usuario-sim-thais" style="position:relative; display:inline-flex; align-items:center;">
+                            <button type="button" id="btn-modo-vis-thais-user" onclick="window.toggleDropdownUsuariosSimulacaoThais(event)"
+                                title="Selecionar um usuário para ver exatamente a visualização dele no sistema"
+                                style="border:none; border-radius:999px; padding:4px 10px; font-size:0.74rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px; transition:all 0.15s; text-transform:none; max-width:215px;">
+                                <i class="ph ph-eye" id="ico-modo-vis-thais-user"></i>
+                                <span id="lbl-modo-vis-thais-user" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-transform:none;">Visualizar como...</span>
+                                <i class="ph ph-caret-down" style="font-size:0.7rem; opacity:0.85;"></i>
+                            </button>
+                            <div id="drop-usuarios-sim-thais"
+                                style="display:none; position:absolute; top:calc(100% + 8px); right:0; width:320px; background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; box-shadow:0 18px 40px rgba(15,23,42,0.24); z-index:2147483647; overflow:hidden; font-family:'Inter',sans-serif;">
+                                <div style="padding:10px 10px 8px; background:#f8fafc; border-bottom:1px solid #e2e8f0;">
+                                    <div style="position:relative; display:flex; align-items:center;">
+                                        <i class="ph ph-magnifying-glass" style="position:absolute; left:10px; color:#64748b; font-size:0.9rem; pointer-events:none;"></i>
+                                        <input type="text" id="inp-busca-usuario-sim-thais"
+                                            placeholder="Pesquisar colaborador ou setor..."
+                                            autocomplete="off"
+                                            oninput="window.filtrarListaUsuariosSimulacaoThais(this.value)"
+                                            style="width:100%; padding:7px 10px 7px 30px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.8rem; color:#0f172a; background:#ffffff; outline:none; text-transform:none;">
+                                    </div>
+                                </div>
+                                <div id="lista-usuarios-sim-thais" style="max-height:330px; overflow-y:auto; padding:4px 0;">
+                                    <div style="padding:14px; text-align:center; color:#64748b; font-size:0.8rem;">Carregando usuários...</div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                     <div class="user-info">
                         <span id="logged-user-name">Usuário</span>
@@ -7090,14 +7104,14 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="multas_monaco.js?v=1778869020176"></script>
     <script src="equipes.js?v=20261215v1"></script>
     <script src="frota.js?v=20261202v1"></script>
-    <script src="sac.js?v=20261215v2"></script>
+    <script src="sac.js?v=20261215v3"></script>
     <script src="logistica_senhas.js?v=20260801v1"></script>
     <script src="administrativo_senhas.js?v=20260731v10"></script>
     <script src="protocolos.js?v=2"></script>
     <script src="credenciamento.js?v=20261202v1"></script>
     <script src="comercial_credenciamento.js?v=20261126v2"></script>
     <script src="cpf_cnpj_padrao.js?v=20261211v1"></script>
-    <script src="proposta.js?v=20261215v17"></script>
+    <script src="proposta.js?v=20261215v18"></script>
     <script src="proposta_dias_produto.js?v=20261211v1"></script>
     <script src="proposta_zonas.js?v=20261215v1"></script>
     <script src="comercial_eventos.js?v=20261211v2"></script>
@@ -7107,7 +7121,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="comercial_dashboard.js?v=20261204v1"></script>
     <script src="comercial_relatorios.js?v=20261211v1"></script>
     <script src="comercial_os.js?v=20261211v4"></script>
-    <script src="comercial_aprovacao.js?v=20261215v10"></script>
+    <script src="comercial_aprovacao.js?v=20261215v11"></script>
     <script src="comercial_padrao.js?v=20261207v4"></script>
     <script src="logistica_dashboard.js?v=1778869020176"></script>
     <script src="logistica_sinistros.js?v=20261202v1"></script>
@@ -7123,7 +7137,7 @@ input[data-senha-x="1"]::-ms-reveal, input[data-senha-x="1"]::-ms-clear, input[t
     <script src="rota_redonda.js?v=20261212v1"></script>
     <script src="sorteio_gestao.js?v=20261212v3"></script>
     <script src="senhas_exclusao.js?v=20261202v3"></script>
-    <script src="app.js?v=20261215v6"></script>
+    <script src="app.js?v=20261215v7"></script>
     <script src="frota_resumo.js?v=20261020v1"></script>
     <script src="testes_candidatos.js?v=20261210v3"></script>
     <!-- Global Scroll-to-Top Button -->

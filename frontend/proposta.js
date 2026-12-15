@@ -1275,6 +1275,9 @@ async function inicializarPropostas(defaultTab) {
 
 window._contextoUsuarioComercial = window._contextoUsuarioComercial || null;
 window.usuarioLogadoEhThais = function() {
+    if (typeof window.estaVisualizandoComoOutroUsuarioThais === 'function' && window.estaVisualizandoComoOutroUsuarioThais()) {
+        return false;
+    }
     if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
         return false;
     }
