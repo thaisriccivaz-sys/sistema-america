@@ -73249,17 +73249,25 @@ setInterval(async () => {
 // ----------------------------------------
 
 // ROTA DE EMERG�NCIA: Baixar backup direto do R2
-app.get('/api/admin/rescue', async (req, res) => { try { const r2 = require('./utils/r2'); const fileData = await r2.downloadStreamFromR2('Backups/2026-08-07_06-08-20_hr_system_v2.sqlite'); res.setHeader('Content-Disposition', 'attachment; filename="backup.sqlite"'); res.setHeader('Content-Type', fileData.contentType); fileData.stream.pipe(res); } catch (e) { res.send('Erro ao tentar baixar do R2: ' + e.message); } });
+function requireAdminBancoEmergencia(req, res, next) {
+    const uname = String((req.user && req.user.username) || '').trim().toLowerCase();
+    const role = String((req.user && req.user.role) || '').trim().toLowerCase();
+    if (uname === 'thais.ricci' || role === 'diretoria' || role === 'administrador') {
+        return next();
+    }
+    return res.status(403).json({ error: 'Acesso restrito à Diretoria.' });
+}
+app.get('/api/admin/rescue', authenticateToken, requireAdminBancoEmergencia, async (req, res) => { try { const r2 = require('./utils/r2'); const fileData = await r2.downloadStreamFromR2('Backups/2026-08-07_06-08-20_hr_system_v2.sqlite'); res.setHeader('Content-Disposition', 'attachment; filename="backup.sqlite"'); res.setHeader('Content-Type', fileData.contentType); fileData.stream.pipe(res); } catch (e) { res.send('Erro ao tentar baixar do R2: ' + e.message); } });
 
 
 // ROTA PARA BAIXAR O BANCO REAL DO RENDER
-app.get('/api/admin/download-real-db', (req, res) => { const dbPath = process.env.DATABASE_PATH || require('path').join(__dirname, 'data', 'hr_system_v2.sqlite'); res.download(dbPath); });
+app.get('/api/admin/download-real-db', authenticateToken, requireAdminBancoEmergencia, (req, res) => { const dbPath = process.env.DATABASE_PATH || require('path').join(__dirname, 'data', 'hr_system_v2.sqlite'); res.download(dbPath); });
 
 
 // ROTA DE EMERGENCIA: Upload do banco de dados seguro para restauracao
 const multerEmergency = require('multer');
 const uploadEmergency = multerEmergency({ dest: '/tmp/' });
-app.post('/api/admin/upload-db', uploadEmergency.single('database'), (req, res) => {
+app.post('/api/admin/upload-db', authenticateToken, requireAdminBancoEmergencia, uploadEmergency.single('database'), (req, res) => {
     if (!req.file) return res.status(400).send('Nenhum arquivo enviado.');
     const fs = require('fs');
     const dbPath = process.env.DATABASE_PATH || require('path').join(__dirname, 'data', 'hr_system_v2.sqlite');
@@ -73274,7 +73282,7 @@ app.post('/api/admin/upload-db', uploadEmergency.single('database'), (req, res) 
 });
 
 // ROTA DE EMERGENCIA: Baixar banco do R2 e restaurar (substitui apenas o arquivo de banco de dados no disco)
-app.get('/api/admin/restore-from-r2', async (req, res) => {
+app.get('/api/admin/restore-from-r2', authenticateToken, requireAdminBancoEmergencia, async (req, res) => {
     try {
         const r2helper = require('./utils/r2');
         const fs = require('fs');
@@ -73297,7 +73305,7 @@ app.get('/api/admin/restore-from-r2', async (req, res) => {
 });
 
 // ROTA DE EMERGENCIA v2: Restaura banco E limpa arquivos WAL/SHM corrompidos
-app.get('/api/admin/restore-from-r2-v2', async (req, res) => {
+app.get('/api/admin/restore-from-r2-v2', authenticateToken, requireAdminBancoEmergencia, async (req, res) => {
     try {
         const r2helper = require('./utils/r2');
         const fs = require('fs');
@@ -73326,7 +73334,7 @@ app.get('/api/admin/restore-from-r2-v2', async (req, res) => {
 });
 
 // ROTA DE EMERGENCIA: Forcar backup manual agora (com WAL checkpoint)
-app.get('/api/admin/run-backup', async (req, res) => {
+app.get('/api/admin/run-backup', authenticateToken, requireAdminBancoEmergencia, async (req, res) => {
     try {
         console.log('[BACKUP-MANUAL] Iniciando backup manual...');
         const runBackup = require('./backup_db');

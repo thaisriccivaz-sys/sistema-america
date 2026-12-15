@@ -1766,6 +1766,11 @@ window.carregarPermissoesOnline = async function () {
 
     } catch (err) {
         console.error("Erro no carregamento de permissões: ", err);
+        // Fail-closed de segurança: se a API de permissões falhar (ex.: HTTP 500), NUNCA deixar os menus abertos para usuários comuns
+        if (!isTopAdmin) {
+            document.querySelectorAll('.nav-item').forEach(el => { el.style.cssText = 'display: none !important;'; });
+            document.querySelectorAll('.dept-item').forEach(el => { el.style.cssText = 'display: none !important;'; });
+        }
     }
 };
 

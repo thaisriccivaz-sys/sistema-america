@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const sqlite3 = require('sqlite3').verbose();
 require('dotenv').config({ path: path.resolve(__dirname, '.env') });
@@ -9,6 +10,16 @@ const r2 = require('./utils/r2');
 // Caso contrário, usa o caminho local (desenvolvimento).
 const PROD_DB_PATH = process.env.DATABASE_PATH || path.join(__dirname, 'data', 'hr_system_v2.sqlite');
 
+function limparTemporariosBackup(caminhos) {
+    caminhos.forEach((p) => {
+        try {
+            if (p && fs.existsSync(p)) fs.unlinkSync(p);
+        } catch (e) {
+            console.warn(`⚠️ Falha ao limpar temporário ${p}:`, e.message);
+        }
+    });
+}
+
 async function backupDatabase(dbPath, dbName) {
     return new Promise((resolve, reject) => {
         if (!fs.existsSync(dbPath)) {
@@ -17,12 +28,22 @@ async function backupDatabase(dbPath, dbName) {
         }
 
         console.log(`🔄 Preparando backup seguro (VACUUM INTO) de ${dbName} (${dbPath})...`);
-        const tempPath = dbPath + '.backup_tmp';
-        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+        // Sempre gerar o arquivo temporário em /tmp (os.tmpdir()), nunca dentro do Persistent Disk (/var/lib/data)
+        const tempPath = path.join(os.tmpdir(), `${dbName}.backup_tmp`);
+        const allTemps = [
+            tempPath,
+            `${tempPath}-journal`,
+            `${tempPath}-wal`,
+            `${tempPath}-shm`,
+            `${dbPath}.backup_tmp`,
+            `${dbPath}.backup_tmp-journal`
+        ];
+        limparTemporariosBackup(allTemps);
 
         const db = new sqlite3.Database(dbPath, sqlite3.OPEN_READONLY, (err) => {
             if (err) {
                 console.warn(`⚠️ Não foi possível abrir banco para backup: ${err.message}`);
+                limparTemporariosBackup(allTemps);
                 return resolve();
             }
 
@@ -30,13 +51,14 @@ async function backupDatabase(dbPath, dbName) {
                 db.close(async () => {
                     if (err) {
                         console.error(`❌ Erro no VACUUM INTO para ${dbName}:`, err.message);
+                        limparTemporariosBackup(allTemps);
                         return resolve();
                     }
                     
                     try {
                         await new Promise((res, rej) => copyAndUpload(tempPath, dbName, res, rej));
                     } finally {
-                        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+                        limparTemporariosBackup(allTemps);
                     }
                     resolve();
                 });

@@ -16,6 +16,26 @@ if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
 }
 
+// Limpeza preventiva de arquivos temporários de backup (.backup_tmp) que possam ter enchido o disco persistente
+[
+    dbPath + '.backup_tmp',
+    dbPath + '.backup_tmp-journal',
+    dbPath + '.backup_tmp-wal',
+    dbPath + '.backup_tmp-shm',
+    path.join(dataDir, 'senhas.sqlite.backup_tmp'),
+    path.join(dataDir, 'senhas.sqlite.backup_tmp-journal')
+].forEach((staleTmp) => {
+    try {
+        if (fs.existsSync(staleTmp)) {
+            const sz = fs.statSync(staleTmp).size;
+            fs.unlinkSync(staleTmp);
+            console.log(`[DB CLEANUP] Removido arquivo temporário órfão: ${staleTmp} (${(sz / 1024 / 1024).toFixed(2)} MB liberados)`);
+        }
+    } catch (eClean) {
+        console.warn(`[DB CLEANUP] Falha ao remover ${staleTmp}:`, eClean.message);
+    }
+});
+
 // Auto-migration para o Persistent Disk
 if (dbPath !== localDbPath) {
     if (!fs.existsSync(dbPath)) {
@@ -61,6 +81,10 @@ const db = new sqlite3.Database(dbPath, (err) => {
         db.run('PRAGMA temp_store = MEMORY;');
         // Desabilitado mmap (0) para garantir que não vai estourar o limite de 512MB do Render
         db.run('PRAGMA mmap_size = 0;');
+        db.run('PRAGMA wal_checkpoint(TRUNCATE);', (errCk) => {
+            if (errCk) console.warn('[DB] Aviso no wal_checkpoint inicial:', errCk.message);
+            else console.log('[DB] WAL checkpoint (TRUNCATE) concluído com sucesso.');
+        });
         console.log('[DB] PRAGMAs aplicados: WAL + synchronous=FULL (durabilidade garantida).');
         // ────────────────────────────────────────────────────────────────────
         
