@@ -61,8 +61,13 @@ window.initEquipes = async function (showSkeleton = true) {
     if (showSkeleton) _mostrarSkeleton();
   }
   try {
-    // Dispara verificacao de ferias para mover colaboradores automaticamente
-      if (showSkeleton) fetch(_eq_apiBase() + '/equipes/verificar-ferias', { method: 'POST', headers: _eq_headers() }).catch(()=>{});
+    // Dispara verificacao de ferias para mover colaboradores automaticamente antes de carregar
+    if (showSkeleton) {
+      await fetch(_eq_apiBase() + '/equipes/verificar-ferias', { method: 'POST', headers: _eq_headers() }).catch(()=>{});
+      if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+        window.atualizarBarraPendenciasUnificada(true);
+      }
+    }
     [_equipes, _semEquipe] = await Promise.all([
       _eq_get('/equipes'),
       _eq_get('/equipes/colaboradores-sem-equipe')
@@ -77,13 +82,20 @@ window.initEquipes = async function (showSkeleton = true) {
       'Ajudantes noturnos 12x36': 6,
       'Equipe Intermitente': 7,
       'Equipe Reserva': 8,
-      'Equipe Técnica': 9
+      'Equipe Técnica': 9,
+      'Férias': 10
     };
     if (_equipes.length > 0 && !_equipes.some(eq => eq.nome === 'Equipe Técnica')) {
       try {
         const eqTec = await _eq_post('/equipes', { nome: 'Equipe Técnica', descricao: '', cor: '#0284c7', ordem: 9 });
         if (eqTec && eqTec.id) _equipes.push({ nome: 'Equipe Técnica', descricao: '', cor: '#0284c7', ordem: 9, ...eqTec, membros: [] });
       } catch (e) { console.error('[EQUIPES] Erro ao criar Equipe Técnica:', e); }
+    }
+    if (_equipes.length > 0 && !_equipes.some(eq => ['férias', 'ferias'].includes(String(eq.nome || '').trim().toLowerCase()))) {
+      try {
+        const eqFer = await _eq_post('/equipes', { nome: 'Férias', descricao: '', cor: '#8b5cf6', ordem: 10 });
+        if (eqFer && eqFer.id) _equipes.push({ nome: 'Férias', descricao: '', cor: '#8b5cf6', ordem: 10, ...eqFer, membros: [] });
+      } catch (e) { console.error('[EQUIPES] Erro ao criar quadro Férias:', e); }
     }
     _equipes.forEach(eq => {
       if (orderMap[eq.nome]) {
@@ -111,7 +123,8 @@ window.initEquipes = async function (showSkeleton = true) {
         { nome: 'Ajudantes noturnos 12x36', descricao: '', cor: '#14b8a6', ordem: 6 },
         { nome: 'Equipe Intermitente', descricao: '', cor: '#f59e0b', ordem: 7 },
         { nome: 'Equipe Reserva', descricao: '', cor: '#db2777', ordem: 8 },
-        { nome: 'Equipe Técnica', descricao: '', cor: '#0284c7', ordem: 9 }
+        { nome: 'Equipe Técnica', descricao: '', cor: '#0284c7', ordem: 9 },
+        { nome: 'Férias', descricao: '', cor: '#8b5cf6', ordem: 10 }
       ];
       for (const d of defaults) {
         const eq = await _eq_post('/equipes', d);
@@ -346,9 +359,22 @@ window._eqShowTooltip = function(ev, membId) {
   } catch(e) {}
   if (!Array.isArray(habs)) habs = [];
 
-  if (!escala && !horario && !folgas && !habs.length) return;
+  const fmtDtBrTt = (d) => {
+    const s = String(d || '').trim().split('T')[0];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s.split('-').reverse().join('/');
+    return s;
+  };
+  let feriasTxt = '';
+  if (m.ferias_programadas_inicio && m.ferias_programadas_fim) {
+    feriasTxt = `${fmtDtBrTt(m.ferias_programadas_inicio)} a ${fmtDtBrTt(m.ferias_programadas_fim)}`;
+  } else if (m.ferias_fracionadas === 'Sim' && m.ferias_fracionadas_tipo === 'Tirada' && m.ferias_fracionadas_inicio2 && m.ferias_fracionadas_fim2) {
+    feriasTxt = `${fmtDtBrTt(m.ferias_fracionadas_inicio2)} a ${fmtDtBrTt(m.ferias_fracionadas_fim2)}`;
+  }
+
+  if (!escala && !horario && !folgas && !habs.length && !feriasTxt) return;
   
   let html = '';
+  if (feriasTxt) html += `<div class="eq-tt-row"><i class="ph ph-sun-horizon eq-tt-icon" style="color:#d8b4fe;"></i><span>Férias: ${feriasTxt}</span></div>`;
   if (escala) html += `<div class="eq-tt-row"><i class="ph ph-calendar-check eq-tt-icon" style="color:#7dd3fc;"></i><span>${escala}</span></div>`;
   if (folgas) html += `<div class="eq-tt-row"><i class="ph ph-moon eq-tt-icon" style="color:#c4b5fd;"></i><span>Folga: ${folgas}</span></div>`;
   if (horario) html += `<div class="eq-tt-row"><i class="ph ph-clock eq-tt-icon" style="color:#86efac;"></i><span>${horario}</span></div>`;
@@ -394,9 +420,11 @@ window._eqToggleDestaque = async function(e, colabId) {
           const { vEq } = _getVirtualData();
           const reservaEq = vEq.find(eq => eq.nome === 'Equipe Reserva');
           const tecnicaEq = vEq.find(eq => eq.nome === 'Equipe Técnica');
+          const feriasEq = vEq.find(eq => _ehQuadroFerias(eq));
           const intermitenteEq = vEq.find(eq => eq.nome === 'Equipe Intermitente');
           if (reservaEq) _reRenderColuna(reservaEq.id);
           if (tecnicaEq) _reRenderColuna(tecnicaEq.id);
+          if (feriasEq) _reRenderColuna(feriasEq.id);
           if (intermitenteEq) _reRenderColuna(intermitenteEq.id);
       }
   } catch (err) {
@@ -552,30 +580,110 @@ window._equipesChangeData = function(val) {
   _renderFora();
 };
 
+function _ehQuadroFerias(eq) {
+  const n = String((eq && eq.nome) || '').trim().toLowerCase();
+  return n === 'férias' || n === 'ferias';
+}
+
+function _parseDataFeriasFront(d) {
+  if (!d) return null;
+  const s = String(d).trim().split('T')[0].split(' ')[0];
+  if (!s) return null;
+  if (s.includes('/')) {
+    const p = s.split('/');
+    if (p.length !== 3) return null;
+    const dt = new Date(`${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}T00:00:00`);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  const dt = new Date(`${s}T00:00:00`);
+  return isNaN(dt.getTime()) ? null : dt;
+}
+
+function _estaDeFeriasNaData(m, dRef) {
+  const ini1 = _parseDataFeriasFront(m.ferias_programadas_inicio);
+  const fim1 = _parseDataFeriasFront(m.ferias_programadas_fim);
+  if (ini1 && fim1 && dRef >= ini1 && dRef <= fim1) return true;
+
+  const usaFrac2 = m.ferias_fracionadas === 'Sim' && m.ferias_fracionadas_tipo === 'Tirada';
+  const ini2 = usaFrac2 ? _parseDataFeriasFront(m.ferias_fracionadas_inicio2) : null;
+  const fim2 = usaFrac2 ? _parseDataFeriasFront(m.ferias_fracionadas_fim2) : null;
+  if (ini2 && fim2 && dRef >= ini2 && dRef <= fim2) return true;
+
+  const st = String(m.colab_status || m.status || '').trim().toLowerCase();
+  if (st === 'férias' || st === 'ferias') {
+    const datasFim = [fim1, fim2].filter(Boolean);
+    if (datasFim.length > 0) {
+      const ultimoFim = datasFim.sort((a, b) => a - b)[datasFim.length - 1];
+      if (dRef > ultimoFim) return false;
+    }
+    const datasIni = [ini1, ini2].filter(Boolean);
+    if (datasIni.length > 0) {
+      const menorIni = datasIni.sort((a, b) => a - b)[0];
+      if (dRef < menorIni) return false;
+    }
+    return datasFim.length > 0;
+  }
+  return false;
+}
+
 function _getVirtualData() {
   const dRef = new Date(window._dataRefEquipes || new Date());
   dRef.setHours(0,0,0,0);
   const vEq = JSON.parse(JSON.stringify(_equipes));
   const vSem = JSON.parse(JSON.stringify(_semEquipe));
+  const feriasEq = vEq.find(eq => _ehQuadroFerias(eq)) || null;
+  const idsEmFerias = new Set();
+
+  if (feriasEq) {
+      const permanecemEmFerias = [];
+      (feriasEq.membros || []).forEach(m => {
+          const cid = Number(m.colaborador_id || m.id);
+          if (_estaDeFeriasNaData(m, dRef)) {
+              idsEmFerias.add(cid);
+              permanecemEmFerias.push({ ...m, equipe_id: feriasEq.id });
+          } else {
+              vSem.push({ ...m, id: cid, equipe_id: 0 });
+          }
+      });
+      feriasEq.membros = permanecemEmFerias;
+  }
 
   vEq.forEach(eq => {
-      if (eq.nome === 'Equipe Reserva' || eq.nome === 'Equipe Técnica' || eq.nome === 'Equipe Intermitente') return;
+      if (_ehQuadroFerias(eq)) return;
       const remaining = [];
-      eq.membros.forEach(m => {
-          let onVacation = false;
-          if (m.ferias_programadas_inicio && m.ferias_programadas_fim) {
-              const ini = new Date(m.ferias_programadas_inicio + 'T00:00:00');
-              const fim = new Date(m.ferias_programadas_fim + 'T00:00:00');
-              if (dRef >= ini && dRef <= fim) onVacation = true;
-          }
-          if (onVacation) {
-              vSem.push(m);
+      (eq.membros || []).forEach(m => {
+          const cid = Number(m.colaborador_id || m.id);
+          if (_estaDeFeriasNaData(m, dRef)) {
+              if (feriasEq) {
+                  if (!idsEmFerias.has(cid)) {
+                      idsEmFerias.add(cid);
+                      feriasEq.membros.push({ ...m, colaborador_id: cid, equipe_id: feriasEq.id });
+                  }
+              } else {
+                  vSem.push(m);
+              }
           } else {
               remaining.push(m);
           }
       });
       eq.membros = remaining;
   });
+
+  if (feriasEq) {
+      const restamFora = [];
+      vSem.forEach(m => {
+          const cid = Number(m.colaborador_id || m.id);
+          if (_estaDeFeriasNaData(m, dRef)) {
+              if (!idsEmFerias.has(cid)) {
+                  idsEmFerias.add(cid);
+                  feriasEq.membros.push({ ...m, colaborador_id: cid, equipe_id: feriasEq.id });
+              }
+          } else {
+              restamFora.push(m);
+          }
+      });
+      return { vEq, vSem: restamFora };
+  }
 
   return { vEq, vSem };
 }
@@ -605,22 +713,36 @@ function _renderFora() {
       ondragleave="this.classList.remove('drag-over-zone');"
       ondrop="this.classList.remove('drag-over-zone'); window._eqDrop(event,0)"><div style="text-align:center;font-size:.72rem;color:#94a3b8;padding:.25rem;">Arraste para uma equipe</div></div>
   </div>`;
-  // Renderiza na sidebar: Fora de Equipe + Equipe Reserva + Equipe Técnica empilhados
+  // Renderiza na sidebar: Fora de Equipe + Equipe Reserva + Equipe Técnica + Férias empilhados
   const sidebar = document.getElementById('equipes-sidebar');
   if (sidebar) {
     const { vEq } = _getVirtualData();
     const reservaEq = vEq.find(e => e.nome === 'Equipe Reserva');
     const tecnicaEq = vEq.find(e => e.nome === 'Equipe Técnica');
+    const feriasEq = vEq.find(e => _ehQuadroFerias(e));
     
     let sidebarHtml = foraHtml;
     
-    [reservaEq, tecnicaEq].forEach(eq => {
+    [reservaEq, tecnicaEq, feriasEq].forEach(eq => {
       if (eq) {
+        const ehFer = _ehQuadroFerias(eq);
         const membrosEq = _busca ? eq.membros.filter(m => (m.nome_completo||m.nome||'').toLowerCase().includes(_busca.toLowerCase())) : eq.membros;
-        const { cor: indEq } = _eqStatus(membrosEq);
+        const indEq = ehFer ? '#e9d5ff' : _eqStatus(membrosEq).cor;
+        const corHeaderEq = ehFer ? '#8b5cf6' : eq.cor;
         const cardsEq = membrosEq.map(m => _renderCard(m)).join('');
-        sidebarHtml += `<div class="eq-col" data-equipe-id="${eq.id}">
-          <div class="eq-col-header" style="background:${eq.cor};">
+        const emptyHtml = ehFer
+          ? '<div class="eq-empty"><i class="ph ph-sun-horizon" style="font-size:1.5rem;display:block;margin-bottom:4px;color:#c4b5fd;"></i>Nenhum em férias</div>'
+          : '<div class="eq-empty"><i class="ph ph-users" style="font-size:1.5rem;display:block;margin-bottom:4px;"></i>Sem membros</div>';
+        const footerHtml = ehFer
+          ? `<div class="eq-col-footer"><div style="text-align:center;font-size:.70rem;color:#94a3b8;padding:.25rem;">Movimentação automática</div></div>`
+          : `<div class="eq-col-footer"
+              ondragover="event.preventDefault(); this.classList.add('drag-over-zone');"
+              ondragleave="this.classList.remove('drag-over-zone');"
+              ondrop="this.classList.remove('drag-over-zone'); window._eqDrop(event,${eq.id})">
+              <button class="eq-add-btn" onclick="window._equipesAdicionarMembro(${eq.id})"><i class="ph ph-plus"></i> Adicionar</button>
+            </div>`;
+        sidebarHtml += `<div class="eq-col" data-equipe-id="${eq.id}" style="${ehFer ? 'border-color:#ddd6fe;background:#faf5ff;' : ''}">
+          <div class="eq-col-header" style="background:${corHeaderEq};">
             <div class="eq-col-title">
               <div style="display:flex; align-items:center; gap:6px;">
                 <span class="eq-indicator" style="background:${indEq};border:2px solid rgba(255,255,255,.5);"></span> ${eq.nome}
@@ -632,14 +754,9 @@ function _renderFora() {
             ondragover="event.preventDefault();window._eqDragOver(event,${eq.id})"
             ondragleave="window._eqDragLeave(event)"
             ondrop="window._eqDrop(event,${eq.id})">
-            ${cardsEq || '<div class="eq-empty"><i class="ph ph-users" style="font-size:1.5rem;display:block;margin-bottom:4px;"></i>Sem membros</div>'}
+            ${cardsEq || emptyHtml}
           </div>
-          <div class="eq-col-footer"
-            ondragover="event.preventDefault(); this.classList.add('drag-over-zone');"
-            ondragleave="this.classList.remove('drag-over-zone');"
-            ondrop="this.classList.remove('drag-over-zone'); window._eqDrop(event,${eq.id})">
-            <button class="eq-add-btn" onclick="window._equipesAdicionarMembro(${eq.id})"><i class="ph ph-plus"></i> Adicionar</button>
-          </div>
+          ${footerHtml}
         </div>`;
       }
     });
@@ -706,7 +823,7 @@ function _renderBoard(busca) {
 
   const intermitenteEq = vEq.find(e => e.nome === 'Equipe Intermitente');
 
-  return vEq.filter(eq => eq.nome !== 'Equipe Reserva' && eq.nome !== 'Equipe Técnica' && eq.nome !== 'Equipe Intermitente').map(eq => {
+  return vEq.filter(eq => eq.nome !== 'Equipe Reserva' && eq.nome !== 'Equipe Técnica' && !_ehQuadroFerias(eq) && eq.nome !== 'Equipe Intermitente').map(eq => {
     if (eq.nome === 'Ajudantes noturnos 12x36' && intermitenteEq) {
       return `<div style="display:flex;flex-direction:column;gap:.5rem;flex-shrink:0;">
         ${renderSingleCol(eq)}
@@ -778,18 +895,20 @@ function _renderCard(m) {
   const iniciais = nome.split(' ').slice(0,2).map(p => p[0]).join('').toUpperCase();
   const avatarBg = ['#6366f1','#8b5cf6','#ec4899','#14b8a6','#f97316','#84cc16'][(m.colaborador_id||m.id) % 6];
   
-  const isHojeFolga = _isHojeFolga(m);
+  const eqDoCard = _equipes.find(e => Number(e.id) === Number(m.equipe_id)) || null;
+  const noQuadroFerias = _ehQuadroFerias(eqDoCard);
+  const isHojeFolga = !isFerias && !noQuadroFerias && _isHojeFolga(m);
   let borderStyle = '';
   let avatarBorder = '';
-  if (isHojeFolga) {
-      borderStyle = 'border-color:#cbd5e1;background:#f3f4f6;border-style:dashed;opacity:0.8;';
-      avatarBorder = 'border-color:#94a3b8;border-width:2px;filter:grayscale(100%);';
+  if (isFerias || noQuadroFerias) {
+      borderStyle = 'border-color:#a855f7;background:#faf5ff;';
+      avatarBorder = 'border-color:#9333ea;border-width:2px;';
   } else if (isAfastado) {
       borderStyle = 'border-color:#f59e0b;background:#fffbeb;';
       avatarBorder = 'border-color:#d97706;border-width:2px;';
-  } else if (isFerias) {
-      borderStyle = 'border-color:#a855f7;background:#faf5ff;';
-      avatarBorder = 'border-color:#9333ea;border-width:2px;';
+  } else if (isHojeFolga) {
+      borderStyle = 'border-color:#cbd5e1;background:#f3f4f6;border-style:dashed;opacity:0.8;';
+      avatarBorder = 'border-color:#94a3b8;border-width:2px;filter:grayscale(100%);';
   } else if (emExp) {
       borderStyle = '';
       avatarBorder = '';
@@ -839,7 +958,7 @@ function _renderCard(m) {
     </div>
     <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
       <div class="eq-status-dot" title="${st||'ativo'}" style="background:${sc};"></div>
-      <button onclick="event.stopPropagation();window._eqRemoverMembro(${m.colaborador_id||m.id},${m.equipe_id})" style="background:none;border:none;cursor:pointer;color:#cbd5e1;font-size:.75rem;padding:0;" title="Remover">×</button>
+      ${(Number(m.equipe_id) > 0 && !noQuadroFerias) ? `<button onclick="event.stopPropagation();window._eqRemoverMembro(${m.colaborador_id||m.id},${m.equipe_id})" style="background:none;border:none;cursor:pointer;color:#cbd5e1;font-size:.75rem;padding:0;" title="Remover">×</button>` : ''}
     </div>
   </div>`;
 }
@@ -855,9 +974,11 @@ window._equipesSearch = function(val) {
   const { vEq } = _getVirtualData();
   const reservaEq = vEq.find(e => e.nome === 'Equipe Reserva');
   const tecnicaEq = vEq.find(e => e.nome === 'Equipe Técnica');
+  const feriasEq = vEq.find(e => _ehQuadroFerias(e));
   const intermitenteEq = vEq.find(e => e.nome === 'Equipe Intermitente');
   if (reservaEq) _reRenderColuna(reservaEq.id);
   if (tecnicaEq) _reRenderColuna(tecnicaEq.id);
+  if (feriasEq) _reRenderColuna(feriasEq.id);
   if (intermitenteEq) _reRenderColuna(intermitenteEq.id);
 };
 
@@ -1073,6 +1194,7 @@ window._eqDrop = async function(ev, equipeDestinoId) {
     try {
       await _eq_del(`/equipes/${origemEquipeId}/membros/${membro.colaborador_id||membro.id}`);
       if (typeof window.showToast === 'function') window.showToast(`${membro.nome_completo||membro.nome} movido para Fora de Equipe`, 'success');
+      if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
     } catch(e) { console.error('[EQUIPES] Erro ao remover:', e); }
     _drag = { membroId: null, origemEquipeId: null };
     return;
@@ -1100,6 +1222,7 @@ window._eqDrop = async function(ev, equipeDestinoId) {
       await _eq_patch('/equipes/mover', { colaborador_id: colab.id, equipe_origem_id: origemEquipeId, equipe_destino_id: equipeDestinoId, funcao: 'ajudante', ordem: maxO + 1 });
       if (typeof window.showToast === 'function') window.showToast(`${colab.nome_completo} adicionado a ${destino.nome}`, 'success');
       await window.initEquipes(false);
+      if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
     } catch(e) { console.error('[EQUIPES] Erro ao adicionar:', e); }
     _drag = { membroId: null, origemEquipeId: null };
     return;
@@ -1147,7 +1270,8 @@ function _reRenderColuna(equipeId) {
   const { vEq } = _getVirtualData();
   const eq = vEq.find(e => e.id === equipeId);
   if (!eq) return;
-  const { cor: indicadorCor } = _eqStatus(eq.membros);
+  const ehFerCol = _ehQuadroFerias(eq);
+  const { cor: indicadorCor } = ehFerCol ? { cor: '#e9d5ff' } : _eqStatus(eq.membros);
   const b = _busca.toLowerCase();
   const membros = b ? eq.membros.filter(m => (m.nome_completo||m.nome||'').toLowerCase().includes(b)) : eq.membros;
   const badge = document.querySelector(`[data-equipe-id="${equipeId}"] .eq-badge`);
@@ -1158,12 +1282,15 @@ function _reRenderColuna(equipeId) {
   if (!body) return;
   const emPares = ['Equipe Padrão', 'Equipe folga 2d semana', 'Equipe Noturna'].includes(eq.nome);
   const isEquipePadrao = eq.nome === 'Equipe Padrão';
+  const emptyColHtml = ehFerCol
+    ? '<div class="eq-empty"><i class="ph ph-sun-horizon" style="font-size:1.5rem;display:block;margin-bottom:4px;color:#c4b5fd;"></i>Nenhum em férias</div>'
+    : '<div class="eq-empty"><i class="ph ph-users" style="font-size:1.5rem;display:block;margin-bottom:4px;"></i>Sem membros</div>';
 
   body.innerHTML = emPares 
     ? _renderParesHtml(membros, b, isEquipePadrao)
     : (membros.length
         ? membros.map(m => _renderCard(m)).join('')
-        : '<div class="eq-empty"><i class="ph ph-users" style="font-size:1.5rem;display:block;margin-bottom:4px;"></i>Sem membros</div>');
+        : emptyColHtml);
 }
 
 function _renderParesHtml(membros, b, isEquipePadrao = false) {

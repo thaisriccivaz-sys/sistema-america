@@ -5550,6 +5550,15 @@ db.get("SELECT COUNT(*) as c FROM equipes WHERE nome = 'Equipe 07h' OR nome = 'E
                     db.run("INSERT INTO equipes (nome, descricao, cor, ordem) VALUES ('Equipe Técnica', '', '#0284c7', 9)");
                 }
             });
+            db.get("SELECT COUNT(*) as c FROM equipes WHERE LOWER(TRIM(nome)) IN ('férias', 'ferias')", (err, row) => {
+                if (!err && row && row.c === 0) {
+                    db.run("INSERT INTO equipes (nome, descricao, cor, ordem) VALUES ('Férias', '', '#8b5cf6', 10)", () => {
+                        if (typeof verificarFeriasEquipes === 'function') verificarFeriasEquipes().catch(() => {});
+                    });
+                } else if (typeof verificarFeriasEquipes === 'function') {
+                    setTimeout(() => verificarFeriasEquipes().catch(() => {}), 2500);
+                }
+            });
         });
     }
 });
@@ -5747,9 +5756,13 @@ app.patch('/api/equipes/:id/membros/:colaborador_id', authenticateToken, (req, r
 
 // ?????? POST /api/equipes/verificar-ferias ????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????
 // Disparo manual da verificacao de ferias (chamado ao abrir a tela de equipes)
-app.post('/api/equipes/verificar-ferias', authenticateToken, (req, res) => {
-    verificarFeriasEquipes();
-    res.json({ ok: true });
+app.post('/api/equipes/verificar-ferias', authenticateToken, async (req, res) => {
+    try {
+        await verificarFeriasEquipes({ forcar: true });
+        res.json({ ok: true });
+    } catch (e) {
+        res.json({ ok: false, error: e.message });
+    }
 });
 
 // ?????? GET /api/equipes/colaboradores-sem-equipe ???????????????????????????????????????????????????????????????????????????????????????????????????
@@ -7903,6 +7916,20 @@ app.put('/api/colaboradores/:id', authenticateToken, (req, res) => {
             }
 
 
+
+            if (
+                'ferias_programadas_inicio' in data ||
+                'ferias_programadas_fim' in data ||
+                'ferias_fracionadas' in data ||
+                'ferias_fracionadas_tipo' in data ||
+                'ferias_fracionadas_inicio2' in data ||
+                'ferias_fracionadas_fim2' in data ||
+                'status' in data
+            ) {
+                if (typeof verificarFeriasEquipes === 'function') {
+                    verificarFeriasEquipes({ forcar: true }).catch(() => {});
+                }
+            }
 
             const novoDept = data.departamento || oldColab.departamento || '';
             const antigoDept = oldColab.departamento || '';
@@ -24530,11 +24557,16 @@ async function notificarResponsaveisEquipes(mensagem, titulo, icone = 'ph-users-
 
 function parseDataLocal(d) {
     if (!d) return null;
-    if (d.includes('/')) {
-        const p = d.split('/');
-        return new Date(`${p[2]}-${p[1]}-${p[0]}T00:00:00`);
+    const s = String(d).trim().split('T')[0].split(' ')[0];
+    if (!s) return null;
+    if (s.includes('/')) {
+        const p = s.split('/');
+        if (p.length !== 3) return null;
+        const dt = new Date(`${p[2]}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}T00:00:00`);
+        return isNaN(dt.getTime()) ? null : dt;
     }
-    return new Date(`${d}T00:00:00`);
+    const dt = new Date(`${s}T00:00:00`);
+    return isNaN(dt.getTime()) ? null : dt;
 }
 
 function _isColabEmFeriasNaData(c, dataRef) {
@@ -24549,24 +24581,75 @@ function _isColabEmFeriasNaData(c, dataRef) {
 
     if (em1 || em2) return true;
 
-    const st = (c.status || '').toLowerCase();
+    const st = String(c.status || c.colab_status || '').trim().toLowerCase();
     if (st === 'férias' || st === 'ferias') {
         const datasFim = [fim1, fim2].filter(Boolean);
         if (datasFim.length > 0) {
             const ultimoFim = datasFim.sort((a, b) => a - b)[datasFim.length - 1];
-            if (dataRef > ultimoFim) return false; // Férias já encerradas
+            if (dataRef > ultimoFim) return false;
         }
-        // Se não há período ativo hoje (ex.: datas limpas ou futuras), não está de férias hoje
-        return false;
+        const datasIni = [ini1, ini2].filter(Boolean);
+        if (datasIni.length > 0) {
+            const menorIni = datasIni.sort((a, b) => a - b)[0];
+            if (dataRef < menorIni) return false;
+        }
+        return datasFim.length > 0;
     }
     return false;
 }
 
-async function verificarFeriasEquipes() {
-    const hoje = new Date();
-    hoje.setHours(0,0,0,0);
+function obterDataHojeBrasiliaMeiaNoite() {
+    const isoSp = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    return new Date(`${isoSp}T00:00:00`);
+}
+
+function inferirFuncaoEquipePorCargo(cargoStr) {
+    const c = String(cargoStr || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (c.includes('lider')) return 'lider';
+    if (c.includes('motorista')) return 'motorista';
+    return 'ajudante';
+}
+
+async function garantirQuadroFeriasEquipesId() {
+    const rowAtiva = await new Promise((resolve) => {
+        db.get(
+            "SELECT id, ativa FROM equipes WHERE LOWER(TRIM(nome)) IN ('férias', 'ferias') ORDER BY COALESCE(ativa, 1) DESC, id ASC LIMIT 1",
+            [],
+            (err, r) => resolve(err ? null : r)
+        );
+    });
+    if (rowAtiva && rowAtiva.id) {
+        if (Number(rowAtiva.ativa ?? 1) !== 1) {
+            await new Promise((res) => db.run("UPDATE equipes SET ativa = 1, nome = 'Férias', cor = '#8b5cf6', ordem = 10 WHERE id = ?", [rowAtiva.id], () => res()));
+        }
+        return Number(rowAtiva.id);
+    }
+    return await new Promise((resolve, reject) => {
+        db.run(
+            "INSERT INTO equipes (nome, descricao, cor, ordem, ativa) VALUES ('Férias', '', '#8b5cf6', 10, 1)",
+            [],
+            function (err) {
+                if (err) reject(err);
+                else resolve(Number(this.lastID));
+            }
+        );
+    });
+}
+
+let _ultimoCheckFeriasEquipesMs = 0;
+
+async function verificarFeriasEquipes(opcoes = {}) {
+    const agoraMs = Date.now();
+    if (opcoes && opcoes.throttled && !opcoes.forcar && (agoraMs - _ultimoCheckFeriasEquipesMs) < 45000) {
+        return;
+    }
+    _ultimoCheckFeriasEquipesMs = agoraMs;
+
+    const hoje = obterDataHojeBrasiliaMeiaNoite();
 
     try {
+        const feriasEquipeId = await garantirQuadroFeriasEquipesId();
+
         // 1) Normalizar no banco colaboradores cujo status ficou 'Férias' após o término do período
         const colabsStatusFerias = await new Promise((resolve, reject) => {
             db.all(`SELECT id, nome_completo, status, ferias_programadas_inicio, ferias_programadas_fim,
@@ -24583,63 +24666,96 @@ async function verificarFeriasEquipes() {
             }
         }
 
+        // 2) Verificar membros atualmente em alguma equipe (incluindo o quadro Férias)
         const emEquipe = await new Promise((resolve, reject) => {
-            db.all(`SELECT em.colaborador_id, em.equipe_id, c.nome_completo, c.status,
+            db.all(`SELECT em.colaborador_id, em.equipe_id, em.funcao, em.escala, em.observacao, em.ordem,
+                           c.nome_completo, c.cargo, c.status,
                            c.ferias_programadas_inicio, c.ferias_programadas_fim,
                            c.ferias_fracionadas, c.ferias_fracionadas_tipo, c.ferias_fracionadas_inicio2, c.ferias_fracionadas_fim2,
                            eq.nome as equipe_nome
                     FROM equipes_membros em
                     JOIN colaboradores c ON c.id = em.colaborador_id
                     JOIN equipes eq ON eq.id = em.equipe_id`, (err, rows) => {
-                if (err) reject(err); else resolve(rows);
+                if (err) reject(err); else resolve(rows || []);
             });
         });
 
         for (const m of emEquipe) {
-            const nomeEq = (m.equipe_nome || '').toLowerCase();
-            if (nomeEq.includes('técnica') || nomeEq.includes('tecnica')) continue;
+            const estaNoQuadroFerias = Number(m.equipe_id) === Number(feriasEquipeId)
+                || ['férias', 'ferias'].includes(String(m.equipe_nome || '').trim().toLowerCase());
             const taDeFerias = _isColabEmFeriasNaData(m, hoje);
 
-            if (taDeFerias) {
-                await new Promise((res) => db.run('DELETE FROM equipes_membros WHERE colaborador_id = ?', [m.colaborador_id], res));
-                if (!nomeEq.includes('reserva') && !nomeEq.includes('intermitente')) {
-                    const msg = `O colaborador <strong>${m.nome_completo}</strong> entrou em férias/afastamento e foi <strong>removido</strong> da <strong>${m.equipe_nome}</strong>. à necessário realocar algu??m para a equipe.`;
+            if (taDeFerias && !estaNoQuadroFerias) {
+                // Entrou de férias -> mover automaticamente da equipe atual para o quadro "Férias"
+                const funcaoPreservada = m.funcao || inferirFuncaoEquipePorCargo(m.cargo);
+                await new Promise((res) => db.run('DELETE FROM equipes_membros WHERE colaborador_id = ?', [m.colaborador_id], () => res()));
+                await new Promise((res) => db.run(
+                    'INSERT OR REPLACE INTO equipes_membros (equipe_id, colaborador_id, funcao, escala, observacao, ordem) VALUES (?, ?, ?, ?, ?, ?)',
+                    [feriasEquipeId, m.colaborador_id, funcaoPreservada, m.escala || '', m.observacao || '', 0],
+                    () => res()
+                ));
+                const nomeEq = String(m.equipe_nome || '').toLowerCase();
+                if (!nomeEq.includes('reserva') && !nomeEq.includes('intermitente') && !nomeEq.includes('técnica') && !nomeEq.includes('tecnica')) {
+                    const msg = `O colaborador <strong>${m.nome_completo}</strong> entrou em férias e foi movido da <strong>${m.equipe_nome}</strong> para o quadro <strong>Férias</strong>. É necessário realocar alguém para a equipe.`;
                     await notificarResponsaveisEquipes(msg, 'Equipe Desfalcada por Férias', 'ph-warning', '#eab308', true);
                 }
+            } else if (!taDeFerias && estaNoQuadroFerias) {
+                // Acabaram as férias -> mover automaticamente do quadro "Férias" para "Fora de Equipe" (que gera alerta de pendência)
+                await new Promise((res) => db.run('DELETE FROM equipes_membros WHERE colaborador_id = ? AND equipe_id = ?', [m.colaborador_id, m.equipe_id], () => res()));
             }
         }
 
-        const ontem = new Date(hoje); ontem.setDate(ontem.getDate() - 5);
-        
-        const foraEquipe = await new Promise((resolve, reject) => {
-            db.all(`SELECT c.id, c.nome_completo, c.status, c.ferias_programadas_fim
+        // 3) Colaboradores operacionais que estão em "Fora de Equipe" mas estão em período de férias ativo -> mover automaticamente para o quadro "Férias"
+        const foraEquipeTodos = await new Promise((resolve, reject) => {
+            db.all(`SELECT c.id, c.nome_completo, c.cargo, c.status,
+                           c.ferias_programadas_inicio, c.ferias_programadas_fim,
+                           c.ferias_fracionadas, c.ferias_fracionadas_tipo, c.ferias_fracionadas_inicio2, c.ferias_fracionadas_fim2
                     FROM colaboradores c
                     LEFT JOIN departamentos d ON LOWER(TRIM(d.nome)) = LOWER(TRIM(c.departamento)) OR LOWER(TRIM(d.nome)) = LOWER(TRIM(c.cargo))
-                    WHERE c.id NOT IN (SELECT colaborador_id FROM equipes_membros)
-                    AND LOWER(c.status) NOT LIKE '%desligado%' AND LOWER(c.status) NOT LIKE '%iniciado%'
+                    WHERE c.id NOT IN (SELECT colaborador_id FROM equipes_membros WHERE colaborador_id IS NOT NULL)
+                    AND LOWER(COALESCE(c.status, '')) NOT LIKE '%desligado%' AND LOWER(COALESCE(c.status, '')) NOT LIKE '%iniciado%'
+                    AND (d.tipo = 'Operacional' OR (d.id IS NULL AND UPPER(TRIM(COALESCE(c.departamento, ''))) IN ('EXTERNO', 'PÁTIO', 'PATIO', 'MOTORISTA FREE')))
+                    AND (c.departamento IS NULL OR LOWER(c.departamento) NOT LIKE '%manuten%')
+                    AND (c.cargo IS NULL OR LOWER(c.cargo) NOT LIKE '%manuten%')
                     AND (c.departamento IS NULL OR LOWER(c.departamento) NOT LIKE '%limpez%')
                     AND (c.cargo IS NULL OR LOWER(c.cargo) NOT LIKE '%limpez%')
-                    AND (d.tipo = 'Operacional' OR (d.id IS NULL AND c.departamento IN ('EXTERNO', 'P??TIO', 'MOTORISTA FREE')))`, (err, rows) => {
-                if (err) reject(err); else resolve(rows);
+                    AND LOWER(COALESCE(c.nome_completo, '')) NOT LIKE '%thais ricci vaz%'
+                    GROUP BY c.id`, (err, rows) => {
+                if (err) reject(err); else resolve(rows || []);
             });
         });
 
-        for (const c of foraEquipe) {
-            const st = (c.status || '').toLowerCase();
-            if (st === 'férias' || st === 'ferias' || st === 'afastado') continue;
+        const janelaRetorno = new Date(hoje);
+        janelaRetorno.setDate(janelaRetorno.getDate() - 5);
 
-            if (c.ferias_programadas_fim) {
-                const fim = parseDataLocal(c.ferias_programadas_fim);
-                if (fim && hoje > fim && fim >= ontem) {
-                    const jaNotificado = await new Promise(res => {
-                        const txtBusca = `%${c.nome_completo}%retornou das férias%`;
-                        db.get(`SELECT id FROM notificacoes WHERE mensagem LIKE ? AND data_criacao >= datetime('now', '-10 days')`, [txtBusca], (err, row) => res(!!row));
-                    });
+        for (const c of foraEquipeTodos) {
+            if (_isColabEmFeriasNaData(c, hoje)) {
+                const fnAuto = inferirFuncaoEquipePorCargo(c.cargo);
+                await new Promise((res) => db.run(
+                    'INSERT OR REPLACE INTO equipes_membros (equipe_id, colaborador_id, funcao, escala, observacao, ordem) VALUES (?, ?, ?, ?, ?, ?)',
+                    [feriasEquipeId, c.id, fnAuto, '', '', 0],
+                    () => res()
+                ));
+                continue;
+            }
 
-                    if (!jaNotificado) {
-                        const msg = `O colaborador <strong>${c.nome_completo}</strong> retornou das férias e aguarda alocação na tela de equipes (Fora de Equipe).`;
-                        await notificarResponsaveisEquipes(msg, 'Retorno de Férias para Distribuição', 'ph-user-plus', '#22c55e', false);
-                    }
+            const st = String(c.status || '').toLowerCase();
+            if (st === 'afastado') continue;
+
+            const fim1 = parseDataLocal(c.ferias_programadas_fim);
+            const usaFrac2 = c.ferias_fracionadas === 'Sim' && c.ferias_fracionadas_tipo === 'Tirada';
+            const fim2 = usaFrac2 ? parseDataLocal(c.ferias_fracionadas_fim2) : null;
+            const finsRecentes = [fim1, fim2].filter(f => f && hoje > f && f >= janelaRetorno);
+
+            if (finsRecentes.length > 0) {
+                const jaNotificado = await new Promise(res => {
+                    const txtBusca = `%${c.nome_completo}%retornou das férias%`;
+                    db.get(`SELECT id FROM notificacoes WHERE mensagem LIKE ? AND data_criacao >= datetime('now', '-10 days')`, [txtBusca], (err, row) => res(!!row));
+                });
+
+                if (!jaNotificado) {
+                    const msg = `O colaborador <strong>${c.nome_completo}</strong> retornou das férias e aguarda alocação na tela de equipes (Fora de Equipe).`;
+                    await notificarResponsaveisEquipes(msg, 'Retorno de Férias para Distribuição', 'ph-user-plus', '#22c55e', false);
                 }
             }
         }
@@ -50189,6 +50305,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     };
 
     await processarContratosExpiradosSemAssinatura({ forcar: false }).catch(() => {});
+    if (typeof verificarFeriasEquipes === 'function') {
+      await verificarFeriasEquipes({ throttled: true }).catch(() => {});
+    }
 
     const [
       usuariosDb,
@@ -50255,7 +50374,9 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       dbAllSafe("SELECT ml.id, ml.numero_ait, ml.placa, ml.motivo, ml.local_infracao, ml.data_infracao, ml.data_limite, ml.status, ml.motorista_id, ml.motorista_nome, c.nome_completo AS motorista_nome_colab FROM multas_logistica ml LEFT JOIN colaboradores c ON c.id = ml.motorista_id WHERE ml.data_limite IS NOT NULL AND TRIM(ml.data_limite) != '' ORDER BY ml.data_limite ASC"),
       dbAllSafe("SELECT cr.id, cr.cliente_nome, cr.os, cr.endereco_instalacao, cr.data_limite_envio, cr.status, cr.solicitado_por_id, cr.created_at, u.nome AS sol_nome, u.username AS sol_username FROM credenciamentos cr LEFT JOIN usuarios u ON u.id = cr.solicitado_por_id WHERE LOWER(TRIM(COALESCE(cr.status, ''))) = 'solicitado' ORDER BY cr.id DESC"),
       dbAllSafe(
-        `SELECT c.id, c.nome_completo, c.cargo, c.departamento, c.data_admissao, c.foto_base64, c.foto_path
+        `SELECT c.id, c.nome_completo, c.cargo, c.departamento, c.data_admissao, c.foto_base64, c.foto_path,
+                c.status, c.ferias_programadas_inicio, c.ferias_programadas_fim,
+                c.ferias_fracionadas, c.ferias_fracionadas_tipo, c.ferias_fracionadas_inicio2, c.ferias_fracionadas_fim2
          FROM colaboradores c
          LEFT JOIN departamentos d ON LOWER(TRIM(d.nome)) = LOWER(TRIM(c.departamento)) OR LOWER(TRIM(d.nome)) = LOWER(TRIM(c.cargo))
          WHERE LOWER(COALESCE(c.status, '')) NOT LIKE '%desligado%' AND LOWER(COALESCE(c.status, '')) NOT LIKE '%iniciado%'
@@ -51649,7 +51770,11 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
     // ════════════════════════════════════════════════════════════════════════
     const euVejoEquipe = euEstouNoQuadro('novo_colaborador_equipe');
     const respEquipe = obterPrimeiroResponsavelQuadro('novo_colaborador_equipe', 'Logística — Equipes', ['logistica']);
+    const dtHojeFeriasCheck = new Date(`${hojeIso}T00:00:00`);
     for (const col of semEquipeRows) {
+      if (typeof _isColabEmFeriasNaData === 'function' && _isColabEmFeriasNaData(col, dtHojeFeriasCheck)) {
+        continue;
+      }
       pushItem({
         id_unico: `equipe_sem_${col.id}`,
         setor: 'logistica',
