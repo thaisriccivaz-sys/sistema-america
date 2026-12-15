@@ -18315,16 +18315,30 @@ window.renderTelaDiretoriaIntegracao = async function() {
                 <div style="padding:20px 22px; display:flex; flex-direction:column; gap:16px;">
                     <div style="display:grid; grid-template-columns:1.6fr 1fr; gap:14px;">
                         <div>
-                            <label style="display:block; font-size:0.78rem; font-weight:800; color:#1e293b; margin-bottom:5px; text-transform:none;">
-                                Token de Integração Privada da Abil (Private Integration Token) *
-                            </label>
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px;">
+                                <label style="display:block; font-size:0.78rem; font-weight:800; color:#1e293b; text-transform:none;">
+                                    Token de Integração Privada da Abil (Private Integration Token) *
+                                </label>
+                                ${cfg.possui_db_token ? `
+                                    <button type="button" onclick="window._dirLimparTokenTelaAbil(this)"
+                                        title="Remover o token salvo na tela e usar exclusivamente o ABIL_API_TOKEN do Render"
+                                        style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:2px 8px; border-radius:6px; font-size:0.71rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px; text-transform:none;">
+                                        <i class="ph ph-trash"></i> Limpar Token da tela
+                                    </button>
+                                ` : ''}
+                            </div>
                             <input type="password" id="dir-abil-cfg-token"
-                                placeholder="${cfg.possui_token ? `Token salvo (${_escHtmlProp(cfg.token_mascarado)}) — cole aqui apenas se quiser trocar` : 'Cole o token da Abil (ex.: pit-...)'}"
-                                style="width:100%; padding:9px 11px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.84rem; box-sizing:border-box; text-transform:none;">
+                                ${cfg.origem_token === 'render_env' ? 'disabled' : ''}
+                                placeholder="${cfg.origem_token === 'render_env'
+                                    ? `Configurado via Environment do Render (${_escHtmlProp(cfg.token_mascarado)})`
+                                    : (cfg.possui_token ? `Token salvo (${_escHtmlProp(cfg.token_mascarado)}) — cole aqui apenas se quiser trocar` : 'Cole o token da Abil (ex.: pit-...) ou configure ABIL_API_TOKEN no Render')}"
+                                style="width:100%; padding:9px 11px; border:1px solid ${cfg.origem_token === 'render_env' ? '#86efac' : '#cbd5e1'}; background:${cfg.origem_token === 'render_env' ? '#f0fdf4' : '#ffffff'}; border-radius:8px; font-size:0.84rem; box-sizing:border-box; text-transform:none;">
                             <div id="dir-abil-token-hint" style="font-size:0.74rem; font-weight:700; margin-top:4px; color:${cfg.possui_token ? '#15803d' : '#b45309'};">
-                                ${cfg.possui_token
-                                    ? `✅ Token configurado (${_escHtmlProp(cfg.token_mascarado)})`
-                                    : '⚠️ Gere em Configurações → Integrações Privadas na Abil (escopos: Contacts e Opportunities)'}
+                                ${cfg.origem_token === 'render_env'
+                                    ? `🔒 Token ativo via Environment do Render (${_escHtmlProp(cfg.token_mascarado)}) — prioridade máxima ativa`
+                                    : (cfg.possui_token
+                                        ? `✅ Token configurado na tela (${_escHtmlProp(cfg.token_mascarado)})`
+                                        : '⚠️ Configure ABIL_API_TOKEN no Render ou cole um token pit-... gerado em Configurações → Integrações Privadas na Abil')}
                             </div>
                         </div>
                         <div>
@@ -18522,6 +18536,30 @@ window._dirCriarCamposFaltantesAbil = async function(btnEl) {
         }
     } catch (err) {
         Swal.fire('Aviso', err.message || 'Erro ao criar campos faltantes na Abil.', 'warning');
+    }
+};
+
+window._dirLimparTokenTelaAbil = async function(btnEl) {
+    const executar = async () => {
+        const resp = await apiPut('/integracao/abil/config', { limpar_token: true });
+        if (!resp || !resp.success) throw new Error((resp && resp.error) || 'Não foi possível limpar o token da tela.');
+        const inp = document.getElementById('dir-abil-cfg-token');
+        if (inp) inp.value = '';
+        if (typeof mostrarToastSucesso === 'function') {
+            mostrarToastSucesso('Token salvo na tela removido! Usando ABIL_API_TOKEN do Render.');
+        } else {
+            Swal.fire('Sucesso', 'Token salvo na tela removido!', 'success');
+        }
+        await window.renderTelaDiretoriaIntegracao();
+    };
+    try {
+        if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+            await window.executarComLoadingBotao(btnEl, 'Limpando...', executar);
+        } else {
+            await executar();
+        }
+    } catch (err) {
+        Swal.fire('Erro', err.message || 'Erro ao limpar token da tela.', 'error');
     }
 };
 

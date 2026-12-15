@@ -58361,6 +58361,9 @@ app.get('/api/integracao/abil/config', authenticateToken, async (req, res) => {
       pode_editar: perm.permitido,
       config: {
         possui_token: cfg.possui_token,
+        origem_token: cfg.origem_token,
+        possui_env_token: cfg.possui_env_token,
+        possui_db_token: cfg.possui_db_token,
         token_mascarado: perm.permitido ? cfg.token_mascarado : '',
         location_id: cfg.location_id,
         field_id_numero_proposta: cfg.field_id_numero_proposta,
@@ -58393,6 +58396,9 @@ app.put('/api/integracao/abil/config', authenticateToken, async (req, res) => {
       success: true,
       config: {
         possui_token: cfgSalva.possui_token,
+        origem_token: cfgSalva.origem_token,
+        possui_env_token: cfgSalva.possui_env_token,
+        possui_db_token: cfgSalva.possui_db_token,
         token_mascarado: cfgSalva.token_mascarado,
         location_id: cfgSalva.location_id,
         field_id_numero_proposta: cfgSalva.field_id_numero_proposta,

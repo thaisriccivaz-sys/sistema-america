@@ -67,8 +67,28 @@ function obterNumeroExibicaoProposta(prop) {
     return /^\d+$/.test(bruto) ? bruto.padStart(2, '0') : bruto;
 }
 
+function sanitizarTokenAbil(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    // Remove aspas simples/duplas acidentais ao redor do valor colado
+    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+        s = s.slice(1, -1).trim();
+    }
+    // Remove prefixo Bearer duplicado caso tenha sido colado junto
+    s = s.replace(/^Bearer\s+/i, '').trim();
+    return s;
+}
+
+function ehIdCurtoNaoTokenAbil(tok) {
+    const s = sanitizarTokenAbil(tok);
+    if (!s) return false;
+    if (/^pit[-_]/i.test(s) || s.startsWith('eyJ')) return false;
+    // IDs de Custom Field / Location na Abil têm ~20 caracteres alfanuméricos
+    return s.length < 28;
+}
+
 async function inicializarTabelasAbil(dbOrFn, secondFn) {
-    const { dbRun } = _wrapDb(dbOrFn, secondFn);
+    const { dbGet, dbRun } = _wrapDb(dbOrFn, secondFn);
     await dbRun(`
         CREATE TABLE IF NOT EXISTS config_integracao_abil (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -98,6 +118,12 @@ async function inicializarTabelasAbil(dbOrFn, secondFn) {
         [process.env.ABIL_LOCATION_ID || DEFAULT_LOCATION_ID]
     );
 
+    // Limpa automaticamente do banco caso algum ID curto de campo personalizado (ex.: gT9q9c...5WjC) tenha sido salvo no campo api_token
+    const cfgRow = await dbGet('SELECT api_token FROM config_integracao_abil WHERE id = 1').catch(() => null);
+    if (cfgRow && cfgRow.api_token && ehIdCurtoNaoTokenAbil(cfgRow.api_token)) {
+        await dbRun(`UPDATE config_integracao_abil SET api_token = '' WHERE id = 1`).catch(() => {});
+    }
+
     const colsPropostas = [
         'abil_contact_id TEXT',
         'abil_opportunity_id TEXT',
@@ -114,14 +140,27 @@ async function inicializarTabelasAbil(dbOrFn, secondFn) {
 async function obterConfigAbil(dbOrFn, secondFn) {
     const { dbGet } = _wrapDb(dbOrFn, secondFn);
     const row = await dbGet('SELECT * FROM config_integracao_abil WHERE id = 1').catch(() => null);
-    const envToken = String(process.env.ABIL_API_TOKEN || '').trim();
+    const envToken = sanitizarTokenAbil(
+        process.env.ABIL_API_TOKEN ||
+        process.env.ABIL_TOKEN ||
+        process.env.ABIL_PRIVATE_TOKEN ||
+        ''
+    );
+    const dbTokenRaw = sanitizarTokenAbil((row && row.api_token) || '');
+    const dbToken = ehIdCurtoNaoTokenAbil(dbTokenRaw) ? '' : dbTokenRaw;
     const envLoc = String(process.env.ABIL_LOCATION_ID || '').trim();
-    const apiToken = String((row && row.api_token) || envToken || '').trim();
+
+    // Prioridade máxima para o ABIL_API_TOKEN configurado com segurança no Environment do Render
+    const apiToken = envToken || dbToken;
+    const origemToken = envToken ? 'render_env' : (dbToken ? 'banco_tela' : 'nenhum');
     const locationId = String((row && row.location_id) || envLoc || DEFAULT_LOCATION_ID).trim();
 
     return {
         api_token: apiToken,
         possui_token: Boolean(apiToken),
+        origem_token: origemToken,
+        possui_env_token: Boolean(envToken),
+        possui_db_token: Boolean(dbTokenRaw),
         token_mascarado: apiToken
             ? (apiToken.length > 10 ? `${apiToken.slice(0, 6)}...${apiToken.slice(-4)}` : '********')
             : '',
@@ -148,13 +187,18 @@ async function salvarConfigAbil(dbOrFn, payload, autorNome = 'Administrador') {
     await inicializarTabelasAbil(dbOrFn);
     const atual = await dbGet('SELECT * FROM config_integracao_abil WHERE id = 1');
 
-    let novoToken = atual ? String(atual.api_token || '').trim() : '';
-    if (payload && payload.api_token !== undefined) {
-        const tReq = String(payload.api_token || '').trim();
+    let novoToken = atual ? sanitizarTokenAbil(atual.api_token || '') : '';
+    if (ehIdCurtoNaoTokenAbil(novoToken)) novoToken = '';
+
+    if (payload && payload.limpar_token === true) {
+        novoToken = '';
+    } else if (payload && payload.api_token !== undefined) {
+        const tReq = sanitizarTokenAbil(payload.api_token || '');
         if (tReq && !tReq.includes('...')) {
+            if (ehIdCurtoNaoTokenAbil(tReq)) {
+                throw new Error('O código informado parece ser um ID de Campo Personalizado (~20 caracteres) e não um Token de API da Abil (que começa com "pit-..."). Cole os IDs dos campos nos quadros abaixo.');
+            }
             novoToken = tReq;
-        } else if (payload.limpar_token === true) {
-            novoToken = '';
         }
     }
 
