@@ -8168,7 +8168,7 @@ function _renderFormPropostaInt() {
                                     <button type="button" onclick="verDetalhesClienteProposta()" title="Ver Detalhes do Cliente" style="display:none; background:#0ea5e9; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; align-items:center; justify-content:center; transition:background 0.15s; outline:none;" onmouseover="this.style.background='#0284c7'" onmouseout="this.style.background='#0ea5e9'">
                                         <i class="ph ph-eye" style="font-size:0.95rem;"></i>
                                     </button>
-                                    <button type="button" onclick="window.abrirModalCadastroCliente(null, '')" title="Adicionar Novo Cliente" style="background:#eab308; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background 0.15s; outline:none;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'">
+                                    <button type="button" onclick="window.abrirOuEditarClientePeloBotaoMaisProposta(this)" title="Cadastrar Novo Cliente ou Editar Cliente Selecionado" style="background:#eab308; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background 0.15s; outline:none;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'">
                                         <i class="ph ph-plus" style="font-size:0.95rem; font-weight:700;"></i>
                                     </button>
                                     <button type="button" id="btn-credithub-score-cliente" onclick="window.consultarScoreCreditHubClienteContrato()" title="Consulta Simples de Crédito / Score (CreditHub)" style="display:inline-flex; background:#64748b; color:white; border:none; min-width:28px; height:28px; padding:0 6px; border-radius:4px; cursor:pointer; align-items:center; justify-content:center; gap:3px; transition:all 0.15s; outline:none; font-weight:800; font-size:0.75rem;" onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='1'">
@@ -8199,7 +8199,7 @@ function _renderFormPropostaInt() {
                                     <button type="button" onclick="verDetalhesContatoProposta()" title="Ver Detalhes do Contato" style="display:none; background:#0ea5e9; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; align-items:center; justify-content:center; transition:background 0.15s; outline:none;" onmouseover="this.style.background='#0284c7'" onmouseout="this.style.background='#0ea5e9'">
                                         <i class="ph ph-eye" style="font-size:0.95rem;"></i>
                                     </button>
-                                    <button type="button" onclick="window.cadastrarNovoContatoProposta()" title="Cadastrar Novo Contato" style="background:#eab308; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background 0.15s; outline:none;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'">
+                                    <button type="button" onclick="window.abrirOuEditarContatoPeloBotaoMaisProposta()" title="Cadastrar Novo Contato ou Editar Contato Selecionado" style="background:#eab308; color:white; border:none; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:background 0.15s; outline:none;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'">
                                         <i class="ph ph-plus" style="font-size:0.95rem; font-weight:700;"></i>
                                     </button>
                                 </div>
@@ -8433,7 +8433,7 @@ function _renderFormPropostaInt() {
                                 <button type="button" id="btn-add-mais-endereco-prop" onclick="window.iniciarAdicaoOutroEnderecoInstalacaoProposta(event)" style="background:#16a34a; color:#fff; border:none; padding:0 8px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px; font-size:0.74rem; font-weight:700; transition:0.15s; outline:none; flex-shrink:0; white-space:nowrap;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" title="Adicionar mais um endereço de instalação na proposta/contrato">
                                     <i class="ph ph-map-pin-plus" style="font-size:0.9rem; font-weight:700;"></i> + Endereço
                                 </button>
-                                <button type="button" onclick="window.abrirModalEnderecosEntrega()" style="background:#eab308; color:#fff; border:none; padding:0; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:0.15s; outline:none; flex-shrink:0;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'" title="Cadastrar Novo Endereço no Cliente">
+                                <button type="button" onclick="window.abrirOuEditarEnderecoPeloBotaoMaisProposta()" style="background:#eab308; color:#fff; border:none; padding:0; width:28px; height:28px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:0.15s; outline:none; flex-shrink:0;" onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'" title="Cadastrar Novo Endereço ou Editar Endereço Selecionado">
                                     <i class="ph ph-plus" style="font-size:0.95rem; font-weight:700;"></i>
                                 </button>
                                 <span id="prop-regiao-ia-badge" style="display:none; font-weight:800; font-size:0.7rem; padding:2px 6px; border-radius:10px; font-family:'Inter',sans-serif; white-space:nowrap;"></span>
@@ -8771,7 +8771,7 @@ function _renderFormPropostaInt() {
                                         </button>
                                         <div id="prop-resp-drop-nfe" style="display:none; position:absolute; top:100%; left:0; right:0; z-index:2600; background:#fff; border:1px solid #cbd5e1; border-radius:6px; box-shadow:0 10px 25px rgba(15,23,42,0.14); max-height:210px; overflow-y:auto; margin-top:3px;"></div>
                                     </div>
-                                    <button type="button" onclick="window.cadastrarNovoContatoProposta(document.getElementById('prop-resp-inp-nfe')?.value || '', false, 'resp_nfe')" title="Cadastrar Novo Contato vinculado ao Cliente"
+                                    <button type="button" onclick="window.abrirOuEditarContatoPeloBotaoMaisProposta('resp_nfe')" title="Cadastrar Novo Contato ou Editar Contato Selecionado"
                                         style="background:#eab308; color:white; border:none; width:36px; height:36px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; transition:background 0.15s;"
                                         onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'">
                                         <i class="ph ph-plus" style="font-size:1rem; font-weight:700;"></i>
@@ -8796,7 +8796,7 @@ function _renderFormPropostaInt() {
                                         </button>
                                         <div id="prop-resp-drop-instalacao" style="display:none; position:absolute; top:100%; left:0; right:0; z-index:2600; background:#fff; border:1px solid #cbd5e1; border-radius:6px; box-shadow:0 10px 25px rgba(15,23,42,0.14); max-height:210px; overflow-y:auto; margin-top:3px;"></div>
                                     </div>
-                                    <button type="button" onclick="window.cadastrarNovoContatoProposta(document.getElementById('prop-resp-inp-instalacao')?.value || '', false, 'resp_instalacao')" title="Cadastrar Novo Contato vinculado ao Cliente"
+                                    <button type="button" onclick="window.abrirOuEditarContatoPeloBotaoMaisProposta('resp_instalacao')" title="Cadastrar Novo Contato ou Editar Contato Selecionado"
                                         style="background:#eab308; color:white; border:none; width:36px; height:36px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; transition:background 0.15s;"
                                         onmouseover="this.style.background='#ca8a04'" onmouseout="this.style.background='#eab308'">
                                         <i class="ph ph-plus" style="font-size:1rem; font-weight:700;"></i>
@@ -10839,9 +10839,12 @@ window.confirmarCriarNovoClienteFiltro = async function() {
     }, 300);
 };
 
+var _modalClienteEditandoId = null;
+
 window.abrirModalCadastroCliente = async function(clientId = null, prefilledName = '') {
     let client = null;
-    let _modalClienteEditandoId = clientId;
+    _modalClienteEditandoId = clientId;
+    window._modalClienteEditandoId = clientId;
     window._modalCadastroClienteAbertoPelaTelaPropostas = Boolean(typeof window.ehTelaPropostasPluralAtiva === 'function' && window.ehTelaPropostasPluralAtiva());
 
     if (_modalClienteEditandoId) {
@@ -11324,21 +11327,25 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                                         <button type="button" id="modal-btn-pesq-contato-cli" onclick="window.modalAbrirPesquisaContatoCliente(this)" style="background:#2563eb; color:#fff; border:none; padding:0.45rem 1rem; border-radius:6px; font-weight:600; font-size:0.83rem; cursor:pointer; display:flex; align-items:center; gap:5px; transition:all 0.15s; height:28px;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'">
                                             <i class="ph ph-magnifying-glass" style="font-size:1rem;"></i> Pesquisar Contato
                                         </button>
-                                        <button type="button" onclick="document.getElementById('modal-cli-contato-form').style.display='flex'" style="background:#3b82f6; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; font-weight:600; font-size:0.83rem; cursor:pointer; display:flex; align-items:center; gap:5px; transition:background 0.15s; height:28px;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'">
+                                        <button type="button" onclick="window.abrirFormContatoModalInline(-1)" style="background:#3b82f6; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; font-weight:600; font-size:0.83rem; cursor:pointer; display:flex; align-items:center; gap:5px; transition:background 0.15s; height:28px;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'">
                                             <i class="ph ph-plus" style="font-size:1rem;"></i> Novo Contato
                                         </button>
                                     </div>
                                 </div>
 
-                                <!-- Formulário Inline de Novo Contato -->
+                                <!-- Formulário Inline de Novo / Edição de Contato -->
                                 <div id="modal-cli-contato-form" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:0.8rem; margin-bottom:1rem; gap:0.5rem; flex-direction:column; text-align:left;">
+                                    <input type="hidden" id="modal-new-con-edit-idx" value="-1">
+                                    <div id="modal-cli-contato-form-titulo" style="font-size:0.76rem; font-weight:800; color:#1d4ed8; text-transform:uppercase; display:flex; align-items:center; gap:5px;">
+                                        <i class="ph ph-user-plus"></i> Novo Contato
+                                    </div>
                                     <div style="display:grid; grid-template-columns:1.5fr 1.5fr 1.5fr 1fr; gap:0.75rem;">
                                         <div class="mcli-field">
                                             <label>Nome *</label>
                                             <input type="text" id="modal-new-con-nome" class="mcli-input">
                                         </div>
                                         <div class="mcli-field">
-                                            <label>Celular</label>
+                                            <label>Celular *</label>
                                             <input type="text" id="modal-new-con-celular" class="mcli-input" placeholder="(XX) XXXXX-XXXX" oninput="if(typeof window.aplicarMascaraTelefone === 'function') this.value = window.aplicarMascaraTelefone(this.value);">
                                         </div>
                                         <div class="mcli-field">
@@ -11346,13 +11353,13 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                                             <input type="text" id="modal-new-con-email" class="mcli-input">
                                         </div>
                                         <div class="mcli-field">
-                                            <label>Cargo</label>
+                                            <label>Cargo/Departamento</label>
                                             <input type="text" id="modal-new-con-cargo" class="mcli-input">
                                         </div>
                                     </div>
                                     <div style="display:flex; justify-content:flex-end; gap:0.4rem; margin-top:0.6rem;">
-                                        <button type="button" onclick="window.modalSalvarContatoInline()" style="background:#16a34a; color:white; border:none; padding:0.35rem 0.75rem; border-radius:4px; font-weight:600; font-size:0.78rem; cursor:pointer; height:28px;">Confirmar</button>
-                                        <button type="button" onclick="document.getElementById('modal-cli-contato-form').style.display='none'" style="background:#dc2626; color:white; border:none; padding:0.35rem 0.75rem; border-radius:4px; font-weight:600; font-size:0.78rem; cursor:pointer; height:28px;">Cancelar</button>
+                                        <button type="button" id="btn-modal-confirmar-contato-inline" onclick="window.modalSalvarContatoInline(this)" style="background:#16a34a; color:white; border:none; padding:0.35rem 0.75rem; border-radius:4px; font-weight:600; font-size:0.78rem; cursor:pointer; height:28px; display:inline-flex; align-items:center; gap:4px;"><i class="ph ph-check"></i> Salvar Contato</button>
+                                        <button type="button" onclick="window.fecharFormContatoModalInline()" style="background:#dc2626; color:white; border:none; padding:0.35rem 0.75rem; border-radius:4px; font-weight:600; font-size:0.78rem; cursor:pointer; height:28px;">Cancelar</button>
                                     </div>
                                 </div>
 
@@ -11692,18 +11699,23 @@ window.modalRenderTabelaContatos = function() {
             ? `<span style="display:inline-flex; align-items:center; gap:3px; background:#16a34a; color:#fff; font-size:0.68rem; font-weight:700; padding:1px 7px; border-radius:999px; margin-left:6px; vertical-align:middle;"><i class="ph ph-phone-outgoing"></i> Contato Comercial</span>`
             : '';
         return `
-        <tr onclick="window.abrirContatoDeCliente(${refId}, '${safeNome}', ${idx}, 'modal')" style="border-bottom:1px solid ${ehVerdeComercial ? '#86efac' : '#f1f5f9'}; ${ehVerdeComercial ? 'background:#dcfce7; border-left:4px solid #16a34a;' : ''} transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='${bgHover}'" onmouseout="this.style.background='${bgBase}'" title="Clique para abrir o cadastro deste contato">
+        <tr onclick="window.abrirFormContatoModalInline(${idx})" style="border-bottom:1px solid ${ehVerdeComercial ? '#86efac' : '#f1f5f9'}; ${ehVerdeComercial ? 'background:#dcfce7; border-left:4px solid #16a34a;' : ''} transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='${bgHover}'" onmouseout="this.style.background='${bgBase}'" title="Clique para editar este contato">
             <td style="padding:0.75rem 1rem; word-break:break-word;">
                 <span style="color:${ehVerdeComercial ? '#14532d' : '#2563eb'}; font-weight:700; cursor:pointer; text-decoration:underline;">${c.nome}</span>${badgeComercialHtml}
                 ${badgesHtml ? `<div style="margin-top:4px;">${badgesHtml}</div>` : ''}
             </td>
-            <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; white-space:nowrap;">${c.cargo || '—'}</td>
+            <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; white-space:nowrap;">${c.cargo || c.departamento || '—'}</td>
             <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; white-space:nowrap;">${c.celular || c.telefone || c.telefone_ramal || '—'}</td>
             <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; word-break:break-all;">${c.email || '—'}</td>
             <td style="padding:0.75rem 1rem; text-align:center; white-space:nowrap;">
-                <button type="button" onclick="event.stopPropagation(); window.modalRemoverContato(${idx})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#fa5252'; this.style.color='#fff';" onmouseout="this.style.background='#ffe3e3'; this.style.color='#e03131';" title="Remover Contato">
-                    <i class="ph ph-trash" style="font-size:0.95rem;"></i>
-                </button>
+                <div style="display:inline-flex; align-items:center; gap:5px;">
+                    <button type="button" onclick="event.stopPropagation(); window.abrirFormContatoModalInline(${idx})" style="background:#dbeafe; color:#2563eb; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#2563eb'; this.style.color='#fff';" onmouseout="this.style.background='#dbeafe'; this.style.color='#2563eb';" title="Editar Contato">
+                        <i class="ph ph-pencil-simple" style="font-size:0.95rem;"></i>
+                    </button>
+                    <button type="button" onclick="event.stopPropagation(); window.modalRemoverContato(${idx})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#fa5252'; this.style.color='#fff';" onmouseout="this.style.background='#ffe3e3'; this.style.color='#e03131';" title="Remover Contato">
+                        <i class="ph ph-trash" style="font-size:0.95rem;"></i>
+                    </button>
+                </div>
             </td>
         </tr>
         `;
@@ -11717,11 +11729,48 @@ window.telefoneCompletoValido = function(val) {
     return d.length === 10 || d.length === 11;
 };
 
-window.modalSalvarContatoInline = function() {
-    const nome = document.getElementById('modal-new-con-nome')?.value.trim() || '';
-    const celular = document.getElementById('modal-new-con-celular')?.value.trim() || '';
-    const email = document.getElementById('modal-new-con-email')?.value.trim() || '';
-    const cargo = document.getElementById('modal-new-con-cargo')?.value.trim() || '';
+window.abrirFormContatoModalInline = function(idx = -1) {
+    const formEl = document.getElementById('modal-cli-contato-form');
+    if (!formEl) return;
+    const item = (idx >= 0 && Array.isArray(window._modalClienteContatos)) ? window._modalClienteContatos[idx] : null;
+    const idxInput = document.getElementById('modal-new-con-edit-idx');
+    if (idxInput) idxInput.value = item ? String(idx) : '-1';
+    const tituloEl = document.getElementById('modal-cli-contato-form-titulo');
+    if (tituloEl) {
+        tituloEl.innerHTML = item
+            ? `<i class="ph ph-pencil-simple"></i> Editando Contato: ${String(item.nome || '').replace(/</g, '&lt;')}`
+            : `<i class="ph ph-user-plus"></i> Novo Contato`;
+    }
+    const inpNome = document.getElementById('modal-new-con-nome');
+    const inpCel = document.getElementById('modal-new-con-celular');
+    const inpEmail = document.getElementById('modal-new-con-email');
+    const inpCargo = document.getElementById('modal-new-con-cargo');
+    if (inpNome) inpNome.value = item ? (item.nome || '') : '';
+    const rawCel = item ? (item.celular || item.telefone || item.telefone_ramal || '').replace(/\s*Ramal.*$/i, '').trim() : '';
+    if (inpCel) inpCel.value = (rawCel && typeof window.aplicarMascaraTelefone === 'function') ? window.aplicarMascaraTelefone(rawCel) : rawCel;
+    if (inpEmail) inpEmail.value = item ? (item.email || '') : '';
+    if (inpCargo) inpCargo.value = item ? (item.cargo || item.departamento || '') : '';
+    formEl.style.display = 'flex';
+    setTimeout(() => { if (inpNome) inpNome.focus(); }, 30);
+};
+
+window.fecharFormContatoModalInline = function() {
+    const formEl = document.getElementById('modal-cli-contato-form');
+    if (formEl) formEl.style.display = 'none';
+    const idxInput = document.getElementById('modal-new-con-edit-idx');
+    if (idxInput) idxInput.value = '-1';
+    ['modal-new-con-nome', 'modal-new-con-celular', 'modal-new-con-email', 'modal-new-con-cargo'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+};
+
+window.modalSalvarContatoInline = async function(btnEl = null) {
+    const nome = (document.getElementById('modal-new-con-nome')?.value || '').trim().toUpperCase();
+    const celular = (document.getElementById('modal-new-con-celular')?.value || '').trim();
+    const email = (document.getElementById('modal-new-con-email')?.value || '').trim();
+    const cargo = (document.getElementById('modal-new-con-cargo')?.value || '').trim().toUpperCase();
+    const editIdx = parseInt(document.getElementById('modal-new-con-edit-idx')?.value || '-1', 10);
 
     if (!nome) {
         window.mostrarAvisoSemFecharModal('Aviso', 'Por favor, preencha o Nome do contato.', 'warning');
@@ -11731,39 +11780,110 @@ window.modalSalvarContatoInline = function() {
         window.mostrarAvisoSemFecharModal('Telefone Incompleto', 'Preencha o telefone/celular completo do contato no formato (xx) xxxx-xxxx ou (xx) xxxxx-xxxx.', 'warning');
         return;
     }
-    const dupInline = window._verificarConflitoContatoNaLista(window._modalClienteContatos || [], nome, celular);
+    const listaAtual = Array.isArray(window._modalClienteContatos) ? window._modalClienteContatos : [];
+    const itemEditando = (editIdx >= 0 && listaAtual[editIdx]) ? listaAtual[editIdx] : null;
+    const dupInline = window._verificarConflitoContatoNaLista(listaAtual, nome, celular, {
+        excludeIdx: itemEditando ? editIdx : -1,
+        excludeId: itemEditando && itemEditando.id ? itemEditando.id : null
+    });
     if (dupInline.duplicado) {
         window.mostrarAvisoSemFecharModal('Contato Duplicado', dupInline.mensagem, 'warning');
         return;
     }
 
-    const newContact = {
-        identificacao: 'Direto',
-        nome: nome,
-        departamento: 'Comercial',
-        celular: celular,
-        telefone_ramal: '',
-        email: email,
-        dono: window.obterNomeUsuarioLogado(),
-        cargo: cargo,
-        situacao: 'Ativo',
-        nfe: 'Sim',
-        cobranca: 'Sim',
-        os: 'Sim',
-        contrato: 'Sim',
-        origem: 'Cadastro Modal',
-        inativo: 'Não'
-    };
+    const btn = btnEl || document.getElementById('btn-modal-confirmar-contato-inline');
+    if (btn && typeof window.ativarLoadingBotao === 'function') window.ativarLoadingBotao(btn, 'Salvando...');
+    try {
+        if (itemEditando) {
+            const nomeAnterior = String(itemEditando.nome || '').trim();
+            if (itemEditando.id) {
+                const payloadUpd = {
+                    codigo: itemEditando.identificacao && itemEditando.identificacao !== 'Direto' ? itemEditando.identificacao : null,
+                    nome: nome,
+                    tipo: itemEditando.tipo || '',
+                    representante: itemEditando.dono || window.obterNomeUsuarioLogado(),
+                    departamento: cargo || itemEditando.departamento || '',
+                    cargo: cargo,
+                    origem: itemEditando.origem || '',
+                    influenciador: itemEditando.influenciador || '',
+                    celular: celular,
+                    telefone: '',
+                    ramal: '',
+                    email: email,
+                    inativo: itemEditando.situacao === 'Inativo' ? 1 : 0,
+                    cliente_id: _modalClienteEditandoId || null
+                };
+                const resUpd = await apiPut(`/contatos/${itemEditando.id}`, payloadUpd);
+                if (!resUpd || !resUpd.success) {
+                    window.mostrarAvisoSemFecharModal('Aviso', resUpd?.error || 'Erro ao atualizar contato.', 'warning');
+                    return;
+                }
+                if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
+            }
+            window._modalClienteContatos[editIdx] = {
+                ...itemEditando,
+                nome: nome,
+                celular: celular,
+                email: email,
+                cargo: cargo,
+                departamento: cargo || itemEditando.departamento || 'Comercial'
+            };
+            const propContatoInp = document.getElementById('prop-contato');
+            if (propContatoInp && nomeAnterior && propContatoInp.value.trim().toLowerCase() === nomeAnterior.toLowerCase()) {
+                propContatoInp.value = nome;
+                if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
+            }
+            if (typeof mostrarToastSucesso === 'function') mostrarToastSucesso('Contato atualizado com sucesso!');
+        } else {
+            const newContact = {
+                identificacao: 'Direto',
+                nome: nome,
+                departamento: cargo || 'Comercial',
+                celular: celular,
+                telefone_ramal: '',
+                email: email,
+                dono: window.obterNomeUsuarioLogado(),
+                cargo: cargo,
+                situacao: 'Ativo',
+                nfe: 'Sim',
+                cobranca: 'Sim',
+                os: 'Sim',
+                contrato: 'Sim',
+                origem: 'Cadastro Modal',
+                inativo: 'Não'
+            };
+            if (_modalClienteEditandoId) {
+                try {
+                    const resNew = await apiPost('/contatos', {
+                        nome: nome,
+                        representante: window.obterNomeUsuarioLogado(),
+                        departamento: cargo || 'Comercial',
+                        cargo: cargo,
+                        origem: 'Cadastro Modal',
+                        celular: celular,
+                        email: email,
+                        inativo: 0,
+                        cliente_id: _modalClienteEditandoId,
+                        empresa_cliente: { id: _modalClienteEditandoId }
+                    });
+                    if (resNew && resNew.success && resNew.id) {
+                        newContact.id = resNew.id;
+                        if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
+                    }
+                } catch (_) {}
+            }
+            window._modalClienteContatos.push(newContact);
+            if (typeof mostrarToastSucesso === 'function') mostrarToastSucesso('Contato adicionado com sucesso!');
+        }
 
-    window._modalClienteContatos.push(newContact);
-    window.modalRenderTabelaContatos();
-
-    // Reset fields
-    document.getElementById('modal-new-con-nome').value = '';
-    document.getElementById('modal-new-con-celular').value = '';
-    document.getElementById('modal-new-con-email').value = '';
-    document.getElementById('modal-new-con-cargo').value = '';
-    document.getElementById('modal-cli-contato-form').style.display = 'none';
+        window.modalRenderTabelaContatos();
+        window.fecharFormContatoModalInline();
+    } catch (err) {
+        console.error('Erro ao salvar contato inline no modal do cliente:', err);
+        window.mostrarAvisoSemFecharModal('Erro', err.message || 'Erro ao salvar contato.', 'error');
+    } finally {
+        if (btn && typeof window.restaurarLoadingBotao === 'function') window.restaurarLoadingBotao(btn);
+    }
 };
 
 window.modalRemoverContato = async function(idx) {
@@ -12441,14 +12561,21 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
                     }
                 }
             } else {
-                // Atualizar o input de cliente na tela de proposta principal
+                // Atualizar o input de cliente na tela de proposta principal (preservando contato e endereço caso seja edição do mesmo cliente)
                 const propClienteInput = document.getElementById('prop-cliente');
                 if (propClienteInput) {
+                    if (clientId) {
+                        window._ultimoClienteNomePropostaAtivo = razaoFinalSalva;
+                        if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
+                    }
                     propClienteInput.value = razaoFinalSalva;
                     if (typeof window.onChangeClientePropostaInput === 'function') {
                         window.onChangeClientePropostaInput(razaoFinalSalva);
                     } else if (typeof window.verificarBloqueioFaturamentoProposta === 'function') {
                         window.verificarBloqueioFaturamentoProposta(razaoFinalSalva);
+                    }
+                    if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+                        window.atualizarQuadroResumoPropostaContrato();
                     }
                 }
                 if (typeof window._onAprovacaoClienteSalvo === 'function') {
@@ -13276,9 +13403,9 @@ window.buscarCEPModalContatoProposta = async function() {
     } catch (e) { console.error(e); }
 };
 
-window.salvarNovoContatoModalProposta = async function() {
+window.salvarNovoContatoModalProposta = async function(btnEl = null) {
     const getVal = (id) => (document.getElementById(id)?.value || '').trim();
-    const conNome = getVal('mcon-nome');
+    const conNome = getVal('mcon-nome').toUpperCase();
     const conCelular = getVal('mcon-celular');
     const conEmail = getVal('mcon-email');
     const empCnpj = getVal('mcon-emp-cnpj');
@@ -13313,7 +13440,9 @@ window.salvarNovoContatoModalProposta = async function() {
         } catch (e) {}
     }
 
-    const cargoDepto = getVal('mcon-cargo');
+    const editContatoId = window._modalConEditandoId || null;
+    const codAtual = getVal('mcon-codigo');
+    const cargoDepto = getVal('mcon-cargo').toUpperCase();
     const repAuto = getVal('mcon-representante') || window.obterNomeUsuarioLogado();
     const empresa_cliente = {
         id: resolvedId,
@@ -13342,7 +13471,7 @@ window.salvarNovoContatoModalProposta = async function() {
     };
 
     const payload = {
-        codigo: null,
+        codigo: (editContatoId && codAtual && codAtual !== 'Auto') ? codAtual : null,
         nome: conNome,
         tipo: '',
         representante: repAuto,
@@ -13367,11 +13496,18 @@ window.salvarNovoContatoModalProposta = async function() {
         email_os: document.getElementById('mcon-email-os')?.checked ? 1 : 0,
         email_contrato: document.getElementById('mcon-email-contrato')?.checked ? 1 : 0,
         criado_por: repAuto,
-        empresa_cliente: empresa_cliente
+        cliente_id: resolvedId || null,
+        empresa_cliente: (editContatoId && resolvedId) ? null : empresa_cliente
     };
 
+    const btnSalvar = btnEl || document.getElementById('btn-mcon-salvar-proposta');
+    if (btnSalvar && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnSalvar, 'Salvando...');
+    }
     try {
-        const res = await apiPost('/contatos', payload);
+        const res = editContatoId
+            ? await apiPut(`/contatos/${editContatoId}`, payload)
+            : await apiPost('/contatos', payload);
         if (res && res.success) {
             if (typeof window._invalidarCachesClientesEContatos === 'function') window._invalidarCachesClientesEContatos();
             if (window._novoContatoModalOrigemTarget === 'interveniente') {
@@ -13388,7 +13524,16 @@ window.salvarNovoContatoModalProposta = async function() {
                 const rotuloNovo = typeof window._montarRotuloContatoRespContrato === 'function'
                     ? window._montarRotuloContatoRespContrato({ nome: conNome, email: conEmail, celular: conCelular }, tipoResp)
                     : [conNome, conEmail || conCelular].filter(Boolean).join(' - ');
-                if (typeof window.selecionarContatoRespDropdown === 'function') {
+                const stResp = typeof window._garantirEstruturaResponsaveisContrato === 'function' ? window._garantirEstruturaResponsaveisContrato() : null;
+                const chipIdxEd = typeof window._modalConRespChipIdx === 'number' ? window._modalConRespChipIdx : -1;
+                if (editContatoId && stResp && tipoResp !== 'instalacao' && chipIdxEd >= 0 && Array.isArray(stResp[tipoResp]) && stResp[tipoResp][chipIdxEd] !== undefined) {
+                    stResp[tipoResp][chipIdxEd] = rotuloNovo;
+                    const inpResp = document.getElementById(`prop-resp-inp-${tipoResp}`);
+                    if (inpResp) inpResp.value = '';
+                    if (typeof window.renderizarResponsaveisContratoChips === 'function') window.renderizarResponsaveisContratoChips();
+                    if (typeof window.atualizarQuadroAssinaturaDigitalDom === 'function') window.atualizarQuadroAssinaturaDigitalDom();
+                    if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
+                } else if (typeof window.selecionarContatoRespDropdown === 'function') {
                     window.selecionarContatoRespDropdown(tipoResp, rotuloNovo);
                 }
             } else if (window._novoContatoModalOrigemTarget === 'swal_assinafy_modal') {
@@ -13427,12 +13572,17 @@ window.salvarNovoContatoModalProposta = async function() {
                     window._onAprovacaoContatoSalvo(conNome, empRazao);
                 }
             }
+            window._modalConEditandoId = null;
+            window._modalConRespChipIdx = -1;
             window._novoContatoModalOrigemAssinaturaDigital = false;
             window._novoContatoModalOrigemTarget = null;
             await window.carregarContatosVinculadosClienteProposta(empRazao, false);
+            if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+                window.atualizarQuadroResumoPropostaContrato();
+            }
             Swal.close();
             if (typeof mostrarToastSucesso === 'function') {
-                mostrarToastSucesso('Contato cadastrado e selecionado com sucesso!');
+                mostrarToastSucesso(editContatoId ? 'Contato atualizado com sucesso!' : 'Contato cadastrado e selecionado com sucesso!');
             }
         } else {
             alert('Erro ao salvar contato: ' + (res?.error || 'Erro desconhecido.'));
@@ -13440,12 +13590,45 @@ window.salvarNovoContatoModalProposta = async function() {
     } catch (e) {
         console.error(e);
         alert('Erro ao comunicar com o servidor.');
+    } finally {
+        if (btnSalvar && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnSalvar);
+        }
     }
 };
 
-window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemAssinaturaDigital = false, targetOrigem = null) {
+window.limparModalContatoPropostaParaNovo = function() {
+    window._modalConEditandoId = null;
+    window._modalConRespChipIdx = -1;
+    const badgeTit = document.getElementById('mcon-badge-titulo-modal');
+    if (badgeTit) {
+        badgeTit.innerHTML = '<i class="ph ph-identification-card" style="font-size:1rem;"></i> Cadastrar Novo Contato';
+    }
+    const btnNovo = document.getElementById('btn-mcon-novo-contato');
+    if (btnNovo) btnNovo.style.display = 'none';
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setVal('mcon-codigo', 'Auto');
+    setVal('mcon-nome', '');
+    setVal('mcon-celular', '');
+    setVal('mcon-email', '');
+    setVal('mcon-cargo', '');
+    setVal('mcon-origem', '');
+    setVal('mcon-influenciador', '');
+    ['mcon-email-nfe', 'mcon-email-cobranca', 'mcon-email-os', 'mcon-email-contrato', 'mcon-inativo'].forEach(id => {
+        const chk = document.getElementById(id);
+        if (chk) chk.checked = false;
+    });
+    const inp = document.getElementById('mcon-nome');
+    if (inp) inp.focus();
+};
+
+window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemAssinaturaDigital = false, targetOrigem = null, contatoParaEditar = null) {
     window._novoContatoModalOrigemAssinaturaDigital = Boolean(origemAssinaturaDigital);
     window._novoContatoModalOrigemTarget = targetOrigem || null;
+    window._modalConEditandoId = (contatoParaEditar && (contatoParaEditar.id || contatoParaEditar.codigo))
+        ? (contatoParaEditar.id || contatoParaEditar.codigo)
+        : null;
+    const ehEdicaoContato = Boolean(contatoParaEditar);
     const rawClienteRef = targetOrigem === 'interveniente'
         ? (document.getElementById('prop-interveniente')?.value || '')
         : (targetOrigem === 'aprovacao'
@@ -13464,21 +13647,27 @@ window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemA
     const empRazao = fullCli ? (fullCli.nome_razao_social || '') : clienteNome;
     const empFantasia = fullCli ? (fullCli.nome_fantasia || fullCli.nome_razao_social || '') : clienteNome;
     const empCnpj = fullCli ? (fullCli.cpf_cnpj || '') : '';
-    const empCep = fullCli ? (fullCli.cep || '') : '';
-    const empEnd = fullCli ? ((fullCli.endereco || '') + (fullCli.numero && !(fullCli.endereco || '').includes(fullCli.numero) ? ', ' + fullCli.numero : '')) : '';
-    const empBairro = fullCli ? (fullCli.bairro || '') : '';
-    const empCidade = fullCli ? (fullCli.municipio || fullCli.cidade || '') : '';
-    const empUf = fullCli ? (fullCli.uf || '') : '';
     const empGrupo = fullCli ? (fullCli.grupo_clientes || '') : '';
-    const empCentral = fullCli ? (fullCli.cliente_centralizador || '') : '';
-    const empTel = fullCli ? (fullCli.telefone || fullCli.celular || '') : '';
-    const empSite = fullCli ? (fullCli.website || '') : '';
-    const empEmail = fullCli ? (fullCli.email || '') : '';
     const empRamo = fullCli ? (fullCli.ramo_atividade || '') : '';
-    const empRamoLower = String(empRamo || '').toLowerCase();
     const hojeFmt = new Date().toISOString().split('T')[0].split('-').reverse().join('/');
-    const ufs = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
-    const nomePre = typeof nomeInicial === 'string' ? nomeInicial : '';
+    const conCodVal = contatoParaEditar ? (contatoParaEditar.codigo || contatoParaEditar.identificacao || 'Auto') : 'Auto';
+    const nomePre = contatoParaEditar ? (contatoParaEditar.nome || '') : (typeof nomeInicial === 'string' ? nomeInicial : '');
+    const rawCelPre = contatoParaEditar ? String(contatoParaEditar.celular || contatoParaEditar.telefone || contatoParaEditar.telefone_ramal || '').replace(/\s*Ramal.*$/i, '').trim() : '';
+    const celPre = (rawCelPre && typeof window.aplicarMascaraTelefone === 'function') ? window.aplicarMascaraTelefone(rawCelPre) : rawCelPre;
+    const emailPre = contatoParaEditar ? (contatoParaEditar.email || '') : '';
+    const cargoPre = contatoParaEditar ? (contatoParaEditar.cargo || contatoParaEditar.departamento || '') : '';
+    const origemPreUp = contatoParaEditar ? String(contatoParaEditar.origem || '').trim().toUpperCase() : '';
+    const inflPreUp = contatoParaEditar ? String(contatoParaEditar.influenciador || '').trim().toUpperCase() : '';
+    const inativoPre = contatoParaEditar && (Number(contatoParaEditar.inativo) === 1 || String(contatoParaEditar.inativo || '').toLowerCase() === 'sim' || String(contatoParaEditar.situacao || '').toLowerCase() === 'inativo');
+    const nfePre = contatoParaEditar && (Number(contatoParaEditar.email_nfe) === 1 || String(contatoParaEditar.nfe || '').toLowerCase() === 'sim');
+    const cobPre = contatoParaEditar && (Number(contatoParaEditar.email_cobranca) === 1 || String(contatoParaEditar.cobranca || '').toLowerCase() === 'sim');
+    const osPre = contatoParaEditar && (Number(contatoParaEditar.email_os) === 1 || String(contatoParaEditar.os || '').toLowerCase() === 'sim');
+    const ctrPre = contatoParaEditar && (Number(contatoParaEditar.email_contrato) === 1 || String(contatoParaEditar.contrato || '').toLowerCase() === 'sim');
+    const origensLista = ['Google', 'Indicação', 'Instagram', 'Facebook', 'ChatGPT', 'Outros anúncios', 'Prospecção Ativa'];
+    const origensOptionsHtml = origensLista.map(op => `<option value="${op}" ${origemPreUp && op.toUpperCase() === origemPreUp ? 'selected' : ''}>${op}</option>`).join('');
+    const origemExtraHtml = (origemPreUp && !origensLista.some(op => op.toUpperCase() === origemPreUp))
+        ? `<option value="${_escHtmlProp(contatoParaEditar.origem)}" selected>${_escHtmlProp(contatoParaEditar.origem)}</option>`
+        : '';
 
     return await Swal.fire({
         title: '',
@@ -13489,11 +13678,14 @@ window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemA
         html: `
             <div style="background:#fff; width:100%; border-radius:12px; overflow:hidden; text-align:left; font-family:'Inter', sans-serif;">
                 <div style="background:#f8fafc; border-bottom:1px solid #e2e8f0; padding:0.65rem 1.25rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
-                    <div style="display:flex; align-items:center; gap:0.6rem;">
-                        <div style="background:#7048e8; color:#fff; padding:0.35rem 0.75rem; border-radius:6px; font-weight:700; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
-                            <i class="ph ph-identification-card" style="font-size:1rem;"></i> Cadastrar Novo Contato
+                    <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+                        <div id="mcon-badge-titulo-modal" style="background:#7048e8; color:#fff; padding:0.35rem 0.75rem; border-radius:6px; font-weight:700; font-size:0.82rem; display:inline-flex; align-items:center; gap:6px;">
+                            <i class="ph ${ehEdicaoContato ? 'ph-pencil-simple' : 'ph-identification-card'}" style="font-size:1rem;"></i> ${ehEdicaoContato ? 'Editar Contato' : 'Cadastrar Novo Contato'}
                         </div>
-                        <button type="button" onclick="window.salvarNovoContatoModalProposta()" style="background:#16a34a; color:#fff; border:none; padding:0.42rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px;">
+                        <button type="button" id="btn-mcon-novo-contato" onclick="window.limparModalContatoPropostaParaNovo()" style="display:${ehEdicaoContato ? 'inline-flex' : 'none'}; background:#2563eb; color:#fff; border:none; padding:0.42rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; align-items:center; gap:5px;">
+                            <i class="ph ph-plus-circle"></i> Novo Contato
+                        </button>
+                        <button type="button" id="btn-mcon-salvar-proposta" onclick="window.salvarNovoContatoModalProposta(this)" style="background:#16a34a; color:#fff; border:none; padding:0.42rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px;">
                             <i class="ph ph-check"></i> Salvar
                         </button>
                         <button type="button" onclick="Swal.close()" style="background:#64748b; color:#fff; border:none; padding:0.42rem 0.9rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:inline-flex; align-items:center; gap:5px;">
@@ -13501,11 +13693,11 @@ window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemA
                         </button>
                     </div>
                     <div style="display:flex; gap:1rem; align-items:center; font-size:0.8rem; font-weight:600; color:#1e293b; flex-wrap:wrap; margin-right:1.5rem;">
-                        <label style="display:none; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-email-nfe"> Envio NFe</label>
-                        <label style="display:none; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-email-cobranca"> Cobrança</label>
-                        <label style="display:none; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-email-os"> OS</label>
-                        <label style="display:none; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-email-contrato"> Contrato</label>
-                        <label style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-inativo"> Inativo</label>
+                        <label style="display:none; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-email-nfe" ${nfePre ? 'checked' : ''}> Envio NFe</label>
+                        <label style="display:none; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-email-cobranca" ${cobPre ? 'checked' : ''}> Cobrança</label>
+                        <label style="display:none; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-email-os" ${osPre ? 'checked' : ''}> OS</label>
+                        <label style="display:none; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-email-contrato" ${ctrPre ? 'checked' : ''}> Contrato</label>
+                        <label style="display:flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" id="mcon-inativo" ${inativoPre ? 'checked' : ''}> Inativo</label>
                     </div>
                 </div>
                 <div style="padding:1rem 1.25rem; max-height:76vh; overflow-y:auto;">
@@ -13515,7 +13707,7 @@ window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemA
                     <div style="display:grid; grid-template-columns:1fr 3fr 1.8fr 2.2fr; gap:0.65rem; margin-bottom:0.65rem;">
                         <div>
                             <label class="prop-lbl">Código</label>
-                            <input type="text" id="mcon-codigo" readonly value="Auto" style="width:100%; padding:0.48rem; border:1px solid #e2e8f0; border-radius:6px; background:#f8fafc; color:#7048e8; font-weight:700; text-align:center; font-size:0.83rem; box-sizing:border-box;">
+                            <input type="text" id="mcon-codigo" readonly value="${_escHtmlProp(conCodVal)}" style="width:100%; padding:0.48rem; border:1px solid #e2e8f0; border-radius:6px; background:#f8fafc; color:#7048e8; font-weight:700; text-align:center; font-size:0.83rem; box-sizing:border-box;">
                         </div>
                         <div>
                             <label class="prop-lbl">Nome *</label>
@@ -13523,37 +13715,32 @@ window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemA
                         </div>
                         <div>
                             <label class="prop-lbl">Celular / WhatsApp *</label>
-                            <input type="text" id="mcon-celular" placeholder="(XX) XXXXX-XXXX" oninput="if(typeof window.aplicarMascaraTelefone === 'function') this.value = window.aplicarMascaraTelefone(this.value);" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
+                            <input type="text" id="mcon-celular" value="${_escHtmlProp(celPre)}" placeholder="(XX) XXXXX-XXXX" oninput="if(typeof window.aplicarMascaraTelefone === 'function') this.value = window.aplicarMascaraTelefone(this.value);" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
                         </div>
                         <div>
                             <label class="prop-lbl">E-mail</label>
-                            <input type="email" id="mcon-email" placeholder="nome@empresa.com" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
+                            <input type="email" id="mcon-email" value="${_escHtmlProp(emailPre)}" placeholder="nome@empresa.com" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
                         </div>
                     </div>
                     <div style="display:grid; grid-template-columns:1.8fr 1.3fr 1.1fr; gap:0.65rem; margin-bottom:1rem;">
                         <div>
                             <label class="prop-lbl">Cargo/Departamento</label>
-                            <input type="text" id="mcon-cargo" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
+                            <input type="text" id="mcon-cargo" value="${_escHtmlProp(cargoPre)}" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
                         </div>
                         <div>
                             <label class="prop-lbl">Origem</label>
                             <select id="mcon-origem" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
                                 <option value="">-- Selecione --</option>
-                                <option value="Google">Google</option>
-                                <option value="Indicação">Indicação</option>
-                                <option value="Instagram">Instagram</option>
-                                <option value="Facebook">Facebook</option>
-                                <option value="ChatGPT">ChatGPT</option>
-                                <option value="Outros anúncios">Outros anúncios</option>
-                                <option value="Prospecção Ativa">Prospecção Ativa</option>
+                                ${origensOptionsHtml}
+                                ${origemExtraHtml}
                             </select>
                         </div>
                         <div>
                             <label class="prop-lbl">Influenciador</label>
                             <select id="mcon-influenciador" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
                                 <option value="">-- Selecione --</option>
-                                <option value="Sim">Sim</option>
-                                <option value="Não">Não</option>
+                                <option value="Sim" ${inflPreUp === 'SIM' ? 'selected' : ''}>Sim</option>
+                                <option value="Não" ${(inflPreUp === 'NÃO' || inflPreUp === 'NAO') ? 'selected' : ''}>Não</option>
                             </select>
                         </div>
                     </div>
@@ -13577,7 +13764,7 @@ window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemA
                             <input type="text" id="mcon-emp-cnpj" value="${_escHtmlProp(empCnpj)}" placeholder="CPF ou CNPJ" style="width:100%; padding:0.48rem 0.65rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.83rem; box-sizing:border-box;">
                         </div>
                     </div>
-                    <input type="hidden" id="mcon-representante" value="${_escHtmlProp(window.obterNomeUsuarioLogado())}">
+                    <input type="hidden" id="mcon-representante" value="${_escHtmlProp((contatoParaEditar && (contatoParaEditar.representante || contatoParaEditar.dono)) || window.obterNomeUsuarioLogado())}">
                     <input type="hidden" id="mcon-data-cadastro" value="${hojeFmt}">
                 </div>
             </div>
@@ -13589,6 +13776,190 @@ window.cadastrarNovoContatoProposta = async function(nomeInicial = null, origemA
             }, 50);
         }
     });
+};
+
+window._resolverClientePreenchidoCampoProposta = async function(valorCampoCliente) {
+    const limpo = typeof window.limparPrefixoGrupoCliente === 'function'
+        ? window.limparPrefixoGrupoCliente(valorCampoCliente || '')
+        : String(valorCampoCliente || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+    if (!limpo) return { limpo: '', foundCli: null };
+    let lista = Array.isArray(_clientesCache) && _clientesCache.length > 0 ? _clientesCache : [];
+    if (!lista.length && typeof window.obterClientesCache === 'function') {
+        lista = await window.obterClientesCache().catch(() => []);
+    }
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const alvoNorm = norm(limpo);
+    const docDigits = limpo.replace(/\D/g, '');
+    let foundCli = (lista || []).find(c =>
+        norm(c.nome_razao_social) === alvoNorm ||
+        norm(c.nome_fantasia) === alvoNorm ||
+        (docDigits.length >= 11 && String(c.cpf_cnpj || '').replace(/\D/g, '') === docDigits) ||
+        String(c.codigo || '').trim().toLowerCase() === alvoNorm
+    ) || null;
+    if (!foundCli && typeof window._obterDadosContatosClienteProposta === 'function') {
+        try {
+            const r = await window._obterDadosContatosClienteProposta(limpo);
+            if (r && r.foundCli) foundCli = r.foundCli;
+        } catch (_) {}
+    }
+    return { limpo, foundCli };
+};
+
+window.abrirOuEditarClientePeloBotaoMaisProposta = async function() {
+    const rawVal = document.getElementById('prop-cliente')?.value || '';
+    const { limpo, foundCli } = await window._resolverClientePreenchidoCampoProposta(rawVal);
+    if (!limpo) {
+        return await window.abrirModalCadastroCliente(null, '');
+    }
+    if (foundCli && foundCli.id) {
+        return await window.abrirModalCadastroCliente(foundCli.id, '');
+    }
+    return await window.abrirModalCadastroCliente(null, limpo);
+};
+
+window.abrirOuEditarContatoPeloBotaoMaisProposta = async function(targetOrigem = null, idxChipResp = null) {
+    window._modalConRespChipIdx = -1;
+    let nomeContatoBusca = '';
+    let rawClienteRef = '';
+
+    if (targetOrigem === 'interveniente') {
+        nomeContatoBusca = (document.getElementById('prop-interveniente-contato')?.value || '').trim();
+        rawClienteRef = document.getElementById('prop-interveniente')?.value || '';
+    } else if (targetOrigem && String(targetOrigem).startsWith('resp_')) {
+        const tipoResp = String(targetOrigem).replace('resp_', '');
+        rawClienteRef = document.getElementById('prop-cliente')?.value || '';
+        const inpTxt = (document.getElementById(`prop-resp-inp-${tipoResp}`)?.value || '').trim();
+        const st = typeof window._garantirEstruturaResponsaveisContrato === 'function' ? window._garantirEstruturaResponsaveisContrato() : null;
+        let rotuloBruto = inpTxt;
+        if (!rotuloBruto && st) {
+            if (tipoResp === 'instalacao') {
+                rotuloBruto = String(st.instalacao || '').trim();
+            } else if (Array.isArray(st[tipoResp]) && st[tipoResp].length > 0) {
+                const useIdx = (typeof idxChipResp === 'number' && st[tipoResp][idxChipResp] !== undefined)
+                    ? idxChipResp
+                    : (st[tipoResp].length - 1);
+                rotuloBruto = String(st[tipoResp][useIdx] || '').trim();
+                window._modalConRespChipIdx = useIdx;
+            }
+        } else if (typeof idxChipResp === 'number' && st && Array.isArray(st[tipoResp]) && st[tipoResp][idxChipResp] !== undefined) {
+            rotuloBruto = String(st[tipoResp][idxChipResp] || '').trim();
+            window._modalConRespChipIdx = idxChipResp;
+        }
+        nomeContatoBusca = String(rotuloBruto || '').split(' - ')[0].trim();
+    } else {
+        nomeContatoBusca = (document.getElementById('prop-contato')?.value || '').trim();
+        rawClienteRef = document.getElementById('prop-cliente')?.value || '';
+    }
+
+    if (!nomeContatoBusca) {
+        return await window.cadastrarNovoContatoProposta('', false, targetOrigem, null);
+    }
+
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const alvoNorm = norm(nomeContatoBusca);
+    let listaContatos = [];
+    let cliObj = null;
+
+    if (targetOrigem === 'interveniente' && typeof window.obterContatosDoIntervenienteAtual === 'function') {
+        listaContatos = await window.obterContatosDoIntervenienteAtual().catch(() => []);
+        const rCli = await window._resolverClientePreenchidoCampoProposta(rawClienteRef);
+        cliObj = rCli.foundCli;
+    } else if (typeof window._obterDadosContatosClienteProposta === 'function') {
+        const clienteLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
+            ? window.limparPrefixoGrupoCliente(rawClienteRef)
+            : String(rawClienteRef || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+        const rDados = await window._obterDadosContatosClienteProposta(clienteLimpo).catch(() => ({}));
+        listaContatos = Array.isArray(rDados.contatosDoCliente) ? rDados.contatosDoCliente : [];
+        cliObj = rDados.foundCli || null;
+    }
+
+    let contatoAchado = (listaContatos || []).find(c => c && norm(c.nome) === alvoNorm) || null;
+    if (!contatoAchado && cliObj && cliObj.id) {
+        try {
+            const listaApi = await apiGet(`/contatos?cliente_id=${cliObj.id}`).catch(() => []);
+            if (Array.isArray(listaApi)) {
+                contatoAchado = listaApi.find(c => c && norm(c.nome) === alvoNorm) || null;
+            }
+        } catch (_) {}
+    }
+    if (!contatoAchado) {
+        try {
+            const todosApi = await apiGet('/contatos').catch(() => []);
+            if (Array.isArray(todosApi)) {
+                contatoAchado = todosApi.find(c =>
+                    c && norm(c.nome) === alvoNorm && (!cliObj || !cliObj.id || !c.cliente_id || Number(c.cliente_id) === Number(cliObj.id))
+                ) || null;
+            }
+        } catch (_) {}
+    }
+    if (contatoAchado && (contatoAchado.id || contatoAchado.codigo)) {
+        try {
+            const refCon = contatoAchado.id || contatoAchado.codigo;
+            const detCon = await apiGet(`/contatos/${encodeURIComponent(refCon)}`).catch(() => null);
+            if (detCon && detCon.id) contatoAchado = detCon;
+        } catch (_) {}
+    }
+
+    if (contatoAchado) {
+        return await window.cadastrarNovoContatoProposta(nomeContatoBusca, false, targetOrigem, contatoAchado);
+    }
+    return await window.cadastrarNovoContatoProposta(nomeContatoBusca, false, targetOrigem, null);
+};
+
+window.abrirOuEditarEnderecoPeloBotaoMaisProposta = async function(idxChipOpcional = null) {
+    const rawCli = document.getElementById('prop-cliente')?.value || '';
+    const { foundCli } = await window._resolverClientePreenchidoCampoProposta(rawCli);
+    const propEndVal = document.getElementById('prop-endereco')?.value || '';
+    const listaSelecionados = typeof window.obterListaEnderecosInstalacao === 'function'
+        ? window.obterListaEnderecosInstalacao(propEndVal)
+        : (propEndVal.trim() ? [propEndVal.trim()] : []);
+
+    if (!listaSelecionados.length) {
+        return await window.abrirModalEnderecosEntrega(foundCli || null, null);
+    }
+
+    const textoAlvo = (typeof idxChipOpcional === 'number' && listaSelecionados[idxChipOpcional])
+        ? listaSelecionados[idxChipOpcional]
+        : listaSelecionados[listaSelecionados.length - 1];
+
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const alvoNorm = norm(textoAlvo);
+
+    const montarFullEnd = (e) => {
+        if (!e) return '';
+        if (e.texto_completo) return String(e.texto_completo).trim().toUpperCase();
+        const parsed = window._separarRuaENumeroEnderecos(e.endereco, e.numero);
+        const endComNum = parsed.numero ? `${parsed.rua}, ${parsed.numero}` : parsed.rua;
+        return `${e.nome_local ? e.nome_local + ' - ' : ''}${endComNum}${e.complemento ? ' (' + e.complemento + ')' : ''}${e.bairro ? ' - ' + e.bairro : ''}${e.municipio ? ' - ' + e.municipio : ''}${e.uf ? '/' + e.uf : ''}`.toUpperCase().trim();
+    };
+
+    if (foundCli && foundCli.id) {
+        let enderecosCli = [];
+        try {
+            enderecosCli = await apiGet(`/clientes/${foundCli.id}/enderecos`) || [];
+        } catch (_) {
+            enderecosCli = Array.isArray(window._enderecosDoClientePropostaAtual) ? window._enderecosDoClientePropostaAtual : [];
+        }
+        if (Array.isArray(enderecosCli) && enderecosCli.length > 0) {
+            let match = enderecosCli.find(e => norm(montarFullEnd(e)) === alvoNorm) || null;
+            if (!match) {
+                match = enderecosCli.find(e => {
+                    const parsed = window._separarRuaENumeroEnderecos(e.endereco, e.numero);
+                    const semNomeLocal = norm(`${parsed.numero ? parsed.rua + ', ' + parsed.numero : parsed.rua}${e.complemento ? ' (' + e.complemento + ')' : ''}${e.bairro ? ' - ' + e.bairro : ''}${e.municipio ? ' - ' + e.municipio : ''}${e.uf ? '/' + e.uf : ''}`);
+                    return semNomeLocal && (alvoNorm === semNomeLocal || alvoNorm.endsWith(semNomeLocal) || norm(montarFullEnd(e)).includes(alvoNorm));
+                }) || null;
+            }
+            if (!match && enderecosCli.length === 1 && listaSelecionados.length === 1) {
+                match = enderecosCli[0];
+            }
+            if (match) {
+                const itemParaEdicao = { ...match, texto_completo: textoAlvo };
+                return await window.abrirModalEnderecosEntrega(foundCli, itemParaEdicao);
+            }
+        }
+    }
+
+    return await window.abrirModalEnderecosEntrega(foundCli || null, null);
 };
 
 window.verDetalhesContatoProposta = async function() {
@@ -20436,7 +20807,7 @@ window._buildPopupContatoHtml = function(contato, client, isEdit, saveAttr) {
                     <label><input type="checkbox" id="mcon-inativo" ${c.inativo ? 'checked' : ''}> Inativo</label>
                 </div>
                 <div style="display:flex; gap:0.4rem; align-items:center;">
-                    <button type="button" onclick="${saveAttr}" style="background:#16a34a; color:white; border:none; padding:0.35rem 0.8rem; border-radius:4px; cursor:pointer; font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:4px; height:28px; box-sizing:border-box;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
+                    <button type="button" id="btn-popup-contato-salvar" onclick="${saveAttr}" style="background:#16a34a; color:white; border:none; padding:0.35rem 0.8rem; border-radius:4px; cursor:pointer; font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:4px; height:28px; box-sizing:border-box;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
                         <i class="ph ph-check" style="font-size:0.9rem;"></i> Salvar
                     </button>
                     <button type="button" onclick="Swal.close()" style="background:#e2e8f0; color:#475569; border:none; padding:0.35rem 0.8rem; border-radius:4px; cursor:pointer; font-weight:600; font-size:0.76rem; display:inline-flex; align-items:center; gap:4px; height:28px; box-sizing:border-box;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#e2e8f0'">
@@ -20752,6 +21123,10 @@ window.modalSalvarEdicaoContato = async function(contatoId, idx = -1, origem = '
         window.setRamoAtividadeCheckboxes('.cli-ramo-chk', 'cli-ramo-atividade', mconRamoVal);
     }
 
+    const btnSalvarPopupCon = document.getElementById('btn-popup-contato-salvar');
+    if (btnSalvarPopupCon && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnSalvarPopupCon, 'Salvando...');
+    }
     try {
         let savedId = contatoId;
         if (contatoId) {
@@ -20809,6 +21184,10 @@ window.modalSalvarEdicaoContato = async function(contatoId, idx = -1, origem = '
     } catch (e) {
         console.error('Erro ao salvar edição do contato no popup:', e);
         alert('Erro ao salvar alterações do contato.');
+    } finally {
+        if (btnSalvarPopupCon && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnSalvarPopupCon);
+        }
     }
 };
 
@@ -20847,9 +21226,14 @@ window._renderTabelaContatos = function() {
             <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; white-space:nowrap;">${c.celular || c.telefone || c.telefone_ramal || '—'}</td>
             <td style="padding:0.75rem 1rem; color:${ehVerdeComercial ? '#14532d' : '#475569'}; word-break:break-all;">${c.email || '—'}</td>
             <td style="padding:0.75rem 1rem; text-align:center; white-space:nowrap;">
-                <button onclick="event.stopPropagation(); removerContato(${idx})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#fa5252'; this.style.color='#fff';" onmouseout="this.style.background='#ffe3e3'; this.style.color='#e03131';" title="Remover Contato">
-                    <i class="ph ph-trash" style="font-size:0.95rem;"></i>
-                </button>
+                <div style="display:inline-flex; align-items:center; gap:5px;">
+                    <button type="button" onclick="event.stopPropagation(); window.abrirContatoDeCliente(${refId}, '${safeNome}', ${idx}, 'main', this)" style="background:#dbeafe; color:#2563eb; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#2563eb'; this.style.color='#fff';" onmouseout="this.style.background='#dbeafe'; this.style.color='#2563eb';" title="Editar Contato">
+                        <i class="ph ph-pencil-simple" style="font-size:0.95rem;"></i>
+                    </button>
+                    <button type="button" onclick="event.stopPropagation(); removerContato(${idx})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#fa5252'; this.style.color='#fff';" onmouseout="this.style.background='#ffe3e3'; this.style.color='#e03131';" title="Remover Contato">
+                        <i class="ph ph-trash" style="font-size:0.95rem;"></i>
+                    </button>
+                </div>
             </td>
         </tr>
     `;
@@ -23620,9 +24004,14 @@ window.renderEnderecosInstalacaoCliente = function(escopo = 'main') {
                 <td style="padding:0.65rem 0.5rem; text-align:center;">${infoZonaKm.badgeHtml || '—'}</td>
                 <td style="padding:0.65rem 0.5rem; text-align:center; font-weight:700; color:#334155; white-space:nowrap;">${infoZonaKm.kmFmt || '—'}</td>
                 <td style="padding:0.65rem 0.5rem; text-align:center; white-space:nowrap;">
-                    <button type="button" onclick="event.stopPropagation(); window.excluirEnderecoInstalacaoCliente('${escopo}', '${e._origem_lista}', ${e._idx_origem})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;" title="Excluir Endereço">
-                        <i class="ph ph-trash" style="font-size:0.9rem;"></i>
-                    </button>
+                    <div style="display:inline-flex; align-items:center; gap:5px;">
+                        <button type="button" onclick="event.stopPropagation(); window.editarEnderecoInstalacaoCliente('${escopo}', '${e._origem_lista}', ${e._idx_origem})" style="background:#dbeafe; color:#2563eb; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#2563eb'; this.style.color='#fff';" onmouseout="this.style.background='#dbeafe'; this.style.color='#2563eb';" title="Editar Endereço">
+                            <i class="ph ph-pencil-simple" style="font-size:0.9rem;"></i>
+                        </button>
+                        <button type="button" onclick="event.stopPropagation(); window.excluirEnderecoInstalacaoCliente('${escopo}', '${e._origem_lista}', ${e._idx_origem})" style="background:#ffe3e3; color:#e03131; border:none; padding:5px 8px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s;" onmouseover="this.style.background='#fa5252'; this.style.color='#fff';" onmouseout="this.style.background='#ffe3e3'; this.style.color='#e03131';" title="Excluir Endereço">
+                            <i class="ph ph-trash" style="font-size:0.9rem;"></i>
+                        </button>
+                    </div>
                 </td>
             </tr>
         `;
@@ -24100,8 +24489,9 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
                     </div>
 
                     <!-- Seção 2: Cadastro de Endereço -->
-                    <div class="cc-section-title-modal">
-                        <i class="ph ph-map-pin"></i> Detalhes do Endereço de Entrega
+                    <div class="cc-section-title-modal" style="justify-content:space-between;">
+                        <span style="display:inline-flex; align-items:center; gap:0.4rem;"><i class="ph ph-map-pin"></i> Detalhes do Endereço de Entrega</span>
+                        <span id="modal-end-modo-badge" style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">Novo Endereço</span>
                     </div>
                     <div class="cc-grid-modal" style="grid-template-columns: 90px 1fr; margin-bottom: 0.4rem;">
                         <div>
@@ -24213,12 +24603,29 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
             window._modalSelectedClienteId = null;
             window._modalEnderecos = [];
             window._modalEnderecoEditandoId = null;
+            window._modalEnderecoTextoOriginalAntesEdicao = '';
             window._modalDraftEditIdx = null;
+
+            const montarTextoFormatadoItemEndereco = (itemObj) => {
+                if (!itemObj) return '';
+                if (itemObj.texto_completo) return String(itemObj.texto_completo).trim().toUpperCase();
+                const parsed = window._separarRuaENumeroEnderecos(itemObj.endereco, itemObj.numero);
+                const endComNum = parsed.numero ? `${parsed.rua}, ${parsed.numero}` : parsed.rua;
+                return `${itemObj.nome_local ? itemObj.nome_local + ' - ' : ''}${endComNum}${itemObj.complemento ? ' (' + itemObj.complemento + ')' : ''}${itemObj.bairro ? ' - ' + itemObj.bairro : ''}${itemObj.municipio ? ' - ' + itemObj.municipio : ''}${itemObj.uf ? '/' + itemObj.uf : ''}`.toUpperCase().trim();
+            };
 
             const preencherItemParaEdicaoModal = (itemEd) => {
                 if (!itemEd) return;
                 window._modalEnderecoEditandoId = itemEd.id || null;
+                window._modalEnderecoTextoOriginalAntesEdicao = montarTextoFormatadoItemEndereco(itemEd);
                 window._modalDraftEditIdx = itemEd._draftEditIdx !== undefined ? itemEd._draftEditIdx : null;
+                const badgeModo = document.getElementById('modal-end-modo-badge');
+                if (badgeModo) {
+                    badgeModo.textContent = `Editando Endereço #${itemEd.sequencia || 1}`;
+                    badgeModo.style.background = '#fef3c7';
+                    badgeModo.style.color = '#92400e';
+                    badgeModo.style.borderColor = '#fcd34d';
+                }
                 document.getElementById('modal-end-seq').value = itemEd.sequencia || 1;
                 document.getElementById('modal-end-nome').value = itemEd.nome_local || '';
                 if (document.getElementById('modal-end-cnpj')) document.getElementById('modal-end-cnpj').value = itemEd.cpf_cnpj || '';
@@ -24312,10 +24719,15 @@ window.modalRenderEnderecos = function() {
             <td style="padding:5px 8px; color:#475569; text-transform:uppercase;">${String(e.municipio || '').toUpperCase()} / ${String(e.uf || '').toUpperCase()}</td>
             <td style="padding:5px 8px; text-align:center;">${infoZonaKm.badgeHtml}</td>
             <td style="padding:5px 8px; text-align:center; font-weight:700; color:#334155; white-space:nowrap;">${infoZonaKm.kmFmt}</td>
-            <td style="padding:5px 8px; text-align:center;">
-                <button type="button" onclick="event.stopPropagation(); window.modalExcluirEndereco(${idx})" style="background:#fee2e2; color:#ef4444; border:none; width:22px; height:22px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:0.15s; outline:none;" onmouseover="this.style.background='#ef4444'; this.style.color='#fff';" onmouseout="this.style.background='#fee2e2'; this.style.color='#ef4444';" title="Excluir Endereço">
-                    <i class="ph ph-trash" style="font-size:0.8rem;"></i>
-                </button>
+            <td style="padding:5px 8px; text-align:center; white-space:nowrap;">
+                <div style="display:inline-flex; align-items:center; gap:4px;">
+                    <button type="button" onclick="event.stopPropagation(); window.modalCarregarEnderecoForm(${idx})" style="background:#dbeafe; color:#2563eb; border:none; width:22px; height:22px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:0.15s; outline:none;" onmouseover="this.style.background='#2563eb'; this.style.color='#fff';" onmouseout="this.style.background='#dbeafe'; this.style.color='#2563eb';" title="Editar Endereço">
+                        <i class="ph ph-pencil-simple" style="font-size:0.8rem;"></i>
+                    </button>
+                    <button type="button" onclick="event.stopPropagation(); window.modalExcluirEndereco(${idx})" style="background:#fee2e2; color:#ef4444; border:none; width:22px; height:22px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:0.15s; outline:none;" onmouseover="this.style.background='#ef4444'; this.style.color='#fff';" onmouseout="this.style.background='#fee2e2'; this.style.color='#ef4444';" title="Excluir Endereço">
+                        <i class="ph ph-trash" style="font-size:0.8rem;"></i>
+                    </button>
+                </div>
             </td>
         </tr>
         `;
@@ -24344,7 +24756,17 @@ window.modalCarregarEnderecoForm = function(idx) {
     }
 
     window._modalEnderecoEditandoId = e.id;
+    const parsedOrig = window._separarRuaENumeroEnderecos(e.endereco, e.numero);
+    const endComNumOrig = parsedOrig.numero ? `${parsedOrig.rua}, ${parsedOrig.numero}` : parsedOrig.rua;
+    window._modalEnderecoTextoOriginalAntesEdicao = `${e.nome_local ? e.nome_local + ' - ' : ''}${endComNumOrig}${e.complemento ? ' (' + e.complemento + ')' : ''}${e.bairro ? ' - ' + e.bairro : ''}${e.municipio ? ' - ' + e.municipio : ''}${e.uf ? '/' + e.uf : ''}`.toUpperCase().trim();
     const seqNum = e.sequencia || (idx + 1);
+    const badgeModo = document.getElementById('modal-end-modo-badge');
+    if (badgeModo) {
+        badgeModo.textContent = `Editando Endereço #${seqNum}`;
+        badgeModo.style.background = '#fef3c7';
+        badgeModo.style.color = '#92400e';
+        badgeModo.style.borderColor = '#fcd34d';
+    }
     document.getElementById('modal-end-seq').value = seqNum;
     document.getElementById('modal-end-nome').value = e.nome_local || '';
     if (document.getElementById('modal-end-cnpj')) document.getElementById('modal-end-cnpj').value = e.cpf_cnpj || '';
@@ -24366,6 +24788,14 @@ window.modalCarregarEnderecoForm = function(idx) {
 
 window.modalNovoEndereco = function() {
     window._modalEnderecoEditandoId = null;
+    window._modalEnderecoTextoOriginalAntesEdicao = '';
+    const badgeModo = document.getElementById('modal-end-modo-badge');
+    if (badgeModo) {
+        badgeModo.textContent = 'Novo Endereço';
+        badgeModo.style.background = '#dbeafe';
+        badgeModo.style.color = '#1d4ed8';
+        badgeModo.style.borderColor = '#93c5fd';
+    }
     const baseList = (Array.isArray(window._todosEnderecosCache) && window._todosEnderecosCache.length > 0)
         ? window._todosEnderecosCache
         : (window._modalEnderecos || []);
@@ -24502,10 +24932,28 @@ window.modalSalvarEndereco = async function(btnEl = null) {
                 const listaAtuais = typeof window.obterListaEnderecosInstalacao === 'function'
                     ? window.obterListaEnderecosInstalacao(propEnderecoInput.value)
                     : [];
-                if (!listaAtuais.some(x => normEnd(x) === normEnd(fullAddress))) {
+                const oldNorm = normEnd(window._modalEnderecoTextoOriginalAntesEdicao || '');
+                let substituiuExistente = false;
+                if (payload.id && oldNorm) {
+                    const idxAntigo = listaAtuais.findIndex(x => normEnd(x) === oldNorm);
+                    if (idxAntigo >= 0) {
+                        listaAtuais[idxAntigo] = fullAddress;
+                        substituiuExistente = true;
+                    }
+                }
+                if (!substituiuExistente && !listaAtuais.some(x => normEnd(x) === normEnd(fullAddress))) {
                     listaAtuais.push(fullAddress);
                 }
-                propEnderecoInput.value = listaAtuais.join(' | ');
+                // Deduplica mantendo ordem caso a edição tenha ficado idêntica a outro item
+                const vistos = new Set();
+                const listaLimpa = listaAtuais.filter(x => {
+                    const k = normEnd(x);
+                    if (!k || vistos.has(k)) return false;
+                    vistos.add(k);
+                    return true;
+                });
+                propEnderecoInput.value = listaLimpa.join(' | ');
+                window._modalEnderecoTextoOriginalAntesEdicao = '';
                 if (typeof window.sincronizarChipsEnderecosInstalacaoProposta === 'function') {
                     window.sincronizarChipsEnderecosInstalacaoProposta();
                 }
@@ -32931,6 +33379,8 @@ window.sincronizarChipsEnderecosInstalacaoProposta = function() {
             <span style="background:#10b981; color:#fff; border-radius:999px; padding:0 5px; font-size:0.65rem; font-weight:800; flex-shrink:0;">${idx + 1}</span>
             <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:420px;" title="${_escHtmlProp(end)}">${_escHtmlProp(end)}</span>
             ${badgeZonaHtml}
+            ${!bloqEdicaoEnd ? `<button type="button" onclick="window.abrirOuEditarEnderecoPeloBotaoMaisProposta(${idx})" title="Editar este endereço de instalação"
+                style="border:none; background:transparent; color:#2563eb; cursor:pointer; font-size:0.8rem; padding:0 2px; line-height:1; display:inline-flex; align-items:center; flex-shrink:0;"><i class="ph ph-pencil-simple"></i></button>` : ''}
             ${!bloqEdicaoEnd ? `<button type="button" onclick="window.removerEnderecoInstalacaoChipProposta(${idx})" title="Remover este endereço de instalação"
                 style="border:none; background:transparent; color:#dc2626; cursor:pointer; font-weight:900; font-size:0.84rem; padding:0 2px; line-height:1; display:inline-flex; align-items:center; flex-shrink:0;">&times;</button>` : ''}
         </span>
@@ -38145,6 +38595,31 @@ window.onChangeIntervenienteContratoInput = function(valor) {
 };
 
 window.cadastrarNovoClienteIntervenienteContrato = async function() {
+    const intervRaw = document.getElementById('prop-interveniente')?.value || '';
+    const intervLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
+        ? window.limparPrefixoGrupoCliente(intervRaw)
+        : String(intervRaw || '').replace(/^[💎🥇🥈🥉]\s*/, '').trim();
+
+    let lista = Array.isArray(_clientesCache) && _clientesCache.length > 0 ? _clientesCache : [];
+    if (!lista.length && typeof window.obterClientesCache === 'function') {
+        lista = await window.obterClientesCache().catch(() => []);
+    }
+    const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+    if (intervLimpo) {
+        const docInterv = intervLimpo.replace(/\D/g, '');
+        const foundInterv = (lista || []).find(c =>
+            norm(c.nome_razao_social) === norm(intervLimpo) ||
+            norm(c.nome_fantasia) === norm(intervLimpo) ||
+            (docInterv.length >= 11 && String(c.cpf_cnpj || '').replace(/\D/g, '') === docInterv)
+        );
+        if (foundInterv && foundInterv.id) {
+            window._criarIntervenienteParaContrato = true;
+            await window.abrirModalCadastroCliente(foundInterv.id, '');
+            return;
+        }
+    }
+
     const cliNomeRaw = document.getElementById('prop-cliente')?.value || '';
     const cliNomeLimpo = typeof window.limparPrefixoGrupoCliente === 'function'
         ? window.limparPrefixoGrupoCliente(cliNomeRaw)
@@ -38152,19 +38627,14 @@ window.cadastrarNovoClienteIntervenienteContrato = async function() {
 
     let centralizadorTexto = cliNomeLimpo;
     if (cliNomeLimpo) {
-        let lista = Array.isArray(_clientesCache) && _clientesCache.length > 0 ? _clientesCache : [];
-        if (!lista.length && typeof window.obterClientesCache === 'function') {
-            lista = await window.obterClientesCache().catch(() => []);
-        }
-        const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-        const found = lista.find(c => norm(c.nome_razao_social) === norm(cliNomeLimpo) || norm(c.nome_fantasia) === norm(cliNomeLimpo));
+        const found = (lista || []).find(c => norm(c.nome_razao_social) === norm(cliNomeLimpo) || norm(c.nome_fantasia) === norm(cliNomeLimpo));
         if (found) {
             centralizadorTexto = found.codigo ? `${found.codigo} - ${found.nome_razao_social}` : found.nome_razao_social;
         }
     }
 
     window._criarIntervenienteParaContrato = true;
-    await window.abrirModalCadastroCliente(null, '');
+    await window.abrirModalCadastroCliente(null, intervLimpo || '');
     setTimeout(() => {
         const centEl = document.getElementById('modal-cli-centralizador');
         if (centEl && centralizadorTexto) {
@@ -38186,7 +38656,7 @@ window.cadastrarNovoContatoIntervenienteContrato = async function() {
         }
         return;
     }
-    await window.cadastrarNovoContatoProposta('', false, 'interveniente');
+    await window.abrirOuEditarContatoPeloBotaoMaisProposta('interveniente');
 };
 
 window.obterContatosDoIntervenienteAtual = async function() {
@@ -39305,6 +39775,7 @@ window.renderizarResponsaveisContratoChips = function() {
             return `
             <span style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #a5b4fc; border-radius:6px; padding:3px 9px; font-size:0.75rem; font-weight:700; color:#312e81; box-shadow:0 1px 2px rgba(79,70,229,0.06);">
                 <span>${_escHtmlProp(exib)}</span>
+                ${!bloqOs ? `<button type="button" onclick="window.abrirOuEditarContatoPeloBotaoMaisProposta('resp_${tipo}', ${idx})" title="Editar este contato" style="background:transparent; border:none; color:#2563eb; cursor:pointer; padding:0 2px; font-size:0.82rem; line-height:1; display:inline-flex; align-items:center;"><i class="ph ph-pencil-simple"></i></button>` : ''}
                 ${!bloqOs ? `<button type="button" onclick="window.removerResponsavelContrato('${tipo}', ${idx})" title="Remover responsável" style="background:transparent; border:none; color:#dc2626; cursor:pointer; padding:0 2px; font-size:0.9rem; font-weight:800; line-height:1;">&times;</button>` : ''}
             </span>
             `;
@@ -39324,6 +39795,7 @@ window.renderizarResponsaveisContratoChips = function() {
             boxInst.innerHTML = `
                 <span style="display:inline-flex; align-items:center; gap:6px; background:#fff; border:1px solid #818cf8; border-radius:6px; padding:3px 9px; font-size:0.75rem; font-weight:700; color:#312e81; box-shadow:0 1px 2px rgba(79,70,229,0.08);">
                     <span>${_escHtmlProp(exibInst)}</span>
+                    ${!bloqOs ? `<button type="button" onclick="window.abrirOuEditarContatoPeloBotaoMaisProposta('resp_instalacao', 0)" title="Editar contato de instalação" style="background:transparent; border:none; color:#2563eb; cursor:pointer; padding:0 2px; font-size:0.82rem; line-height:1; display:inline-flex; align-items:center;"><i class="ph ph-pencil-simple"></i></button>` : ''}
                     ${!bloqOs ? `<button type="button" onclick="window.removerResponsavelContrato('instalacao', 0)" title="Limpar contato de instalação" style="background:transparent; border:none; color:#dc2626; cursor:pointer; padding:0 2px; font-size:0.9rem; font-weight:800; line-height:1;">&times;</button>` : ''}
                 </span>
             `;
