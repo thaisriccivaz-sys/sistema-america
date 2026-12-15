@@ -202,6 +202,9 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
             if ((!req.body || req.body.registrar_historico !== false) && String(p.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
                 aprovEntregaAuto = await global.dispararSolicitacaoAprovacaoEntregaAutomatica(p.id, req.user, 'Envio do link da proposta para assinatura do cliente').catch(() => null);
             }
+            if ((!req.body || req.body.registrar_historico !== false) && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
+                await global.notificarEnvioPropostaAprovacaoValores(p.id, nomeColab, 'Envio do link da proposta ao cliente').catch(() => null);
+            }
             const st = statusLink(p);
             res.set('Cache-Control', 'no-store');
             res.json({

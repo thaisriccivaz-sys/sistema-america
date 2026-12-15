@@ -1931,7 +1931,8 @@ window.salvarDadosAtuaisContratoAntesUploadPdf = async function() {
         datas_entrega_equipamentos: Array.isArray(window._propDatasEntregaEquipamentos) ? window._propDatasEntregaEquipamentos : [],
         datas_retirada_equipamentos: permiteRetCtr && Array.isArray(window._propDatasRetiradaEquipamentos) ? window._propDatasRetiradaEquipamentos : [],
         contatos_responsaveis_contrato_json: JSON.stringify(window._propResponsaveisContrato || { nfe: [], cobranca: [], os: [], instalacao: '' }),
-        contato_instalacao_contrato: String((window._propResponsaveisContrato && window._propResponsaveisContrato.instalacao) || '').trim()
+        contato_instalacao_contrato: String((window._propResponsaveisContrato && window._propResponsaveisContrato.instalacao) || '').trim(),
+        aprov_valores_json: window._propAprovValoresAtivo !== undefined ? window._propAprovValoresAtivo : undefined
     };
     await apiPut(`/propostas/${_propostasEditandoId}`, payload);
     Object.assign(propExistente, payload);
@@ -2989,7 +2990,8 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         datas_entrega_equipamentos: Array.isArray(window._propDatasEntregaEquipamentos) ? window._propDatasEntregaEquipamentos : [],
         datas_retirada_equipamentos: (typeof window.tipoContratoPermiteRetirada === 'function' && window.tipoContratoPermiteRetirada(document.getElementById('prop-tipo')?.value || '') && Array.isArray(window._propDatasRetiradaEquipamentos)) ? window._propDatasRetiradaEquipamentos : [],
         contatos_responsaveis_contrato_json: JSON.stringify(window._propResponsaveisContrato || { nfe: [], cobranca: [], os: [], instalacao: '' }),
-        contato_instalacao_contrato: String((window._propResponsaveisContrato && window._propResponsaveisContrato.instalacao) || '').trim()
+        contato_instalacao_contrato: String((window._propResponsaveisContrato && window._propResponsaveisContrato.instalacao) || '').trim(),
+        aprov_valores_json: window._propAprovValoresAtivo !== undefined ? window._propAprovValoresAtivo : undefined
     };
 
     const tituloLoadEnvio = ehModoContrato
@@ -4104,6 +4106,86 @@ window._limparLiberacaoSenhaFormProdutoProposta = function() {
     });
 };
 
+window._solicitarSenhaOuAprovacaoItemPropostaModal = async function({ titulo, mensagem, confirmButtonText, contextoSolicitacao }) {
+    const ehPropostaMode = window._modoTelaComercial !== 'contrato';
+    if (!ehPropostaMode || typeof Swal === 'undefined') {
+        if (typeof window.solicitarEValidarSenhaMenu !== 'function') return false;
+        return await window.solicitarEValidarSenhaMenu('comercial', { titulo, mensagem, confirmButtonText });
+    }
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    let pediuViaComentarios = false;
+    const res = await Swal.fire({
+        icon: 'lock',
+        title: titulo || 'Autorização do Gestor Comercial',
+        width: '540px',
+        html: `
+            <div style="text-align:left; font-size:0.85rem; color:#334155; line-height:1.5;">
+                <p style="margin:0 0 10px;">${esc(mensagem || 'Digite a Senha do Gestor Comercial ou solicite aprovação pela aba Comentários:')}</p>
+                <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+                    <div style="font-size:0.77rem; font-weight:800; color:#5b21b6; margin-bottom:6px;">
+                        <i class="ph ph-chats-circle"></i> Solicitar aprovação remota ao Gestor Comercial:
+                    </div>
+                    <button type="button" id="btn-swal-solic-aprov-val-item"
+                        style="width:100%; height:38px; background:#6d28d9; color:#ffffff; border:none; border-radius:8px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:7px; box-shadow:0 2px 6px rgba(109,40,217,0.22);">
+                        📩 Solicitar Aprovação ao Gestor (Comentários)
+                    </button>
+                </div>
+                <div style="border-top:1px dashed #cbd5e1; padding-top:10px;">
+                    <label style="display:block; font-size:0.77rem; font-weight:800; color:#0f172a; margin-bottom:4px;">Ou digite a Senha do Gestor Comercial (liberação presencial):</label>
+                    <input type="text" id="swal-inp-senha-item-prop" data-senha-x="1" placeholder="Digite a senha do gestor..." autocomplete="off"
+                        style="width:100%; padding:0.55rem 0.75rem; border:1px solid #cbd5e1; border-radius:8px; font-size:0.88rem; box-sizing:border-box; text-transform:none;">
+                </div>
+            </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: confirmButtonText || 'Liberar com Senha',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#0f766e',
+        cancelButtonColor: '#64748b',
+        focusConfirm: false,
+        didOpen: () => {
+            const inp = document.getElementById('swal-inp-senha-item-prop');
+            if (inp) {
+                if (typeof window.aplicarMascaraSenhaX === 'function') window.aplicarMascaraSenhaX(inp, '');
+                inp.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter') {
+                        ev.preventDefault();
+                        Swal.clickConfirm();
+                    }
+                });
+            }
+            const btnSolic = document.getElementById('btn-swal-solic-aprov-val-item');
+            if (btnSolic) {
+                btnSolic.addEventListener('click', () => {
+                    pediuViaComentarios = true;
+                    Swal.close();
+                });
+            }
+        },
+        preConfirm: async () => {
+            const inp = document.getElementById('swal-inp-senha-item-prop');
+            const digitada = (typeof window.obterValorRealSenhaX === 'function' ? window.obterValorRealSenhaX(inp) : (inp?.value || '')).trim();
+            if (!digitada) {
+                Swal.showValidationMessage('Digite a Senha do Gestor ou clique em "Solicitar Aprovação ao Gestor (Comentários)".');
+                return false;
+            }
+            const ok = await window.validarSenhaMenu('comercial', digitada);
+            if (!ok) {
+                Swal.showValidationMessage('Senha do Gestor Comercial incorreta.');
+                return false;
+            }
+            return true;
+        }
+    });
+    if (pediuViaComentarios) {
+        if (typeof window.abrirDrawerSolicitarAprovacaoValoresProposta === 'function') {
+            setTimeout(() => window.abrirDrawerSolicitarAprovacaoValoresProposta(contextoSolicitacao || { tipo: 'item' }), 120);
+        }
+        return false;
+    }
+    return Boolean(res && res.isConfirmed);
+};
+
 window.solicitarSenhaLiberarEdicaoFormProposta = async function(escopo = 'produto', targetInputId = '') {
     if (window._modoTelaComercial === 'contrato') {
         const propAtu = (_propostasEditandoId && Array.isArray(_propostasData))
@@ -4123,11 +4205,12 @@ window.solicitarSenhaLiberarEdicaoFormProposta = async function(escopo = 'produt
     if (window._pedindoSenhaValorItemComercial) return false;
     window._pedindoSenhaValorItemComercial = true;
     try {
-        if (typeof window.solicitarEValidarSenhaMenu !== 'function') return false;
-        const senhaOk = await window.solicitarEValidarSenhaMenu('comercial', {
+        const ehDescTotalForm = (targetInputId === 'prop-desc-pct' || targetInputId === 'prop-desc-rs');
+        const senhaOk = await window._solicitarSenhaOuAprovacaoItemPropostaModal({
             titulo: 'Autorização do Gestor Comercial',
-            mensagem: 'Digite a Senha do Gestor Comercial para liberar a edição de valor/desconto deste item:',
-            confirmButtonText: 'Liberar Edição'
+            mensagem: 'Digite a Senha do Gestor Comercial para liberar a edição de valor/desconto deste item ou solicite aprovação nos Comentários:',
+            confirmButtonText: 'Liberar Edição',
+            contextoSolicitacao: { tipo: ehDescTotalForm ? 'total' : 'item', escopoItem: escopo }
         });
         if (!senhaOk) return false;
         const ids = escopo === 'servico'
@@ -4171,12 +4254,12 @@ window.solicitarSenhaLiberarItemGridProposta = async function(escopo, idx, focoC
     if (!item || window._pedindoSenhaValorItemComercial) return false;
     window._pedindoSenhaValorItemComercial = true;
     try {
-        if (typeof window.solicitarEValidarSenhaMenu !== 'function') return false;
         const nomeItem = String(item.produto || item.servico || item.descricao || 'item').trim();
-        const senhaOk = await window.solicitarEValidarSenhaMenu('comercial', {
+        const senhaOk = await window._solicitarSenhaOuAprovacaoItemPropostaModal({
             titulo: 'Autorização do Gestor Comercial',
-            mensagem: `Digite a Senha do Gestor Comercial para liberar a edição de valor/desconto de "${nomeItem}":`,
-            confirmButtonText: 'Liberar Item'
+            mensagem: `Digite a Senha do Gestor Comercial para liberar a edição de valor/desconto de "${nomeItem}" ou solicite aprovação nos Comentários:`,
+            confirmButtonText: 'Liberar Item',
+            contextoSolicitacao: { tipo: 'item', escopoItem: escopo, idxItem: idx }
         });
         if (!senhaOk) return false;
         item._liberado_senha_gestor = true;
@@ -5377,6 +5460,8 @@ window._resetarEstadoMemoriaFormComercial = function(modo) {
     window._propFormEditadoNaoSalvo = false;
     window._propSituacaoContratoAlteradaManualmente = false;
     window._ultimoPeriodoIniFormValor = document.getElementById('prop-periodo-ini')?.value || '';
+    window._propFormCarregadoPronto = true;
+    window._propAprovValoresAtivo = null;
     _propRegiaoIdentificada = '';
     window._ultimoClienteNomePropostaAtivo = '';
     window._contratoVinculadoTipoAtivo = '';
@@ -7530,6 +7615,15 @@ function _renderFormPropostaInt() {
     const container = document.getElementById('prop-view-form');
     if (!container) return;
 
+    window._propFormCarregadoPronto = false;
+    try {
+        window._propAprovValoresAtivo = (prop && prop.aprov_valores_json)
+            ? (typeof prop.aprov_valores_json === 'object' ? prop.aprov_valores_json : JSON.parse(prop.aprov_valores_json))
+            : null;
+    } catch (_) {
+        window._propAprovValoresAtivo = null;
+    }
+
     window._propProdutosAdicionados = prop && prop.itens ? (typeof prop.itens === 'string' ? JSON.parse(prop.itens) : prop.itens) : [];
     try {
         window._propProdutosAprovadosAtual = prop && prop.produtos_aprovados
@@ -7773,6 +7867,9 @@ function _renderFormPropostaInt() {
                         </button>
                         <button type="button" id="btn-prop-aprovacao-comercial" onclick="if(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()){ window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId || ${id || 'null'}); }" title="${v('numero_aprovacao') ? `Abrir Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação de Entrega'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && Boolean(v('numero_aprovacao') || v('aprov_entrega_status'))) ? 'inline-flex' : 'none'}; background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'" onfocus="this.blur()">
                             <i class="ph ph-seal-check" style="font-size:1rem;"></i> <span id="lbl-btn-prop-aprovacao-comercial">${v('numero_aprovacao') ? `Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))}` : 'Aprovação'}</span>
+                        </button>
+                        <button type="button" id="btn-prop-aprovacao-valores" onclick="if(typeof window.abrirModalAprovacaoValoresDaProposta === 'function') window.abrirModalAprovacaoValoresDaProposta(_propostasEditandoId || ${id || 'null'}, ${Number(v('aprovacao_valores_id') || 0) || 'null'});" title="${v('numero_aprovacao_valores') ? `Abrir Aprovação Valores Nº ${_escHtmlProp(String(v('numero_aprovacao_valores')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação Valores'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && Boolean(v('numero_aprovacao_valores') || v('aprovacao_valores_id'))) ? 'inline-flex' : 'none'}; background:#0f766e; color:#ffffff; border:1px solid #115e59; padding:0.45rem 0.95rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#115e59'" onmouseout="this.style.background='#0f766e'" onfocus="this.blur()">
+                            <i class="ph ph-currency-circle-dollar" style="font-size:1rem;"></i> <span id="lbl-btn-prop-aprovacao-valores">${v('numero_aprovacao_valores') ? `Aprov. Val. Nº ${_escHtmlProp(String(v('numero_aprovacao_valores')).padStart(2, '0'))}` : 'Aprov. Valores'}</span>
                         </button>
                         <button type="button" id="btn-prop-gerar-os-contrato" onclick="window.gerarOsComercialDoContrato(${id || 'null'})" title="Gerar OS Comercial vinculada a este contrato assinado" style="display:${(!isNovo && typeof window.contratoSalvoPermiteGerarOs === 'function' && window.contratoSalvoPermiteGerarOs(prop, v('situacao_contrato'))) ? 'inline-flex' : 'none'}; background:#16a34a; color:#ffffff; border:1px solid #15803d; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
                             <i class="ph ph-clipboard-text" style="font-size:1rem;"></i> <span>Gerar OS</span>
@@ -8889,6 +8986,7 @@ function _renderFormPropostaInt() {
     window._propFormEditadoNaoSalvo = false;
     window._propSituacaoContratoAlteradaManualmente = false;
     window._ultimoPeriodoIniFormValor = document.getElementById('prop-periodo-ini')?.value || '';
+    window._propFormCarregadoPronto = true;
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
     }
@@ -9510,6 +9608,25 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
         }
     }
 
+    const btnAprovVal = document.getElementById('btn-prop-aprovacao-valores');
+    if (btnAprovVal) {
+        const temAprovVal = Boolean(
+            window._modoTelaComercial !== 'contrato' &&
+            _propostasEditandoId &&
+            prop &&
+            (String(prop.numero_aprovacao_valores || '').trim() || Number(prop.aprovacao_valores_id || 0) > 0)
+        );
+        if (temAprovVal) {
+            const numAvFmt = prop.numero_aprovacao_valores ? String(prop.numero_aprovacao_valores).trim().padStart(2, '0') : '';
+            const lblAv = document.getElementById('lbl-btn-prop-aprovacao-valores');
+            if (lblAv) lblAv.textContent = numAvFmt ? `Aprov. Val. Nº ${numAvFmt}` : 'Aprov. Valores';
+            btnAprovVal.setAttribute('onclick', `if(typeof window.abrirModalAprovacaoValoresDaProposta==='function') window.abrirModalAprovacaoValoresDaProposta(${Number(_propostasEditandoId)}, ${Number(prop.aprovacao_valores_id || 0) || 'null'})`);
+            btnAprovVal.style.display = 'inline-flex';
+        } else {
+            btnAprovVal.style.display = 'none';
+        }
+    }
+
     const tipoFormAtu = document.getElementById('prop-tipo')?.value || (prop && prop.tipo) || '';
     const usaAssinafyTipo = Boolean(window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(tipoFormAtu));
     const jaAssinadaReal = Boolean(
@@ -10040,7 +10157,10 @@ window._aplicarEstiloCondPagBloqueado = function(bloqueado) {
         }
         opt.style.color = '#dc2626';
         opt.style.fontWeight = '700';
-        condPagEl.value = opt.value;
+        const jaAprovBloq = typeof window._condicaoPagamentoJaAprovadaNaPropostaAtual === 'function' && window._condicaoPagamentoJaAprovadaNaPropostaAtual(condPagEl.value);
+        if (!jaAprovBloq) {
+            condPagEl.value = opt.value;
+        }
         condPagEl.setAttribute('data-faturamento-bloqueado', '1');
         condPagEl.classList.add('cond-pag-faturamento-bloqueado');
         condPagEl.style.setProperty('color', '#dc2626', 'important');
@@ -13910,6 +14030,9 @@ window.calcularValorTotalProposta = function() {
     const totalEl = document.getElementById('prop-valor-total');
 
     if (!totalEl) return;
+    if (window._propFormCarregadoPronto && typeof window.verificarInvalidacaoDescontoEspecialProposta === 'function') {
+        window.verificarInvalidacaoDescontoEspecialProposta();
+    }
 
     const ehEvCalcTot = typeof window.tipoPropostaEhEvento === 'function' ? window.tipoPropostaEhEvento() : false;
     const isComparativaCalcTot = Boolean(document.getElementById('prop-comparativa')?.checked);
@@ -14392,7 +14515,8 @@ window.salvarPropostaNova = async function() {
         datas_entrega_equipamentos: Array.isArray(window._propDatasEntregaEquipamentos) ? window._propDatasEntregaEquipamentos : [],
         datas_retirada_equipamentos: (typeof window.tipoContratoPermiteRetirada === 'function' && window.tipoContratoPermiteRetirada(document.getElementById('prop-tipo')?.value || '') && Array.isArray(window._propDatasRetiradaEquipamentos)) ? window._propDatasRetiradaEquipamentos : [],
         contatos_responsaveis_contrato_json: JSON.stringify(window._propResponsaveisContrato || { nfe: [], cobranca: [], os: [], instalacao: '' }),
-        contato_instalacao_contrato: String((window._propResponsaveisContrato && window._propResponsaveisContrato.instalacao) || '').trim()
+        contato_instalacao_contrato: String((window._propResponsaveisContrato && window._propResponsaveisContrato.instalacao) || '').trim(),
+        aprov_valores_json: window._propAprovValoresAtivo !== undefined ? window._propAprovValoresAtivo : undefined
     };
 
     // Cache payload for save confirm call
@@ -15421,7 +15545,8 @@ window.aprovarPropostaEdicao = async function() {
         datas_entrega_equipamentos: Array.isArray(window._propDatasEntregaEquipamentos) ? window._propDatasEntregaEquipamentos : [],
         datas_retirada_equipamentos: (typeof window.tipoContratoPermiteRetirada === 'function' && window.tipoContratoPermiteRetirada(document.getElementById('prop-tipo')?.value || '') && Array.isArray(window._propDatasRetiradaEquipamentos)) ? window._propDatasRetiradaEquipamentos : [],
         contatos_responsaveis_contrato_json: JSON.stringify(window._propResponsaveisContrato || { nfe: [], cobranca: [], os: [], instalacao: '' }),
-        contato_instalacao_contrato: String((window._propResponsaveisContrato && window._propResponsaveisContrato.instalacao) || '').trim()
+        contato_instalacao_contrato: String((window._propResponsaveisContrato && window._propResponsaveisContrato.instalacao) || '').trim(),
+        aprov_valores_json: window._propAprovValoresAtivo !== undefined ? window._propAprovValoresAtivo : undefined
     };
     if (payload.contrato_interveniente && payload.interveniente_nome && payload.cliente_nome && typeof window.vincularIntervenienteAoClienteCentralizador === 'function') {
         window.vincularIntervenienteAoClienteCentralizador(payload.interveniente_nome, payload.cliente_nome);
@@ -40728,6 +40853,7 @@ window._ctrMontarDrawerComentarios = function() {
                             <i class="ph ph-paperclip"></i> Anexe vários arquivos na pasta ou cole imagens/documentos com <strong>Ctrl+V</strong> (vão automaticamente para o quadro Anexos)
                         </span>
                     </div>
+                    <div id="prop-aprov-valores-estruct-wrap" style="display:none; margin-bottom:8px;"></div>
                     <div id="prop-comentario-anexos-pending-main" style="display:none; flex-wrap:wrap; gap:6px; margin-bottom:6px; padding:6px 8px; background:#f5f3ff; border:1px dashed #c4b5fd; border-radius:8px;"></div>
                     <div style="display:flex; gap:8px; align-items:flex-end;">
                         <input type="file" id="prop-comentario-files-inp-main" multiple style="display:none;" onchange="window.adicionarArquivosPendentesComentarioContrato(this.files, 'main'); this.value='';">
@@ -40785,8 +40911,10 @@ window._ctrToggleDrawerComentarios = function(forcarEstado) {
     if (!panel) return;
     const novoEstado = (typeof forcarEstado === 'boolean') ? forcarEstado : !window._ctrDrawerComentariosAberto;
     window._ctrDrawerComentariosAberto = novoEstado;
-    panel.style.maxHeight = novoEstado ? '50vh' : '0';
-    panel.style.height = novoEstado ? '50vh' : 'auto';
+    const ehModoPropostaDrawer = window._modoTelaComercial !== 'contrato';
+    const alturaAberta = ehModoPropostaDrawer ? '62vh' : '50vh';
+    panel.style.maxHeight = novoEstado ? alturaAberta : '0';
+    panel.style.height = novoEstado ? alturaAberta : 'auto';
     panel.style.borderTop = novoEstado ? '1.5px solid #cbd5e1' : 'none';
     panel.style.boxShadow = novoEstado ? '0 -8px 28px rgba(15,23,42,0.16)' : 'none';
     if (icon) {
@@ -40794,6 +40922,9 @@ window._ctrToggleDrawerComentarios = function(forcarEstado) {
     }
     if (novoEstado) {
         const propId = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
+        if (typeof window.renderizarPainelSolicitacaoValoresNoDrawer === 'function') {
+            window.renderizarPainelSolicitacaoValoresNoDrawer();
+        }
         window.carregarComentariosContratoAtivo(propId || null, false);
         setTimeout(() => {
             window._marcarComentariosContratoComoVistos(propId || 'all', window._comentariosContratoCache || []);
@@ -40810,19 +40941,29 @@ window._ctrAtualizarVisibilidadeDrawerComentarios = function() {
     const formEl = document.getElementById('form-proposta');
     const isFormVisivel = Boolean(formEl && formEl.offsetParent !== null);
     const idRegAtivo = Number(_propostasEditandoId || window._propostasEditandoId_contrato || 0);
-    const ehTelaComRegistroSalvo = isFormVisivel && (window._modoTelaComercial === 'contrato' || idRegAtivo > 0);
+    const ehTelaVisivelDrawer = isFormVisivel;
     const tituloEl = document.getElementById('ctr-comentarios-drawer-titulo');
     if (tituloEl) {
-        tituloEl.textContent = window._modoTelaComercial === 'contrato' ? 'Comentários do Contrato' : 'Comentários da Proposta';
+        tituloEl.textContent = window._modoTelaComercial === 'contrato'
+            ? 'Comentários do Contrato'
+            : 'Comentários da Proposta & Solicitação de Valores / Condição';
     }
     const btnToggle = document.getElementById('ctr-comentarios-toggle-btn');
     if (btnToggle) {
-        btnToggle.title = window._modoTelaComercial === 'contrato' ? 'Comentários do Contrato' : 'Comentários da Proposta';
+        btnToggle.title = window._modoTelaComercial === 'contrato'
+            ? 'Comentários do Contrato'
+            : 'Comentários da Proposta e Solicitações ao Gestor Comercial';
     }
-    if (ehTelaComRegistroSalvo) {
-        if (w.style.display !== 'flex' || Number(w.dataset.loadedPropId || 0) !== idRegAtivo) {
+    if (ehTelaVisivelDrawer) {
+        const modoTag = window._modoTelaComercial === 'contrato' ? 'ctr' : 'prop';
+        const chaveLoad = `${modoTag}_${idRegAtivo}`;
+        if (w.style.display !== 'flex' || w.dataset.loadedPropKey !== chaveLoad) {
             w.style.display = 'flex';
+            w.dataset.loadedPropKey = chaveLoad;
             w.dataset.loadedPropId = String(idRegAtivo);
+            if (typeof window.renderizarPainelSolicitacaoValoresNoDrawer === 'function') {
+                window.renderizarPainelSolicitacaoValoresNoDrawer();
+            }
             window.carregarComentariosContratoAtivo(idRegAtivo || null, false);
         }
     } else {
@@ -40981,6 +41122,15 @@ window._extrairDataIsoComentarioContrato = function(dtStr) {
 window.carregarComentariosContratoAtivo = async function(propIdOpcional, mostrarFeedback = false, isPollingBackground = false) {
     const propId = Number(propIdOpcional !== null && propIdOpcional !== undefined ? propIdOpcional : (_propostasEditandoId || window._propostasEditandoId_contrato));
     if (!propId) {
+        if (window._modoTelaComercial !== 'contrato') {
+            window._comentariosContratoCache = [];
+            window._comentariosContratoTotalGeral = 0;
+            window._atualizarBadgesContagemComentarios(0, 0);
+            if (!isPollingBackground || window._ctrDrawerComentariosAberto) {
+                window.renderizarListaComentariosContrato([]);
+            }
+            return;
+        }
         try {
             const resRec = await apiGet('/comercial/contratos/comentarios-recentes?limit=50');
             const listaRec = (resRec && Array.isArray(resRec.comentarios)) ? resRec.comentarios : [];
@@ -41204,13 +41354,24 @@ window.tratarPasteAnexoComentarioContrato = function(event, targetKey = 'main') 
 
 window.enviarComentarioContrato = async function(parentIdOpcional) {
     const propId = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
+    const ehModoCtrEnv = window._modoTelaComercial === 'contrato';
     if (!propId) {
         if (typeof Swal !== 'undefined') {
-            Swal.fire({ icon: 'warning', title: 'Contrato não salvo', text: 'Salve o contrato antes de registrar comentários.' });
+            Swal.fire({
+                icon: 'warning',
+                title: ehModoCtrEnv ? 'Contrato não salvo' : 'Salve a proposta primeiro',
+                text: ehModoCtrEnv
+                    ? 'Salve o contrato antes de registrar comentários.'
+                    : 'Clique no botão Salvar no topo da proposta para gerar o número da proposta antes de enviar comentários ou solicitações ao Gestor.'
+            });
         }
         return;
     }
     const parentId = (parentIdOpcional && Number(parentIdOpcional) > 0) ? Number(parentIdOpcional) : null;
+    if (!ehModoCtrEnv && !parentId && typeof window._possuiSolicitacaoEstruturadaDrawerAtiva === 'function' && window._possuiSolicitacaoEstruturadaDrawerAtiva()) {
+        await window.enviarSolicitacaoEstruturadaValoresDrawer();
+        return;
+    }
     const targetKey = parentId ? `reply_${parentId}` : 'main';
     const inputEl = parentId
         ? document.getElementById(`prop-comentario-reply-texto-${parentId}`)
@@ -41273,7 +41434,8 @@ window.enviarComentarioContrato = async function(parentIdOpcional) {
             body: JSON.stringify({
                 comentario: texto,
                 parent_id: parentId,
-                anexos_json: anexosInseridos
+                anexos_json: anexosInseridos,
+                origem_comentario: window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta'
             })
         });
         const data = await resp.json().catch(() => ({}));
@@ -41292,12 +41454,17 @@ window.enviarComentarioContrato = async function(parentIdOpcional) {
         }
         setTimeout(() => {
             if (typeof window.checkUserNotificacoes === 'function') window.checkUserNotificacoes();
-        }, 400);
+            if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
+            if (window._modoTelaComercial !== 'contrato' && typeof window._recarregarMetaAprovacaoValoresPropostaAtiva === 'function') {
+                window._recarregarMetaAprovacaoValoresPropostaAtiva(propId);
+            }
+        }, 350);
         if (typeof mostrarToastSucesso === 'function') {
+            const docLabel = window._modoTelaComercial === 'contrato' ? 'contrato' : 'proposta (enviado para Aprovação Valores)';
             mostrarToastSucesso(
                 anexosInseridos.length > 0
-                    ? `Comentário registrado e ${anexosInseridos.length} documento(s) incluído(s) no quadro Anexos!`
-                    : (parentId ? 'Resposta adicionada ao comentário!' : 'Comentário registrado no histórico do contrato!')
+                    ? `Comentário registrado na ${docLabel} e ${anexosInseridos.length === 1 ? '1 documento incluído' : anexosInseridos.length + ' documentos incluídos'} no quadro Anexos!`
+                    : (parentId ? 'Resposta adicionada ao comentário!' : `Comentário registrado no histórico da ${docLabel}!`)
             );
         }
     } catch (e) {
@@ -41317,34 +41484,50 @@ window.renderizarListaComentariosContrato = function(lista) {
     // Ordena do mais antigo (em cima) para o mais novo (embaixo)
     const arr = [...arrOrig].sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
     const propIdAtu = Number(_propostasEditandoId || window._propostasEditandoId_contrato);
-    const ehModoTodosContratos = !propIdAtu;
+    const ehModoCtrLista = window._modoTelaComercial === 'contrato';
+    const ehModoTodosContratos = ehModoCtrLista && !propIdAtu;
     const escopoKey = ehModoTodosContratos ? 'all' : `ctr_${propIdAtu}`;
     const totalBadgeVal = ehModoTodosContratos
         ? (Number(window._comentariosContratoTotalGeral) > 0 ? Number(window._comentariosContratoTotalGeral) : arr.length)
         : arr.length;
-    const novosCount = window._calcularComentariosNovosNaoVistos(escopoKey, arr);
+    const novosCount = propIdAtu ? window._calcularComentariosNovosNaoVistos(escopoKey, arr) : (ehModoTodosContratos ? window._calcularComentariosNovosNaoVistos('all', arr) : 0);
     window._atualizarBadgesContagemComentarios(totalBadgeVal, novosCount);
 
     const tituloEl = document.getElementById('ctr-comentarios-drawer-titulo');
     if (tituloEl) {
-        tituloEl.textContent = ehModoTodosContratos
-            ? 'Últimos Comentários dos Contratos (até 50 recentes)'
-            : 'Comentários do Contrato';
+        tituloEl.textContent = ehModoCtrLista
+            ? (ehModoTodosContratos ? 'Últimos Comentários dos Contratos (até 50 recentes)' : 'Comentários do Contrato')
+            : 'Comentários da Proposta & Solicitação de Valores / Condição';
     }
     const footerComposer = document.getElementById('ctr-comentarios-composer-footer');
     if (footerComposer) {
-        footerComposer.style.display = ehModoTodosContratos ? 'none' : 'block';
+        footerComposer.style.display = (ehModoTodosContratos || (!ehModoCtrLista && !propIdAtu)) ? 'none' : 'block';
+    }
+    if (!ehModoCtrLista && typeof window.renderizarPainelSolicitacaoValoresNoDrawer === 'function') {
+        window.renderizarPainelSolicitacaoValoresNoDrawer();
     }
 
     const wrap = document.getElementById('prop-comentarios-contrato-lista-wrap');
     if (!wrap) return;
+
+    if (!ehModoCtrLista && !propIdAtu) {
+        wrap.innerHTML = `
+            <div style="text-align:center; color:#475569; font-size:0.83rem; padding:1.25rem; background:#ffffff; border:1px dashed #c4b5fd; border-radius:10px;">
+                <i class="ph ph-floppy-disk" style="font-size:1.35rem; color:#6d28d9; display:block; margin-bottom:6px;"></i>
+                <strong>Salve a proposta primeiro</strong> no botão <strong>Salvar</strong> no topo da tela para habilitar os Comentários e solicitar aprovação de <strong>Condição de Pagamento</strong> ou <strong>Desconto / Valores Especiais</strong> ao Gestor Comercial.
+            </div>
+        `;
+        return;
+    }
 
     if (!arr.length) {
         wrap.innerHTML = `
             <div style="text-align:center; color:#64748b; font-size:0.82rem; padding:1.2rem; background:#ffffff; border:1px dashed #cbd5e1; border-radius:8px;">
                 ${ehModoTodosContratos
                     ? 'Nenhum comentário registrado nos contratos até o momento.'
-                    : 'Nenhum comentário registrado neste contrato até o momento. Adicione um comentário no campo abaixo.'}
+                    : (ehModoCtrLista
+                        ? 'Nenhum comentário registrado neste contrato até o momento. Adicione um comentário no campo abaixo.'
+                        : 'Nenhum comentário ou solicitação especial registrado nesta proposta ainda. Use os botões abaixo para solicitar Condição de Pagamento / Desconto ou deixar um comentário ao Gestor Comercial.')}
             </div>
         `;
         return;
@@ -45040,7 +45223,8 @@ window._aplicarCondPagScoreBaixoCreditHub = function(ativo, notaScore = '', opco
         opt.style.color = '#dc2626';
         opt.style.fontWeight = '700';
 
-        if (!condPagEl.disabled && (opcoes.forcarValor || condPagEl.getAttribute('data-liberada-manual-sessao') !== '1')) {
+        const jaAprovScore = typeof window._condicaoPagamentoJaAprovadaNaPropostaAtual === 'function' && window._condicaoPagamentoJaAprovadaNaPropostaAtual(condPagEl.value);
+        if (!condPagEl.disabled && !jaAprovScore && (opcoes.forcarValor || condPagEl.getAttribute('data-liberada-manual-sessao') !== '1')) {
             condPagEl.value = opt.value;
             condPagEl.setAttribute('data-valor-anterior', opt.value);
             condPagEl.setAttribute('data-senha-gestor-liberada', valBoletoAnt);
@@ -45109,13 +45293,11 @@ window._aplicarCondPagPessoaFisicaCpf = function(ativo, cliObj = null) {
         condPagEl.setAttribute('data-cliente-pf-cpf', '1');
         if (cliObj && cliObj.id) condPagEl.setAttribute('data-cliente-pf-id', String(cliObj.id));
         condPagEl.classList.add('cond-pag-pf-obrigatorio');
-        if (!condPagEl.disabled) {
+        const jaAprovPf = typeof window._condicaoPagamentoJaAprovadaNaPropostaAtual === 'function' && window._condicaoPagamentoJaAprovadaNaPropostaAtual(condPagEl.value);
+        if (!condPagEl.disabled && !jaAprovPf) {
             condPagEl.value = opt.value;
             condPagEl.setAttribute('data-valor-anterior', opt.value);
             condPagEl.setAttribute('data-senha-gestor-liberada', valPf);
-            if (valorMudou && typeof window.marcarPropostaComoEditada === 'function' && _propostasEditandoId) {
-                // Em registro existente que estava com outra condição, sinaliza para salvar
-            }
         }
         condPagEl.style.setProperty('background', '#fef2f2', 'important');
         condPagEl.style.setProperty('background-color', '#fef2f2', 'important');
@@ -45886,35 +46068,196 @@ window._ehTipoEventoOuEquipamentosProposta = function(tipoOpcional) {
     return t === 'EVENTO' || t === 'EQUIPAMENTOS' || t === 'EQUIPAMENTO';
 };
 
+window.condicaoPagamentoExigeScoreABProposta = function(cond) {
+    const c = window._normalizarCondicaoPagamentoComercial(cond);
+    if (!c) return false;
+    const isAntecipadaOuLivreScore = [
+        'PIX 100% ANTECIPADO',
+        'PIX 100% ADIANTADO',
+        'PIX 50% RESERVA + 50% ANTES DA ENTREGA',
+        'BOLETO ANTECIPADO',
+        'BOLETO ADIANTADO',
+        'REMESSA SEM COBRANCA',
+        '50% NA FORMALIZACAO DO PEDIDO / 50% NA COLETA DO MATERIAL'
+    ].includes(c);
+    return !isAntecipadaOuLivreScore;
+};
+
+window._condicaoPagamentoJaAprovadaNaPropostaAtual = function(condTestar) {
+    const normT = window._normalizarCondicaoPagamentoComercial(condTestar);
+    if (!normT) return false;
+    if (window._propAprovValoresAtivo && window._propAprovValoresAtivo.condicao_aprovada) {
+        const normApv = window._normalizarCondicaoPagamentoComercial(window._propAprovValoresAtivo.condicao_aprovada);
+        const normBaseApv = window._normalizarCondicaoPagamentoComercial(window.normalizarValorCondicaoPagamentoLista(window._propAprovValoresAtivo.condicao_aprovada));
+        if (normT === normApv || normT === normBaseApv) return true;
+    }
+    return false;
+};
+
+window._obterStatusScoreClienteAtualProposta = async function() {
+    const cli = await window._resolverClienteObjetoContratoCreditHub();
+    const doc = cli && cli.cpf_cnpj ? String(cli.cpf_cnpj).replace(/\D/g, '') : '';
+    if (doc.length !== 11 && doc.length !== 14) {
+        return { temDocumento: false, documento: '', cached: false, notaScore: '' };
+    }
+    let st = (window._credithubStatusCacheFront && window._credithubStatusCacheFront[doc] && window._credithubStatusCacheFront[doc].cached)
+        ? window._credithubStatusCacheFront[doc]
+        : null;
+    if (!st) {
+        try {
+            const resp = await apiGet(`/credithub/status/${doc}`);
+            if (resp && resp.cached) {
+                window._credithubStatusCacheFront[doc] = resp;
+                st = resp;
+            }
+        } catch (_) {}
+    }
+    return {
+        temDocumento: true,
+        documento: doc,
+        cached: Boolean(st && st.cached),
+        notaScore: st && st.notaScore ? String(st.notaScore).toUpperCase() : '',
+        dados: st || null
+    };
+};
+
 window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEscolhida, tipoLabelOpcional = '') {
     const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const tipoRaw = tipoLabelOpcional || document.getElementById('prop-tipo')?.value || '';
     const tipoEfetivo = (typeof window.obterTipoEfetivoProposta === 'function' ? window.obterTipoEfetivoProposta(tipoRaw) : tipoRaw) || tipoRaw;
     const tipoNorm = String(tipoEfetivo || 'EVENTO / EQUIPAMENTOS').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    const condCompletaSolic = (condPagEscolhida === 'PIX FATURADO' && typeof window.obterCondicaoPagamentoCompletaForm === 'function')
+        ? (window.obterCondicaoPagamentoCompletaForm() || condPagEscolhida)
+        : condPagEscolhida;
+
+    const exigeScoreAB = window.condicaoPagamentoExigeScoreABProposta(condCompletaSolic);
+    let scoreSt = await window._obterStatusScoreClienteAtualProposta();
+    let pediuSolicitacaoComentarios = false;
+
+    const montarBlocoScoreHtml = (st) => {
+        if (!exigeScoreAB) {
+            return `<div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:8px 11px; border-radius:8px; color:#166534; font-size:0.79rem; margin-bottom:10px;">
+                <i class="ph ph-check-circle"></i> Condição antecipada (<strong>${esc(condCompletaSolic)}</strong>): pode ser liberada com Senha do Gestor ou solicitada nos Comentários.
+            </div>`;
+        }
+        if (!st.temDocumento) {
+            return `<div style="background:#fef2f2; border:1px solid #fca5a5; padding:10px 12px; border-radius:8px; color:#991b1b; font-size:0.8rem; margin-bottom:10px;">
+                <strong>⚠️ Cliente sem CPF/CNPJ válido:</strong> para aprovar faturamento (<strong>${esc(condCompletaSolic)}</strong>), o cliente precisa ter CPF ou CNPJ válido e <strong>Score CreditHub A ou B</strong>.
+            </div>`;
+        }
+        if (!st.cached) {
+            return `<div style="background:#fff7ed; border:1px solid #fdba74; padding:10px 12px; border-radius:8px; color:#9a3412; font-size:0.8rem; margin-bottom:10px;">
+                <div style="margin-bottom:7px;"><strong>🛡️ Busca de Score Obrigatória:</strong> para aprovar faturamento (<strong>${esc(condCompletaSolic)}</strong>), é obrigatório consultar o Score do cliente e obter <strong>Nota A ou B</strong>.</div>
+                <button type="button" id="btn-swal-consultar-score-condpag"
+                    style="background:#0284c7; color:#ffffff; border:none; border-radius:7px; padding:6px 12px; font-size:0.79rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                    <i class="ph ph-shield-check"></i> Consultar Score CreditHub Agora
+                </button>
+            </div>`;
+        }
+        const okAB = st.notaScore === 'A' || st.notaScore === 'B';
+        const corNota = (window._credithubCoresPorNota && window._credithubCoresPorNota[st.notaScore]) || (okAB ? '#16a34a' : '#dc2626');
+        if (okAB) {
+            return `<div style="background:#f0fdf4; border:1px solid #86efac; padding:9px 12px; border-radius:8px; color:#14532d; font-size:0.8rem; margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <span><i class="ph ph-shield-check"></i> Score CreditHub verificado: <strong>elegível para aprovação de faturamento</strong></span>
+                <span style="background:${corNota}; color:#fff; font-weight:900; padding:2px 9px; border-radius:999px; font-size:0.75rem;">Nota ${esc(st.notaScore)}</span>
+            </div>`;
+        }
+        return `<div style="background:#fef2f2; border:1.5px solid #ef4444; padding:10px 12px; border-radius:8px; color:#991b1b; font-size:0.81rem; margin-bottom:10px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">
+                <strong>🚫 Faturamento Bloqueado pelo Score</strong>
+                <span style="background:${corNota}; color:#fff; font-weight:900; padding:2px 9px; border-radius:999px; font-size:0.75rem;">Nota ${esc(st.notaScore)}</span>
+            </div>
+            <div>Para trocar para condição faturada (<strong>${esc(condCompletaSolic)}</strong>), o Score deve ser <strong>A ou B</strong>. Com Nota <strong>${esc(st.notaScore)}</strong>, não é permitido aprovar faturamento (utilize PIX Antecipado ou Boleto Antecipado).</div>
+        </div>`;
+    };
+
+    const scoreBloqueiaTotalmente = exigeScoreAB && scoreSt.cached && scoreSt.notaScore !== 'A' && scoreSt.notaScore !== 'B';
 
     const resSenha = await Swal.fire({
-        icon: 'lock',
-        title: 'Liberação do Gestor Necessária',
-        width: '540px',
+        icon: scoreBloqueiaTotalmente ? 'error' : 'lock',
+        title: scoreBloqueiaTotalmente ? 'Score Insuficiente para Faturamento' : 'Liberação do Gestor Necessária',
+        width: '560px',
         html: `
-            <div style="text-align:left;font-size:0.86rem;color:#334155;line-height:1.5;">
-                <div style="background:#fef2f2;border:1px solid #fecaca;padding:10px 12px;border-radius:8px;color:#991b1b;margin-bottom:10px;">
-                    Em propostas do tipo <strong>${esc(tipoNorm)}</strong>, a condição de pagamento <strong>${esc(condPagEscolhida)}</strong> exige liberação com a <strong>Senha do Gestor</strong>.
+            <div style="text-align:left;font-size:0.85rem;color:#334155;line-height:1.5;">
+                <div style="background:#f8fafc;border:1px solid #cbd5e1;padding:9px 12px;border-radius:8px;color:#1e293b;margin-bottom:10px;">
+                    Perfil/Tipo: <strong>${esc(tipoNorm)}</strong> · Condição selecionada: <strong>${esc(condCompletaSolic)}</strong>
                 </div>
-                <p style="margin:0 0 12px;color:#475569;font-size:0.82rem;">
-                    Apenas condições de <strong>PIX Antecipado</strong> (<strong>PIX 100% ANTECIPADO</strong> ou <strong>PIX 50% RESERVA + 50% ANTES DA ENTREGA</strong>) são liberadas sem senha. Informe a senha abaixo para autorizar <strong>${esc(condPagEscolhida)}</strong>:
-                </p>
-                <label style="display:block;font-size:0.78rem;font-weight:800;color:#0f172a;margin-bottom:4px;">Senha do Gestor Comercial *</label>
-                <input type="text" id="swal-input-senha-gestor-proposta" data-senha-x="1" placeholder="Digite a senha do gestor para autorizar..." autocomplete="off" style="width:100%;padding:0.55rem 0.75rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;box-sizing:border-box;text-transform:none;">
+                <div id="swal-score-condpag-box">${montarBlocoScoreHtml(scoreSt)}</div>
+
+                <div id="swal-solic-comentarios-condpag-box" style="display:${scoreBloqueiaTotalmente ? 'none' : 'block'}; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+                    <div style="font-size:0.77rem; font-weight:800; color:#5b21b6; margin-bottom:6px;">
+                        <i class="ph ph-chats-circle"></i> Enviar para aprovação do Gestor em Aprovação Valores:
+                    </div>
+                    <button type="button" id="btn-swal-solic-aprov-condpag"
+                        style="width:100%; height:38px; background:#6d28d9; color:#ffffff; border:none; border-radius:8px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:7px; box-shadow:0 2px 6px rgba(109,40,217,0.22);">
+                        📩 Solicitar Aprovação ao Gestor (Comentários)
+                    </button>
+                </div>
+
+                <div id="swal-senha-presencial-condpag-box" style="display:${scoreBloqueiaTotalmente ? 'none' : 'block'}; border-top:1px dashed #cbd5e1; padding-top:10px;">
+                    <label style="display:block;font-size:0.78rem;font-weight:800;color:#0f172a;margin-bottom:4px;">Ou digite a Senha do Gestor Comercial (liberação presencial) *</label>
+                    <input type="text" id="swal-input-senha-gestor-proposta" data-senha-x="1" placeholder="Digite a senha do gestor para autorizar..." autocomplete="off" style="width:100%;padding:0.55rem 0.75rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.9rem;box-sizing:border-box;text-transform:none;">
+                </div>
             </div>
         `,
+        showConfirmButton: !scoreBloqueiaTotalmente,
         showCancelButton: true,
-        confirmButtonText: '<i class="ph ph-lock-key-open"></i> Autorizar Condição',
-        cancelButtonText: 'Cancelar (Manter PIX 100% Antecipado)',
+        confirmButtonText: '<i class="ph ph-lock-key-open"></i> Autorizar com Senha',
+        cancelButtonText: scoreBloqueiaTotalmente ? 'Voltar e Escolher Condição Antecipada' : 'Cancelar',
         confirmButtonColor: '#0f766e',
         cancelButtonColor: '#64748b',
         focusConfirm: false,
         didOpen: () => {
+            const bindBtnScore = () => {
+                const btnSc = document.getElementById('btn-swal-consultar-score-condpag');
+                if (!btnSc) return;
+                btnSc.addEventListener('click', async () => {
+                    btnSc.disabled = true;
+                    btnSc.innerHTML = '<i class="ph ph-circle-notch ph-spin"></i> Consultando CreditHub...';
+                    try {
+                        const resp = await apiPost('/credithub/consultar', { documento: scoreSt.documento, forcarNova: false });
+                        if (!resp || !resp.ok) throw new Error((resp && resp.error) || 'Falha na consulta CreditHub.');
+                        window._credithubStatusCacheFront[scoreSt.documento] = {
+                            cached: true,
+                            documento: scoreSt.documento,
+                            consultadoEm: resp.consultadoEm,
+                            expiraEm: resp.expiraEm,
+                            diasRestantes: resp.diasRestantes,
+                            notaScore: resp.notaScore,
+                            pontosScore: resp.pontosScore
+                        };
+                        scoreSt = await window._obterStatusScoreClienteAtualProposta();
+                        if (typeof window.atualizarEstadoBotaoCreditHubContrato === 'function') {
+                            window.atualizarEstadoBotaoCreditHubContrato();
+                        }
+                        const box = document.getElementById('swal-score-condpag-box');
+                        if (box) box.innerHTML = montarBlocoScoreHtml(scoreSt);
+                        const bloqAgora = exigeScoreAB && scoreSt.cached && scoreSt.notaScore !== 'A' && scoreSt.notaScore !== 'B';
+                        if (bloqAgora) {
+                            const b1 = document.getElementById('swal-solic-comentarios-condpag-box');
+                            const b2 = document.getElementById('swal-senha-presencial-condpag-box');
+                            if (b1) b1.style.display = 'none';
+                            if (b2) b2.style.display = 'none';
+                            const btnConf = Swal.getConfirmButton();
+                            if (btnConf) btnConf.style.display = 'none';
+                        }
+                    } catch (e) {
+                        Swal.showValidationMessage(e.message || 'Erro ao consultar Score na CreditHub.');
+                        btnSc.disabled = false;
+                        btnSc.innerHTML = '<i class="ph ph-shield-check"></i> Consultar Score CreditHub Agora';
+                    }
+                });
+            };
+            bindBtnScore();
+
+            const btnSolic = document.getElementById('btn-swal-solic-aprov-condpag');
+            if (btnSolic) {
+                btnSolic.addEventListener('click', () => {
+                    pediuSolicitacaoComentarios = true;
+                    Swal.close();
+                });
+            }
+
             const inp = document.getElementById('swal-input-senha-gestor-proposta');
             if (inp) {
                 if (typeof window.aplicarMascaraSenhaX === 'function') window.aplicarMascaraSenhaX(inp, '');
@@ -45928,10 +46271,25 @@ window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEsc
             }
         },
         preConfirm: async () => {
+            if (exigeScoreAB) {
+                scoreSt = await window._obterStatusScoreClienteAtualProposta();
+                if (!scoreSt.temDocumento) {
+                    Swal.showValidationMessage('Cadastre um CPF ou CNPJ válido no cliente e consulte o Score CreditHub antes de aprovar faturamento.');
+                    return false;
+                }
+                if (!scoreSt.cached) {
+                    Swal.showValidationMessage('Realize primeiro a busca de Score do cliente no botão "Consultar Score CreditHub Agora" acima.');
+                    return false;
+                }
+                if (scoreSt.notaScore !== 'A' && scoreSt.notaScore !== 'B') {
+                    Swal.showValidationMessage(`Score Nota ${scoreSt.notaScore}: faturamento não permitido (exigido Score A ou B).`);
+                    return false;
+                }
+            }
             const inp = document.getElementById('swal-input-senha-gestor-proposta');
             const digitada = (typeof window.obterValorRealSenhaX === 'function' ? window.obterValorRealSenhaX(inp) : (inp?.value || '')).trim();
             if (!digitada) {
-                Swal.showValidationMessage('Informe a Senha do Gestor para autorizar esta condição de pagamento.');
+                Swal.showValidationMessage('Informe a Senha do Gestor ou clique em "Solicitar Aprovação ao Gestor (Comentários)".');
                 return false;
             }
             const okSenha = await window.validarSenhaMenu('comercial', digitada);
@@ -45943,27 +46301,57 @@ window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEsc
         }
     });
 
+    if (pediuSolicitacaoComentarios) {
+        if (typeof window.abrirDrawerSolicitarAprovacaoValoresProposta === 'function') {
+            setTimeout(() => window.abrirDrawerSolicitarAprovacaoValoresProposta({
+                tipo: 'condicao',
+                condicaoSolicitada: condCompletaSolic
+            }), 120);
+        }
+        return false;
+    }
+
     return Boolean(resSenha && resSenha.isConfirmed);
+};
+
+window._condicaoExigeLiberacaoGestorNaProposta = function(el, novaCond) {
+    if (!el || !novaCond) return { exige: false, contexto: '' };
+    const normNova = window._normalizarCondicaoPagamentoComercial(novaCond);
+    if (!normNova) return { exige: false, contexto: '' };
+
+    // 1. Pessoa Física com CPF: padrão PIX 100% ANTECIPADO; qualquer outra condição exige aprovação/senha (e Score A/B se faturada)
+    if (el.getAttribute('data-cliente-pf-cpf') === '1') {
+        if (normNova !== 'PIX 100% ANTECIPADO' && normNova !== 'PIX 100% ADIANTADO') {
+            return { exige: true, contexto: 'PESSOA FÍSICA (CPF)', fallback: 'PIX 100% ANTECIPADO' };
+        }
+        return { exige: false, contexto: '' };
+    }
+
+    // 2. Cliente com faturamento bloqueado no cadastro
+    if (el.getAttribute('data-faturamento-bloqueado') === '1') {
+        if (normNova !== 'PIX 100% ANTECIPADO' && normNova !== 'PIX 100% ADIANTADO') {
+            return { exige: true, contexto: 'CLIENTE COM RESTRIÇÃO DE FATURAMENTO', fallback: 'PIX 100% ANTECIPADO' };
+        }
+        return { exige: false, contexto: '' };
+    }
+
+    // 3. Cliente com Score C, D, E ou F (de C para baixo) tentando escolher condição faturada
+    const notaBaixa = el.getAttribute('data-score-baixo-credithub') || '';
+    if (notaBaixa && window.condicaoPagamentoExigeScoreABProposta(novaCond)) {
+        return { exige: true, contexto: `SCORE CREDITHUB NOTA ${notaBaixa}`, fallback: 'BOLETO ANTECIPADO' };
+    }
+
+    // 4. Propostas do tipo Evento ou Equipamentos saindo de PIX Antecipado
+    if (window._ehTipoEventoOuEquipamentosProposta() && !window._ehCondicaoPixAntecipadoProposta(novaCond)) {
+        return { exige: true, contexto: '', fallback: 'PIX 100% ANTECIPADO' };
+    }
+
+    return { exige: false, contexto: '' };
 };
 
 window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
     const el = selectEl || document.getElementById('prop-cond-pag');
     if (!el) return;
-    if (el.getAttribute('data-cliente-pf-cpf') === '1') {
-        const normSel = window._normalizarCondicaoPagamentoComercial(el.value || '');
-        if (normSel !== 'PIX 100% ANTECIPADO' && normSel !== 'PIX 100% ADIANTADO') {
-            window._aplicarCondPagPessoaFisicaCpf(true);
-            if (typeof Swal !== 'undefined') {
-                Swal.fire({
-                    icon: 'warning',
-                    title: 'Cadastro Pessoa Física (CPF)',
-                    text: 'Para clientes Pessoa Física cadastrados com CPF, a forma de pagamento é obrigatoriamente PIX 100% ANTECIPADO.'
-                });
-            }
-            return;
-        }
-        window._aplicarCondPagPessoaFisicaCpf(true);
-    }
     if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
         window.sincronizarVisibilidadeDiasPixFaturado();
     }
@@ -45979,6 +46367,21 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
         }
     };
     if (window._modoTelaComercial === 'contrato') {
+        if (el.getAttribute('data-cliente-pf-cpf') === '1') {
+            const normCtrPf = window._normalizarCondicaoPagamentoComercial(el.value || '');
+            const jaAprovCtrPf = window._condicaoPagamentoJaAprovadaNaPropostaAtual(el.value || '') || el.getAttribute('data-senha-gestor-liberada') === normCtrPf;
+            if (!jaAprovCtrPf && normCtrPf !== 'PIX 100% ANTECIPADO' && normCtrPf !== 'PIX 100% ADIANTADO') {
+                window._aplicarCondPagPessoaFisicaCpf(true);
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Cadastro Pessoa Física (CPF)',
+                        text: 'Para clientes Pessoa Física cadastrados com CPF, a forma de pagamento padrão é PIX 100% ANTECIPADO (ou condição previamente aprovada na proposta).'
+                    });
+                }
+                return;
+            }
+        }
         el.setAttribute('data-valor-anterior', el.value || '');
         sincronizarEstiloScore();
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
@@ -45986,18 +46389,10 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
         }
         return;
     }
+
     const novaCond = String(el.value || '').trim();
-    if (!novaCond || !window._ehTipoEventoOuEquipamentosProposta() || window._ehCondicaoPixAntecipadoProposta(novaCond)) {
-        el.setAttribute('data-valor-anterior', novaCond);
-        sincronizarEstiloScore();
-        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
-            window.atualizarQuadroResumoPropostaContrato();
-        }
-        return;
-    }
-    const normNova = window._normalizarCondicaoPagamentoComercial(novaCond);
-    const jaLiberada = el.getAttribute('data-senha-gestor-liberada') || '';
-    if (jaLiberada === normNova) {
+    const aval = window._condicaoExigeLiberacaoGestorNaProposta(el, novaCond);
+    if (!novaCond || !aval.exige) {
         el.setAttribute('data-valor-anterior', novaCond);
         sincronizarEstiloScore();
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
@@ -46006,14 +46401,28 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
         return;
     }
 
-    const autorizado = await window.solicitarSenhaGestorCondicaoPagamentoProposta(novaCond);
+    const normNova = window._normalizarCondicaoPagamentoComercial(novaCond);
+    const jaLiberada = el.getAttribute('data-senha-gestor-liberada') || '';
+    if (jaLiberada === normNova || window._condicaoPagamentoJaAprovadaNaPropostaAtual(novaCond)) {
+        el.setAttribute('data-senha-gestor-liberada', normNova);
+        el.setAttribute('data-valor-anterior', novaCond);
+        sincronizarEstiloScore();
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
+        return;
+    }
+
+    const autorizado = await window.solicitarSenhaGestorCondicaoPagamentoProposta(novaCond, aval.contexto);
     if (!autorizado) {
         const valorAnt = el.getAttribute('data-valor-anterior') || '';
-        const fallbackCond = (valorAnt && (window._ehCondicaoPixAntecipadoProposta(valorAnt) || el.getAttribute('data-senha-gestor-liberada') === window._normalizarCondicaoPagamentoComercial(valorAnt)))
-            ? valorAnt
-            : (el.getAttribute('data-score-baixo-credithub') ? 'BOLETO ANTECIPADO' : 'PIX 100% ANTECIPADO');
+        const antValida = valorAnt && (!window._condicaoExigeLiberacaoGestorNaProposta(el, valorAnt).exige || el.getAttribute('data-senha-gestor-liberada') === window._normalizarCondicaoPagamentoComercial(valorAnt) || window._condicaoPagamentoJaAprovadaNaPropostaAtual(valorAnt));
+        const fallbackCond = antValida ? valorAnt : (aval.fallback || (el.getAttribute('data-score-baixo-credithub') ? 'BOLETO ANTECIPADO' : 'PIX 100% ANTECIPADO'));
         el.value = fallbackCond;
         el.setAttribute('data-valor-anterior', fallbackCond);
+        if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
+            window.sincronizarVisibilidadeDiasPixFaturado();
+        }
         sincronizarEstiloScore();
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
             window.atualizarQuadroResumoPropostaContrato();
@@ -46042,30 +46451,31 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
 
 window.validarSenhaGestorCondicaoPagamentoProposta = async function() {
     if (window._modoTelaComercial === 'contrato') return true;
-    if (!window._ehTipoEventoOuEquipamentosProposta()) return true;
     const el = document.getElementById('prop-cond-pag');
     const condAtual = String(el?.value || '').trim();
-    if (!condAtual || window._ehCondicaoPixAntecipadoProposta(condAtual)) return true;
+    if (!el || !condAtual) return true;
+    const aval = window._condicaoExigeLiberacaoGestorNaProposta(el, condAtual);
+    if (!aval.exige) return true;
 
     const normAtual = window._normalizarCondicaoPagamentoComercial(condAtual);
-    if (el && el.getAttribute('data-senha-gestor-liberada') === normAtual) return true;
+    if (el.getAttribute('data-senha-gestor-liberada') === normAtual || window._condicaoPagamentoJaAprovadaNaPropostaAtual(condAtual)) return true;
 
-    const autorizado = await window.solicitarSenhaGestorCondicaoPagamentoProposta(condAtual);
+    const autorizado = await window.solicitarSenhaGestorCondicaoPagamentoProposta(condAtual, aval.contexto);
     if (!autorizado) {
-        if (el) {
-            el.value = 'PIX 100% ANTECIPADO';
-            el.setAttribute('data-valor-anterior', 'PIX 100% ANTECIPADO');
-            if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
-                window.atualizarQuadroResumoPropostaContrato();
-            }
-            el.focus();
+        const fb = aval.fallback || 'PIX 100% ANTECIPADO';
+        el.value = fb;
+        el.setAttribute('data-valor-anterior', fb);
+        if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
+            window.sincronizarVisibilidadeDiasPixFaturado();
         }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
+        el.focus();
         return false;
     }
-    if (el) {
-        el.setAttribute('data-senha-gestor-liberada', normAtual);
-        el.setAttribute('data-valor-anterior', condAtual);
-    }
+    el.setAttribute('data-senha-gestor-liberada', normAtual);
+    el.setAttribute('data-valor-anterior', condAtual);
     const detalheHist = `Condição de Pagamento "${condAtual}" liberada na Proposta mediante Senha do Gestor`;
     if (_propostasEditandoId) {
         try {
@@ -51201,3 +51611,721 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
 
 
 
+
+/* ============================================================================
+ * APROVAÇÃO VALORES — ABA INFERIOR DE COMENTÁRIOS ESTRUTURADA (PROPOSTA / PROPOSTAS)
+ * + INVALIDAÇÃO AUTOMÁTICA DE DESCONTO ESPECIAL AO REDUZIR QUANTIDADE / DIÁRIAS / ITENS
+ * ============================================================================ */
+(function () {
+    'use strict';
+
+    const stateDrawerVal = {
+        solicitaCondicao: false,
+        condicaoSolicitada: '',
+        pixFaturadoDias: '',
+        filtroCondicaoTxt: '',
+        solicitaDesconto: false,
+        escopoDesconto: 'itens', // 'itens' | 'total'
+        descontoTotalTipo: 'valor', // 'valor' | 'pct'
+        descontoTotalValorStr: '0,00',
+        descontoTotalPctStr: '',
+        itensDraft: {} // key `${tipo}_${idx}` -> { valorUnitStr }
+    };
+
+    function normSemAcento(s) {
+        return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    }
+
+    function escH(s) {
+        return String(s ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function fmtMoedaBr(v) {
+        const n = Number(v) || 0;
+        return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function parseMoedaBr(v) {
+        if (typeof window.parseMoedaProposta === 'function') {
+            return Math.max(0, Number(window.parseMoedaProposta(v)) || 0);
+        }
+        const s = String(v ?? '0').replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+        return Math.max(0, parseFloat(s) || 0);
+    }
+
+    function coletarItensAtuaisPropostaParaSolicitacao() {
+        const ehEvento = typeof window.tipoPropostaEhEvento === 'function' ? window.tipoPropostaEhEvento() : false;
+        const tipoRaw = String(document.getElementById('prop-tipo')?.value || '').trim().toUpperCase().replace(/^PROPOSTA\s+/, '');
+        const ehObra = tipoRaw.includes('OBRA');
+        const lista = [];
+
+        (Array.isArray(window._propProdutosAdicionados) ? window._propProdutosAdicionados : []).forEach((p, idx) => {
+            if (!p || p._substituido_por_aditivo) return;
+            const nome = String(p.produto || p.descricao || p.nome || '').trim();
+            if (!nome) return;
+            const qtd = Math.max(1, parseInt(p.quantidade ?? p.qtde ?? 1, 10) || 1);
+            const diarias = (ehEvento && typeof window.obterQtdDiariasProdutoEvento === 'function')
+                ? Math.max(1, window.obterQtdDiariasProdutoEvento(p))
+                : 1;
+            const vUnitAtu = Number(p.valor ?? p.valor_unitario ?? 0) || 0;
+            const vTab = Number(p.valor_base) > 0 ? Number(p.valor_base) : vUnitAtu;
+            lista.push({
+                key: `produto_${idx}`,
+                tipo_item: 'produto',
+                index: idx,
+                codigo: String(p.codigo || '').trim(),
+                nome,
+                quantidade: qtd,
+                diarias,
+                valor_tabela_unit: vTab,
+                valor_atual_unit: vUnitAtu,
+                subtotal_tabela: Number((vTab * qtd * diarias).toFixed(2))
+            });
+        });
+
+        if (!ehObra) {
+            (Array.isArray(window._propServicosAdicionados) ? window._propServicosAdicionados : []).forEach((s, idx) => {
+                if (!s || s._substituido_por_aditivo || s.frete_fob) return;
+                const nome = String(s.servico || s.produto || s.descricao || s.nome || '').trim();
+                if (!nome) return;
+                const qtd = Math.max(1, parseInt(s.quantidade ?? s.qtde ?? 1, 10) || 1);
+                const vUnitAtu = Number(s.valor ?? s.valor_unitario ?? (Number(s.valor_total || 0) / qtd)) || 0;
+                const vTab = Number(s.valor_base) > 0 ? Number(s.valor_base) : vUnitAtu;
+                lista.push({
+                    key: `servico_${idx}`,
+                    tipo_item: 'servico',
+                    index: idx,
+                    codigo: String(s.codigo || '').trim(),
+                    nome,
+                    quantidade: qtd,
+                    diarias: 1,
+                    valor_tabela_unit: vTab,
+                    valor_atual_unit: vUnitAtu,
+                    subtotal_tabela: Number((vTab * qtd).toFixed(2))
+                });
+            });
+        }
+        return lista;
+    }
+
+    function calcularSubtotalTabelaAtivo() {
+        const itens = coletarItensAtuaisPropostaParaSolicitacao();
+        const soma = itens.reduce((acc, it) => acc + Number(it.subtotal_tabela || 0), 0);
+        if (soma > 0) return Number(soma.toFixed(2));
+        return parseMoedaBr(document.getElementById('prop-valor-total')?.value || '0');
+    }
+
+    window._possuiSolicitacaoEstruturadaDrawerAtiva = function () {
+        return Boolean(
+            window._modoTelaComercial !== 'contrato' &&
+            (stateDrawerVal.solicitaCondicao || stateDrawerVal.solicitaDesconto)
+        );
+    };
+
+    window.renderizarPainelSolicitacaoValoresNoDrawer = function () {
+        const wrap = document.getElementById('prop-aprov-valores-estruct-wrap');
+        if (!wrap) return;
+        const propId = Number(_propostasEditandoId || 0);
+        if (window._modoTelaComercial === 'contrato' || !propId) {
+            wrap.style.display = 'none';
+            wrap.innerHTML = '';
+            return;
+        }
+        wrap.style.display = 'block';
+
+        const condAtual = (typeof window.obterCondicaoPagamentoCompletaForm === 'function'
+            ? window.obterCondicaoPagamentoCompletaForm()
+            : (document.getElementById('prop-cond-pag')?.value || '')) || 'Não selecionada';
+        const opcoesCond = (typeof PROP_COND_PAG !== 'undefined' && Array.isArray(PROP_COND_PAG))
+            ? PROP_COND_PAG
+            : [
+                'BOLETO ANTECIPADO', 'BOLETO - DDL 7 DIAS', 'BOLETO - DDL 10 DIAS', 'BOLETO - DDL 15 DIAS',
+                'BOLETO - DDL 21 DIAS', 'BOLETO - DDL 28 DIAS', 'BOLETO - DDL 30 DIAS', 'BOLETO - DDL 45 DIAS',
+                'BOLETO - DDL 60 DIAS', 'PIX FATURADO', 'PIX 100% ANTECIPADO', 'PIX 50% RESERVA + 50% ANTES DA ENTREGA'
+            ];
+
+        const ehPixFatSel = String(stateDrawerVal.condicaoSolicitada || '').toUpperCase().startsWith('PIX FATURADO');
+        const condCompletaPreview = ehPixFatSel && stateDrawerVal.pixFaturadoDias
+            ? `PIX FATURADO - ${stateDrawerVal.pixFaturadoDias} ${Number(stateDrawerVal.pixFaturadoDias) === 1 ? 'DIA' : 'DIAS'}`
+            : stateDrawerVal.condicaoSolicitada;
+        const exigeScoreCond = condCompletaPreview && window.condicaoPagamentoExigeScoreABProposta(condCompletaPreview);
+
+        const itensLista = coletarItensAtuaisPropostaParaSolicitacao();
+        const subtotalTab = calcularSubtotalTabelaAtivo();
+
+        let descTotalRsCalc = 0;
+        let descTotalPctCalc = 0;
+        if (stateDrawerVal.descontoTotalTipo === 'pct') {
+            descTotalPctCalc = Math.min(100, Math.max(0, parseFloat(String(stateDrawerVal.descontoTotalPctStr || '0').replace(',', '.')) || 0));
+            descTotalRsCalc = Number(((subtotalTab * descTotalPctCalc) / 100).toFixed(2));
+        } else {
+            descTotalRsCalc = Math.min(subtotalTab, parseMoedaBr(stateDrawerVal.descontoTotalValorStr));
+            descTotalPctCalc = subtotalTab > 0 ? Number(((descTotalRsCalc / subtotalTab) * 100).toFixed(2)) : 0;
+        }
+        const novoTotalCalc = Math.max(0, Number((subtotalTab - descTotalRsCalc).toFixed(2)));
+
+        const btnEnviar = document.getElementById('prop-btn-enviar-comentario-contrato');
+        if (btnEnviar) {
+            btnEnviar.innerHTML = (stateDrawerVal.solicitaCondicao || stateDrawerVal.solicitaDesconto)
+                ? '<i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> Enviar Solicitação ao Gestor'
+                : '<i class="ph ph-paper-plane-right" style="font-size:1rem;"></i> Enviar Comentário';
+        }
+
+        wrap.innerHTML = `
+            <div style="background:#f8fafc; border:1px solid #ddd6fe; border-radius:10px; padding:8px 10px; display:flex; flex-direction:column; gap:8px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:0.74rem; font-weight:800; color:#5b21b6; display:inline-flex; align-items:center; gap:5px;">
+                        <i class="ph ph-seal-check"></i> Solicitações Especiais para Aprovação do Gestor Comercial:
+                    </span>
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <button type="button" onclick="window._toggleOpcaoDrawerAprovValores('condicao')"
+                            style="height:27px; padding:0 10px; border-radius:999px; font-size:0.73rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; border:1.5px solid ${stateDrawerVal.solicitaCondicao ? '#0284c7' : '#cbd5e1'}; background:${stateDrawerVal.solicitaCondicao ? '#e0f2fe' : '#ffffff'}; color:${stateDrawerVal.solicitaCondicao ? '#0369a1' : '#475569'};">
+                            <i class="ph ${stateDrawerVal.solicitaCondicao ? 'ph-check-circle-fill' : 'ph-credit-card'}"></i> Condição de Pagamento
+                        </button>
+                        <button type="button" onclick="window._toggleOpcaoDrawerAprovValores('desconto')"
+                            style="height:27px; padding:0 10px; border-radius:999px; font-size:0.73rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; border:1.5px solid ${stateDrawerVal.solicitaDesconto ? '#16a34a' : '#cbd5e1'}; background:${stateDrawerVal.solicitaDesconto ? '#dcfce7' : '#ffffff'}; color:${stateDrawerVal.solicitaDesconto ? '#15803d' : '#475569'};">
+                            <i class="ph ${stateDrawerVal.solicitaDesconto ? 'ph-check-circle-fill' : 'ph-tag'}"></i> Desconto / Valor Especial
+                        </button>
+                    </div>
+                </div>
+
+                ${stateDrawerVal.solicitaCondicao ? `
+                    <div style="background:#ffffff; border:1px solid #bae6fd; border-radius:8px; padding:8px 10px; display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                        <div style="font-size:0.74rem; color:#475569;">
+                            Atual: <strong style="color:#0f172a;">${escH(condAtual)}</strong> <i class="ph ph-arrow-right" style="color:#0284c7;"></i>
+                        </div>
+                        <div id="drawer-aprov-cond-combo-wrap" style="position:relative; flex:1 1 250px; min-width:210px;">
+                            <input type="text" id="drawer-aprov-cond-inp" autocomplete="off"
+                                value="${escH(stateDrawerVal.condicaoSolicitada)}"
+                                placeholder="Digite para filtrar e selecionar a condição solicitada..."
+                                onfocus="window._abrirDropCondicaoDrawerAprovValores(true)"
+                                oninput="window._filtrarDropCondicaoDrawerAprovValores(this.value)"
+                                style="width:100%; height:31px; padding:4px 28px 4px 9px; border:1px solid #7dd3fc; border-radius:6px; font-size:0.77rem; font-weight:700; color:#0f172a; box-sizing:border-box; text-transform:none;">
+                            <i class="ph ph-caret-down" style="position:absolute; right:8px; top:50%; transform:translateY(-50%); color:#64748b; pointer-events:none;"></i>
+                            <div id="drawer-aprov-cond-drop" style="display:none; position:absolute; bottom:calc(100% + 4px); left:0; right:0; max-height:190px; overflow-y:auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 10px 24px rgba(15,23,42,0.16); z-index:9999;">
+                                ${opcoesCond.map(op => `
+                                    <div class="drawer-aprov-cond-opt" data-val="${escH(op)}"
+                                        onmousedown="event.preventDefault(); window._selecionarCondicaoDrawerAprovValores('${escH(op)}')"
+                                        style="padding:6px 10px; font-size:0.76rem; font-weight:700; color:#1e293b; cursor:pointer; border-bottom:1px solid #f1f5f9;"
+                                        onmouseover="this.style.background='#f0f9ff'" onmouseout="this.style.background='#ffffff'">
+                                        ${escH(op)}
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                        ${ehPixFatSel ? `
+                            <div style="display:inline-flex; align-items:center; gap:4px;">
+                                <input type="number" min="1" max="365" placeholder="Dias" value="${escH(stateDrawerVal.pixFaturadoDias)}"
+                                    oninput="window._setDiasPixFaturadoDrawerAprovValores(this.value)"
+                                    style="width:64px; height:31px; padding:2px 6px; border:1px solid #7dd3fc; border-radius:6px; font-size:0.77rem; font-weight:800; text-align:center; text-transform:none;">
+                                <span style="font-size:0.73rem; font-weight:700; color:#475569;">dias</span>
+                            </div>
+                        ` : ''}
+                        ${exigeScoreCond ? `
+                            <span style="font-size:0.7rem; font-weight:800; color:#0369a1; background:#f0f9ff; border:1px solid #bae6fd; padding:2px 8px; border-radius:999px;">
+                                🛡️ Exige Score CreditHub A ou B
+                            </span>
+                        ` : ''}
+                    </div>
+                ` : ''}
+
+                ${stateDrawerVal.solicitaDesconto ? `
+                    <div style="background:#ffffff; border:1px solid #bbf7d0; border-radius:8px; padding:8px 10px; display:flex; flex-direction:column; gap:7px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                            <div style="display:inline-flex; gap:5px;">
+                                <button type="button" onclick="window._setEscopoDescontoDrawerAprovValores('itens')"
+                                    style="height:25px; padding:0 10px; border-radius:6px; font-size:0.72rem; font-weight:800; cursor:pointer; border:1px solid ${stateDrawerVal.escopoDesconto === 'itens' ? '#15803d' : '#cbd5e1'}; background:${stateDrawerVal.escopoDesconto === 'itens' ? '#16a34a' : '#f8fafc'}; color:${stateDrawerVal.escopoDesconto === 'itens' ? '#ffffff' : '#475569'};">
+                                    Por Produto / Serviço
+                                </button>
+                                <button type="button" onclick="window._setEscopoDescontoDrawerAprovValores('total')"
+                                    style="height:25px; padding:0 10px; border-radius:6px; font-size:0.72rem; font-weight:800; cursor:pointer; border:1px solid ${stateDrawerVal.escopoDesconto === 'total' ? '#15803d' : '#cbd5e1'}; background:${stateDrawerVal.escopoDesconto === 'total' ? '#16a34a' : '#f8fafc'}; color:${stateDrawerVal.escopoDesconto === 'total' ? '#ffffff' : '#475569'};">
+                                    No Valor Total da Proposta
+                                </button>
+                            </div>
+                            <span style="font-size:0.72rem; color:#475569;">Subtotal Tabela: <strong style="color:#0f172a;">R$ ${fmtMoedaBr(subtotalTab)}</strong></span>
+                        </div>
+
+                        ${stateDrawerVal.escopoDesconto === 'itens' ? (
+                            itensLista.length === 0
+                                ? `<div style="font-size:0.75rem; color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:6px 9px;">Adicione e salve pelo menos 1 produto ou serviço na proposta para solicitar desconto por item.</div>`
+                                : `<div style="max-height:115px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px;">
+                                    <table style="width:100%; border-collapse:collapse; font-size:0.74rem; table-layout:fixed;">
+                                        <colgroup>
+                                            <col style="width:42%;">
+                                            <col style="width:12%;">
+                                            <col style="width:18%;">
+                                            <col style="width:28%;">
+                                        </colgroup>
+                                        <thead>
+                                            <tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0; color:#475569; text-align:left;">
+                                                <th style="padding:4px 8px;">Produto / Serviço</th>
+                                                <th style="padding:4px 6px; text-align:center;">Qtd</th>
+                                                <th style="padding:4px 6px; text-align:right;">Tabela Unit.</th>
+                                                <th style="padding:4px 8px; text-align:right;">Valor Unit. Solicitado (R$)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            ${itensLista.map(it => {
+                                                const draft = stateDrawerVal.itensDraft[it.key];
+                                                const valStr = draft && draft.valorUnitStr !== undefined
+                                                    ? draft.valorUnitStr
+                                                    : fmtMoedaBr(it.valor_atual_unit);
+                                                return `
+                                                    <tr style="border-bottom:1px solid #f1f5f9;">
+                                                        <td style="padding:4px 8px; font-weight:700; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escH(it.nome)}">${escH(it.nome)}</td>
+                                                        <td style="padding:4px 6px; text-align:center; font-weight:700; color:#475569;">${it.quantidade}${it.diarias > 1 ? ` × ${it.diarias}d` : ''}</td>
+                                                        <td style="padding:4px 6px; text-align:right; color:#64748b;">R$ ${fmtMoedaBr(it.valor_tabela_unit)}</td>
+                                                        <td style="padding:3px 8px; text-align:right;">
+                                                            <input type="text" data-drawer-item-key="${escH(it.key)}" value="${escH(valStr)}"
+                                                                oninput="window._onInputValorUnitItemDrawerAprov('${escH(it.key)}', this)"
+                                                                style="width:105px; height:25px; padding:2px 6px; border:1px solid #86efac; border-radius:5px; font-size:0.75rem; font-weight:800; text-align:right; color:#14532d; background:#f0fdf4; text-transform:none;">
+                                                        </td>
+                                                    </tr>
+                                                `;
+                                            }).join('')}
+                                        </tbody>
+                                    </table>
+                                </div>`
+                        ) : `
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                <select onchange="window._setTipoDescontoTotalDrawerAprov(this.value)"
+                                    style="height:29px; padding:0 8px; border:1px solid #86efac; border-radius:6px; font-size:0.75rem; font-weight:700; color:#0f172a; background:#ffffff; text-transform:none;">
+                                    <option value="valor" ${stateDrawerVal.descontoTotalTipo === 'valor' ? 'selected' : ''}>Desconto em R$</option>
+                                    <option value="pct" ${stateDrawerVal.descontoTotalTipo === 'pct' ? 'selected' : ''}>Desconto em %</option>
+                                </select>
+                                ${stateDrawerVal.descontoTotalTipo === 'pct' ? `
+                                    <input type="number" step="0.01" min="0" max="100" placeholder="Ex: 10"
+                                        value="${escH(stateDrawerVal.descontoTotalPctStr)}"
+                                        oninput="window._onInputDescontoTotalPctDrawerAprov(this.value)"
+                                        style="width:95px; height:29px; padding:2px 8px; border:1px solid #86efac; border-radius:6px; font-size:0.77rem; font-weight:800; color:#14532d; text-transform:none;">
+                                    <span style="font-size:0.74rem; font-weight:700; color:#166534;">% (-R$ <span id="lbl-drawer-desc-tot-eq">${fmtMoedaBr(descTotalRsCalc)}</span>)</span>
+                                ` : `
+                                    <input type="text" placeholder="0,00"
+                                        value="${escH(stateDrawerVal.descontoTotalValorStr)}"
+                                        oninput="window._onInputDescontoTotalRsDrawerAprov(this)"
+                                        style="width:115px; height:29px; padding:2px 8px; border:1px solid #86efac; border-radius:6px; font-size:0.77rem; font-weight:800; text-align:right; color:#14532d; text-transform:none;">
+                                    <span style="font-size:0.74rem; font-weight:700; color:#166534;">(-<span id="lbl-drawer-desc-tot-eq">${descTotalPctCalc.toFixed(2)}</span>%)</span>
+                                `}
+                                <span style="margin-left:auto; font-size:0.77rem; font-weight:900; color:#15803d; background:#f0fdf4; border:1px solid #bbf7d0; padding:3px 10px; border-radius:6px;">
+                                    Novo Total Solicitado: R$ <span id="lbl-drawer-novo-tot-solic">${fmtMoedaBr(novoTotalCalc)}</span>
+                                </span>
+                            </div>
+                        `}
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    };
+
+    window._toggleOpcaoDrawerAprovValores = function (qual) {
+        if (qual === 'condicao') stateDrawerVal.solicitaCondicao = !stateDrawerVal.solicitaCondicao;
+        if (qual === 'desconto') stateDrawerVal.solicitaDesconto = !stateDrawerVal.solicitaDesconto;
+        window.renderizarPainelSolicitacaoValoresNoDrawer();
+    };
+
+    window._abrirDropCondicaoDrawerAprovValores = function (abrir) {
+        const drop = document.getElementById('drawer-aprov-cond-drop');
+        if (drop) drop.style.display = abrir ? 'block' : 'none';
+    };
+
+    window._filtrarDropCondicaoDrawerAprovValores = function (val) {
+        stateDrawerVal.condicaoSolicitada = String(val || '');
+        const q = normSemAcento(val);
+        const drop = document.getElementById('drawer-aprov-cond-drop');
+        if (drop) {
+            drop.style.display = 'block';
+            drop.querySelectorAll('.drawer-aprov-cond-opt').forEach(el => {
+                const txt = normSemAcento(el.getAttribute('data-val') || '');
+                el.style.display = (!q || txt.includes(q)) ? 'block' : 'none';
+            });
+        }
+    };
+
+    window._selecionarCondicaoDrawerAprovValores = function (val) {
+        stateDrawerVal.condicaoSolicitada = String(val || '').trim();
+        window._abrirDropCondicaoDrawerAprovValores(false);
+        window.renderizarPainelSolicitacaoValoresNoDrawer();
+    };
+
+    window._setDiasPixFaturadoDrawerAprovValores = function (val) {
+        stateDrawerVal.pixFaturadoDias = String(val || '').replace(/\D/g, '');
+    };
+
+    window._setEscopoDescontoDrawerAprovValores = function (escNovo) {
+        stateDrawerVal.escopoDesconto = escNovo === 'total' ? 'total' : 'itens';
+        window.renderizarPainelSolicitacaoValoresNoDrawer();
+    };
+
+    window._setTipoDescontoTotalDrawerAprov = function (tipoNovo) {
+        stateDrawerVal.descontoTotalTipo = tipoNovo === 'pct' ? 'pct' : 'valor';
+        window.renderizarPainelSolicitacaoValoresNoDrawer();
+    };
+
+    window._onInputValorUnitItemDrawerAprov = function (key, inputEl) {
+        if (typeof window.aplicarMascaraCentavosInput === 'function') {
+            window.aplicarMascaraCentavosInput(inputEl);
+        }
+        stateDrawerVal.itensDraft[key] = { valorUnitStr: inputEl.value };
+    };
+
+    window._onInputDescontoTotalRsDrawerAprov = function (inputEl) {
+        if (typeof window.aplicarMascaraCentavosInput === 'function') {
+            window.aplicarMascaraCentavosInput(inputEl);
+        }
+        stateDrawerVal.descontoTotalValorStr = inputEl.value;
+        const sub = calcularSubtotalTabelaAtivo();
+        const rs = Math.min(sub, parseMoedaBr(inputEl.value));
+        const pct = sub > 0 ? ((rs / sub) * 100) : 0;
+        const eqEl = document.getElementById('lbl-drawer-desc-tot-eq');
+        const totEl = document.getElementById('lbl-drawer-novo-tot-solic');
+        if (eqEl) eqEl.textContent = pct.toFixed(2);
+        if (totEl) totEl.textContent = fmtMoedaBr(Math.max(0, sub - rs));
+    };
+
+    window._onInputDescontoTotalPctDrawerAprov = function (val) {
+        stateDrawerVal.descontoTotalPctStr = String(val || '');
+        const sub = calcularSubtotalTabelaAtivo();
+        const pct = Math.min(100, Math.max(0, parseFloat(String(val || '0').replace(',', '.')) || 0));
+        const rs = (sub * pct) / 100;
+        const eqEl = document.getElementById('lbl-drawer-desc-tot-eq');
+        const totEl = document.getElementById('lbl-drawer-novo-tot-solic');
+        if (eqEl) eqEl.textContent = fmtMoedaBr(rs);
+        if (totEl) totEl.textContent = fmtMoedaBr(Math.max(0, sub - rs));
+    };
+
+    // Fecha dropdown customizado de condição ao clicar fora ou focar em outro campo (fase de captura = true)
+    if (typeof document !== 'undefined') {
+        const fecharDropCondDrawerFora = (ev) => {
+            const wrap = document.getElementById('drawer-aprov-cond-combo-wrap');
+            const drop = document.getElementById('drawer-aprov-cond-drop');
+            if (drop && drop.style.display !== 'none' && wrap && !wrap.contains(ev.target)) {
+                drop.style.display = 'none';
+            }
+        };
+        document.addEventListener('mousedown', fecharDropCondDrawerFora, true);
+        document.addEventListener('focusin', fecharDropCondDrawerFora, true);
+    }
+
+    window.abrirDrawerSolicitarAprovacaoValoresProposta = function (contexto = {}) {
+        if (contexto.tipo === 'condicao') {
+            stateDrawerVal.solicitaCondicao = true;
+            if (contexto.condicaoSolicitada) {
+                const infoPix = typeof window.extrairDadosCondicaoPixFaturado === 'function'
+                    ? window.extrairDadosCondicaoPixFaturado(contexto.condicaoSolicitada)
+                    : { ehPixFaturado: false, dias: '' };
+                if (infoPix.ehPixFaturado) {
+                    stateDrawerVal.condicaoSolicitada = 'PIX FATURADO';
+                    stateDrawerVal.pixFaturadoDias = infoPix.dias || '';
+                } else {
+                    stateDrawerVal.condicaoSolicitada = String(contexto.condicaoSolicitada).trim();
+                }
+            }
+        } else if (contexto.tipo === 'total') {
+            stateDrawerVal.solicitaDesconto = true;
+            stateDrawerVal.escopoDesconto = 'total';
+        } else {
+            stateDrawerVal.solicitaDesconto = true;
+            stateDrawerVal.escopoDesconto = 'itens';
+        }
+
+        window._ctrToggleDrawerComentarios(true);
+        setTimeout(() => {
+            window.renderizarPainelSolicitacaoValoresNoDrawer();
+            if (contexto.idxItem !== undefined && contexto.escopoItem) {
+                const k = `${contexto.escopoItem}_${contexto.idxItem}`;
+                const inpItem = document.querySelector(`[data-drawer-item-key="${k}"]`);
+                if (inpItem) {
+                    inpItem.focus();
+                    inpItem.select();
+                    return;
+                }
+            }
+            document.getElementById('prop-comentario-contrato-novo-texto')?.focus();
+        }, 180);
+    };
+
+    window.enviarSolicitacaoEstruturadaValoresDrawer = async function () {
+        const propId = Number(_propostasEditandoId || 0);
+        if (!propId) return;
+
+        const inputTxt = document.getElementById('prop-comentario-contrato-novo-texto');
+        const texto = String(inputTxt?.value || '').trim();
+        const pendentes = Array.isArray(window._comentariosAnexosPendentes?.main) ? window._comentariosAnexosPendentes.main : [];
+
+        let condFinalSolic = '';
+        if (stateDrawerVal.solicitaCondicao) {
+            const cBase = String(stateDrawerVal.condicaoSolicitada || '').trim();
+            if (!cBase) {
+                Swal.fire('Condição Obrigatória', 'Selecione qual Condição de Pagamento deseja solicitar ao Gestor.', 'warning');
+                return;
+            }
+            if (cBase.toUpperCase() === 'PIX FATURADO') {
+                const dNum = parseInt(stateDrawerVal.pixFaturadoDias || '0', 10);
+                if (!dNum || dNum <= 0) {
+                    Swal.fire('Dias do PIX Faturado', 'Informe a quantidade de dias para o PIX Faturado.', 'warning');
+                    return;
+                }
+                condFinalSolic = `PIX FATURADO - ${dNum} ${dNum === 1 ? 'DIA' : 'DIAS'}`;
+            } else {
+                condFinalSolic = cBase;
+            }
+        }
+
+        const subtotalTab = calcularSubtotalTabelaAtivo();
+        let itensSolicPayload = [];
+        let descTotPctPayload = 0;
+        let descTotRsPayload = 0;
+
+        if (stateDrawerVal.solicitaDesconto) {
+            if (stateDrawerVal.escopoDesconto === 'itens') {
+                const itensAtu = coletarItensAtuaisPropostaParaSolicitacao();
+                if (!itensAtu.length) {
+                    Swal.fire('Sem Itens', 'Adicione e salve ao menos 1 produto ou serviço na proposta antes de solicitar desconto por item.', 'warning');
+                    return;
+                }
+                itensSolicPayload = itensAtu.map(it => {
+                    const draft = stateDrawerVal.itensDraft[it.key];
+                    const vSolic = draft && draft.valorUnitStr !== undefined
+                        ? parseMoedaBr(draft.valorUnitStr)
+                        : it.valor_atual_unit;
+                    const mult = it.quantidade * (it.diarias || 1);
+                    const subSolic = Number((vSolic * mult).toFixed(2));
+                    const descRs = Math.max(0, Number((it.subtotal_tabela - subSolic).toFixed(2)));
+                    const descPct = it.subtotal_tabela > 0 ? Number(((descRs / it.subtotal_tabela) * 100).toFixed(2)) : 0;
+                    return {
+                        ...it,
+                        valor_solicitado_unit: vSolic,
+                        subtotal_solicitado: subSolic,
+                        desconto_solicitado_rs: descRs,
+                        desconto_solicitado_pct: descPct
+                    };
+                });
+            } else {
+                if (stateDrawerVal.descontoTotalTipo === 'pct') {
+                    descTotPctPayload = Math.min(100, Math.max(0, parseFloat(String(stateDrawerVal.descontoTotalPctStr || '0').replace(',', '.')) || 0));
+                    descTotRsPayload = Number(((subtotalTab * descTotPctPayload) / 100).toFixed(2));
+                } else {
+                    descTotRsPayload = Math.min(subtotalTab, parseMoedaBr(stateDrawerVal.descontoTotalValorStr));
+                    descTotPctPayload = subtotalTab > 0 ? Number(((descTotRsPayload / subtotalTab) * 100).toFixed(2)) : 0;
+                }
+                if (descTotRsPayload <= 0) {
+                    Swal.fire('Informe o Desconto', 'Informe o valor ou percentual de desconto solicitado no Valor Total da Proposta.', 'warning');
+                    return;
+                }
+            }
+        }
+
+        if (!texto) {
+            Swal.fire('Justificativa Obrigatória', 'Explique no campo Comentários o motivo da solicitação especial para o Gestor Comercial analisar.', 'warning');
+            inputTxt?.focus();
+            return;
+        }
+
+        const btnEl = document.getElementById('prop-btn-enviar-comentario-contrato');
+        const execEnvio = async () => {
+            const token = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+            let anexosInseridos = [];
+
+            if (pendentes.length > 0) {
+                const fd = new FormData();
+                pendentes.forEach(item => { if (item && item.file) fd.append('arquivos', item.file); });
+                fd.append('titulo', `Anexo Solicitação Valores: ${texto.slice(0, 50)}`);
+                const respAn = await fetch(`/api/propostas/${propId}/anexos-contrato`, {
+                    method: 'POST',
+                    headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+                    body: fd
+                });
+                const dataAn = await respAn.json().catch(() => ({}));
+                if (!respAn.ok || dataAn.error) throw new Error(dataAn.error || 'Erro ao enviar anexo.');
+                anexosInseridos = Array.isArray(dataAn.inseridos) ? dataAn.inseridos : [];
+            }
+
+            const resp = await fetch('/api/comercial/aprovacoes-valores/solicitar', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    proposta_id: propId,
+                    solicita_condicao_pagamento: stateDrawerVal.solicitaCondicao,
+                    condicao_solicitada: condFinalSolic,
+                    solicita_desconto: stateDrawerVal.solicitaDesconto,
+                    escopo_desconto: stateDrawerVal.escopoDesconto,
+                    itens_solicitados: itensSolicPayload,
+                    subtotal_tabela_proposta: subtotalTab,
+                    desconto_total_tipo: stateDrawerVal.descontoTotalTipo,
+                    desconto_total_solicitado_pct: descTotPctPayload,
+                    desconto_total_solicitado_rs: descTotRsPayload,
+                    comentario: texto,
+                    anexos_json: anexosInseridos
+                })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || data.error) throw new Error(data.error || 'Falha ao registrar solicitação.');
+
+            if (inputTxt) inputTxt.value = '';
+            stateDrawerVal.solicitaCondicao = false;
+            stateDrawerVal.condicaoSolicitada = '';
+            stateDrawerVal.pixFaturadoDias = '';
+            stateDrawerVal.solicitaDesconto = false;
+            stateDrawerVal.itensDraft = {};
+            stateDrawerVal.descontoTotalValorStr = '0,00';
+            stateDrawerVal.descontoTotalPctStr = '';
+
+            window.limparArquivosPendentesComentarioContrato('main');
+            window.renderizarPainelSolicitacaoValoresNoDrawer();
+            await window.carregarComentariosContratoAtivo(propId, false);
+            window._marcarComentariosContratoComoVistos(`ctr_${propId}`, window._comentariosContratoCache || []);
+            if (anexosInseridos.length > 0 && typeof window.carregarAnexosContratoAtivo === 'function') {
+                await window.carregarAnexosContratoAtivo(propId);
+            }
+            await window._recarregarMetaAprovacaoValoresPropostaAtiva(propId, data.aprovacao);
+            if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                window.atualizarBarraPendenciasUnificada(true);
+            }
+            if (typeof mostrarToastSucesso === 'function') {
+                const numFmt = data.aprovacao && data.aprovacao.numero_aprovacao ? ` (Aprov. Val. Nº ${String(data.aprovacao.numero_aprovacao).padStart(2, '0')})` : '';
+                mostrarToastSucesso(`Solicitação enviada ao Gestor Comercial${numFmt}!`);
+            }
+        };
+
+        try {
+            if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+                await window.executarComLoadingBotao(btnEl, 'Enviando...', execEnvio);
+            } else {
+                await execEnvio();
+            }
+        } catch (err) {
+            Swal.fire('Erro ao Enviar Solicitação', err.message || 'Não foi possível enviar a solicitação.', 'error');
+        }
+    };
+
+    window._recarregarMetaAprovacaoValoresPropostaAtiva = async function (propId, aprovObjOpcional = null) {
+        try {
+            const pMem = (_propostasData || []).find(p => Number(p.id) === Number(propId));
+            if (pMem && aprovObjOpcional) {
+                pMem.aprovacao_valores_id = aprovObjOpcional.id;
+                pMem.numero_aprovacao_valores = aprovObjOpcional.numero_aprovacao;
+            } else {
+                await carregarPropostas().catch(() => {});
+            }
+            if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+                window.atualizarVisibilidadeBotoesPosSalvoProposta();
+            }
+        } catch (_) {}
+    };
+
+    window.abrirModalAprovacaoValoresDaProposta = async function (propostaId, aprovacaoValoresId = null) {
+        const pid = Number(propostaId || _propostasEditandoId || 0);
+        let aid = Number(aprovacaoValoresId || 0);
+        if (!aid && pid) {
+            const pMem = (_propostasData || []).find(p => Number(p.id) === pid);
+            if (pMem && pMem.aprovacao_valores_id) aid = Number(pMem.aprovacao_valores_id);
+        }
+        if (window._comercialAprovacao && typeof window._comercialAprovacao.abrirModalDetalhesAprovacaoValores === 'function') {
+            return await window._comercialAprovacao.abrirModalDetalhesAprovacaoValores(aid || null, pid || null);
+        }
+        window._comercialAprovacaoAbaInicial = 'valores';
+        window._comercialAprovacaoValoresIdAbrir = aid || 0;
+        if (typeof window.navigateTo === 'function') {
+            window.navigateTo('comercial-aprovacao');
+        }
+    };
+
+    // ── Invalidação automática de desconto especial caso o vendedor reduza quantidade, diárias ou remova itens ──
+    window.verificarInvalidacaoDescontoEspecialProposta = function () {
+        if (window._verificandoInvalidacaoDescontoLock) return;
+        if (window._modoTelaComercial === 'contrato') return;
+        const meta = window._propAprovValoresAtivo;
+        if (!meta || !meta.solicita_desconto || !Array.isArray(meta.baseline_itens) || meta.baseline_itens.length === 0) {
+            return;
+        }
+
+        const ehEvento = typeof window.tipoPropostaEhEvento === 'function' ? window.tipoPropostaEhEvento() : false;
+        const prodsAtu = (Array.isArray(window._propProdutosAdicionados) ? window._propProdutosAdicionados : []).filter(p => p && !p._substituido_por_aditivo);
+        const servsAtu = (Array.isArray(window._propServicosAdicionados) ? window._propServicosAdicionados : []).filter(s => s && !s._substituido_por_aditivo);
+
+        let houveReducaoOuRemocao = false;
+        for (const base of meta.baseline_itens) {
+            const arrBusca = base.tipo_item === 'servico' ? servsAtu : prodsAtu;
+            const match = arrBusca.find(x =>
+                (base.codigo && String(x.codigo || '').trim() === String(base.codigo).trim()) ||
+                normSemAcento(x.produto || x.servico || x.descricao || x.nome) === normSemAcento(base.nome)
+            );
+            if (!match) {
+                houveReducaoOuRemocao = true;
+                break;
+            }
+            const qtdAtu = Math.max(1, parseInt(match.quantidade ?? match.qtde ?? 1, 10) || 1);
+            if (qtdAtu < Number(base.quantidade || 1)) {
+                houveReducaoOuRemocao = true;
+                break;
+            }
+            if (base.tipo_item !== 'servico' && ehEvento && typeof window.obterQtdDiariasProdutoEvento === 'function') {
+                const diasAtu = Math.max(1, window.obterQtdDiariasProdutoEvento(match));
+                if (diasAtu < Number(base.diarias || 1)) {
+                    houveReducaoOuRemocao = true;
+                    break;
+                }
+            }
+        }
+
+        if (!houveReducaoOuRemocao) return;
+
+        window._verificandoInvalidacaoDescontoLock = true;
+        try {
+            const reverterLista = (arr) => {
+                (Array.isArray(arr) ? arr : []).forEach(it => {
+                    if (!it || it._substituido_por_aditivo) return;
+                    const qtd = Math.max(1, parseInt(it.quantidade ?? it.qtde ?? 1, 10) || 1);
+                    const vb = Number(it.valor_base);
+                    if (vb > 0) {
+                        it.valor = vb;
+                        it.valor_unitario = vb;
+                        it.desconto_tipo = '';
+                        it.desconto_pct = 0;
+                        it.desconto_rs = 0;
+                        it.valor_total = Number((vb * qtd).toFixed(2));
+                    }
+                    delete it._aprovado_valores;
+                    delete it._aprovado_valores_escopo;
+                    delete it._aprovado_valores_id;
+                    delete it._liberado_senha_gestor;
+                });
+            };
+            reverterLista(window._propProdutosAdicionados);
+            reverterLista(window._propServicosAdicionados);
+
+            const dPctEl = document.getElementById('prop-desc-pct');
+            const dRsEl = document.getElementById('prop-desc-rs');
+            if (dPctEl) dPctEl.value = '0';
+            if (dRsEl) dRsEl.value = '0,00';
+
+            window._propAprovValoresAtivo = {
+                ...meta,
+                solicita_desconto: false,
+                escopo_desconto: '',
+                desconto_invalidado_por_reducao: true
+            };
+
+            if (typeof window.marcarPropostaComoEditada === 'function') window.marcarPropostaComoEditada();
+            if (typeof window.renderizarProdutosPropostaGrid === 'function') window.renderizarProdutosPropostaGrid();
+            if (typeof window.renderizarServicosPropostaGrid === 'function') window.renderizarServicosPropostaGrid();
+
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    icon: 'info',
+                    title: 'Desconto Especial Invalidado',
+                    text: 'Como houve redução de quantidade, diárias ou remoção de item após a aprovação especial de valores, os preços voltaram automaticamente para a Tabela de Valores. Caso necessário, solicite nova aprovação nos Comentários.'
+                });
+            }
+        } finally {
+            window._verificandoInvalidacaoDescontoLock = false;
+        }
+    };
+})();

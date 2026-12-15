@@ -45176,6 +45176,9 @@ function resolverContextoUsuarioComercial(userJwt) {
   });
 }
 
+// Módulo Comercial → Aprovação Valores (Kanban + Comentários Proposta + Score CreditHub A/B)
+require('./routes_aprovacao_valores')(app, db, authenticateToken, { resolverContextoUsuarioComercial });
+
 function obterListaAtendentesComercial(incluirDesligados = false) {
   return new Promise((resolve) => {
     const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -45448,6 +45451,9 @@ app.post('/api/propostas/:id/registrar-acao', authenticateToken, async (req, res
         }
         if (String(propRow.origem_tela || '').trim().toLowerCase() === 'propostas' && typeof global.dispararSolicitacaoAprovacaoEntregaAutomatica === 'function') {
           await global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, acao || 'Envio da proposta ao cliente').catch(() => {});
+        }
+        if ((mudar_para_enviada || apenas_mudar_fase || acaoNorm.includes('whatsapp') || acaoNorm.includes('e-mail') || acaoNorm.includes('email') || acaoNorm.includes('copiar link') || acaoNorm.includes('enviar')) && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
+          await global.notificarEnvioPropostaAprovacaoValores(proposalId, autor, acao || 'Envio da proposta ao cliente').catch(() => {});
         }
       }
     }
@@ -51119,6 +51125,22 @@ app.get('/api/pendencias-barra-superior', authenticateToken, async (req, res) =>
       }, ehGestorComercial || (souDono && ativoParaAtendente), true);
     }
 
+    // Fonte 2.5: Comercial → Aprovação Valores (Comentários e Solicitações de Desconto / Condição de Pagamento)
+    if (typeof global.coletarPendenciasAprovacaoValoresBarraSuperior === 'function') {
+      await global.coletarPendenciasAprovacaoValoresBarraSuperior({
+        pushItem,
+        ehGestorComercial,
+        colabGestorComercial,
+        fotoDeColab,
+        resolverRespComercial,
+        resolverGrupoCli,
+        meusNomesNorm,
+        normTxt,
+        normExato,
+        myUserId
+      }).catch(errAv => console.warn('[BARRA-PENDENCIAS] Aviso Aprovação Valores:', errAv && errAv.message));
+    }
+
     // ════════════════════════════════════════════════════════════════════════
     // 3) PROCESSOS — SAC (Aguardando Setores p/ atribuído na hora; Gestor só quando atrasar)
     // ════════════════════════════════════════════════════════════════════════
@@ -54328,7 +54350,15 @@ app.post('/api/propostas/:id/comentarios-contrato', authenticateToken, (req, res
           const novoId = this.lastID;
 
           // Disparar notificação (popup + e-mail) para os usuários selecionados em "Informações Adicionais de contrato"
-          db.get('SELECT id, codigo, contrato, titulo_contrato, tipo, cliente_nome FROM propostas WHERE id = ?', [propId], (errProp, propRow) => {
+          db.get('SELECT id, codigo, contrato, titulo_contrato, tipo, cliente_nome, origem_tela FROM propostas WHERE id = ?', [propId], (errProp, propRow) => {
+            const origemComentarioReq = String((req.body && req.body.origem_comentario) || '').trim().toLowerCase();
+            const ehComentarioEmProposta = origemComentarioReq === 'proposta' || (origemComentarioReq !== 'contrato' && (!propRow || !String(propRow.contrato || '').trim() || String(propRow.origem_tela || '').toLowerCase() === 'propostas'));
+            if (ehComentarioEmProposta && typeof global.registrarOuAtualizarAprovacaoValoresPorComentario === 'function') {
+              global.registrarOuAtualizarAprovacaoValoresPorComentario(propId, req.user, {
+                comentario: textoComentario,
+                origem_comentario: 'proposta'
+              }).catch(() => {});
+            }
             const numContrato = (propRow && (propRow.contrato || propRow.codigo)) || String(propId);
             const codProposta = (propRow && propRow.codigo) || String(propId);
             const cliNome = (propRow && propRow.cliente_nome) ? String(propRow.cliente_nome).replace(/^[💎🥇🥈🥉]\s*/, '').trim() : 'Cliente não informado';
@@ -55691,6 +55721,19 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           });
         }
         sincronizarContratoDaProposta(proposalId);
+      }
+      if (d.aprov_valores_json !== undefined) {
+        const avJsonVal = d.aprov_valores_json === null ? null : (typeof d.aprov_valores_json === 'string' ? d.aprov_valores_json : JSON.stringify(d.aprov_valores_json));
+        db.run('UPDATE propostas SET aprov_valores_json = ? WHERE id = ?', [avJsonVal, proposalId], () => {});
+      }
+      if (!d.modo_contrato && !d.acao_estornar) {
+        const faseAvPutNorm = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+        const ehReprovAvPut = faseAvPutNorm.includes('REPROVAD') || faseAvPutNorm.includes('RECUSAD') || faseAvPutNorm.includes('CANCELAD') || faseAvPutNorm.includes('SEM RESPOSTA');
+        if (ehReprovAvPut && typeof global.notificarRecusaClienteAprovacaoValores === 'function') {
+          global.notificarRecusaClienteAprovacaoValores(proposalId, nomeAutorAcao || usuarioLog, d.fase_negociacao || 'Recusada').catch(() => {});
+        } else if (['PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA'].includes(faseAvPutNorm) && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
+          global.notificarEnvioPropostaAprovacaoValores(proposalId, nomeAutorAcao || usuarioLog, 'Proposta atualizada como Proposta Enviada').catch(() => {});
+        }
       }
       if (typeof global.sincronizarPropostaComAbilSilencioso === 'function') {
         const gerouNovoContratoAgora = Boolean(!ehOrigemPropostasPlural && contratoFinal && String(contratoFinal).trim() !== String(oldRow.contrato || '').trim());
@@ -57668,6 +57711,9 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
         'Envio da proposta para o cliente via CRM Abil'
       ).catch(() => null);
     }
+    if (typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
+      await global.notificarEnvioPropostaAprovacaoValores(proposalId, autorNome, 'Envio da proposta para o cliente via CRM Abil').catch(() => {});
+    }
 
     return res.json({
       success: true,
@@ -58155,6 +58201,9 @@ app.post('/api/propostas/:id/enviar-email', authenticateToken, async (req, res) 
         : null;
       db.run(`INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json) VALUES (?, 'Proposta', ?, '', ?, ?, ?)`,
         [loggedUser, ehContratoEmail ? 'Envio de E-mail (Contrato)' : 'Envio de E-mail', `Enviado para: ${toList}`, p.id, snapEmailContratoLog]);
+      if (!ehContratoEmail && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
+        await global.notificarEnvioPropostaAprovacaoValores(p.id, loggedUser, 'Proposta enviada por e-mail ao cliente').catch(() => {});
+      }
 
       res.json({
         success: true,

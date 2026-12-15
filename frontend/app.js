@@ -1380,6 +1380,7 @@ window.carregarPermissoesOnline = async function () {
         window.isUniAmericaAdmin = false;
         window.uniAmericaPerms = { isAdmin: false, isUsuario: false };
         window.comercialPadraoPerms = { podeEditar: !simulandoSoLeituraThais, podeVisualizar: true };
+        window.comercialAprovacaoPerms = { logistica: true, valores: true };
         window.activeUserPerms = {
             'sac': true,
             'sac-atribuidos': simulandoSoLeituraThais,
@@ -1390,6 +1391,8 @@ window.carregarPermissoesOnline = async function () {
             'comercial-padrao-edicao': !simulandoSoLeituraThais,
             'comercial-padrao-visualizacao': true,
             'comercial-aprovacao': true,
+            'comercial-aprovacao-logistica': true,
+            'comercial-aprovacao-valores': true,
             'logistica-frota': true,
             'logistica-frota-manutencao': !simulandoSoLeituraThais,
             'estoque': true,
@@ -1419,6 +1422,7 @@ window.carregarPermissoesOnline = async function () {
         window.isUniAmericaAdmin = true;
         window.uniAmericaPerms = { isAdmin: true, isUsuario: false };
         window.comercialPadraoPerms = { podeEditar: true, podeVisualizar: true };
+        window.comercialAprovacaoPerms = { logistica: true, valores: true };
         document.querySelectorAll('.nav-item').forEach(el => {
             const tgt = el.getAttribute('data-target');
             if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(tgt)) {
@@ -1527,6 +1531,23 @@ window.carregarPermissoesOnline = async function () {
             podeVisualizar: _hasPadraoEdicao || _hasPadraoVisualizacao
         };
         mapPerms['comercial-padrao'] = (_hasPadraoEdicao || _hasPadraoVisualizacao);
+
+        // Aprovação (Comercial): duas abas independentes — Aprovação Logística e Aprovação Valores
+        const _aprovKeys = ['comercial-aprovacao-logistica', 'comercial-aprovacao-valores'];
+        const _temChavesNovasAprov = permissoes.some(p => _aprovKeys.includes(p.pagina_id));
+        if (_temChavesNovasAprov) {
+            window.comercialAprovacaoPerms = {
+                logistica: !!mapPerms['comercial-aprovacao-logistica'],
+                valores: !!mapPerms['comercial-aprovacao-valores']
+            };
+        } else {
+            const _legAprov = !!mapPerms['comercial-aprovacao'];
+            window.comercialAprovacaoPerms = {
+                logistica: _legAprov,
+                valores: false
+            };
+        }
+        mapPerms['comercial-aprovacao'] = Boolean(window.comercialAprovacaoPerms.logistica || window.comercialAprovacaoPerms.valores);
 
         if (mapPerms['comercial-proposta'] || mapPerms['comercial-propostas-nova'] || mapPerms['comercial-contratos']) {
             if (mapPerms['comercial-enderecos'] === undefined) mapPerms['comercial-enderecos'] = true;
@@ -27559,6 +27580,47 @@ setInterval(() => {
                 window.abrirModalAprovacaoEntregaPropostas(Number(pay.id));
             } else if (typeof window.abrirPropostaDiretoId === 'function') {
                 window.abrirPropostaDiretoId(Number(pay.id));
+            }
+            return;
+        }
+
+        if (item.acao_tipo === 'abrir_aprovacao_valores') {
+            window._comercialAprovacaoAbaInicial = 'valores';
+            window._comercialAprovacaoValoresIdAbrir = Number(pay.id || 0);
+            if (typeof window.navigateTo === 'function') {
+                window.navigateTo('comercial-aprovacao');
+            }
+            setTimeout(() => {
+                if (window._comercialAprovacao && typeof window._comercialAprovacao.trocarAbaPrincipal === 'function') {
+                    window._comercialAprovacao.trocarAbaPrincipal('valores', Number(pay.id || 0));
+                }
+            }, 220);
+            return;
+        }
+
+        if (item.acao_tipo === 'abrir_proposta_aprovacao_valores') {
+            const idAprvVal = Number(pay.id || 0);
+            const idPropVal = Number(pay.proposta_id || 0);
+            if (idAprvVal) {
+                const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+                fetch(`/api/comercial/aprovacoes-valores/${idAprvVal}/ciente-atendente`, {
+                    method: 'POST',
+                    headers: { 'Authorization': 'Bearer ' + tk, 'Content-Type': 'application/json' },
+                    body: '{}'
+                }).then(() => {
+                    if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                        window.atualizarBarraPendenciasUnificada(true);
+                    }
+                }).catch(() => {});
+            }
+            if (idPropVal && typeof window.abrirPropostaDiretoId === 'function') {
+                window.abrirPropostaDiretoId(idPropVal).then(() => {
+                    setTimeout(() => {
+                        if (typeof window._ctrToggleDrawerComentarios === 'function') {
+                            window._ctrToggleDrawerComentarios(true);
+                        }
+                    }, 350);
+                }).catch(() => {});
             }
             return;
         }

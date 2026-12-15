@@ -21,6 +21,14 @@
 
     window.COMERCIAL_APROVACAO_COLUNAS = COLUNAS_KANBAN;
 
+    const COLUNAS_KANBAN_VALORES = [
+        { key: 'Solicitação',          titulo: 'Solicitação',          cor: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', icon: 'ph-paper-plane-tilt' },
+        { key: 'Aguardando Comercial', titulo: 'Aguardando Comercial', cor: '#d97706', bg: '#fffbeb', border: '#fde68a', icon: 'ph-chat-circle-text' },
+        { key: 'Aprovado',             titulo: 'Aprovado',             cor: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', icon: 'ph-check-circle' },
+        { key: 'Reprovado',            titulo: 'Reprovado',            cor: '#dc2626', bg: '#fef2f2', border: '#fecaca', icon: 'ph-x-circle' }
+    ];
+    window.COMERCIAL_APROVACAO_VALORES_COLUNAS = COLUNAS_KANBAN_VALORES;
+
     const SLA_APROVACAO_LIMITE_MS = 15 * 60 * 1000; // 15 minutos
 
     // Tipos de proposta sem ícone (Anexo 1)
@@ -67,13 +75,45 @@
     ];
 
     const state = {
+        abaPrincipal: 'logistica', // 'logistica' | 'valores'
         aprovacoes: [],
+        aprovacoesValores: [],
         buscaTexto: '',
         apenasUrgentes: false,
         draggingId: null,
+        draggingValoresId: null,
         slaTimerId: null,
         autoRefreshTimerId: null
     };
+
+    function obterPermissoesAbasAprovacao() {
+        if (ehUsuarioThaisRicci()) {
+            return { logistica: true, valores: true };
+        }
+        const perms = window.comercialAprovacaoPerms;
+        if (perms && typeof perms === 'object') {
+            return {
+                logistica: Boolean(perms.logistica),
+                valores: Boolean(perms.valores)
+            };
+        }
+        return { logistica: true, valores: true };
+    }
+
+    function garantirAbaPrincipalPermitida() {
+        const p = obterPermissoesAbasAprovacao();
+        if (window._comercialAprovacaoAbaInicial) {
+            const pedida = window._comercialAprovacaoAbaInicial;
+            window._comercialAprovacaoAbaInicial = null;
+            if (pedida === 'valores' && p.valores) state.abaPrincipal = 'valores';
+            else if (pedida === 'logistica' && p.logistica) state.abaPrincipal = 'logistica';
+        }
+        if (state.abaPrincipal === 'logistica' && !p.logistica && p.valores) {
+            state.abaPrincipal = 'valores';
+        } else if (state.abaPrincipal === 'valores' && !p.valores && p.logistica) {
+            state.abaPrincipal = 'logistica';
+        }
+    }
 
     function normStr(s) {
         return String(s || '')
@@ -340,9 +380,12 @@
             try {
                 const container = document.getElementById('view-comercial-aprovacao');
                 if (!container || container.offsetParent === null) return;
-                if (state.draggingId) return;
+                if (state.draggingId || state.draggingValoresId) return;
                 if (document.getElementById('caprv-modal-overlay') || document.getElementById('modal-aprovacao-entrega-propostas-overlay')) return;
-                await carregarAprovacoesServidor();
+                await Promise.all([
+                    carregarAprovacoesServidor(),
+                    carregarAprovacoesValoresServidor()
+                ]);
                 renderKanbanBoard();
             } catch (_) {}
         }, 30000);
@@ -924,34 +967,62 @@
 
         iniciarTickerSlaAprovacao();
         iniciarAutoRefreshKanbanAprovacao();
-        const filtradas = filtrarAprovacoesMemoria();
+        garantirAbaPrincipalPermitida();
+        const permsAbas = obterPermissoesAbasAprovacao();
+        const ehAbaValores = state.abaPrincipal === 'valores';
+        const filtradas = ehAbaValores ? filtrarAprovacoesValoresMemoria() : filtrarAprovacoesMemoria();
+        const pendLogCount = (state.aprovacoes || []).filter(a => normalizarColuna(a.coluna) === 'Solicitação').length;
+        const pendValCount = (state.aprovacoesValores || []).filter(a => normalizarColunaValores(a.coluna) === 'Solicitação').length;
 
         container.innerHTML = `
             <div style="font-family:'Inter',sans-serif; display:flex; flex-direction:column; gap:0.75rem;">
-                <!-- Barra Superior -->
+                <!-- Barra Superior com Abas Aprovação Logística e Aprovação Valores -->
                 <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:0.65rem 1.15rem; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem; box-shadow:0 2px 8px rgba(15,23,42,0.04);">
-                    <div style="display:flex; align-items:center; gap:10px;">
-                        <div style="width:34px; height:34px; border-radius:9px; background:#fff7ed; border:1px solid #fed7aa; display:flex; align-items:center; justify-content:center; color:#ea580c;">
-                            <i class="ph ph-seal-check" style="font-size:1.25rem;"></i>
+                    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <div style="width:34px; height:34px; border-radius:9px; background:${ehAbaValores ? '#f0fdf4' : '#fff7ed'}; border:1px solid ${ehAbaValores ? '#bbf7d0' : '#fed7aa'}; display:flex; align-items:center; justify-content:center; color:${ehAbaValores ? '#15803d' : '#ea580c'};">
+                                <i class="ph ${ehAbaValores ? 'ph-currency-circle-dollar' : 'ph-seal-check'}" style="font-size:1.25rem;"></i>
+                            </div>
+                            <h3 style="margin:0; font-size:1.05rem; font-weight:800; color:#0f172a;">Aprovação</h3>
                         </div>
-                        <h3 style="margin:0; font-size:1.05rem; font-weight:800; color:#0f172a;">Aprovação</h3>
+
+                        <div style="display:inline-flex; align-items:center; gap:4px; background:#f1f5f9; padding:3px; border-radius:9px; border:1px solid #e2e8f0;">
+                            ${permsAbas.logistica ? `
+                                <button type="button" onclick="window._comercialAprovacao.trocarAbaPrincipal('logistica')"
+                                    style="height:30px; padding:0 12px; border-radius:7px; border:none; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:all 0.15s; background:${!ehAbaValores ? '#ffffff' : 'transparent'}; color:${!ehAbaValores ? '#ea580c' : '#475569'}; box-shadow:${!ehAbaValores ? '0 1px 4px rgba(15,23,42,0.09)' : 'none'};">
+                                    <i class="ph ph-truck"></i>
+                                    <span>Aprovação Logística</span>
+                                    <span style="background:${pendLogCount > 0 ? '#ea580c' : '#cbd5e1'}; color:${pendLogCount > 0 ? '#ffffff' : '#334155'}; font-size:0.68rem; font-weight:900; padding:1px 7px; border-radius:999px;">${pendLogCount}</span>
+                                </button>
+                            ` : ''}
+                            ${permsAbas.valores ? `
+                                <button type="button" onclick="window._comercialAprovacao.trocarAbaPrincipal('valores')"
+                                    style="height:30px; padding:0 12px; border-radius:7px; border:none; font-size:0.77rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:all 0.15s; background:${ehAbaValores ? '#ffffff' : 'transparent'}; color:${ehAbaValores ? '#0f766e' : '#475569'}; box-shadow:${ehAbaValores ? '0 1px 4px rgba(15,23,42,0.09)' : 'none'};">
+                                    <i class="ph ph-currency-circle-dollar"></i>
+                                    <span>Aprovação Valores</span>
+                                    <span style="background:${pendValCount > 0 ? '#dc2626' : '#cbd5e1'}; color:${pendValCount > 0 ? '#ffffff' : '#334155'}; font-size:0.68rem; font-weight:900; padding:1px 7px; border-radius:999px;">${pendValCount}</span>
+                                </button>
+                            ` : ''}
+                        </div>
                     </div>
 
                     <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap; flex:1; justify-content:flex-end;">
-                        <div style="position:relative; min-width:260px; max-width:360px; flex:1;">
+                        <div style="position:relative; min-width:250px; max-width:360px; flex:1;">
                             <i class="ph ph-magnifying-glass" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); color:#94a3b8; font-size:0.9rem;"></i>
                             <input type="text" id="caprv-search-input" value="${esc(state.buscaTexto)}"
-                                placeholder="Pesquisar por nº, cliente, endereço, data entrega, proposta..."
+                                placeholder="${ehAbaValores ? 'Pesquisar por nº, cliente, CPF/CNPJ, condição, valor, atendente...' : 'Pesquisar por nº, cliente, endereço, data entrega, proposta...'}"
                                 oninput="window._comercialAprovacao.onInputBusca(this.value)"
                                 style="width:100%; height:32px; padding:4px 10px 4px 30px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.78rem; box-sizing:border-box; text-transform:none;">
                         </div>
 
-                        <label style="display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid ${state.apenasUrgentes ? '#fca5a5' : '#cbd5e1'}; background:${state.apenasUrgentes ? '#fef2f2' : '#ffffff'}; color:${state.apenasUrgentes ? '#dc2626' : '#475569'}; border-radius:6px; font-size:0.76rem; font-weight:700; cursor:pointer; user-select:none;">
-                            <input type="checkbox" ${state.apenasUrgentes ? 'checked' : ''}
-                                onchange="window._comercialAprovacao.onToggleFiltroUrgente(this.checked)"
-                                style="margin:0; accent-color:#dc2626;">
-                            <span>🚨 Apenas Urgentes</span>
-                        </label>
+                        ${!ehAbaValores ? `
+                            <label style="display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid ${state.apenasUrgentes ? '#fca5a5' : '#cbd5e1'}; background:${state.apenasUrgentes ? '#fef2f2' : '#ffffff'}; color:${state.apenasUrgentes ? '#dc2626' : '#475569'}; border-radius:6px; font-size:0.76rem; font-weight:700; cursor:pointer; user-select:none;">
+                                <input type="checkbox" ${state.apenasUrgentes ? 'checked' : ''}
+                                    onchange="window._comercialAprovacao.onToggleFiltroUrgente(this.checked)"
+                                    style="margin:0; accent-color:#dc2626;">
+                                <span>🚨 Apenas Urgentes</span>
+                            </label>
+                        ` : ''}
 
                         <button type="button" onclick="window._comercialAprovacao.recarregar()"
                             style="background:#f8fafc; color:#334155; border:1px solid #cbd5e1; height:32px; padding:0 10px; border-radius:6px; font-size:0.76rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
@@ -960,38 +1031,69 @@
                     </div>
                 </div>
 
-                <!-- Grid das 5 Colunas do Kanban (Solicitação, Respondida, Aguardando Cliente, Aprovado, Reprovado) -->
-                <div style="display:grid; grid-template-columns:repeat(5, minmax(220px, 1fr)); gap:0.7rem; overflow-x:auto; padding-bottom:0.5rem; align-items:start;">
-                    ${COLUNAS_KANBAN.map(col => {
-                        const cardsCol = filtradas.filter(a => normalizarColuna(a.coluna) === col.key);
-                        return `
-                            <div class="caprv-coluna"
-                                ondragover="if(window._comercialAprovacao && window._comercialAprovacao.ehAdminLivre && window._comercialAprovacao.ehAdminLivre()){ event.preventDefault(); this.style.outline='2px dashed ${col.cor}'; }"
-                                ondragleave="this.style.outline='';"
-                                ondrop="this.style.outline=''; window._comercialAprovacao.onDropColuna(event, '${esc(col.key)}')"
-                                style="background:${col.bg}; border:1px solid ${col.border}; border-radius:12px; display:flex; flex-direction:column; min-height:70vh; max-height:calc(100vh - 180px);">
+                ${ehAbaValores ? `
+                    <!-- Grid das 4 Colunas do Kanban Aprovação Valores -->
+                    <div style="display:grid; grid-template-columns:repeat(4, minmax(240px, 1fr)); gap:0.75rem; overflow-x:auto; padding-bottom:0.5rem; align-items:start;">
+                        ${COLUNAS_KANBAN_VALORES.map(col => {
+                            const cardsCol = filtradas.filter(a => normalizarColunaValores(a.coluna) === col.key);
+                            return `
+                                <div class="caprv-coluna"
+                                    ondragover="if(window._comercialAprovacao && window._comercialAprovacao.ehAdminLivre && window._comercialAprovacao.ehAdminLivre()){ event.preventDefault(); this.style.outline='2px dashed ${col.cor}'; }"
+                                    ondragleave="this.style.outline='';"
+                                    ondrop="this.style.outline=''; window._comercialAprovacao.onDropColunaValores(event, '${esc(col.key)}')"
+                                    style="background:${col.bg}; border:1px solid ${col.border}; border-radius:12px; display:flex; flex-direction:column; min-height:70vh; max-height:calc(100vh - 180px);">
 
-                                <!-- Header da Coluna -->
-                                <div style="padding:10px 12px; border-bottom:2px solid ${col.border}; display:flex; align-items:center; justify-content:space-between; gap:6px; background:rgba(255,255,255,0.65); border-top-left-radius:12px; border-top-right-radius:12px;">
-                                    <span style="font-size:0.78rem; font-weight:800; color:${col.cor}; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em;">
-                                        <i class="ph ${col.icon}" style="font-size:1rem;"></i> ${esc(col.titulo)}
-                                    </span>
-                                    <span style="background:${col.cor}; color:#ffffff; font-size:0.7rem; font-weight:800; padding:1px 8px; border-radius:999px;">
-                                        ${cardsCol.length}
-                                    </span>
-                                </div>
+                                    <div style="padding:10px 12px; border-bottom:2px solid ${col.border}; display:flex; align-items:center; justify-content:space-between; gap:6px; background:rgba(255,255,255,0.65); border-top-left-radius:12px; border-top-right-radius:12px;">
+                                        <span style="font-size:0.78rem; font-weight:800; color:${col.cor}; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em;">
+                                            <i class="ph ${col.icon}" style="font-size:1rem;"></i> ${esc(col.titulo)}
+                                        </span>
+                                        <span style="background:${col.cor}; color:#ffffff; font-size:0.7rem; font-weight:800; padding:1px 8px; border-radius:999px;">
+                                            ${cardsCol.length}
+                                        </span>
+                                    </div>
 
-                                <!-- Lista de Cards -->
-                                <div class="caprv-coluna-scroll" data-col-key="${esc(col.key)}" style="padding:8px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; flex:1;">
-                                    ${cardsCol.length > 0
-                                        ? cardsCol.map(a => renderCardHtml(a)).join('')
-                                        : `<div style="text-align:center; color:#94a3b8; font-size:0.74rem; padding:1.75rem 0.5rem; border:1px dashed ${col.border}; border-radius:8px; background:rgba(255,255,255,0.4);">Nenhuma aprovação nesta etapa</div>`
-                                    }
+                                    <div class="caprv-coluna-scroll" data-col-key="val_${esc(col.key)}" style="padding:8px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; flex:1;">
+                                        ${cardsCol.length > 0
+                                            ? cardsCol.map(a => renderCardValoresHtml(a)).join('')
+                                            : `<div style="text-align:center; color:#94a3b8; font-size:0.74rem; padding:1.75rem 0.5rem; border:1px dashed ${col.border}; border-radius:8px; background:rgba(255,255,255,0.4);">Nenhuma solicitação nesta etapa</div>`
+                                        }
+                                    </div>
                                 </div>
-                            </div>
-                        `;
-                    }).join('')}
-                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                ` : `
+                    <!-- Grid das 5 Colunas do Kanban Aprovação Logística (Solicitação, Respondida, Aguardando Cliente, Aprovado, Reprovado) -->
+                    <div style="display:grid; grid-template-columns:repeat(5, minmax(220px, 1fr)); gap:0.7rem; overflow-x:auto; padding-bottom:0.5rem; align-items:start;">
+                        ${COLUNAS_KANBAN.map(col => {
+                            const cardsCol = filtradas.filter(a => normalizarColuna(a.coluna) === col.key);
+                            return `
+                                <div class="caprv-coluna"
+                                    ondragover="if(window._comercialAprovacao && window._comercialAprovacao.ehAdminLivre && window._comercialAprovacao.ehAdminLivre()){ event.preventDefault(); this.style.outline='2px dashed ${col.cor}'; }"
+                                    ondragleave="this.style.outline='';"
+                                    ondrop="this.style.outline=''; window._comercialAprovacao.onDropColuna(event, '${esc(col.key)}')"
+                                    style="background:${col.bg}; border:1px solid ${col.border}; border-radius:12px; display:flex; flex-direction:column; min-height:70vh; max-height:calc(100vh - 180px);">
+
+                                    <div style="padding:10px 12px; border-bottom:2px solid ${col.border}; display:flex; align-items:center; justify-content:space-between; gap:6px; background:rgba(255,255,255,0.65); border-top-left-radius:12px; border-top-right-radius:12px;">
+                                        <span style="font-size:0.78rem; font-weight:800; color:${col.cor}; display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.02em;">
+                                            <i class="ph ${col.icon}" style="font-size:1rem;"></i> ${esc(col.titulo)}
+                                        </span>
+                                        <span style="background:${col.cor}; color:#ffffff; font-size:0.7rem; font-weight:800; padding:1px 8px; border-radius:999px;">
+                                            ${cardsCol.length}
+                                        </span>
+                                    </div>
+
+                                    <div class="caprv-coluna-scroll" data-col-key="${esc(col.key)}" style="padding:8px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; flex:1;">
+                                        ${cardsCol.length > 0
+                                            ? cardsCol.map(a => renderCardHtml(a)).join('')
+                                            : `<div style="text-align:center; color:#94a3b8; font-size:0.74rem; padding:1.75rem 0.5rem; border:1px dashed ${col.border}; border-radius:8px; background:rgba(255,255,255,0.4);">Nenhuma aprovação nesta etapa</div>`
+                                        }
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `}
             </div>
         `;
 
@@ -2011,16 +2113,428 @@
         }
     }
 
+    // ══════════════════════════════════════════════════════════════════════════
+    // SUBMÓDULO: APROVAÇÃO VALORES (Kanban 4 Colunas + Score CreditHub A/B + Ajuste do Gestor)
+    // ══════════════════════════════════════════════════════════════════════════
+    function normalizarColunaValores(col) {
+        const c = normStr(col);
+        if (c.includes('aguardando')) return 'Aguardando Comercial';
+        if (c === 'aprovado' || c === 'aprovada') return 'Aprovado';
+        if (c === 'reprovado' || c === 'reprovada' || c === 'recusado') return 'Reprovado';
+        return 'Solicitação';
+    }
+
+    function fmtMoedaVal(v) {
+        const n = Number(v) || 0;
+        return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function parseMoedaVal(v) {
+        if (typeof window.parseMoedaProposta === 'function') {
+            return Math.max(0, Number(window.parseMoedaProposta(v)) || 0);
+        }
+        const s = String(v ?? '0').replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+        return Math.max(0, parseFloat(s) || 0);
+    }
+
+    function condicaoExigeScoreABFront(cond) {
+        if (typeof window.condicaoPagamentoExigeScoreABProposta === 'function') {
+            return window.condicaoPagamentoExigeScoreABProposta(cond);
+        }
+        const c = String(cond || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+        if (!c) return false;
+        return ![
+            'PIX 100% ANTECIPADO',
+            'PIX 100% ADIANTADO',
+            'PIX 50% RESERVA + 50% ANTES DA ENTREGA',
+            'BOLETO ANTECIPADO',
+            'BOLETO ADIANTADO',
+            'REMESSA SEM COBRANCA',
+            '50% NA FORMALIZACAO DO PEDIDO / 50% NA COLETA DO MATERIAL'
+        ].includes(c);
+    }
+
+    async function carregarAprovacoesValoresServidor() {
+        try {
+            const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+            const r = await fetch('/api/comercial/aprovacoes-valores', {
+                headers: tk ? { 'Authorization': 'Bearer ' + tk } : {},
+                cache: 'no-store'
+            });
+            const data = await r.json().catch(() => ({}));
+            if (r.ok && data && Array.isArray(data.aprovacoes)) {
+                state.aprovacoesValores = data.aprovacoes;
+                // Sincroniza cache frontal CreditHub para aparecer imediatamente em Proposta / Propostas / Contratos
+                if (!window._credithubStatusCacheFront) window._credithubStatusCacheFront = {};
+                state.aprovacoesValores.forEach(av => {
+                    const sc = av && av.credithub_score;
+                    if (sc && sc.cached && sc.documento) {
+                        window._credithubStatusCacheFront[sc.documento] = sc;
+                    }
+                });
+            }
+        } catch (err) {
+            console.warn('[APROVACAO_VALORES] Erro ao carregar aprovações de valores:', err);
+        }
+    }
+
+    function filtrarAprovacoesValoresMemoria() {
+        const q = normStr(state.buscaTexto);
+        const qDigits = String(state.buscaTexto || '').replace(/\D/g, '');
+        const lista = Array.isArray(state.aprovacoesValores) ? state.aprovacoesValores : [];
+        if (!q && !qDigits) return lista;
+        return lista.filter(a => {
+            const alvo = normStr([
+                a.numero_aprovacao,
+                a.proposta_codigo,
+                a.cliente_nome,
+                a.cliente_cpf_cnpj,
+                a.contato_nome,
+                a.tipo_proposta,
+                a.condicao_atual,
+                a.condicao_solicitada,
+                a.condicao_aprovada,
+                a.ultimo_comentario,
+                a.resposta_gestor,
+                a.criado_por
+            ].join(' '));
+            const docLimpo = String(a.cliente_cpf_cnpj || '').replace(/\D/g, '');
+            return (q && alvo.includes(q)) || (qDigits.length >= 3 && docLimpo.includes(qDigits));
+        });
+    }
+
+    function renderBadgeScoreCreditHubHtml(av, tamanho = 'card') {
+        const sc = (av && av.credithub_score) || {};
+        const docDigits = String(av?.cliente_cpf_cnpj_digits || sc.documento || av?.cliente_cpf_cnpj || '').replace(/\D/g, '');
+        const avId = Number(av?.id || 0);
+        if (docDigits.length !== 11 && docDigits.length !== 14) {
+            return `<span style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; font-size:0.68rem; font-weight:700; padding:2px 7px; border-radius:6px;">Sem CPF/CNPJ</span>`;
+        }
+        if (sc && sc.cached && sc.notaScore) {
+            const nota = String(sc.notaScore).toUpperCase();
+            const cor = (window._credithubCoresPorNota && window._credithubCoresPorNota[nota]) || (nota === 'A' || nota === 'B' ? '#16a34a' : '#dc2626');
+            const pad = tamanho === 'modal' ? '5px 12px' : '2px 8px';
+            const fz = tamanho === 'modal' ? '0.78rem' : '0.68rem';
+            return `
+                <button type="button"
+                    onclick="event.stopPropagation(); window._comercialAprovacao.verRelatorioScoreNaAprovacaoValores('${esc(docDigits)}', ${avId}, this)"
+                    title="Score CreditHub Nota ${esc(nota)} — clique para abrir o relatório completo"
+                    style="background:${cor}; color:#ffffff; border:none; padding:${pad}; border-radius:6px; font-size:${fz}; font-weight:900; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
+                    <i class="ph ph-shield-check"></i> Score ${esc(nota)}
+                </button>
+            `;
+        }
+        const padCinza = tamanho === 'modal' ? '6px 13px' : '2px 8px';
+        const fzCinza = tamanho === 'modal' ? '0.78rem' : '0.68rem';
+        return `
+            <button type="button"
+                onclick="event.stopPropagation(); window._comercialAprovacao.consultarScoreNaAprovacaoValores('${esc(docDigits)}', ${avId}, this)"
+                title="Nenhuma consulta nos últimos 90 dias — clique para consultar o Score CreditHub agora (fica salvo em Proposta, Propostas e Contrato)"
+                style="background:#64748b; color:#ffffff; border:none; padding:${padCinza}; border-radius:6px; font-size:${fzCinza}; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
+                <i class="ph ph-shield-check"></i> Consultar Score
+            </button>
+        `;
+    }
+
+    function renderCardValoresHtml(a) {
+        const colNorm = normalizarColunaValores(a.coluna);
+        const numAprv = String(a.numero_aprovacao || a.id).padStart(2, '0');
+        const propId = Number(a.proposta_id || 0);
+        const propCod = String(a.proposta_codigo || propId).padStart(2, '0');
+        const ehPlural = String(a.origem_tela || '').toLowerCase() === 'propostas';
+        const lblBtnProp = ehPlural ? `Propos. ${propCod}` : `Prop. ${propCod}`;
+        const cliFmt = formatarClienteComIcone(a.cliente_nome, a.cliente_grupo || '');
+        const docFmt = (typeof window.formatarCpfCnpjPadrao === 'function' && a.cliente_cpf_cnpj)
+            ? window.formatarCpfCnpjPadrao(a.cliente_cpf_cnpj, '')
+            : String(a.cliente_cpf_cnpj || '');
+        const podeArrastar = ehUsuarioThaisRicci();
+        const podeExcluir = ehUsuarioThaisRicci();
+
+        let statusBadgesHtml = '';
+        const stInt = String(a.status_interno || '').toLowerCase();
+        const temAjuste = Number(a.aprovado_com_ajuste) === 1;
+
+        if (temAjuste) {
+            statusBadgesHtml += `
+                <span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                    ✏️ Aprovado com ajuste
+                </span>
+            `;
+        }
+        if (colNorm === 'Aguardando Comercial') {
+            if (temAjuste || stInt === 'aguardando_comercial_ajuste') {
+                statusBadgesHtml += `
+                    <span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; font-size:0.67rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:3px;">
+                        ⏳ Aguardando envio ao cliente
+                    </span>
+                `;
+            } else {
+                statusBadgesHtml += `
+                    <span style="background:#ffedd5; color:#9a3412; border:1px solid #fdba74; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ❓ Aguardando resposta Comercial
+                    </span>
+                `;
+            }
+        } else if (colNorm === 'Aprovado' && !temAjuste) {
+            statusBadgesHtml += `
+                <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                    ✅ Aprovado como solicitado
+                </span>
+            `;
+        } else if (colNorm === 'Reprovado') {
+            if (String(a.motivo_reprovacao_origem || '').toLowerCase() === 'cliente' || stInt === 'recusado_cliente') {
+                statusBadgesHtml += `
+                    <span style="background:#f1f5f9; color:#334155; border:1px solid #94a3b8; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        🚫 Recusado Cliente
+                    </span>
+                `;
+            } else {
+                statusBadgesHtml += `
+                    <span style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px;">
+                        ❌ Reprovado Gestor
+                    </span>
+                `;
+            }
+        }
+
+        // Resumo financeiro (Condição + Desconto)
+        let condHtml = '';
+        if (Number(a.solicita_condicao_pagamento) === 1 || a.condicao_aprovada) {
+            const condDest = a.condicao_aprovada || a.condicao_solicitada || '';
+            if (condDest) {
+                condHtml = `
+                    <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:6px; padding:4px 7px; font-size:0.7rem; color:#0c4a6e; line-height:1.3;">
+                        <strong>💳 Pagto:</strong> ${esc(a.condicao_atual || '—')} <i class="ph ph-arrow-right"></i> <strong style="color:#0369a1;">${esc(condDest)}</strong>
+                    </div>
+                `;
+            }
+        }
+
+        let descHtml = '';
+        if (Number(a.solicita_desconto) === 1) {
+            if (a.escopo_desconto === 'total') {
+                const subT = Number(a.subtotal_tabela_proposta || 0);
+                const valFinal = (colNorm === 'Aprovado' || temAjuste) && Number(a.valor_total_aprovado) > 0
+                    ? Number(a.valor_total_aprovado)
+                    : Number(a.valor_total_solicitado || subT);
+                const descRs = Math.max(0, subT - valFinal);
+                descHtml = `
+                    <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; padding:4px 7px; font-size:0.71rem; color:#14532d; line-height:1.3;">
+                        <strong>💰 Total:</strong> R$ ${fmtMoedaVal(subT)} <i class="ph ph-arrow-right"></i> <strong>R$ ${fmtMoedaVal(valFinal)}</strong>
+                        ${descRs > 0 ? `<span style="color:#15803d; font-weight:800;"> (-R$ ${fmtMoedaVal(descRs)})</span>` : ''}
+                    </div>
+                `;
+            } else {
+                let itensArr = [];
+                try { itensArr = typeof a.itens_solicitados_json === 'string' ? JSON.parse(a.itens_solicitados_json || '[]') : (a.itens_solicitados_json || []); } catch (_) {}
+                if (Array.isArray(itensArr) && itensArr.length > 0) {
+                    descHtml = `
+                        <div style="display:flex; flex-direction:column; gap:3px;">
+                            ${itensArr.slice(0, 3).map(it => {
+                                const vDest = (colNorm === 'Aprovado' || temAjuste) && it.valor_aprovado_unit !== undefined
+                                    ? Number(it.valor_aprovado_unit)
+                                    : Number(it.valor_solicitado_unit ?? it.valor_tabela_unit ?? 0);
+                                const nomeFmt = formatarNomeEquipamentoComIcone(it.nome, a.tipo_proposta) || it.nome;
+                                return `
+                                    <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:5px; padding:3px 6px; font-size:0.69rem; color:#14532d;">
+                                        <strong>${Number(it.quantidade || 1)} ${esc(nomeFmt)}:</strong> R$ ${fmtMoedaVal(it.valor_tabela_unit)} <i class="ph ph-arrow-right"></i> <strong>R$ ${fmtMoedaVal(vDest)}</strong>
+                                    </div>
+                                `;
+                            }).join('')}
+                            ${itensArr.length > 3 ? `<span style="font-size:0.67rem; color:#64748b; font-weight:700;">+${itensArr.length - 3} ${(itensArr.length - 3) === 1 ? 'item' : 'itens'}</span>` : ''}
+                        </div>
+                    `;
+                }
+            }
+        }
+
+        let slaHtml = '';
+        if (colNorm === 'Solicitação') {
+            const startMs = resolverSlaStartMs(a);
+            const sla = calcularDetalhesSlaPorStartMs(startMs);
+            slaHtml = `
+                <div class="caprv-sla-wrap" data-sla-start-ms="${startMs}" style="display:flex; flex-direction:column; gap:3px; margin-top:2px;">
+                    <div style="height:5px; width:100%; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+                        <div class="caprv-sla-fill" style="height:100%; width:${sla.consumedPct}%; background:${sla.barColor}; transition:width 0.4s;"></div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.67rem; font-weight:800;">
+                        <span style="color:#64748b;">SLA (15 min)</span>
+                        <span class="caprv-sla-label" style="color:${sla.barColor};">${esc(sla.label)}</span>
+                    </div>
+                </div>
+            `;
+        }
+
+        const msgPreview = (colNorm === 'Solicitação' ? a.ultimo_comentario : (a.resposta_gestor || a.ultimo_comentario)) || '';
+
+        return `
+            <div class="caprv-card" draggable="${podeArrastar ? 'true' : 'false'}"
+                ondragstart="window._comercialAprovacao.onDragStartValores(event, ${Number(a.id)})"
+                onclick="window._comercialAprovacao.abrirModalDetalhesAprovacaoValores(${Number(a.id)})"
+                style="background:#ffffff; border:1px solid #e2e8f0; border-left:4px solid #0f766e; border-radius:10px; padding:10px 11px; box-shadow:0 2px 6px rgba(15,23,42,0.05); cursor:pointer; display:flex; flex-direction:column; gap:6px; transition:transform 0.12s, box-shadow 0.12s;"
+                onmouseover="this.style.transform='translateY(-1px)'; this.style.boxShadow='0 6px 14px rgba(15,23,42,0.09)';"
+                onmouseout="this.style.transform=''; this.style.boxShadow='0 2px 6px rgba(15,23,42,0.05)';">
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; flex-wrap:nowrap;">
+                    <div style="display:inline-flex; align-items:center; gap:4px; flex-wrap:nowrap; min-width:0; overflow:hidden;">
+                        <span style="background:#0f766e; color:#ffffff; font-weight:800; font-size:0.63rem; padding:2px 6px; border-radius:5px; display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                            <i class="ph ph-currency-circle-dollar"></i> Aprov. Val. ${esc(numAprv)}
+                        </span>
+                        ${propId ? `
+                            <button type="button"
+                                onclick="event.stopPropagation(); if(typeof window.abrirPropostaDiretoId === 'function') window.abrirPropostaDiretoId(${propId});"
+                                title="Abrir Proposta Nº ${esc(propCod)}"
+                                style="background:#2563eb; color:#ffffff; border:1px solid #1d4ed8; padding:2px 6px; border-radius:5px; font-size:0.63rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">
+                                <i class="ph ph-file-text"></i> ${esc(lblBtnProp)}
+                            </button>
+                        ` : ''}
+                    </div>
+                    ${podeExcluir ? `
+                        <button type="button"
+                            onclick="event.stopPropagation(); window._comercialAprovacao.excluirAprovacaoValores(${Number(a.id)});"
+                            title="Excluir Aprovação Valores Nº ${esc(numAprv)}"
+                            style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; width:21px; height:21px; border-radius:5px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+                            <i class="ph ph-trash" style="font-size:0.78rem;"></i>
+                        </button>
+                    ` : ''}
+                </div>
+
+                ${statusBadgesHtml ? `<div style="display:flex; flex-wrap:wrap; gap:4px;">${statusBadgesHtml}</div>` : ''}
+
+                <div style="font-size:0.82rem; font-weight:800; color:#0f172a; line-height:1.28;">
+                    ${esc(cliFmt)}
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+                    <span style="font-size:0.7rem; color:#64748b; font-weight:700;">${docFmt ? esc(docFmt) : 'CPF/CNPJ não informado'}</span>
+                    ${renderBadgeScoreCreditHubHtml(a, 'card')}
+                </div>
+
+                ${a.tipo_proposta ? `
+                    <div style="font-size:0.69rem; font-weight:800; color:#475569;">
+                        Tipo: <span style="color:#0f172a;">${esc(a.tipo_proposta)}</span>
+                    </div>
+                ` : ''}
+
+                ${condHtml}
+                ${descHtml}
+
+                ${msgPreview ? `
+                    <div style="font-size:0.7rem; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:4px 7px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; line-height:1.3;">
+                        💬 ${esc(msgPreview)}
+                    </div>
+                ` : ''}
+
+                ${slaHtml}
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:6px; border-top:1px dashed #e2e8f0; margin-top:2px;">
+                    ${renderAtendenteAvatarHtml(a, 22, 0.71)}
+                    <span style="font-size:0.65rem; color:#94a3b8; white-space:nowrap;">${esc(fmtDataHoraBr(a.atualizado_em || a.criado_em))}</span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderComentariosComAnexosValoresHtml(comentariosArr) {
+        if (!Array.isArray(comentariosArr) || !comentariosArr.length) {
+            return `<div style="text-align:center; color:#94a3b8; font-size:0.77rem; padding:14px; font-style:italic;">Nenhum comentário registrado nesta proposta ainda.</div>`;
+        }
+        return comentariosArr.map(c => {
+            const nome = String(c.autor_nome || c.usuario_username || 'Colaborador').trim();
+            const iniciais = obterIniciaisNome(nome);
+            const fotoUrl = String(c.autor_foto_url || (c.colaborador_id ? `/api/colaboradores/foto/${c.colaborador_id}` : '')).trim();
+            const depto = String(c.autor_departamento || '').trim();
+            let anexos = [];
+            try { anexos = typeof c.anexos_json === 'string' ? JSON.parse(c.anexos_json || '[]') : (c.anexos_json || []); } catch (_) {}
+
+            const anexosHtml = (Array.isArray(anexos) && anexos.length > 0) ? `
+                <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; padding-left:31px;">
+                    ${anexos.map(an => {
+                        const urlAn = an.id ? `/api/propostas/anexos-contrato/${an.id}/arquivo` : (an.url || '');
+                        const nomeArq = (typeof window.normalizarNomeArquivoExibicao === 'function')
+                            ? window.normalizarNomeArquivoExibicao(an.nome_arquivo || an.titulo || 'anexo')
+                            : String(an.nome_arquivo || an.titulo || 'anexo');
+                        const thumb = (typeof window.montarHtmlMiniaturaDocumento === 'function' && urlAn)
+                            ? window.montarHtmlMiniaturaDocumento({
+                                url: urlAn,
+                                nomeArquivo: nomeArq,
+                                mimeType: an.mime_type || '',
+                                largura: 64,
+                                altura: 64
+                            })
+                            : `<i class="ph ph-file" style="font-size:1.3rem; color:#6d28d9;"></i>`;
+                        return `
+                            <a href="${esc(urlAn)}" target="_blank" rel="noopener"
+                                style="display:inline-flex; align-items:center; gap:7px; background:#ffffff; border:1px solid #ddd6fe; border-radius:8px; padding:4px 8px; text-decoration:none; color:#1e293b; font-size:0.73rem; font-weight:700; max-width:240px;">
+                                <span style="flex-shrink:0;">${thumb}</span>
+                                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(nomeArq)}</span>
+                            </a>
+                        `;
+                    }).join('')}
+                </div>
+            ` : '';
+
+            return `
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 10px; display:flex; flex-direction:column; gap:4px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                        <div style="display:inline-flex; align-items:center; gap:7px;">
+                            <div style="width:24px; height:24px; border-radius:999px; background:#ede9fe; border:1px solid #c4b5fd; color:#5b21b6; font-size:0.62rem; font-weight:800; display:inline-flex; align-items:center; justify-content:center; overflow:hidden; position:relative;">
+                                <span>${esc(iniciais)}</span>
+                                ${fotoUrl ? `<img src="${esc(fotoUrl)}" alt="${esc(nome)}" onerror="this.style.display='none';" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover;">` : ''}
+                            </div>
+                            <span style="font-size:0.78rem; font-weight:800; color:#0f172a;">${esc(nome)}</span>
+                            ${depto ? `<span style="background:#eef2ff; color:#4338ca; border:1px solid #c7d2fe; font-size:0.65rem; font-weight:800; padding:1px 7px; border-radius:999px;">${esc(depto)}</span>` : ''}
+                        </div>
+                        <span style="font-size:0.68rem; color:#64748b; font-weight:600;">${esc(fmtDataHoraBr(c.criado_em))}</span>
+                    </div>
+                    <div style="font-size:0.79rem; color:#1e293b; white-space:pre-wrap; line-height:1.4; padding-left:31px;">${esc(c.comentario || '')}</div>
+                    ${anexosHtml}
+                </div>
+            `;
+        }).join('');
+    }
+
     window._comercialAprovacao = {
         async init() {
+            garantirAbaPrincipalPermitida();
             renderKanbanBoard();
-            await carregarAprovacoesServidor();
+            await Promise.all([
+                carregarAprovacoesServidor(),
+                carregarAprovacoesValoresServidor()
+            ]);
+            garantirAbaPrincipalPermitida();
             renderKanbanBoard();
+            if (window._comercialAprovacaoValoresIdAbrir) {
+                const idAbrir = Number(window._comercialAprovacaoValoresIdAbrir);
+                window._comercialAprovacaoValoresIdAbrir = 0;
+                if (idAbrir > 0) {
+                    setTimeout(() => this.abrirModalDetalhesAprovacaoValores(idAbrir), 100);
+                }
+            }
         },
 
         async recarregar() {
-            await carregarAprovacoesServidor();
+            await Promise.all([
+                carregarAprovacoesServidor(),
+                carregarAprovacoesValoresServidor()
+            ]);
             renderKanbanBoard();
+        },
+
+        async trocarAbaPrincipal(novaAba, idAbrirValores = 0) {
+            const p = obterPermissoesAbasAprovacao();
+            if (novaAba === 'valores' && !p.valores) return;
+            if (novaAba === 'logistica' && !p.logistica) return;
+            state.abaPrincipal = novaAba === 'valores' ? 'valores' : 'logistica';
+            if (state.abaPrincipal === 'valores') {
+                await carregarAprovacoesValoresServidor();
+            } else {
+                await carregarAprovacoesServidor();
+            }
+            renderKanbanBoard();
+            if (idAbrirValores && state.abaPrincipal === 'valores') {
+                await this.abrirModalDetalhesAprovacaoValores(Number(idAbrirValores));
+            }
         },
 
         onInputBusca(val) {
@@ -3553,6 +4067,664 @@
             const selecionadaOuCriada = await this.abrirModalSelecaoAprovacoesDoClienteNaProposta(idNum);
             if (!selecionadaOuCriada) return false;
             return validarColunaAprovada(selecionadaOuCriada);
+        },
+
+        onDragStartValores(event, id) {
+            if (!ehUsuarioThaisRicci()) {
+                event.preventDefault();
+                state.draggingValoresId = null;
+                return;
+            }
+            state.draggingValoresId = Number(id);
+            if (event.dataTransfer) {
+                event.dataTransfer.setData('text/plain', String(id));
+            }
+        },
+
+        async onDropColunaValores(event, novaColuna) {
+            event.preventDefault();
+            const id = Number(state.draggingValoresId || (event.dataTransfer && event.dataTransfer.getData('text/plain')));
+            state.draggingValoresId = null;
+            if (!id || !ehUsuarioThaisRicci()) return;
+            try {
+                const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+                const r = await fetch(`/api/comercial/aprovacoes-valores/${id}/coluna`, {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(tk ? { 'Authorization': 'Bearer ' + tk } : {})
+                    },
+                    body: JSON.stringify({ coluna: novaColuna })
+                });
+                const res = await r.json().catch(() => ({}));
+                if (r.ok && res.success) {
+                    await carregarAprovacoesValoresServidor();
+                    renderKanbanBoard();
+                    if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
+                } else {
+                    Swal.fire('Aviso', res.error || 'Não foi possível mover o cartão.', 'warning');
+                }
+            } catch (err) {
+                Swal.fire('Erro', err.message || 'Erro ao mover cartão.', 'error');
+            }
+        },
+
+        async excluirAprovacaoValores(id) {
+            if (!ehUsuarioThaisRicci()) return;
+            const ok = await Swal.fire({
+                icon: 'warning',
+                title: 'Excluir Aprovação de Valores?',
+                text: 'Esta ação removerá o cartão desta aprovação.',
+                showCancelButton: true,
+                confirmButtonColor: '#dc2626',
+                confirmButtonText: 'Sim, excluir',
+                cancelButtonText: 'Cancelar'
+            });
+            if (!ok || !ok.isConfirmed) return;
+            const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+            const r = await fetch(`/api/comercial/aprovacoes-valores/${id}`, {
+                method: 'DELETE',
+                headers: tk ? { 'Authorization': 'Bearer ' + tk } : {}
+            });
+            const res = await r.json().catch(() => ({}));
+            if (r.ok && res.success) {
+                await carregarAprovacoesValoresServidor();
+                renderKanbanBoard();
+                if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
+            } else {
+                Swal.fire('Erro', res.error || 'Falha ao excluir.', 'error');
+            }
+        },
+
+        async consultarScoreNaAprovacaoValores(docDigits, aprovId, btnEl, reabrirModal = false, forcarNova = false) {
+            const doc = String(docDigits || '').replace(/\D/g, '');
+            if (doc.length !== 11 && doc.length !== 14) {
+                Swal.fire('CPF/CNPJ Inválido', 'Este cliente não possui CPF ou CNPJ válido cadastrado para consulta de Score.', 'warning');
+                return;
+            }
+            const executar = async () => {
+                const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+                const r = await fetch('/api/credithub/consultar', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(tk ? { 'Authorization': 'Bearer ' + tk } : {})
+                    },
+                    body: JSON.stringify({ documento: doc, forcarNova: Boolean(forcarNova) })
+                });
+                const resp = await r.json().catch(() => ({}));
+                if (!r.ok || !resp.ok) {
+                    throw new Error(resp.error || 'Falha ao consultar Score na CreditHub.');
+                }
+                if (!window._credithubStatusCacheFront) window._credithubStatusCacheFront = {};
+                window._credithubStatusCacheFront[doc] = {
+                    cached: true,
+                    documento: doc,
+                    consultadoEm: resp.consultadoEm,
+                    expiraEm: resp.expiraEm,
+                    diasRestantes: resp.diasRestantes,
+                    notaScore: resp.notaScore,
+                    pontosScore: resp.pontosScore
+                };
+                if (typeof window.atualizarEstadoBotaoCreditHubContrato === 'function') {
+                    window.atualizarEstadoBotaoCreditHubContrato();
+                }
+                await carregarAprovacoesValoresServidor();
+                if (document.getElementById('view-comercial-aprovacao')?.offsetParent !== null) {
+                    renderKanbanBoard();
+                }
+                if (reabrirModal && aprovId) {
+                    await this.abrirModalDetalhesAprovacaoValores(aprovId);
+                }
+                if (typeof window.abrirModalRelatorioCreditHub === 'function') {
+                    window.abrirModalRelatorioCreditHub(resp);
+                }
+            };
+            try {
+                if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+                    await window.executarComLoadingBotao(btnEl, 'Consultando...', executar);
+                } else {
+                    await executar();
+                }
+            } catch (err) {
+                Swal.fire('Erro na Consulta CreditHub', err.message || 'Falha ao consultar Score.', 'error');
+            }
+        },
+
+        async verRelatorioScoreNaAprovacaoValores(docDigits, aprovId, btnEl) {
+            await this.consultarScoreNaAprovacaoValores(docDigits, aprovId, btnEl, false, false);
+        },
+
+        async abrirHistoricoValores(aprovacaoValoresId) {
+            const aprv = (state.aprovacoesValores || []).find(x => Number(x.id) === Number(aprovacaoValoresId));
+            if (!aprv) return;
+            const numFmt = String(aprv.numero_aprovacao || aprv.id).padStart(2, '0');
+            let hist = [];
+            try {
+                hist = typeof aprv.historico_json === 'string'
+                    ? JSON.parse(aprv.historico_json || '[]')
+                    : (Array.isArray(aprv.historico_json) ? aprv.historico_json : []);
+            } catch (_) { hist = []; }
+
+            const linhasHtml = [...hist].reverse().map(h => `
+                <tr style="border-bottom:1px solid #e2e8f0;">
+                    <td style="padding:8px 10px; white-space:nowrap; font-weight:700; color:#334155;">${esc(fmtDataHoraBr(h.data_hora))}</td>
+                    <td style="padding:8px 10px; font-weight:700; color:#0f172a;">${esc(h.usuario || '—')}</td>
+                    <td style="padding:8px 10px; white-space:nowrap;">
+                        <span style="background:#f1f5f9; color:#475569; padding:2px 7px; border-radius:5px; font-size:0.72rem; font-weight:700;">${esc(h.de_coluna || '—')}</span>
+                        <i class="ph ph-arrow-right" style="margin:0 4px; color:#94a3b8; font-size:0.75rem;"></i>
+                        <span style="background:#f0fdf4; color:#0f766e; border:1px solid #99f6e4; padding:2px 7px; border-radius:5px; font-size:0.72rem; font-weight:800;">${esc(h.para_coluna || '—')}</span>
+                    </td>
+                    <td style="padding:8px 10px; color:#475569; font-size:0.76rem;">
+                        <strong>${esc(h.acao || 'Movimentação')}:</strong> ${esc(h.detalhe || '')}
+                    </td>
+                </tr>
+            `).join('');
+
+            await Swal.fire({
+                title: `Histórico — Aprovação Valores Nº ${numFmt}`,
+                width: '900px',
+                html: `
+                    <div style="text-align:left; font-family:'Inter',sans-serif;">
+                        <div style="max-height:420px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; background:#ffffff;">
+                            <table style="width:100%; border-collapse:collapse; font-size:0.79rem; text-align:left;">
+                                <thead>
+                                    <tr style="background:#f8fafc; border-bottom:2px solid #cbd5e1; color:#475569; font-size:0.7rem; text-transform:uppercase; position:sticky; top:0;">
+                                        <th style="padding:8px 10px; width:135px;">Data / Hora</th>
+                                        <th style="padding:8px 10px; width:185px;">Usuário</th>
+                                        <th style="padding:8px 10px; width:245px;">Movimentação</th>
+                                        <th style="padding:8px 10px;">Detalhe</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${linhasHtml}</tbody>
+                            </table>
+                        </div>
+                    </div>
+                `,
+                confirmButtonText: 'Fechar Histórico',
+                confirmButtonColor: '#64748b'
+            });
+        },
+
+        async abrirModalDetalhesAprovacaoValores(aprovacaoValoresId, propostaIdFallback = null) {
+            await carregarAprovacoesValoresServidor();
+            let idAlvo = Number(aprovacaoValoresId || 0);
+            if (!idAlvo && propostaIdFallback) {
+                const achado = (state.aprovacoesValores || []).find(x => Number(x.proposta_id) === Number(propostaIdFallback));
+                if (achado) idAlvo = Number(achado.id);
+            }
+            if (!idAlvo) {
+                Swal.fire('Não encontrada', 'Nenhuma solicitação de Aprovação Valores encontrada para esta proposta.', 'info');
+                return;
+            }
+
+            const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+            const r = await fetch(`/api/comercial/aprovacoes-valores/${idAlvo}`, {
+                headers: tk ? { 'Authorization': 'Bearer ' + tk } : {},
+                cache: 'no-store'
+            });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok || !data.aprovacao) {
+                Swal.fire('Erro', data.error || 'Não foi possível carregar os detalhes da aprovação.', 'error');
+                return;
+            }
+
+            const aprv = data.aprovacao;
+            const comentarios = Array.isArray(data.comentarios) ? data.comentarios : [];
+            const idxMem = state.aprovacoesValores.findIndex(x => Number(x.id) === Number(aprv.id));
+            if (idxMem >= 0) state.aprovacoesValores[idxMem] = aprv;
+
+            const colNorm = normalizarColunaValores(aprv.coluna);
+            const metaCol = COLUNAS_KANBAN_VALORES.find(c => c.key === colNorm) || COLUNAS_KANBAN_VALORES[0];
+            const numAprv = String(aprv.numero_aprovacao || aprv.id).padStart(2, '0');
+            const propId = Number(aprv.proposta_id || 0);
+            const propCod = String(aprv.proposta_codigo || propId).padStart(2, '0');
+            const ehPlural = String(aprv.origem_tela || '').toLowerCase() === 'propostas';
+            const lblProp = ehPlural ? `Propostas Nº ${propCod}` : `Proposta Nº ${propCod}`;
+            const cliFmt = formatarClienteComIcone(aprv.cliente_nome, aprv.cliente_grupo || '');
+            const docFmt = (typeof window.formatarCpfCnpjPadrao === 'function' && aprv.cliente_cpf_cnpj)
+                ? window.formatarCpfCnpjPadrao(aprv.cliente_cpf_cnpj, '—')
+                : (aprv.cliente_cpf_cnpj || '—');
+            const docDigits = String(aprv.cliente_cpf_cnpj_digits || aprv.cliente_cpf_cnpj || '').replace(/\D/g, '');
+            const sc = aprv.credithub_score || { cached: false };
+            const notaScore = sc.cached && sc.notaScore ? String(sc.notaScore).toUpperCase() : '';
+            const scoreEhAB = notaScore === 'A' || notaScore === 'B';
+
+            const permsAbas = obterPermissoesAbasAprovacao();
+            const ehGestorAprovador = Boolean(
+                ehUsuarioThaisRicci() ||
+                (typeof window.usuarioEhGestorComercialAtivo === 'function' && window.usuarioEhGestorComercialAtivo()) ||
+                permsAbas.valores
+            );
+
+            let itensSolic = [];
+            try { itensSolic = typeof aprv.itens_solicitados_json === 'string' ? JSON.parse(aprv.itens_solicitados_json || '[]') : (aprv.itens_solicitados_json || []); } catch (_) {}
+            if (!Array.isArray(itensSolic)) itensSolic = [];
+
+            const opcoesCondLista = (typeof PROP_COND_PAG !== 'undefined' && Array.isArray(PROP_COND_PAG))
+                ? PROP_COND_PAG
+                : [
+                    'BOLETO ANTECIPADO', 'BOLETO - DDL 7 DIAS', 'BOLETO - DDL 10 DIAS', 'BOLETO - DDL 15 DIAS',
+                    'BOLETO - DDL 21 DIAS', 'BOLETO - DDL 28 DIAS', 'BOLETO - DDL 30 DIAS', 'BOLETO - DDL 45 DIAS',
+                    'BOLETO - DDL 60 DIAS', 'PIX FATURADO', 'PIX 100% ANTECIPADO', 'PIX 50% RESERVA + 50% ANTES DA ENTREGA'
+                ];
+
+            const condSolicOriginal = String(aprv.condicao_solicitada || aprv.condicao_aprovada || '').trim();
+            const exigeScoreNaSolicitada = Boolean(Number(aprv.solicita_condicao_pagamento) === 1 && condSolicOriginal && condicaoExigeScoreABFront(condSolicOriginal));
+            const bloqAprovarDiretoPorScore = exigeScoreNaSolicitada && (!sc.cached || !scoreEhAB);
+
+            let bannerScoreRegraHtml = '';
+            if (Number(aprv.solicita_condicao_pagamento) === 1 && condSolicOriginal) {
+                if (!exigeScoreNaSolicitada) {
+                    bannerScoreRegraHtml = `
+                        <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:8px 12px; font-size:0.79rem; color:#14532d;">
+                            <i class="ph ph-check-circle"></i> A condição solicitada (<strong>${esc(condSolicOriginal)}</strong>) é antecipada e pode ser aprovada pelo Gestor.
+                        </div>
+                    `;
+                } else if (!sc.cached) {
+                    bannerScoreRegraHtml = `
+                        <div style="background:#fff7ed; border:1.5px solid #fb923c; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#9a3412; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                            <span><strong>🛡️ Busca de Score Obrigatória:</strong> Para aprovar a condição faturada <strong>${esc(condSolicOriginal)}</strong>, clique em <strong>Consultar Score</strong> ao lado e verifique se a nota é <strong>A ou B</strong>.</span>
+                        </div>
+                    `;
+                } else if (scoreEhAB) {
+                    bannerScoreRegraHtml = `
+                        <div style="background:#f0fdf4; border:1.5px solid #4ade80; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#14532d;">
+                            <strong>✅ Score CreditHub Nota ${esc(notaScore)}:</strong> Cliente elegível para aprovação de faturamento (<strong>${esc(condSolicOriginal)}</strong>).
+                        </div>
+                    `;
+                } else {
+                    bannerScoreRegraHtml = `
+                        <div style="background:#fef2f2; border:1.5px solid #ef4444; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#991b1b;">
+                            <strong>🚫 Score CreditHub Nota ${esc(notaScore)} (exigido A ou B):</strong> Não é permitido aprovar condição faturada (<strong>${esc(condSolicOriginal)}</strong>). Se houver desconto solicitado junto, você pode usar <strong>Aprovar com Ajuste</strong> mantendo <strong>PIX 100% ANTECIPADO</strong> ou <strong>BOLETO ANTECIPADO</strong>.
+                        </div>
+                    `;
+                }
+            }
+
+            const subtotalTab = Number(aprv.subtotal_tabela_proposta || aprv.prop_valor_total || 0);
+            const condAjusteIni = aprv.condicao_aprovada || aprv.condicao_solicitada || aprv.condicao_atual || 'PIX 100% ANTECIPADO';
+            const descTipoIni = aprv.desconto_total_tipo || 'valor';
+            const descRsIni = Number(aprv.desconto_total_aprovado_rs || aprv.desconto_total_solicitado_rs || 0);
+            const descPctIni = Number(aprv.desconto_total_aprovado_pct || aprv.desconto_total_solicitado_pct || 0);
+
+            window._caprvValTogglePainelAjuste = () => {
+                const box = document.getElementById('caprv-val-painel-ajuste');
+                if (box) box.style.display = box.style.display === 'none' ? 'flex' : 'none';
+            };
+
+            window._caprvValRecalcAjusteTotal = () => {
+                const selTipo = document.getElementById('caprv-val-aj-desc-tipo');
+                const inpVal = document.getElementById('caprv-val-aj-desc-val');
+                const lblNovo = document.getElementById('caprv-val-aj-novo-total');
+                if (!inpVal || !lblNovo) return;
+                const tp = selTipo ? selTipo.value : 'valor';
+                if (tp === 'valor' && typeof window.aplicarMascaraCentavosInput === 'function') {
+                    window.aplicarMascaraCentavosInput(inpVal);
+                }
+                let rs = 0;
+                if (tp === 'pct') {
+                    const pct = Math.min(100, Math.max(0, parseFloat(String(inpVal.value || '0').replace(',', '.')) || 0));
+                    rs = (subtotalTab * pct) / 100;
+                } else {
+                    rs = Math.min(subtotalTab, parseMoedaVal(inpVal.value));
+                }
+                lblNovo.textContent = 'R$ ' + fmtMoedaVal(Math.max(0, subtotalTab - rs));
+            };
+
+            window._caprvValExecutarResposta = async (acaoTipo, btnEl) => {
+                const obs = String(document.getElementById('caprv-val-obs-gestor')?.value || '').trim();
+                const payload = { acao: acaoTipo, observacao: obs };
+
+                if (acaoTipo === 'perguntar' && !obs) {
+                    Swal.fire('Digite a Pergunta', 'Escreva no campo de observação/resposta abaixo qual informação o atendente precisa esclarecer.', 'warning');
+                    document.getElementById('caprv-val-obs-gestor')?.focus();
+                    return;
+                }
+                if (acaoTipo === 'reprovar' && !obs) {
+                    Swal.fire('Motivo Obrigatório', 'Informe o motivo da reprovação no campo abaixo para orientar o atendente.', 'warning');
+                    document.getElementById('caprv-val-obs-gestor')?.focus();
+                    return;
+                }
+
+                if (acaoTipo === 'aprovar_com_ajuste') {
+                    const boxAj = document.getElementById('caprv-val-painel-ajuste');
+                    if (boxAj && boxAj.style.display === 'none') {
+                        boxAj.style.display = 'flex';
+                        return;
+                    }
+                    const condAj = String(document.getElementById('caprv-val-aj-cond')?.value || '').trim();
+                    if (condAj) {
+                        if (condicaoExigeScoreABFront(condAj)) {
+                            if (!sc.cached) {
+                                Swal.fire('Consulte o Score Primeiro', `Para aprovar a condição faturada "${condAj}", clique primeiro em Consultar Score acima.`, 'warning');
+                                return;
+                            }
+                            if (!scoreEhAB) {
+                                Swal.fire('Score Insuficiente', `Score Nota ${notaScore}: não é permitido aprovar condição faturada ("${condAj}"). Selecione PIX Antecipado ou Boleto Antecipado no ajuste.`, 'error');
+                                return;
+                            }
+                        }
+                        payload.condicao_aprovada = condAj;
+                    }
+                    if (Number(aprv.solicita_desconto) === 1) {
+                        payload.escopo_desconto = aprv.escopo_desconto;
+                        if (aprv.escopo_desconto === 'itens') {
+                            payload.itens_aprovados = itensSolic.map((it, idx) => {
+                                const inpIt = document.getElementById(`caprv-val-aj-item-${idx}`);
+                                const vAprv = inpIt ? parseMoedaVal(inpIt.value) : Number(it.valor_solicitado_unit ?? it.valor_tabela_unit ?? 0);
+                                return {
+                                    ...it,
+                                    valor_aprovado_unit: vAprv,
+                                    subtotal_aprovado: Number((vAprv * Number(it.quantidade || 1) * Number(it.diarias || 1)).toFixed(2))
+                                };
+                            });
+                        } else {
+                            const tp = document.getElementById('caprv-val-aj-desc-tipo')?.value || 'valor';
+                            const rawV = document.getElementById('caprv-val-aj-desc-val')?.value || '0';
+                            payload.desconto_total_tipo = tp;
+                            if (tp === 'pct') {
+                                const pct = Math.min(100, Math.max(0, parseFloat(String(rawV).replace(',', '.')) || 0));
+                                payload.desconto_total_aprovado_pct = pct;
+                                payload.desconto_total_aprovado_rs = Number(((subtotalTab * pct) / 100).toFixed(2));
+                            } else {
+                                const rs = Math.min(subtotalTab, parseMoedaVal(rawV));
+                                payload.desconto_total_aprovado_rs = rs;
+                                payload.desconto_total_aprovado_pct = subtotalTab > 0 ? Number(((rs / subtotalTab) * 100).toFixed(2)) : 0;
+                            }
+                        }
+                    }
+                }
+
+                const enviarReq = async () => {
+                    const resp = await fetch(`/api/comercial/aprovacoes-valores/${aprv.id}/responder`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(tk ? { 'Authorization': 'Bearer ' + tk } : {})
+                        },
+                        body: JSON.stringify(payload)
+                    });
+                    const resJson = await resp.json().catch(() => ({}));
+                    if (!resp.ok || !resJson.success) {
+                        throw new Error(resJson.error || 'Falha ao processar resposta.');
+                    }
+                    fecharOverlayModalAprovacao();
+                    await carregarAprovacoesValoresServidor();
+                    if (document.getElementById('view-comercial-aprovacao')?.offsetParent !== null) {
+                        renderKanbanBoard();
+                    }
+                    if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
+                        window.atualizarBarraPendenciasUnificada(true);
+                    }
+                    if (typeof mostrarToastSucesso === 'function') {
+                        const msgOk = acaoTipo === 'aprovar'
+                            ? `Aprovação Valores Nº ${numAprv} aprovada e já aplicada na proposta!`
+                            : (acaoTipo === 'aprovar_com_ajuste'
+                                ? `Aprovado com ajuste! Valores aplicados na proposta e card movido para Aguardando Comercial.`
+                                : (acaoTipo === 'perguntar' ? 'Pergunta enviada ao Comercial!' : 'Solicitação reprovada.'));
+                        mostrarToastSucesso(msgOk);
+                    }
+                };
+
+                try {
+                    if (btnEl && typeof window.executarComLoadingBotao === 'function') {
+                        await window.executarComLoadingBotao(btnEl, 'Salvando...', enviarReq);
+                    } else {
+                        await enviarReq();
+                    }
+                } catch (err) {
+                    Swal.fire('Atenção', err.message || 'Erro ao responder solicitação.', 'warning');
+                }
+            };
+
+            abrirOverlayModalAprovacao(`
+                <div style="padding:1.25rem 1.5rem; display:flex; flex-direction:column; gap:12px; max-height:90vh; overflow-y:auto;">
+                    <!-- Cabeçalho -->
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px solid #e2e8f0; padding-bottom:10px; flex-wrap:wrap;">
+                        <div style="display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
+                            <div style="width:36px; height:36px; border-radius:9px; background:#f0fdf4; border:1px solid #bbf7d0; color:#0f766e; display:flex; align-items:center; justify-content:center;">
+                                <i class="ph ph-currency-circle-dollar" style="font-size:1.35rem;"></i>
+                            </div>
+                            <h3 style="margin:0; font-size:1.12rem; font-weight:800; color:#0f172a;">Aprovação Valores Nº ${esc(numAprv)}</h3>
+                            <span style="background:${metaCol.bg}; color:${metaCol.cor}; border:1px solid ${metaCol.border}; padding:3px 10px; border-radius:999px; font-size:0.73rem; font-weight:800; display:inline-flex; align-items:center; gap:4px;">
+                                <i class="ph ${metaCol.icon}"></i> ${esc(metaCol.titulo)}
+                            </span>
+                            ${Number(aprv.aprovado_com_ajuste) === 1 ? `
+                                <span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:800;">
+                                    ✏️ Aprovado com ajuste
+                                </span>
+                            ` : ''}
+                            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:999px; padding:3px 10px 3px 5px; display:inline-flex; align-items:center; gap:6px;">
+                                ${renderAtendenteAvatarHtml(aprv, 24, 0.74)}
+                                <span style="font-size:0.68rem; color:#64748b;">• ${esc(fmtDataHoraBr(aprv.criado_em))}</span>
+                            </div>
+                        </div>
+
+                        <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                            <button type="button" onclick="window._comercialAprovacao.abrirHistoricoValores(${Number(aprv.id)})"
+                                style="background:#7048e8; color:#ffffff; border:none; padding:6px 12px; border-radius:6px; font-size:0.76rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                                <i class="ph ph-clock-counter-clockwise"></i> Histórico
+                            </button>
+                            ${propId ? `
+                                <button type="button" onclick="document.getElementById('caprv-modal-overlay')?.remove(); if(typeof window.abrirPropostaDiretoId==='function') window.abrirPropostaDiretoId(${propId});"
+                                    style="background:#2563eb; color:#ffffff; border:none; padding:6px 12px; border-radius:6px; font-size:0.76rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                                    <i class="ph ph-file-text"></i> Abrir ${esc(lblProp)}
+                                </button>
+                            ` : ''}
+                            <button type="button" onclick="document.getElementById('caprv-modal-overlay')?.remove()"
+                                style="background:#fee2e2; color:#dc2626; border:1px solid #fecaca; width:30px; height:30px; border-radius:7px; font-size:0.95rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;">
+                                <i class="ph ph-x"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Dados do Cliente + Score CreditHub integrado -->
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 14px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                        <div style="display:flex; flex-direction:column; gap:3px;">
+                            <div style="font-size:0.92rem; font-weight:800; color:#0f172a;">${esc(cliFmt)}</div>
+                            <div style="font-size:0.76rem; color:#475569; display:flex; gap:12px; flex-wrap:wrap;">
+                                <span><strong>CPF/CNPJ:</strong> ${esc(docFmt)}</span>
+                                ${aprv.contato_nome ? `<span><strong>Contato:</strong> ${esc(aprv.contato_nome)}</span>` : ''}
+                                ${aprv.tipo_proposta ? `<span><strong>Tipo:</strong> ${esc(aprv.tipo_proposta)}</span>` : ''}
+                                ${aprv.prop_fase_negociacao ? `<span><strong>Situação Proposta:</strong> ${esc(aprv.prop_fase_negociacao)}</span>` : ''}
+                            </div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            ${renderBadgeScoreCreditHubHtml(aprv, 'modal')}
+                            ${(docDigits.length === 11 || docDigits.length === 14) ? `
+                                <button type="button"
+                                    onclick="window._comercialAprovacao.consultarScoreNaAprovacaoValores('${esc(docDigits)}', ${Number(aprv.id)}, this, true, ${sc.cached ? 'true' : 'false'})"
+                                    title="${sc.cached ? 'Forçar nova consulta atualizada na CreditHub' : 'Consultar Score na CreditHub'}"
+                                    style="background:#ffffff; color:#0284c7; border:1px solid #7dd3fc; padding:5px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
+                                    <i class="ph ph-arrows-clockwise"></i> ${sc.cached ? 'Atualizar Score' : 'Consultar Agora'}
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+
+                    ${bannerScoreRegraHtml}
+
+                    <!-- Quadro Comparativo De -> Para da Solicitação -->
+                    <div style="border:1px solid #cbd5e1; border-radius:10px; padding:11px 14px; background:#ffffff; display:flex; flex-direction:column; gap:10px;">
+                        <div style="font-size:0.78rem; font-weight:800; color:#0f172a; text-transform:uppercase; letter-spacing:0.03em;">
+                            Resumo da Solicitação do Comercial
+                        </div>
+
+                        ${Number(aprv.solicita_condicao_pagamento) === 1 ? `
+                            <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:9px 12px; font-size:0.82rem; color:#0c4a6e; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                                <div>
+                                    <strong>💳 Condição de Pagamento:</strong>
+                                    <span style="color:#475569;">${esc(aprv.condicao_atual || '—')}</span>
+                                    <i class="ph ph-arrow-right" style="margin:0 6px; color:#0284c7;"></i>
+                                    <strong style="color:#0369a1;">${esc(aprv.condicao_solicitada || '—')}</strong>
+                                </div>
+                                ${aprv.condicao_aprovada ? `
+                                    <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 9px; border-radius:999px; font-size:0.74rem; font-weight:800;">
+                                        Liberada: ${esc(aprv.condicao_aprovada)}
+                                    </span>
+                                ` : ''}
+                            </div>
+                        ` : ''}
+
+                        ${Number(aprv.solicita_desconto) === 1 ? (
+                            aprv.escopo_desconto === 'total' ? `
+                                <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:9px 12px; font-size:0.82rem; color:#14532d; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                                    <div>
+                                        <strong>💰 Desconto no Valor Total da Proposta:</strong>
+                                        Subtotal Tabela <strong>R$ ${fmtMoedaVal(subtotalTab)}</strong>
+                                        <i class="ph ph-arrow-right" style="margin:0 6px;"></i>
+                                        Desconto Solicitado: <strong>-R$ ${fmtMoedaVal(aprv.desconto_total_solicitado_rs)} (${Number(aprv.desconto_total_solicitado_pct || 0).toFixed(2)}%)</strong>
+                                        <i class="ph ph-arrow-right" style="margin:0 6px;"></i>
+                                        Novo Total: <strong>R$ ${fmtMoedaVal(aprv.valor_total_solicitado)}</strong>
+                                    </div>
+                                    ${Number(aprv.valor_total_aprovado) > 0 ? `
+                                        <span style="background:#16a34a; color:#ffffff; padding:2px 9px; border-radius:999px; font-size:0.74rem; font-weight:800;">
+                                            Total Aprovado: R$ ${fmtMoedaVal(aprv.valor_total_aprovado)}
+                                        </span>
+                                    ` : ''}
+                                </div>
+                            ` : `
+                                <div style="border:1px solid #e2e8f0; border-radius:8px; overflow:hidden;">
+                                    <table style="width:100%; border-collapse:collapse; font-size:0.78rem; table-layout:fixed;">
+                                        <colgroup>
+                                            <col style="width:38%;">
+                                            <col style="width:12%;">
+                                            <col style="width:16%;">
+                                            <col style="width:17%;">
+                                            <col style="width:17%;">
+                                        </colgroup>
+                                        <thead>
+                                            <tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0; color:#475569; text-align:left;">
+                                                <th style="padding:6px 10px;">Produto / Serviço</th>
+                                                <th style="padding:6px 6px; text-align:center;">Qtd</th>
+                                                <th style="padding:6px 8px; text-align:right;">Tabela Unit.</th>
+                                                <th style="padding:6px 8px; text-align:right;">Solicitado Unit.</th>
+                                                <th style="padding:6px 10px; text-align:right;">Subtotal Solic.</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            ${itensSolic.map(it => `
+                                                <tr style="border-bottom:1px solid #f1f5f9;">
+                                                    <td style="padding:6px 10px; font-weight:700; color:#0f172a;">${esc(it.nome)}</td>
+                                                    <td style="padding:6px 6px; text-align:center; font-weight:700;">${Number(it.quantidade || 1)}${Number(it.diarias || 1) > 1 ? ` × ${it.diarias}d` : ''}</td>
+                                                    <td style="padding:6px 8px; text-align:right; color:#64748b;">R$ ${fmtMoedaVal(it.valor_tabela_unit)}</td>
+                                                    <td style="padding:6px 8px; text-align:right; font-weight:800; color:#15803d;">R$ ${fmtMoedaVal(it.valor_solicitado_unit)}</td>
+                                                    <td style="padding:6px 10px; text-align:right; font-weight:800; color:#0f172a;">R$ ${fmtMoedaVal(it.subtotal_solicitado)}</td>
+                                                </tr>
+                                            `).join('')}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            `
+                        ) : ''}
+
+                        ${(Number(aprv.solicita_condicao_pagamento) !== 1 && Number(aprv.solicita_desconto) !== 1) ? `
+                            <div style="font-size:0.8rem; color:#475569; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:7px; padding:8px 11px;">
+                                Comentário / Solicitação geral enviada na proposta (veja o histórico de mensagens abaixo).
+                            </div>
+                        ` : ''}
+                    </div>
+
+                    <!-- Painel de Ajuste do Gestor (expansível ao clicar em Aprovar com Ajuste) -->
+                    ${ehGestorAprovador ? `
+                        <div id="caprv-val-painel-ajuste" style="display:none; flex-direction:column; gap:9px; background:#eff6ff; border:1.5px solid #60a5fa; border-radius:10px; padding:11px 14px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between;">
+                                <span style="font-size:0.81rem; font-weight:900; color:#1e40af;">✏️ Ajuste do Gestor Comercial (aplicado automaticamente na proposta)</span>
+                                <button type="button" onclick="window._caprvValTogglePainelAjuste()" style="background:transparent; border:none; color:#64748b; font-size:0.75rem; font-weight:700; cursor:pointer;">Ocultar</button>
+                            </div>
+
+                            ${Number(aprv.solicita_condicao_pagamento) === 1 ? `
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <label style="font-size:0.77rem; font-weight:800; color:#1e3a8a;">Condição de Pagamento Aprovada:</label>
+                                    <select id="caprv-val-aj-cond" style="height:32px; padding:0 10px; border:1px solid #93c5fd; border-radius:6px; font-size:0.8rem; font-weight:700; color:#0f172a; background:#ffffff; min-width:260px; text-transform:none;">
+                                        ${opcoesCondLista.map(op => `<option value="${esc(op)}" ${op === condAjusteIni ? 'selected' : ''}>${esc(op)}</option>`).join('')}
+                                        ${(!opcoesCondLista.includes(condAjusteIni) && condAjusteIni) ? `<option value="${esc(condAjusteIni)}" selected>${esc(condAjusteIni)}</option>` : ''}
+                                    </select>
+                                </div>
+                            ` : ''}
+
+                            ${Number(aprv.solicita_desconto) === 1 ? (
+                                aprv.escopo_desconto === 'itens' ? `
+                                    <div style="display:flex; flex-direction:column; gap:5px;">
+                                        <span style="font-size:0.76rem; font-weight:800; color:#1e3a8a;">Defina o Valor Unitário Aprovado para cada item:</span>
+                                        ${itensSolic.map((it, idx) => `
+                                            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:#ffffff; border:1px solid #bfdbfe; border-radius:6px; padding:5px 10px; font-size:0.78rem;">
+                                                <span><strong>${Number(it.quantidade || 1)}x ${esc(it.nome)}</strong> <span style="color:#64748b;">(Tabela: R$ ${fmtMoedaVal(it.valor_tabela_unit)} · Pedido: R$ ${fmtMoedaVal(it.valor_solicitado_unit)})</span></span>
+                                                <div style="display:inline-flex; align-items:center; gap:5px;">
+                                                    <span style="font-weight:700; color:#1e40af;">R$</span>
+                                                    <input type="text" id="caprv-val-aj-item-${idx}"
+                                                        value="${fmtMoedaVal(it.valor_aprovado_unit ?? it.valor_solicitado_unit ?? it.valor_tabela_unit)}"
+                                                        oninput="if(typeof window.aplicarMascaraCentavosInput==='function') window.aplicarMascaraCentavosInput(this);"
+                                                        style="width:110px; height:28px; padding:2px 8px; border:1px solid #60a5fa; border-radius:5px; font-weight:800; text-align:right; color:#0f172a; text-transform:none;">
+                                                </div>
+                                            </div>
+                                        `).join('')}
+                                    </div>
+                                ` : `
+                                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                        <label style="font-size:0.77rem; font-weight:800; color:#1e3a8a;">Desconto Total Aprovado:</label>
+                                        <select id="caprv-val-aj-desc-tipo" onchange="window._caprvValRecalcAjusteTotal()"
+                                            style="height:31px; padding:0 8px; border:1px solid #93c5fd; border-radius:6px; font-size:0.77rem; font-weight:700; background:#ffffff; text-transform:none;">
+                                            <option value="valor" ${descTipoIni === 'valor' ? 'selected' : ''}>Em R$</option>
+                                            <option value="pct" ${descTipoIni === 'pct' ? 'selected' : ''}>Em %</option>
+                                        </select>
+                                        <input type="text" id="caprv-val-aj-desc-val"
+                                            value="${descTipoIni === 'pct' ? String(descPctIni) : fmtMoedaVal(descRsIni)}"
+                                            oninput="window._caprvValRecalcAjusteTotal()"
+                                            style="width:115px; height:31px; padding:2px 8px; border:1px solid #60a5fa; border-radius:6px; font-size:0.8rem; font-weight:800; text-align:right; text-transform:none;">
+                                        <span style="font-size:0.79rem; font-weight:800; color:#15803d; margin-left:auto;">
+                                            Novo Total Aprovado: <strong id="caprv-val-aj-novo-total">R$ ${fmtMoedaVal(Math.max(0, subtotalTab - descRsIni))}</strong>
+                                        </span>
+                                    </div>
+                                `
+                            ) : ''}
+                        </div>
+                    ` : ''}
+
+                    <!-- Histórico completo de Comentários e Anexos da Proposta -->
+                    <div style="display:flex; flex-direction:column; gap:6px;">
+                        <span style="font-size:0.78rem; font-weight:800; color:#334155;">
+                            <i class="ph ph-chats-circle" style="color:#6d28d9;"></i> Histórico de Comentários da Proposta (${comentarios.length})
+                        </span>
+                        <div style="max-height:210px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding:8px; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px;">
+                            ${renderComentariosComAnexosValoresHtml(comentarios)}
+                        </div>
+                    </div>
+
+                    <!-- Ações do Gestor Comercial -->
+                    ${ehGestorAprovador ? `
+                        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:11px 14px; display:flex; flex-direction:column; gap:9px;">
+                            <label style="font-size:0.77rem; font-weight:800; color:#0f172a; text-transform:none;">
+                                Observação / Pergunta / Motivo da Decisão (gravado nos Comentários da Proposta):
+                            </label>
+                            <textarea id="caprv-val-obs-gestor" rows="2"
+                                placeholder="Opcional ao aprovar · Obrigatório ao enviar pergunta ao Comercial ou reprovar..."
+                                style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.82rem; resize:vertical; box-sizing:border-box; text-transform:none; font-family:inherit;"></textarea>
+
+                            <div style="display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+                                <button type="button" onclick="window._caprvValExecutarResposta('perguntar', this)"
+                                    style="height:36px; padding:0 13px; background:#fffbeb; color:#b45309; border:1.5px solid #fcd34d; border-radius:8px; font-size:0.78rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                    <i class="ph ph-question"></i> Perguntar ao Comercial
+                                </button>
+                                <button type="button" onclick="window._caprvValExecutarResposta('reprovar', this)"
+                                    style="height:36px; padding:0 13px; background:#fef2f2; color:#dc2626; border:1.5px solid #fca5a5; border-radius:8px; font-size:0.78rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                    <i class="ph ph-x-circle"></i> Reprovar
+                                </button>
+                                <button type="button" onclick="window._caprvValExecutarResposta('aprovar_com_ajuste', this)"
+                                    style="height:36px; padding:0 14px; background:#0284c7; color:#ffffff; border:none; border-radius:8px; font-size:0.79rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                    <i class="ph ph-pencil-simple"></i> Aprovar com Ajuste
+                                </button>
+                                <button type="button" onclick="window._caprvValExecutarResposta('aprovar', this)"
+                                    ${bloqAprovarDiretoPorScore ? 'disabled title="Consulte o Score CreditHub (exigido Nota A ou B) para aprovar condição faturada"' : ''}
+                                    style="height:36px; padding:0 15px; background:${bloqAprovarDiretoPorScore ? '#94a3b8' : '#16a34a'}; color:#ffffff; border:none; border-radius:8px; font-size:0.8rem; font-weight:800; cursor:${bloqAprovarDiretoPorScore ? 'not-allowed' : 'pointer'}; display:inline-flex; align-items:center; gap:6px;">
+                                    <i class="ph ph-check-circle"></i> Aprovar como Solicitado
+                                </button>
+                            </div>
+                        </div>
+                    ` : ''}
+                </div>
+            `, 960);
         }
     };
 
