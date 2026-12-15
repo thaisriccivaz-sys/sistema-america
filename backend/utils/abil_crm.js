@@ -498,10 +498,22 @@ async function resolverDadosContatoDaProposta(dbOrFn, prop) {
 
     let contatoRow = null;
     if (clienteRow && clienteRow.id && contatoNome) {
-        const contatosCli = await dbAll(
-            'SELECT * FROM clientes_contatos WHERE cliente_id = ? ORDER BY id DESC',
+        const contatosTabela = await dbAll(
+            'SELECT * FROM contatos WHERE cliente_id = ? AND COALESCE(inativo, 0) = 0 ORDER BY id DESC',
             [clienteRow.id]
-        );
+        ).catch(() => []);
+        let contatosJson = [];
+        if (clienteRow.contatos) {
+            try {
+                const parsed = typeof clienteRow.contatos === 'string'
+                    ? JSON.parse(clienteRow.contatos)
+                    : clienteRow.contatos;
+                if (Array.isArray(parsed)) {
+                    contatosJson = parsed.filter(c => c && !Number(c.inativo));
+                }
+            } catch (_) {}
+        }
+        const contatosCli = [...contatosTabela, ...contatosJson];
         const alvoNorm = normalizarTextoComparacao(contatoNome);
         contatoRow = contatosCli.find(c => normalizarTextoComparacao(c.nome) === alvoNorm)
             || contatosCli.find(c => {
@@ -513,9 +525,9 @@ async function resolverDadosContatoDaProposta(dbOrFn, prop) {
 
     if (!contatoRow && contatoNome) {
         contatoRow = await dbGet(
-            'SELECT * FROM clientes_contatos WHERE UPPER(TRIM(nome)) = UPPER(TRIM(?)) ORDER BY id DESC LIMIT 1',
+            'SELECT * FROM contatos WHERE UPPER(TRIM(nome)) = UPPER(TRIM(?)) AND COALESCE(inativo, 0) = 0 ORDER BY id DESC LIMIT 1',
             [contatoNome]
-        );
+        ).catch(() => null);
     }
 
     const whatsapp = String(

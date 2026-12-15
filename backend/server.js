@@ -56570,10 +56570,28 @@ app.get('/api/propostas/:id/aprovacao-entrega', authenticateToken, async (req, r
     let contatoRow = null;
     if (clienteRow && clienteRow.id && row.contato_nome) {
       contatoRow = await new Promise((resolve) => db.get(
-        'SELECT nome, telefone, whatsapp FROM clientes_contatos WHERE cliente_id = ? AND UPPER(TRIM(nome)) = UPPER(TRIM(?)) LIMIT 1',
+        'SELECT nome, telefone, celular AS whatsapp, celular, email FROM contatos WHERE cliente_id = ? AND UPPER(TRIM(nome)) = UPPER(TRIM(?)) ORDER BY id DESC LIMIT 1',
         [clienteRow.id, String(row.contato_nome || '')],
         (e, r) => resolve(e ? null : r)
       ));
+      if (!contatoRow && clienteRow.contatos) {
+        try {
+          const parsedConts = typeof clienteRow.contatos === 'string' ? JSON.parse(clienteRow.contatos) : clienteRow.contatos;
+          if (Array.isArray(parsedConts)) {
+            const alvoUp = String(row.contato_nome || '').trim().toUpperCase();
+            const achadoJson = parsedConts.find(c => c && String(c.nome || '').trim().toUpperCase() === alvoUp);
+            if (achadoJson) {
+              contatoRow = {
+                nome: achadoJson.nome,
+                telefone: achadoJson.telefone || '',
+                whatsapp: achadoJson.whatsapp || achadoJson.celular || achadoJson.telefone || '',
+                celular: achadoJson.celular || '',
+                email: achadoJson.email || ''
+              };
+            }
+          }
+        } catch (_) {}
+      }
     }
 
     const eventos = await new Promise((resolve) => {

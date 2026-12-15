@@ -9385,6 +9385,9 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
     const isApOuPreAp = foiAssinadaAssinafy || faseForm === 'APROVADA' || faseForm === 'PRÉ APROVADA' || faseForm === 'APROVADO - ADITIVO ASSINADO' || faseForm === 'ENVIADO PARA ASSINATURA';
     const infoContratoCompleta = window._modoTelaComercial !== 'contrato'
         || window.contratoTemCamposObrigatoriosEnvioPreenchidos(prop);
+    const ehTelaPropostasNovaAtu = typeof window.ehTelaPropostasPluralAtiva === 'function'
+        ? window.ehTelaPropostasPluralAtiva(prop)
+        : Boolean(window._ehTelaPropostasNova);
 
     const btnPreviewOlho = document.getElementById('btn-prop-preview-olho');
     if (btnPreviewOlho) {
