@@ -2410,10 +2410,13 @@
                 || (nota === 'A' || nota === 'B' ? '#16a34a' : '#dc2626');
             const pad = tamanho === 'modal' ? '6px 13px' : '2px 8px';
             const fz = tamanho === 'modal' ? '0.8rem' : '0.68rem';
+            const diasRestTxt = (sc.diasRestantes !== undefined && sc.diasRestantes !== null)
+                ? ` (válido por mais ${Number(sc.diasRestantes)} ${Number(sc.diasRestantes) === 1 ? 'dia' : 'dias'})`
+                : '';
             return `
                 <button type="button"
                     onclick="event.stopPropagation(); window._comercialAprovacao.verRelatorioScoreNaAprovacaoValores('${esc(docDigits)}', ${avId}, this)"
-                    title="Score CreditHub Nota ${esc(nota)} — clique para abrir o relatório completo"
+                    title="Score CreditHub Nota ${esc(nota)}${esc(diasRestTxt)} — clique para visualizar o relatório completo"
                     style="background:${cor}; color:#ffffff; border:none; padding:${pad}; border-radius:6px; font-size:${fz}; font-weight:900; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; box-shadow:0 1px 3px rgba(15,23,42,0.16);">
                     <i class="ph ph-shield-check"></i> Score ${esc(nota)}
                 </button>
@@ -4372,7 +4375,7 @@
             }
         },
 
-        async consultarScoreNaAprovacaoValores(docDigits, aprovId, btnEl, reabrirModal = false, forcarNova = false) {
+        async consultarScoreNaAprovacaoValores(docDigits, aprovId, btnEl, reabrirModal = false) {
             const doc = String(docDigits || '').replace(/\D/g, '');
             if (doc.length !== 11 && doc.length !== 14) {
                 Swal.fire('CPF/CNPJ Inválido', 'Este cliente não possui CPF ou CNPJ válido cadastrado para consulta de Score.', 'warning');
@@ -4387,7 +4390,7 @@
                         'Content-Type': 'application/json',
                         ...(tk ? { 'Authorization': 'Bearer ' + tk } : {})
                     },
-                    body: JSON.stringify({ documento: doc, forcarNova: Boolean(forcarNova) })
+                    body: JSON.stringify({ documento: doc, forcarNova: false })
                 });
                 const resp = await r.json().catch(() => ({}));
                 if (!r.ok || !resp.ok) {
@@ -4429,7 +4432,7 @@
         },
 
         async verRelatorioScoreNaAprovacaoValores(docDigits, aprovId, btnEl) {
-            await this.consultarScoreNaAprovacaoValores(docDigits, aprovId, btnEl, false, false);
+            await this.consultarScoreNaAprovacaoValores(docDigits, aprovId, btnEl, false);
         },
 
         async abrirHistoricoValores(aprovacaoValoresId) {
@@ -4765,14 +4768,6 @@
                         </div>
                         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             ${renderBadgeScoreCreditHubHtml(aprv, 'modal')}
-                            ${(sc.cached && notaScore && (docDigits.length === 11 || docDigits.length === 14)) ? `
-                                <button type="button"
-                                    onclick="window._comercialAprovacao.consultarScoreNaAprovacaoValores('${esc(docDigits)}', ${Number(aprv.id)}, this, true, true)"
-                                    title="Forçar nova consulta atualizada na CreditHub"
-                                    style="background:#ffffff; color:#0284c7; border:1px solid #7dd3fc; padding:6px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
-                                    <i class="ph ph-arrows-clockwise"></i> Atualizar Score
-                                </button>
-                            ` : ''}
                         </div>
                     </div>
 
