@@ -98,7 +98,8 @@ const TELAS_SISTEMA = [
     { modulo: 'Comercial', pagina_id: 'comercial-padrao-visualizacao', pagina_nome: 'Padrão (visualização)', icone: 'ph-eye' },
     { modulo: 'Comercial', pagina_id: 'comercial-comissao', pagina_nome: 'Comissão', icone: 'ph-currency-circle-dollar' },
     { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-logistica', pagina_nome: 'Aprovação Logística', icone: 'ph-truck' },
-    { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-valores', pagina_nome: 'Aprovação Valores', icone: 'ph-currency-circle-dollar' },
+    { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-valores-usuario', pagina_nome: 'Aprovação de Valores (Usuário)', icone: 'ph-currency-circle-dollar' },
+    { modulo: 'Comercial', pagina_id: 'comercial-aprovacao-valores-gestor', pagina_nome: 'Aprovação de Valores (Gestor)', icone: 'ph-seal-check' },
     // Módulo Administrativo
     { modulo: 'Administrativo', pagina_id: 'licencas-america-rental', pagina_nome: 'Licenças — América Rental', icone: 'ph-building-office' },
     { modulo: 'Administrativo', pagina_id: 'licencas-attend-ambiental', pagina_nome: 'Licenças — Attend Ambiental', icone: 'ph-leaf' },
@@ -135,6 +136,7 @@ const TELAS_SISTEMA = [
     { modulo: 'Diretoria', pagina_id: 'ficha-epi',             pagina_nome: 'Ficha EPI', icone: 'ph-shield-check' },
     { modulo: 'Diretoria', pagina_id: 'gerenciar-avaliacoes',  pagina_nome: 'Avaliações', icone: 'ph-clipboard-text' },
     { modulo: 'Diretoria', pagina_id: 'comercial-servicos-precificacao', pagina_nome: 'Precificação de Serviços', icone: 'ph-calculator' },
+    { modulo: 'Diretoria', pagina_id: 'diretoria-integracao', pagina_nome: 'Integração', icone: 'ph-plugs-connected' },
     { modulo: 'Diretoria', pagina_id: 'gestao-sorteio', pagina_nome: 'Sorteio (Exclusivo thais.ricci)', icone: 'ph-trophy' },
 ];
 
@@ -903,7 +905,7 @@ const MENU_HIERARQUIA = [
         grupos: [
             { titulo: 'Relatórios', telas: ['comercial-dashboard', 'comercial-rel-clientes', 'comercial-rel-enderecos', 'comercial-rel-propostas', 'comercial-rel-contratos', 'comercial-rel-os'] },
             { titulo: 'Administração', telas: ['comercial-modelos-propostas', 'comercial-modelos-contrato', 'comercial-tabela-precos', 'estoque-equipamentos', 'comercial-valores-avarias'] },
-            { titulo: 'Telas', telas: ['comercial-proposta', 'comercial-propostas-nova', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-padrao-edicao', 'comercial-padrao-visualizacao', 'comercial-comissao', 'comercial-credenciamento', 'comercial-aprovacao-logistica', 'comercial-aprovacao-valores'] },
+            { titulo: 'Telas', telas: ['comercial-proposta', 'comercial-propostas-nova', 'comercial-contratos', 'comercial-os', 'comercial-assinaturas', 'comercial-padrao-edicao', 'comercial-padrao-visualizacao', 'comercial-comissao', 'comercial-credenciamento', 'comercial-aprovacao-logistica', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor'] },
             { titulo: 'Cadastros', telas: ['comercial-prospeccao', 'comercial-clientes', 'comercial-eventos'] }
         ]
     },
@@ -937,7 +939,7 @@ const MENU_HIERARQUIA = [
                 titulo: 'Telas',
                 telas: [
                     'usuarios-permissoes', 'diretoria-senhas-exclusao', 'cargos', 'chaves', 'certificado-digital',
-                    'homologacao', 'departamentos', 'geradores', 'ficha-epi', 'gerenciar-avaliacoes', 'dissidio', 'comercial-servicos-precificacao', 'gestao-sorteio'
+                    'homologacao', 'departamentos', 'geradores', 'ficha-epi', 'gerenciar-avaliacoes', 'dissidio', 'comercial-servicos-precificacao', 'diretoria-integracao', 'gestao-sorteio'
                 ]
             }
         ]
@@ -962,10 +964,14 @@ async function carregarArvorePermissoesUsuario(grupoId) {
             const leg = _permissoesFormAtivas['licencas'];
             licKeys.forEach(k => { _permissoesFormAtivas[k] = { ...leg }; });
         }
-        const aprovKeys = ['comercial-aprovacao-logistica', 'comercial-aprovacao-valores'];
+        const aprovKeys = ['comercial-aprovacao-logistica', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor'];
         const temChaveNovaAprov = (permsExistentes || []).some(p => aprovKeys.includes(p.pagina_id));
         if (!temChaveNovaAprov && _permissoesFormAtivas['comercial-aprovacao'] && _permissoesFormAtivas['comercial-aprovacao'].visualizar) {
             _permissoesFormAtivas['comercial-aprovacao-logistica'] = { ..._permissoesFormAtivas['comercial-aprovacao'] };
+        }
+        const temChaveValSplit = (permsExistentes || []).some(p => p.pagina_id === 'comercial-aprovacao-valores-usuario' || p.pagina_id === 'comercial-aprovacao-valores-gestor');
+        if (!temChaveValSplit && _permissoesFormAtivas['comercial-aprovacao-valores'] && _permissoesFormAtivas['comercial-aprovacao-valores'].visualizar) {
+            _permissoesFormAtivas['comercial-aprovacao-valores-usuario'] = { ..._permissoesFormAtivas['comercial-aprovacao-valores'] };
         }
     }
     renderArvorePermissoesForm();

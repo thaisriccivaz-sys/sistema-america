@@ -57514,10 +57514,26 @@ global.sincronizarPropostaComAbilSilencioso = function sincronizarPropostaComAbi
 
 async function verificarPermissaoAdminConfigAbil(req) {
   const ctxUser = await resolverContextoUsuarioComercial(req.user).catch(() => ({}));
-  const ehAdminThais = Boolean(ctxUser && ctxUser.is_thais && !req.user?._simulando_usuario_normal);
-  const ehGestorCom = Boolean(ctxUser && ctxUser.is_gestor_comercial);
+  const simulandoNormal = Boolean(req.user?._simulando_usuario_normal || ctxUser?.simulando_usuario_normal);
+  const ehAdminThais = Boolean(ctxUser && ctxUser.is_thais && !simulandoNormal);
+  const ehGestorCom = Boolean(!simulandoNormal && ctxUser && ctxUser.is_gestor_comercial);
+  const ehRoleAdmin = Boolean(!simulandoNormal && (req.user?.role === 'admin' || String(ctxUser?.departamento || '').toLowerCase().includes('diretoria')));
+  let temPermDiretoriaInteg = false;
+  const uid = Number(ctxUser?.usuario_id || req.user?.id || 0);
+  if (!ehAdminThais && !ehGestorCom && !ehRoleAdmin && !simulandoNormal && uid > 0) {
+    temPermDiretoriaInteg = await new Promise((resolve) => {
+      db.get(
+        `SELECT 1 AS ok FROM usuarios u
+         JOIN permissoes_grupo pg ON pg.grupo_id = u.grupo_permissao_id
+         WHERE u.id = ? AND pg.pagina_id IN ('diretoria-integracao', 'usuarios-permissoes') AND pg.visualizar = 1
+         LIMIT 1`,
+        [uid],
+        (err, row) => resolve(Boolean(!err && row))
+      );
+    });
+  }
   return {
-    permitido: Boolean(ehAdminThais || ehGestorCom),
+    permitido: Boolean(ehAdminThais || ehGestorCom || ehRoleAdmin || temPermDiretoriaInteg),
     eh_admin_thais: ehAdminThais,
     autor_nome: String(ctxUser?.nome_colaborador || req.user?.nome || req.user?.username || 'Administrador').trim()
   };

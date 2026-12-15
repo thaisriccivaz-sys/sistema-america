@@ -1118,6 +1118,7 @@ const BREADCRUMB_MAP = {
     'palestras-rh': { path: 'RH → Avaliações → Palestras', code: 'RHPAL01' },
     'usuarios-permissoes': { path: 'Diretoria → Usuários e Permissões', code: 'DIR001' },
     'diretoria-senhas-exclusao': { path: 'Diretoria → Senhas de Exclusão', code: 'DIR013' },
+    'diretoria-integracao': { path: 'Diretoria → Integração', code: 'DIR015' },
     'cargos': { path: 'Diretoria → Cargos', code: 'DIR004' },
     'form-usuario': { path: 'Diretoria → Usuários e Permissões → Cadastro', code: 'DIR002' },
     'certificado-digital': { path: 'Diretoria → Certificado Digital', code: 'DIR003' },
@@ -1380,7 +1381,7 @@ window.carregarPermissoesOnline = async function () {
         window.isUniAmericaAdmin = false;
         window.uniAmericaPerms = { isAdmin: false, isUsuario: false };
         window.comercialPadraoPerms = { podeEditar: !simulandoSoLeituraThais, podeVisualizar: true };
-        window.comercialAprovacaoPerms = { logistica: true, valores: true };
+        window.comercialAprovacaoPerms = { logistica: true, valores: true, valoresUsuario: true, valoresGestor: false };
         window.activeUserPerms = {
             'sac': true,
             'sac-atribuidos': simulandoSoLeituraThais,
@@ -1393,6 +1394,8 @@ window.carregarPermissoesOnline = async function () {
             'comercial-aprovacao': true,
             'comercial-aprovacao-logistica': true,
             'comercial-aprovacao-valores': true,
+            'comercial-aprovacao-valores-usuario': true,
+            'comercial-aprovacao-valores-gestor': false,
             'logistica-frota': true,
             'logistica-frota-manutencao': !simulandoSoLeituraThais,
             'estoque': true,
@@ -1422,7 +1425,7 @@ window.carregarPermissoesOnline = async function () {
         window.isUniAmericaAdmin = true;
         window.uniAmericaPerms = { isAdmin: true, isUsuario: false };
         window.comercialPadraoPerms = { podeEditar: true, podeVisualizar: true };
-        window.comercialAprovacaoPerms = { logistica: true, valores: true };
+        window.comercialAprovacaoPerms = { logistica: true, valores: true, valoresUsuario: true, valoresGestor: true };
         document.querySelectorAll('.nav-item').forEach(el => {
             const tgt = el.getAttribute('data-target');
             if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(tgt)) {
@@ -1463,10 +1466,11 @@ window.carregarPermissoesOnline = async function () {
             mapPerms[p.pagina_id] = (v === 1 || v === '1' || v === true || v === 'true');
         });
 
-        // Auto-liberar certificado-digital para quem já tem acesso a usuarios-permissoes
+        // Auto-liberar certificado-digital e diretoria-integracao para quem já tem acesso a usuarios-permissoes
         if (mapPerms['usuarios-permissoes']) {
             mapPerms['certificado-digital'] = true;
             if (mapPerms['diretoria-senhas-exclusao'] === undefined) mapPerms['diretoria-senhas-exclusao'] = true;
+            if (mapPerms['diretoria-integracao'] === undefined) mapPerms['diretoria-integracao'] = true;
         }
 
         // Unificar colaboradores-total e colaboradores-parcial:
@@ -1532,19 +1536,25 @@ window.carregarPermissoesOnline = async function () {
         };
         mapPerms['comercial-padrao'] = (_hasPadraoEdicao || _hasPadraoVisualizacao);
 
-        // Aprovação (Comercial): duas abas independentes — Aprovação Logística e Aprovação Valores
-        const _aprovKeys = ['comercial-aprovacao-logistica', 'comercial-aprovacao-valores'];
+        // Aprovação (Comercial): Aprovação Logística + Aprovação de Valores (Usuário) + Aprovação de Valores (Gestor)
+        const _aprovKeys = ['comercial-aprovacao-logistica', 'comercial-aprovacao-valores', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor'];
         const _temChavesNovasAprov = permissoes.some(p => _aprovKeys.includes(p.pagina_id));
         if (_temChavesNovasAprov) {
+            const _hasValGestor = !!mapPerms['comercial-aprovacao-valores-gestor'];
+            const _hasValUsuario = !!(mapPerms['comercial-aprovacao-valores-usuario'] || mapPerms['comercial-aprovacao-valores']);
             window.comercialAprovacaoPerms = {
                 logistica: !!mapPerms['comercial-aprovacao-logistica'],
-                valores: !!mapPerms['comercial-aprovacao-valores']
+                valores: Boolean(_hasValUsuario || _hasValGestor),
+                valoresUsuario: _hasValUsuario,
+                valoresGestor: _hasValGestor
             };
         } else {
             const _legAprov = !!mapPerms['comercial-aprovacao'];
             window.comercialAprovacaoPerms = {
                 logistica: _legAprov,
-                valores: false
+                valores: false,
+                valoresUsuario: false,
+                valoresGestor: false
             };
         }
         mapPerms['comercial-aprovacao'] = Boolean(window.comercialAprovacaoPerms.logistica || window.comercialAprovacaoPerms.valores);
@@ -1938,6 +1948,7 @@ const TAB_META = {
     'comercial-padrao': { color: '#7048e8', icon: 'ph-chat-teardrop-text', title: 'Padrão' },
     'comercial-comissao': { color: '#7048e8', icon: 'ph-currency-circle-dollar', title: 'Comissão' },
     'comercial-servicos-precificacao': { color: '#d9480f', icon: 'ph-calculator', title: 'Precificação de Serviços' },
+    'diretoria-integracao': { color: '#d9480f', icon: 'ph-plugs-connected', title: 'Integração' },
     'comercial-em-breve': { color: '#7048e8', icon: 'ph-handshake', title: 'Comercial' },
     // Administrativo - Amarelo
     'admin-em-breve': { color: '#e67700', icon: 'ph-gear', title: 'Administrativo' },
@@ -2235,6 +2246,9 @@ window.navigateToTab = function (tabId) {
     }
     if (tab.target === 'diretoria-senhas-exclusao' && typeof window.initSenhasExclusaoDiretoria === 'function') {
         setTimeout(() => window.initSenhasExclusaoDiretoria(), 80);
+    }
+    if (tab.target === 'diretoria-integracao' && typeof window.renderTelaDiretoriaIntegracao === 'function') {
+        setTimeout(() => window.renderTelaDiretoriaIntegracao(), 50);
     }
     if (tab.target === 'usuarios-permissoes' && typeof window.initUsuariosPermissoes === 'function') {
         setTimeout(() => window.initUsuariosPermissoes(), 50);
@@ -2728,6 +2742,8 @@ function navigateTo(target) {
         if (typeof window.computadoresInit === 'function') setTimeout(() => window.computadoresInit(), 80);
     } else if (target === 'config-sigor') {
         if (typeof window.initConfigSigor === 'function') setTimeout(() => window.initConfigSigor(), 80);
+    } else if (target === 'diretoria-integracao') {
+        if (typeof window.renderTelaDiretoriaIntegracao === 'function') setTimeout(() => window.renderTelaDiretoriaIntegracao(), 50);
     } else if (target === 'treinamento-materiais') {
         if (typeof window.renderTreinamentosTable === 'function') setTimeout(() => window.renderTreinamentosTable(), 80);
     } else if (target === 'treinamento-presenca') {

@@ -74,11 +74,24 @@
         { codigo: 'CAIXA DAGUA',               icone: '🧊', label: '🧊 CAIXA DAGUA' }
     ];
 
+    const CORES_SCORE_CREDITHUB = {
+        A: '#15803d', // Verde escuro (Excelente)
+        B: '#16a34a', // Verde (Bom)
+        C: '#ca8a04', // Amarelo / Âmbar (Regular)
+        D: '#ea580c', // Laranja (Atenção)
+        E: '#dc2626', // Vermelho (Alto Risco)
+        F: '#991b1b'  // Vermelho escuro (Risco Muito Elevado)
+    };
+
     const state = {
         abaPrincipal: 'logistica', // 'logistica' | 'valores'
         aprovacoes: [],
         aprovacoesValores: [],
         buscaTexto: '',
+        filtroUsuario: '',
+        filtroUsuarioModoAplicado: null,
+        filtroUsuarioAlteradoManualmente: false,
+        contextoUsuarioServidor: null,
         apenasUrgentes: false,
         draggingId: null,
         draggingValoresId: null,
@@ -88,16 +101,124 @@
 
     function obterPermissoesAbasAprovacao() {
         if (ehUsuarioThaisRicci()) {
-            return { logistica: true, valores: true };
+            return { logistica: true, valores: true, valoresUsuario: true, valoresGestor: true };
         }
         const perms = window.comercialAprovacaoPerms;
         if (perms && typeof perms === 'object') {
+            const vGestor = Boolean(perms.valoresGestor);
+            const vUser = Boolean(perms.valoresUsuario || perms.valores);
             return {
                 logistica: Boolean(perms.logistica),
-                valores: Boolean(perms.valores)
+                valores: Boolean(vUser || vGestor),
+                valoresUsuario: vUser,
+                valoresGestor: vGestor
             };
         }
-        return { logistica: true, valores: true };
+        return { logistica: true, valores: true, valoresUsuario: true, valoresGestor: false };
+    }
+
+    function obterNomeMeuUsuarioLogadoAprovacao() {
+        if (state.contextoUsuarioServidor && state.contextoUsuarioServidor.nome_colaborador) {
+            return String(state.contextoUsuarioServidor.nome_colaborador).trim();
+        }
+        const topNameEl = document.getElementById('user-name-display') || document.querySelector('.user-name');
+        if (topNameEl && String(topNameEl.textContent || '').trim()) {
+            return String(topNameEl.textContent || '').trim();
+        }
+        if (window.currentUser) {
+            return String(window.currentUser.nome_completo || window.currentUser.nome || window.currentUser.username || '').trim();
+        }
+        return '';
+    }
+
+    function ehUsuarioGestorDeAlgumaAreaAprovacao() {
+        if (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) {
+            return false;
+        }
+        if (ehUsuarioThaisRicci()) return true;
+        if (state.contextoUsuarioServidor && typeof state.contextoUsuarioServidor.eh_gestor_qualquer_area === 'boolean') {
+            return state.contextoUsuarioServidor.eh_gestor_qualquer_area;
+        }
+        if (typeof window.usuarioEhGestorComercialAtivo === 'function' && window.usuarioEhGestorComercialAtivo()) {
+            return true;
+        }
+        if (Array.isArray(window._myManagedDeptsGlob) && window._myManagedDeptsGlob.length > 0) {
+            return true;
+        }
+        const p = obterPermissoesAbasAprovacao();
+        if (p.valoresGestor) return true;
+        const u = window.currentUser || {};
+        if (u.role === 'admin' || u.departamento === 'Diretoria' || normStr(u.grupo_nome || '').includes('gestor') || normStr(u.grupo_nome || '').includes('diretor')) {
+            return true;
+        }
+        return false;
+    }
+
+    function sincronizarFiltroUsuarioPadraoAprovacao() {
+        const ehGestor = ehUsuarioGestorDeAlgumaAreaAprovacao();
+        const modoAtual = ehGestor ? 'gestor' : 'comum';
+        if (state.filtroUsuarioModoAplicado !== modoAtual) {
+            state.filtroUsuarioModoAplicado = modoAtual;
+            state.filtroUsuarioAlteradoManualmente = false;
+            state.filtroUsuario = ehGestor ? '' : obterNomeMeuUsuarioLogadoAprovacao();
+        } else if (!ehGestor && !state.filtroUsuarioAlteradoManualmente && !state.filtroUsuario) {
+            const meuNome = obterNomeMeuUsuarioLogadoAprovacao();
+            if (meuNome) state.filtroUsuario = meuNome;
+        }
+    }
+
+    function passaFiltroUsuarioSolicitante(item) {
+        const f = normStr(state.filtroUsuario).replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!f) return true;
+        const autor = normStr(item?.criado_por || '').replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!autor) return false;
+        if (autor === f || autor.includes(f) || f.includes(autor)) return true;
+        const pFiltro = f.split(' ').filter(w => w.length >= 2);
+        const pAutor = autor.split(' ').filter(w => w.length >= 2);
+        if (pFiltro.length >= 2 && pFiltro.every(w => pAutor.includes(w))) return true;
+        if (pAutor.length >= 2 && pAutor.every(w => pFiltro.includes(w))) return true;
+        return false;
+    }
+
+    function obterOpcoesUsuariosSolicitantes() {
+        const mapa = new Map();
+        const registrar = (nomeRaw, fotoRaw, colabIdRaw) => {
+            const nome = String(nomeRaw || '').trim();
+            if (!nome) return;
+            const k = normStr(nome).replace(/\s+/g, ' ');
+            if (!k) return;
+            const foto = String(fotoRaw || (colabIdRaw ? `/api/colaboradores/foto/${colabIdRaw}` : '')).trim();
+            const atual = mapa.get(k);
+            if (!atual) {
+                mapa.set(k, { nome, foto_url: foto });
+            } else {
+                if (nome.length > atual.nome.length) atual.nome = nome;
+                if (!atual.foto_url && foto) atual.foto_url = foto;
+            }
+        };
+        (state.aprovacoes || []).forEach(a => registrar(a.criado_por, a.criado_por_foto_url, a.criado_por_colaborador_id));
+        (state.aprovacoesValores || []).forEach(a => registrar(a.criado_por, a.criado_por_foto_url, a.criado_por_colaborador_id));
+        const meuNome = obterNomeMeuUsuarioLogadoAprovacao();
+        if (meuNome) {
+            const minhaFoto = (state.contextoUsuarioServidor && state.contextoUsuarioServidor.foto_url) || '';
+            const meuColabId = (state.contextoUsuarioServidor && state.contextoUsuarioServidor.colaborador_id) || null;
+            registrar(meuNome, minhaFoto, meuColabId);
+        }
+        return Array.from(mapa.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    }
+
+    if (!window._caprvUserFilterOutsideListenerBound) {
+        window._caprvUserFilterOutsideListenerBound = true;
+        const fecharDropUserFilter = (ev) => {
+            const wrap = document.getElementById('caprv-user-filter-wrap');
+            const drop = document.getElementById('caprv-user-filter-dropdown');
+            if (!drop || drop.style.display === 'none') return;
+            if (!wrap || !wrap.contains(ev.target)) {
+                drop.style.display = 'none';
+            }
+        };
+        document.addEventListener('mousedown', fecharDropUserFilter, true);
+        document.addEventListener('focusin', fecharDropUserFilter, true);
     }
 
     function garantirAbaPrincipalPermitida() {
@@ -607,6 +728,7 @@
     function filtrarAprovacoesMemoria() {
         const q = normStr(state.buscaTexto);
         return (state.aprovacoes || []).filter(a => {
+            if (!passaFiltroUsuarioSolicitante(a)) return false;
             if (state.apenasUrgentes && Number(a.urgente) !== 1) return false;
             if (!q) return true;
             const dtEntBr = fmtIsoDataBrCard(a.prop_periodo_inicio);
@@ -964,15 +1086,26 @@
         const tinhaFocoBusca = Boolean(prevInp && document.activeElement === prevInp);
         const posSelIni = tinhaFocoBusca ? prevInp.selectionStart : null;
         const posSelFim = tinhaFocoBusca ? prevInp.selectionEnd : null;
+        const prevUserInp = document.getElementById('caprv-user-filter-input');
+        const tinhaFocoUser = Boolean(prevUserInp && document.activeElement === prevUserInp);
+        const posUserIni = tinhaFocoUser ? prevUserInp.selectionStart : null;
+        const posUserFim = tinhaFocoUser ? prevUserInp.selectionEnd : null;
+        const dropUserEstavaAberto = Boolean(document.getElementById('caprv-user-filter-dropdown')?.style.display === 'block');
 
+        sincronizarFiltroUsuarioPadraoAprovacao();
         iniciarTickerSlaAprovacao();
         iniciarAutoRefreshKanbanAprovacao();
         garantirAbaPrincipalPermitida();
         const permsAbas = obterPermissoesAbasAprovacao();
         const ehAbaValores = state.abaPrincipal === 'valores';
         const filtradas = ehAbaValores ? filtrarAprovacoesValoresMemoria() : filtrarAprovacoesMemoria();
-        const pendLogCount = (state.aprovacoes || []).filter(a => normalizarColuna(a.coluna) === 'Solicitação').length;
-        const pendValCount = (state.aprovacoesValores || []).filter(a => normalizarColunaValores(a.coluna) === 'Solicitação').length;
+        const pendLogCount = (state.aprovacoes || []).filter(a => passaFiltroUsuarioSolicitante(a) && normalizarColuna(a.coluna) === 'Solicitação').length;
+        const pendValCount = (state.aprovacoesValores || []).filter(a => passaFiltroUsuarioSolicitante(a) && normalizarColunaValores(a.coluna) === 'Solicitação').length;
+        const opcoesUsuarios = obterOpcoesUsuariosSolicitantes();
+        const qUserFiltro = tinhaFocoUser ? normStr(state.filtroUsuario) : '';
+        const opcoesUsuariosVisiveis = qUserFiltro
+            ? opcoesUsuarios.filter(u => normStr(u.nome).includes(qUserFiltro))
+            : opcoesUsuarios;
 
         container.innerHTML = `
             <div style="font-family:'Inter',sans-serif; display:flex; flex-direction:column; gap:0.75rem;">
@@ -1007,12 +1140,59 @@
                     </div>
 
                     <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap; flex:1; justify-content:flex-end;">
-                        <div style="position:relative; min-width:250px; max-width:360px; flex:1;">
+                        <div style="position:relative; min-width:220px; max-width:320px; flex:1;">
                             <i class="ph ph-magnifying-glass" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); color:#94a3b8; font-size:0.9rem;"></i>
                             <input type="text" id="caprv-search-input" value="${esc(state.buscaTexto)}"
-                                placeholder="${ehAbaValores ? 'Pesquisar por nº, cliente, CPF/CNPJ, condição, valor, atendente...' : 'Pesquisar por nº, cliente, endereço, data entrega, proposta...'}"
+                                placeholder="${ehAbaValores ? 'Pesquisar por nº, cliente, CPF/CNPJ, condição, valor...' : 'Pesquisar por nº, cliente, endereço, data entrega, proposta...'}"
                                 oninput="window._comercialAprovacao.onInputBusca(this.value)"
                                 style="width:100%; height:32px; padding:4px 10px 4px 30px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.78rem; box-sizing:border-box; text-transform:none;">
+                        </div>
+
+                        <!-- Filtro digitável por Nome do Usuário que abriu a solicitação -->
+                        <div id="caprv-user-filter-wrap" style="position:relative; min-width:215px; max-width:255px;">
+                            <i class="ph ph-user-focus" style="position:absolute; left:9px; top:50%; transform:translateY(-50%); color:${state.filtroUsuario ? '#7c3aed' : '#94a3b8'}; font-size:0.92rem; pointer-events:none;"></i>
+                            <input type="text" id="caprv-user-filter-input" value="${esc(state.filtroUsuario)}"
+                                autocomplete="off"
+                                placeholder="Todos os usuários..."
+                                title="Filtrar pelo nome do usuário que abriu a solicitação (limpe para ver todos)"
+                                onfocus="window._comercialAprovacao.abrirDropdownFiltroUsuario(true)"
+                                onclick="window._comercialAprovacao.abrirDropdownFiltroUsuario(true)"
+                                oninput="window._comercialAprovacao.onInputFiltroUsuario(this.value)"
+                                style="width:100%; height:32px; padding:4px ${state.filtroUsuario ? '46px' : '26px'} 4px 29px; border:1px solid ${state.filtroUsuario ? '#c4b5fd' : '#cbd5e1'}; background:${state.filtroUsuario ? '#f5f3ff' : '#ffffff'}; color:#0f172a; font-weight:${state.filtroUsuario ? '700' : '500'}; border-radius:6px; font-size:0.77rem; box-sizing:border-box; text-transform:none;">
+                            ${state.filtroUsuario ? `
+                                <button type="button" onclick="event.stopPropagation(); window._comercialAprovacao.limparFiltroUsuario();"
+                                    title="Retirar filtro de usuário (mostrar todos)"
+                                    style="position:absolute; right:22px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#7c3aed; cursor:pointer; padding:2px 4px; display:inline-flex; align-items:center; justify-content:center;">
+                                    <i class="ph ph-x-circle" style="font-size:0.92rem;"></i>
+                                </button>
+                            ` : ''}
+                            <button type="button" tabindex="-1" onclick="event.stopPropagation(); window._comercialAprovacao.toggleDropdownFiltroUsuario();"
+                                style="position:absolute; right:4px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; cursor:pointer; padding:3px; display:inline-flex; align-items:center; justify-content:center;">
+                                <i class="ph ph-caret-down" style="font-size:0.82rem;"></i>
+                            </button>
+                            <div id="caprv-user-filter-dropdown" style="display:${dropUserEstavaAberto ? 'block' : 'none'}; position:absolute; top:calc(100% + 4px); left:0; right:0; max-height:250px; overflow-y:auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 10px 24px rgba(15,23,42,0.14); z-index:1200; padding:4px;">
+                                <div onmousedown="event.preventDefault(); window._comercialAprovacao.selecionarFiltroUsuario('');"
+                                    style="padding:6px 9px; border-radius:6px; font-size:0.77rem; font-weight:${!state.filtroUsuario ? '800' : '600'}; color:${!state.filtroUsuario ? '#6d28d9' : '#334155'}; background:${!state.filtroUsuario ? '#f5f3ff' : 'transparent'}; cursor:pointer; display:flex; align-items:center; gap:7px;"
+                                    onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='${!state.filtroUsuario ? '#f5f3ff' : 'transparent'}'">
+                                    <i class="ph ph-users" style="font-size:0.95rem; color:#6d28d9;"></i>
+                                    <span>Todos os usuários</span>
+                                </div>
+                                ${opcoesUsuariosVisiveis.length > 0 ? opcoesUsuariosVisiveis.map(u => {
+                                    const ativoU = normStr(state.filtroUsuario) === normStr(u.nome);
+                                    const iniU = obterIniciaisNome(u.nome);
+                                    return `
+                                        <div onmousedown="event.preventDefault(); window._comercialAprovacao.selecionarFiltroUsuario('${escJsSingle(u.nome)}');"
+                                            style="padding:6px 9px; border-radius:6px; font-size:0.77rem; font-weight:${ativoU ? '800' : '600'}; color:${ativoU ? '#6d28d9' : '#1e293b'}; background:${ativoU ? '#f5f3ff' : 'transparent'}; cursor:pointer; display:flex; align-items:center; gap:7px;"
+                                            onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='${ativoU ? '#f5f3ff' : 'transparent'}'">
+                                            <span style="width:20px; height:20px; border-radius:999px; background:#ede9fe; border:1px solid #c4b5fd; color:#5b21b6; font-size:0.58rem; font-weight:800; display:inline-flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0; position:relative;">
+                                                <span>${esc(iniU)}</span>
+                                                ${u.foto_url ? `<img src="${esc(u.foto_url)}" alt="" onerror="this.style.display='none';" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover;">` : ''}
+                                            </span>
+                                            <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(u.nome)}</span>
+                                        </div>
+                                    `;
+                                }).join('') : `<div style="padding:8px 10px; font-size:0.75rem; color:#94a3b8; text-align:center;">Nenhum usuário encontrado</div>`}
+                            </div>
                         </div>
 
                         ${!ehAbaValores ? `
@@ -1107,6 +1287,14 @@
                 novoInp.focus();
                 if (posSelIni !== null && posSelFim !== null) {
                     try { novoInp.setSelectionRange(posSelIni, posSelFim); } catch (_) {}
+                }
+            }
+        } else if (tinhaFocoUser) {
+            const novoUserInp = document.getElementById('caprv-user-filter-input');
+            if (novoUserInp) {
+                novoUserInp.focus();
+                if (posUserIni !== null && posUserFim !== null) {
+                    try { novoUserInp.setSelectionRange(posUserIni, posUserFim); } catch (_) {}
                 }
             }
         }
@@ -2164,6 +2352,10 @@
             const data = await r.json().catch(() => ({}));
             if (r.ok && data && Array.isArray(data.aprovacoes)) {
                 state.aprovacoesValores = data.aprovacoes;
+                if (data.contexto_usuario && typeof data.contexto_usuario === 'object') {
+                    state.contextoUsuarioServidor = data.contexto_usuario;
+                    sincronizarFiltroUsuarioPadraoAprovacao();
+                }
                 // Sincroniza cache frontal CreditHub para aparecer imediatamente em Proposta / Propostas / Contratos
                 if (!window._credithubStatusCacheFront) window._credithubStatusCacheFront = {};
                 state.aprovacoesValores.forEach(av => {
@@ -2181,7 +2373,8 @@
     function filtrarAprovacoesValoresMemoria() {
         const q = normStr(state.buscaTexto);
         const qDigits = String(state.buscaTexto || '').replace(/\D/g, '');
-        const lista = Array.isArray(state.aprovacoesValores) ? state.aprovacoesValores : [];
+        const lista = (Array.isArray(state.aprovacoesValores) ? state.aprovacoesValores : [])
+            .filter(a => passaFiltroUsuarioSolicitante(a));
         if (!q && !qDigits) return lista;
         return lista.filter(a => {
             const alvo = normStr([
@@ -2211,24 +2404,27 @@
             return `<span style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; font-size:0.68rem; font-weight:700; padding:2px 7px; border-radius:6px;">Sem CPF/CNPJ</span>`;
         }
         if (sc && sc.cached && sc.notaScore) {
-            const nota = String(sc.notaScore).toUpperCase();
-            const cor = (window._credithubCoresPorNota && window._credithubCoresPorNota[nota]) || (nota === 'A' || nota === 'B' ? '#16a34a' : '#dc2626');
-            const pad = tamanho === 'modal' ? '5px 12px' : '2px 8px';
-            const fz = tamanho === 'modal' ? '0.78rem' : '0.68rem';
+            const nota = String(sc.notaScore).trim().toUpperCase();
+            const cor = (window._credithubCoresPorNota && window._credithubCoresPorNota[nota])
+                || CORES_SCORE_CREDITHUB[nota]
+                || (nota === 'A' || nota === 'B' ? '#16a34a' : '#dc2626');
+            const pad = tamanho === 'modal' ? '6px 13px' : '2px 8px';
+            const fz = tamanho === 'modal' ? '0.8rem' : '0.68rem';
             return `
                 <button type="button"
                     onclick="event.stopPropagation(); window._comercialAprovacao.verRelatorioScoreNaAprovacaoValores('${esc(docDigits)}', ${avId}, this)"
                     title="Score CreditHub Nota ${esc(nota)} — clique para abrir o relatório completo"
-                    style="background:${cor}; color:#ffffff; border:none; padding:${pad}; border-radius:6px; font-size:${fz}; font-weight:900; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
+                    style="background:${cor}; color:#ffffff; border:none; padding:${pad}; border-radius:6px; font-size:${fz}; font-weight:900; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; box-shadow:0 1px 3px rgba(15,23,42,0.16);">
                     <i class="ph ph-shield-check"></i> Score ${esc(nota)}
                 </button>
             `;
         }
         const padCinza = tamanho === 'modal' ? '6px 13px' : '2px 8px';
         const fzCinza = tamanho === 'modal' ? '0.78rem' : '0.68rem';
+        const reabrirFlag = tamanho === 'modal' ? 'true' : 'false';
         return `
             <button type="button"
-                onclick="event.stopPropagation(); window._comercialAprovacao.consultarScoreNaAprovacaoValores('${esc(docDigits)}', ${avId}, this)"
+                onclick="event.stopPropagation(); window._comercialAprovacao.consultarScoreNaAprovacaoValores('${esc(docDigits)}', ${avId}, this, ${reabrirFlag})"
                 title="Nenhuma consulta nos últimos 90 dias — clique para consultar o Score CreditHub agora (fica salvo em Proposta, Propostas e Contrato)"
                 style="background:#64748b; color:#ffffff; border:none; padding:${padCinza}; border-radius:6px; font-size:${fzCinza}; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
                 <i class="ph ph-shield-check"></i> Consultar Score
@@ -2546,6 +2742,46 @@
                 inp.focus();
                 try { inp.setSelectionRange(pos, pos); } catch (_) {}
             }
+        },
+
+        abrirDropdownFiltroUsuario(forcarAbrir = true) {
+            const drop = document.getElementById('caprv-user-filter-dropdown');
+            if (drop) drop.style.display = forcarAbrir ? 'block' : 'none';
+        },
+
+        toggleDropdownFiltroUsuario() {
+            const drop = document.getElementById('caprv-user-filter-dropdown');
+            if (!drop) return;
+            const abrindo = drop.style.display !== 'block';
+            drop.style.display = abrindo ? 'block' : 'none';
+            if (abrindo) {
+                const inp = document.getElementById('caprv-user-filter-input');
+                if (inp) inp.focus();
+            }
+        },
+
+        onInputFiltroUsuario(val) {
+            state.filtroUsuarioAlteradoManualmente = true;
+            state.filtroUsuario = val || '';
+            const drop = document.getElementById('caprv-user-filter-dropdown');
+            if (drop) drop.style.display = 'block';
+            renderKanbanBoard();
+        },
+
+        selecionarFiltroUsuario(nomeEscolhido) {
+            state.filtroUsuarioAlteradoManualmente = true;
+            state.filtroUsuario = String(nomeEscolhido || '').trim();
+            const drop = document.getElementById('caprv-user-filter-dropdown');
+            if (drop) drop.style.display = 'none';
+            renderKanbanBoard();
+        },
+
+        limparFiltroUsuario() {
+            state.filtroUsuarioAlteradoManualmente = true;
+            state.filtroUsuario = '';
+            const drop = document.getElementById('caprv-user-filter-dropdown');
+            if (drop) drop.style.display = 'none';
+            renderKanbanBoard();
         },
 
         onToggleFiltroUrgente(checked) {
@@ -4142,6 +4378,7 @@
                 Swal.fire('CPF/CNPJ Inválido', 'Este cliente não possui CPF ou CNPJ válido cadastrado para consulta de Score.', 'warning');
                 return;
             }
+            const modalEstavaAberto = Boolean(reabrirModal || document.getElementById('caprv-modal-overlay'));
             const executar = async () => {
                 const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
                 const r = await fetch('/api/credithub/consultar', {
@@ -4173,7 +4410,7 @@
                 if (document.getElementById('view-comercial-aprovacao')?.offsetParent !== null) {
                     renderKanbanBoard();
                 }
-                if (reabrirModal && aprovId) {
+                if (modalEstavaAberto && aprovId) {
                     await this.abrirModalDetalhesAprovacaoValores(aprovId);
                 }
                 if (typeof window.abrirModalRelatorioCreditHub === 'function') {
@@ -4294,7 +4531,8 @@
             const ehGestorAprovador = Boolean(
                 ehUsuarioThaisRicci() ||
                 (typeof window.usuarioEhGestorComercialAtivo === 'function' && window.usuarioEhGestorComercialAtivo()) ||
-                permsAbas.valores
+                permsAbas.valoresGestor ||
+                (state.contextoUsuarioServidor && state.contextoUsuarioServidor.pode_aprovar_valores)
             );
 
             let itensSolic = [];
@@ -4321,21 +4559,16 @@
                             <i class="ph ph-check-circle"></i> A condição solicitada (<strong>${esc(condSolicOriginal)}</strong>) é antecipada e pode ser aprovada pelo Gestor.
                         </div>
                     `;
-                } else if (!sc.cached) {
+                } else if (!sc.cached || !notaScore) {
                     bannerScoreRegraHtml = `
                         <div style="background:#fff7ed; border:1.5px solid #fb923c; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#9a3412; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
                             <span><strong>🛡️ Busca de Score Obrigatória:</strong> Para aprovar a condição faturada <strong>${esc(condSolicOriginal)}</strong>, clique em <strong>Consultar Score</strong> ao lado e verifique se a nota é <strong>A ou B</strong>.</span>
                         </div>
                     `;
-                } else if (scoreEhAB) {
+                } else if (!scoreEhAB) {
+                    const corNotaBanner = (window._credithubCoresPorNota && window._credithubCoresPorNota[notaScore]) || CORES_SCORE_CREDITHUB[notaScore] || '#dc2626';
                     bannerScoreRegraHtml = `
-                        <div style="background:#f0fdf4; border:1.5px solid #4ade80; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#14532d;">
-                            <strong>✅ Score CreditHub Nota ${esc(notaScore)}:</strong> Cliente elegível para aprovação de faturamento (<strong>${esc(condSolicOriginal)}</strong>).
-                        </div>
-                    `;
-                } else {
-                    bannerScoreRegraHtml = `
-                        <div style="background:#fef2f2; border:1.5px solid #ef4444; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#991b1b;">
+                        <div style="background:#fef2f2; border:1.5px solid ${corNotaBanner}; border-radius:8px; padding:9px 12px; font-size:0.8rem; color:#991b1b;">
                             <strong>🚫 Score CreditHub Nota ${esc(notaScore)} (exigido A ou B):</strong> Não é permitido aprovar condição faturada (<strong>${esc(condSolicOriginal)}</strong>). Se houver desconto solicitado junto, você pode usar <strong>Aprovar com Ajuste</strong> mantendo <strong>PIX 100% ANTECIPADO</strong> ou <strong>BOLETO ANTECIPADO</strong>.
                         </div>
                     `;
@@ -4532,12 +4765,12 @@
                         </div>
                         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                             ${renderBadgeScoreCreditHubHtml(aprv, 'modal')}
-                            ${(docDigits.length === 11 || docDigits.length === 14) ? `
+                            ${(sc.cached && notaScore && (docDigits.length === 11 || docDigits.length === 14)) ? `
                                 <button type="button"
-                                    onclick="window._comercialAprovacao.consultarScoreNaAprovacaoValores('${esc(docDigits)}', ${Number(aprv.id)}, this, true, ${sc.cached ? 'true' : 'false'})"
-                                    title="${sc.cached ? 'Forçar nova consulta atualizada na CreditHub' : 'Consultar Score na CreditHub'}"
-                                    style="background:#ffffff; color:#0284c7; border:1px solid #7dd3fc; padding:5px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
-                                    <i class="ph ph-arrows-clockwise"></i> ${sc.cached ? 'Atualizar Score' : 'Consultar Agora'}
+                                    onclick="window._comercialAprovacao.consultarScoreNaAprovacaoValores('${esc(docDigits)}', ${Number(aprv.id)}, this, true, true)"
+                                    title="Forçar nova consulta atualizada na CreditHub"
+                                    style="background:#ffffff; color:#0284c7; border:1px solid #7dd3fc; padding:6px 10px; border-radius:6px; font-size:0.74rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
+                                    <i class="ph ph-arrows-clockwise"></i> Atualizar Score
                                 </button>
                             ` : ''}
                         </div>

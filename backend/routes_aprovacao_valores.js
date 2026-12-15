@@ -95,7 +95,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       if (errP || !Array.isArray(rowsP) || !rowsP.length) return;
       rowsP.forEach(r => {
         db.get(
-          "SELECT 1 AS ok FROM permissoes_grupo WHERE grupo_id = ? AND pagina_id IN ('comercial-aprovacao-logistica', 'comercial-aprovacao-valores') LIMIT 1",
+          "SELECT 1 AS ok FROM permissoes_grupo WHERE grupo_id = ? AND pagina_id IN ('comercial-aprovacao-logistica', 'comercial-aprovacao-valores', 'comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor') LIMIT 1",
           [r.grupo_id],
           (eChk, jaTem) => {
             if (eChk || jaTem) return;
@@ -109,6 +109,37 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         );
       });
     });
+
+    // Migração da chave intermediária 'comercial-aprovacao-valores' para 'comercial-aprovacao-valores-usuario' / 'comercial-aprovacao-valores-gestor'
+    db.all(
+      `SELECT pg.grupo_id, pg.modulo, pg.visualizar, pg.alterar, pg.incluir, pg.excluir, gp.nome AS grupo_nome
+       FROM permissoes_grupo pg
+       LEFT JOIN grupos_permissao gp ON gp.id = pg.grupo_id
+       WHERE pg.pagina_id = 'comercial-aprovacao-valores' AND pg.visualizar = 1`,
+      [],
+      (errPv, rowsPv) => {
+        if (errPv || !Array.isArray(rowsPv) || !rowsPv.length) return;
+        rowsPv.forEach(r => {
+          db.get(
+            "SELECT 1 AS ok FROM permissoes_grupo WHERE grupo_id = ? AND pagina_id IN ('comercial-aprovacao-valores-usuario', 'comercial-aprovacao-valores-gestor') LIMIT 1",
+            [r.grupo_id],
+            (eChk2, jaTem2) => {
+              if (eChk2 || jaTem2) return;
+              const gNorm = normStr(r.grupo_nome || '');
+              const ehGrupoGestor = gNorm.includes('gestor') || gNorm.includes('diretor') || gNorm.includes('admin') || gNorm.includes('gerente');
+              const novaPagId = ehGrupoGestor ? 'comercial-aprovacao-valores-gestor' : 'comercial-aprovacao-valores-usuario';
+              const novaPagNome = ehGrupoGestor ? 'Aprovação de Valores (Gestor)' : 'Aprovação de Valores (Usuário)';
+              db.run(
+                `INSERT INTO permissoes_grupo (grupo_id, modulo, pagina_id, pagina_nome, visualizar, alterar, incluir, excluir)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [r.grupo_id, r.modulo || 'Comercial', novaPagId, novaPagNome, r.visualizar ? 1 : 0, r.alterar ? 1 : 0, r.incluir ? 1 : 0, r.excluir ? 1 : 0],
+                () => {}
+              );
+            }
+          );
+        });
+      }
+    );
   });
 
   // ── 2. Regra de Condição Faturada x Antecipada (Score CreditHub A ou B) ──
@@ -175,46 +206,124 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
     };
   }
 
-  async function resolverAtendenteProposta(propRow, ctxFallback = null) {
-    const bruto = String(propRow?.atendente || propRow?.criado_por || ctxFallback?.nome_colaborador || 'Comercial').trim();
-    let nomeFinal = bruto;
-    let colabId = null;
-    let userId = null;
-    let fotoUrl = '';
+  function resolverColabEUsuarioDeListas(identificadores, listaColabs, listaUsuarios, colabIdHint = null, userIdHint = null) {
+    const normEsp = (s) => normStr(s).replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    let uMatch = null;
+    let colab = null;
 
-    if (bruto) {
-      let colab = await dbGet(
-        '/* INCLUIR_SERVICO */ SELECT id, nome_completo, foto_base64, foto_path FROM colaboradores WHERE UPPER(TRIM(nome_completo)) = UPPER(TRIM(?)) LIMIT 1',
-        [bruto]
-      ).catch(() => null);
+    if (userIdHint) {
+      uMatch = (listaUsuarios || []).find(u => Number(u.id) === Number(userIdHint)) || null;
+    }
+    if (colabIdHint) {
+      colab = (listaColabs || []).find(c => Number(c.id) === Number(colabIdHint)) || null;
+    }
+    if (!colab && uMatch && uMatch.colaborador_id) {
+      colab = (listaColabs || []).find(c => Number(c.id) === Number(uMatch.colaborador_id)) || null;
+    }
 
-      const uRow = await dbGet(
-        `SELECT u.id, u.colaborador_id, u.nome, u.username
-         FROM usuarios u
-         LEFT JOIN colaboradores c ON c.id = u.colaborador_id
-         WHERE UPPER(TRIM(COALESCE(c.nome_completo, ''))) = UPPER(TRIM(?))
-            OR UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?))
-            OR UPPER(TRIM(COALESCE(u.username, ''))) = UPPER(TRIM(?))
-         LIMIT 1`,
-        [bruto, bruto, bruto]
-      ).catch(() => null);
+    const candidatos = (Array.isArray(identificadores) ? identificadores : [identificadores])
+      .map(v => String(v || '').trim())
+      .filter(Boolean);
 
-      if (uRow && uRow.id) userId = Number(uRow.id);
-      if (!colab && uRow && uRow.colaborador_id) {
-        colab = await dbGet(
-          '/* INCLUIR_SERVICO */ SELECT id, nome_completo, foto_base64, foto_path FROM colaboradores WHERE id = ? LIMIT 1',
-          [Number(uRow.colaborador_id)]
-        ).catch(() => null);
+    for (const rawTrim of candidatos) {
+      if (colab) break;
+      const kNorm = normStr(rawTrim);
+      const kEsp = normEsp(rawTrim);
+      const partes = kEsp.split(' ').filter(w => w.length >= 2);
+
+      if (!uMatch) {
+        uMatch = (listaUsuarios || []).find(u =>
+          normStr(u.username) === kNorm ||
+          normEsp(u.username) === kEsp ||
+          normEsp(u.nome) === kEsp ||
+          (u.email && normStr(u.email) === kNorm)
+        ) || null;
+        if (uMatch && uMatch.colaborador_id) {
+          colab = (listaColabs || []).find(c => Number(c.id) === Number(uMatch.colaborador_id)) || null;
+        }
+        if (!colab && uMatch && uMatch.email) {
+          const emU = normStr(uMatch.email);
+          colab = (listaColabs || []).find(c => normStr(c.email_corporativo) === emU || normStr(c.email) === emU) || null;
+        }
       }
-      if (colab && colab.id) {
-        colabId = Number(colab.id);
-        if (colab.nome_completo) nomeFinal = String(colab.nome_completo).trim();
-        const temFoto = Boolean((colab.foto_base64 && String(colab.foto_base64).trim().length > 20) || (colab.foto_path && String(colab.foto_path).trim()));
-        if (temFoto) fotoUrl = `/api/colaboradores/foto/${colab.id}`;
+
+      if (!colab) {
+        colab = (listaColabs || []).find(c =>
+          normEsp(c.nome_completo) === kEsp ||
+          (c.email_corporativo && normStr(c.email_corporativo) === kNorm) ||
+          (c.email && normStr(c.email) === kNorm)
+        ) || null;
+      }
+      if (!colab && partes.length >= 2) {
+        colab = (listaColabs || []).find(c => {
+          const pCol = normEsp(c.nome_completo).split(' ').filter(w => w.length >= 2);
+          return partes.every(w => pCol.includes(w));
+        }) || null;
+      }
+      if (!colab && kEsp) {
+        colab = (listaColabs || []).find(c => {
+          const nC = normEsp(c.nome_completo);
+          return nC && (nC.startsWith(kEsp) || kEsp.startsWith(nC) || nC.includes(kEsp));
+        }) || null;
       }
     }
 
-    return { nome: nomeFinal, usuario_id: userId, colaborador_id: colabId, foto_url: fotoUrl };
+    if (colab && !uMatch) {
+      uMatch = (listaUsuarios || []).find(u =>
+        (u.colaborador_id && Number(u.colaborador_id) === Number(colab.id)) ||
+        normEsp(u.nome) === normEsp(colab.nome_completo)
+      ) || null;
+    }
+
+    const temFoto = Boolean(colab && ((colab.foto_base64 && String(colab.foto_base64).trim().length > 20) || (colab.foto_path && String(colab.foto_path).trim())));
+    const fotoUrl = (colab && colab.id && temFoto) ? `/api/colaboradores/foto/${colab.id}` : '';
+    const nomeFinal = (colab && colab.nome_completo)
+      ? String(colab.nome_completo).trim()
+      : ((uMatch && uMatch.nome && !String(uMatch.nome).includes('.'))
+        ? String(uMatch.nome).trim()
+        : (candidatos[0] || 'Comercial'));
+
+    return {
+      nome: nomeFinal,
+      usuario_id: uMatch ? Number(uMatch.id) : (userIdHint ? Number(userIdHint) : null),
+      colaborador_id: colab ? Number(colab.id) : (colabIdHint ? Number(colabIdHint) : null),
+      foto_url: fotoUrl
+    };
+  }
+
+  async function resolverAtendenteProposta(propRow, ctxFallback = null) {
+    const listaColabs = await dbAll('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, foto_base64, foto_path FROM colaboradores').catch(() => []);
+    const listaUsuarios = await dbAll('SELECT id, username, nome, email, colaborador_id FROM usuarios').catch(() => []);
+    const atendenteProp = String(propRow?.atendente || '').trim();
+    const criadoPorProp = String(propRow?.criado_por || '').trim();
+    const mesmoAutorCtx = Boolean(
+      ctxFallback &&
+      (!atendenteProp || normStr(ctxFallback.nome_colaborador || '').includes(normStr(atendenteProp)) || normStr(atendenteProp).includes(normStr(ctxFallback.nome_colaborador || '')))
+    );
+    return resolverColabEUsuarioDeListas(
+      [atendenteProp, criadoPorProp, ctxFallback?.nome_colaborador],
+      listaColabs,
+      listaUsuarios,
+      mesmoAutorCtx ? (ctxFallback?.colaborador_id || null) : null,
+      mesmoAutorCtx ? (ctxFallback?.usuario_id || null) : null
+    );
+  }
+
+  async function usuarioTemPermissaoGestorAprovacaoValores(reqUser, ctxComercial = null) {
+    const ctx = ctxComercial || (resolverContextoUsuarioComercial ? await resolverContextoUsuarioComercial(reqUser).catch(() => ({})) : {});
+    if (ctx.simulando_usuario_normal) return false;
+    if (ctx.is_thais || ctx.is_gestor_comercial) return true;
+    const uid = Number(ctx.usuario_id || reqUser?.id || 0);
+    if (!uid) return false;
+    const rowPerm = await dbGet(
+      `SELECT pg.visualizar
+       FROM usuarios u
+       JOIN permissoes_grupo pg ON pg.grupo_id = u.grupo_permissao_id
+       WHERE u.id = ? AND pg.pagina_id = 'comercial-aprovacao-valores-gestor' AND pg.visualizar = 1
+       LIMIT 1`,
+      [uid]
+    ).catch(() => null);
+    return Boolean(rowPerm);
   }
 
   function obterQtdDiariasItemServer(it, tipoProposta) {
@@ -912,7 +1021,18 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       const labelProp = ehPlural ? `Propostas Nº ${codPropFmt}` : `Proposta Nº ${codPropFmt}`;
       const respAtend = resolverRespComercial(av.prop_atendente || av.criado_por || av.prop_criado_por);
 
-      // 7.1) Pendência para o GESTOR DO COMERCIAL quando o card está na coluna "Solicitação"
+      // 7.1) Pendência para o GESTOR DO COMERCIAL (ou usuário com permissão Aprovação de Valores - Gestor) quando o card está na coluna "Solicitação"
+      let temPermGestorValBarra = Boolean(ehGestorComercial);
+      if (!temPermGestorValBarra && myUserId && !(ctxBarra && ctxBarra.simulandoNormal)) {
+        const permG = await dbGet(
+          `SELECT 1 AS ok FROM usuarios u
+           JOIN permissoes_grupo pg ON pg.grupo_id = u.grupo_permissao_id
+           WHERE u.id = ? AND pg.pagina_id = 'comercial-aprovacao-valores-gestor' AND pg.visualizar = 1
+           LIMIT 1`,
+          [Number(myUserId)]
+        ).catch(() => null);
+        if (permG) temPermGestorValBarra = true;
+      }
       if (String(av.coluna) === 'Solicitação') {
         const respGestorNome = (colabGestorComercial && colabGestorComercial.nome_completo) || 'Gestor Comercial';
         const respGestorFoto = fotoDeColab(colabGestorComercial) || '';
@@ -952,7 +1072,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
           acao_label: 'Abrir Aprovação Valores',
           acao_tipo: 'abrir_aprovacao_valores',
           acao_payload: { id: Number(av.id), proposta_id: Number(av.proposta_id) }
-        }, ehGestorComercial, true);
+        }, temPermGestorValBarra, true);
         continue;
       }
 
@@ -1007,9 +1127,14 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
   // ROTAS HTTP DE APROVAÇÃO VALORES
   // ══════════════════════════════════════════════════════════════════════════
 
-  // GET /api/comercial/aprovacoes-valores — Lista cards enriquecidos com Score CreditHub atual e comentários
+  // GET /api/comercial/aprovacoes-valores — Lista cards enriquecidos com Score CreditHub atual, foto do solicitante e contexto do usuário
   app.get('/api/comercial/aprovacoes-valores', authenticateToken, async (req, res) => {
     try {
+      const ctxReq = resolverContextoUsuarioComercial
+        ? await resolverContextoUsuarioComercial(req.user).catch(() => ({}))
+        : {};
+      const podeAprovarValores = await usuarioTemPermissaoGestorAprovacaoValores(req.user, ctxReq);
+
       const rows = await dbAll(
         `SELECT av.*,
                 p.fase_negociacao AS prop_fase_negociacao,
@@ -1018,7 +1143,9 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
                 p.itens AS prop_itens,
                 p.itens_servicos AS prop_itens_servicos,
                 p.periodo_inicio AS prop_periodo_inicio,
-                p.periodo_fim AS prop_periodo_fim
+                p.periodo_fim AS prop_periodo_fim,
+                p.atendente AS prop_atendente_real,
+                p.criado_por AS prop_criado_por_real
          FROM comercial_aprovacoes_valores av
          LEFT JOIN propostas p ON p.id = av.proposta_id
          ORDER BY av.id DESC`
@@ -1026,7 +1153,7 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
 
       // Enriquecer com status atual de Score CreditHub (sem custo, via cache 90 dias)
       const credRows = await dbAll(
-        `SELECT documento, nota_score, pontos_score, consultado_em
+        `SELECT documento, nota_score, pontos_score, dados_json, consultado_em
          FROM credithub_consultas
          WHERE datetime(consultado_em) >= datetime('now', '-90 days')
          ORDER BY consultado_em ASC`
@@ -1035,19 +1162,36 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       credRows.forEach(cr => {
         const d = String(cr.documento || '').replace(/\D/g, '');
         if (!d) return;
+        let notaFinal = String(cr.nota_score || '').trim().toUpperCase();
+        if (cr.dados_json) {
+          try {
+            const parsedDados = JSON.parse(cr.dados_json);
+            if (!parsedDados || (parsedDados.parserVersion && parsedDados.parserVersion < 4)) return;
+            if (!notaFinal && parsedDados.score && parsedDados.score.nota) {
+              notaFinal = String(parsedDados.score.nota).toUpperCase();
+            }
+          } catch (_) {}
+        }
+        if (!notaFinal) return;
         const dtCons = cr.consultado_em ? new Date(cr.consultado_em.includes('T') ? cr.consultado_em : cr.consultado_em.replace(' ', 'T') + 'Z') : new Date();
         const dtExp = new Date(dtCons.getTime() + 90 * 24 * 60 * 60 * 1000);
+        const diasRest = Math.max(0, Math.ceil((dtExp.getTime() - Date.now()) / (24 * 60 * 60 * 1000)));
         mapScore.set(d, {
           cached: true,
           documento: d,
-          notaScore: String(cr.nota_score || '').toUpperCase(),
+          notaScore: notaFinal,
           pontosScore: cr.pontos_score,
           consultadoEm: cr.consultado_em,
-          expiraEm: dtExp.toISOString()
+          expiraEm: dtExp.toISOString(),
+          diasRestantes: diasRest
         });
       });
 
-      const clientesDb = await dbAll('SELECT nome_razao_social, nome_fantasia, cpf_cnpj, grupo_clientes FROM clientes').catch(() => []);
+      const [clientesDb, listaColabs, listaUsuarios] = await Promise.all([
+        dbAll('SELECT nome_razao_social, nome_fantasia, cpf_cnpj, grupo_clientes FROM clientes').catch(() => []),
+        dbAll('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, foto_base64, foto_path FROM colaboradores').catch(() => []),
+        dbAll('SELECT id, username, nome, email, colaborador_id FROM usuarios').catch(() => [])
+      ]);
 
       const enriquecidos = rows.map(r => {
         let docDigits = String(r.cliente_cpf_cnpj || '').replace(/\D/g, '');
@@ -1065,8 +1209,20 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
           : (r.cliente_cpf_cnpj || '');
         const scoreInfo = docDigits ? (mapScore.get(docDigits) || { cached: false, documento: docDigits }) : { cached: false, documento: '' };
 
+        const autorResolved = resolverColabEUsuarioDeListas(
+          [r.criado_por, r.prop_atendente_real, r.prop_criado_por_real],
+          listaColabs,
+          listaUsuarios,
+          r.criado_por_colaborador_id,
+          r.criado_por_usuario_id
+        );
+
         return {
           ...r,
+          criado_por: autorResolved.nome || r.criado_por || 'Comercial',
+          criado_por_usuario_id: autorResolved.usuario_id || r.criado_por_usuario_id || null,
+          criado_por_colaborador_id: autorResolved.colaborador_id || r.criado_por_colaborador_id || null,
+          criado_por_foto_url: autorResolved.foto_url || r.criado_por_foto_url || '',
           cliente_cpf_cnpj: docFmt,
           cliente_cpf_cnpj_digits: docDigits,
           cliente_grupo: grupoCli,
@@ -1074,7 +1230,19 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         };
       });
 
-      res.json({ success: true, aprovacoes: enriquecidos });
+      res.json({
+        success: true,
+        aprovacoes: enriquecidos,
+        contexto_usuario: {
+          usuario_id: ctxReq.usuario_id || null,
+          username: ctxReq.username || '',
+          nome_colaborador: ctxReq.nome_colaborador || '',
+          colaborador_id: ctxReq.colaborador_id || null,
+          foto_url: ctxReq.foto_url || '',
+          eh_gestor_qualquer_area: Boolean(ctxReq.is_gestor_qualquer_departamento || ctxReq.is_thais || podeAprovarValores),
+          pode_aprovar_valores: Boolean(podeAprovarValores)
+        }
+      });
     } catch (err) {
       console.error('[APROVACAO_VALORES] Erro em GET /api/comercial/aprovacoes-valores:', err);
       res.status(500).json({ error: err.message });
@@ -1121,15 +1289,28 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         }
       }
 
-      const comentarios = await dbAll(
-        'SELECT * FROM comercial_contratos_comentarios WHERE proposta_id = ? ORDER BY id ASC',
-        [Number(row.proposta_id)]
-      ).catch(() => []);
+      const [comentarios, listaColabsDet, listaUsuariosDet] = await Promise.all([
+        dbAll('SELECT * FROM comercial_contratos_comentarios WHERE proposta_id = ? ORDER BY id ASC', [Number(row.proposta_id)]).catch(() => []),
+        dbAll('/* INCLUIR_SERVICO */ SELECT id, nome_completo, email, email_corporativo, foto_base64, foto_path FROM colaboradores').catch(() => []),
+        dbAll('SELECT id, username, nome, email, colaborador_id FROM usuarios').catch(() => [])
+      ]);
+      const propDet = await dbGet('SELECT atendente, criado_por FROM propostas WHERE id = ?', [Number(row.proposta_id)]).catch(() => null);
+      const autorDet = resolverColabEUsuarioDeListas(
+        [row.criado_por, propDet?.atendente, propDet?.criado_por],
+        listaColabsDet,
+        listaUsuariosDet,
+        row.criado_por_colaborador_id,
+        row.criado_por_usuario_id
+      );
 
       res.json({
         success: true,
         aprovacao: {
           ...row,
+          criado_por: autorDet.nome || row.criado_por || 'Comercial',
+          criado_por_usuario_id: autorDet.usuario_id || row.criado_por_usuario_id || null,
+          criado_por_colaborador_id: autorDet.colaborador_id || row.criado_por_colaborador_id || null,
+          criado_por_foto_url: autorDet.foto_url || row.criado_por_foto_url || '',
           cliente_cpf_cnpj: cliInfo.cpf_cnpj || row.cliente_cpf_cnpj || '',
           cliente_cpf_cnpj_digits: docDigits,
           cliente_grupo: cliInfo.grupo || row.cliente_grupo || '',
@@ -1232,21 +1413,10 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
         ? await resolverContextoUsuarioComercial(req.user)
         : { is_gestor_comercial: false, is_thais: false, nome_colaborador: req.user?.nome || 'Usuário' };
 
-      // Verifica se é Gestor Comercial / Thais ou possui permissão explícita na aba Aprovação Valores
-      let temPermAbaValores = Boolean(ctx.is_gestor_comercial || ctx.is_thais);
-      if (!temPermAbaValores && req.user?.id) {
-        const uPerm = await dbGet(
-          `SELECT pg.visualizar
-           FROM usuarios u
-           JOIN permissoes_grupo pg ON pg.grupo_id = u.grupo_permissao_id
-           WHERE u.id = ? AND pg.pagina_id = 'comercial-aprovacao-valores' AND pg.visualizar = 1
-           LIMIT 1`,
-          [Number(req.user.id)]
-        ).catch(() => null);
-        if (uPerm) temPermAbaValores = true;
-      }
-      if (!temPermAbaValores) {
-        return res.status(403).json({ error: 'Apenas o Gestor Comercial ou usuários autorizados em Aprovação Valores podem aprovar ou reprovar solicitações.' });
+      // Verifica se é Gestor Comercial / Thais (Admin) ou possui permissão explícita "Aprovação de Valores (Gestor)"
+      const temPermGestorValores = await usuarioTemPermissaoGestorAprovacaoValores(req.user, ctx);
+      if (!temPermGestorValores) {
+        return res.status(403).json({ error: 'Apenas o Gestor Comercial ou usuários com a permissão "Aprovação de Valores (Gestor)" podem aprovar ou reprovar solicitações.' });
       }
 
       const aprv = await dbGet('SELECT * FROM comercial_aprovacoes_valores WHERE id = ?', [id]);
