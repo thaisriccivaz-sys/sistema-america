@@ -10,7 +10,7 @@
 .alc-wrap { max-width: 760px; margin: 0 auto; padding: 12px 12px 90px; font-family: Inter, system-ui, sans-serif; color: #0f172a; -webkit-tap-highlight-color: transparent; }
 .alc-wrap button, .alc-overlay button { font-family: inherit; cursor: pointer; touch-action: manipulation; }
 .alc-wrap i.ph, .alc-overlay i.ph { line-height: 1; flex-shrink: 0; }
-.swal2-container { z-index: 20000 !important; }
+.swal2-container { z-index: 999999 !important; }
 
 .alc-loading { padding: 3rem 1rem; text-align: center; color: #64748b; font-size: 1.05rem; }
 .alc-erro { margin: 2rem 0; padding: 1.5rem; text-align: center; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 14px; display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 1rem; }

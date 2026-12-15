@@ -995,16 +995,28 @@
                         </button>
                     ` : ''}
                 </div>
-                ${(ehUrgente || statusEtapaBadgeHtml) ? `
-                    <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-                        ${ehUrgente ? `
-                            <span style="background:#fef2f2; color:#dc2626; border:1px solid #fca5a5; font-weight:800; font-size:0.67rem; padding:1px 7px; border-radius:999px; display:inline-flex; align-items:center; gap:3px;">
-                                <i class="ph ph-warning-circle"></i> URGENTE
-                            </span>
-                        ` : ''}
-                        ${statusEtapaBadgeHtml}
-                    </div>
-                ` : ''}
+                ${(() => {
+                    const diasManutSabNorm = normStr(a.prop_aprov_entrega_dias_manut_aprovados || '');
+                    const mostrarBadgeManutSab = colNorm !== 'Solicitação'
+                        && colNorm !== 'Reprovado'
+                        && (resEnt === 'sim_data_proposta' || resEnt === 'nao_outra_data')
+                        && /\bsab/.test(diasManutSabNorm);
+                    const badgeManutSabHtml = mostrarBadgeManutSab
+                        ? `<span style="background:#ffedd5; color:#c2410c; border:1px solid #fb923c; font-size:0.68rem; font-weight:800; padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:3px;">⚠️Manutenção Sab.</span>`
+                        : '';
+                    if (!ehUrgente && !statusEtapaBadgeHtml && !badgeManutSabHtml) return '';
+                    return `
+                        <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+                            ${ehUrgente ? `
+                                <span style="background:#fef2f2; color:#dc2626; border:1px solid #fca5a5; font-weight:800; font-size:0.67rem; padding:1px 7px; border-radius:999px; display:inline-flex; align-items:center; gap:3px;">
+                                    <i class="ph ph-warning-circle"></i> URGENTE
+                                </span>
+                            ` : ''}
+                            ${statusEtapaBadgeHtml}
+                            ${badgeManutSabHtml}
+                        </div>
+                    `;
+                })()}
 
                 <!-- Nome do Cliente -->
                 <div style="font-size:0.82rem; font-weight:800; color:#0f172a; line-height:1.28;">

@@ -7525,12 +7525,18 @@ window.gerarConteudoResumoPropostaContratoHtml = function(propOverride = null, u
         ? (r.perIni ? `Entrega: ${r.perIni}` : '')
         : (baseDatasPeriodo ? (baseDatasPeriodo + (r.diasCtr > 0 ? ` (${r.diasCtr}d)` : '')) : '');
 
+    const propResumoSab = (_propostasEditandoId && Array.isArray(_propostasData))
+        ? _propostasData.find(x => Number(x.id) === Number(_propostasEditandoId))
+        : null;
+    const mostrarManutSabResumo = Boolean(!r.ehContrato && propResumoSab && window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(propResumoSab));
+
     const htmlPeriodoCond = `
         <div style="${blocoStyle}">
             <span style="${rotuloStyle}">Período e Condição</span>
             <div style="${valorStyle}">${textoPeriodo ? _escHtmlProp(textoPeriodo) : vazioSpan('Período não informado')}</div>
             ${r.nomeEvento ? `<div style="font-size:0.72rem; color:#0369a1; font-weight:700; margin-top:1px;">Evento: ${_escHtmlProp(r.nomeEvento)}</div>` : ''}
             <div style="font-size:0.72rem; color:#475569; margin-top:1px;">Pagto.: <strong style="${r.condPagVermelho ? 'color:#dc2626; font-weight:800;' : ''}">${r.condPag ? _escHtmlProp(r.condPag) : '—'}</strong></div>
+            ${mostrarManutSabResumo ? `<div style="margin-top:4px;"><span style="background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:2px 8px; border-radius:6px; font-size:0.71rem; font-weight:800; display:inline-flex; align-items:center; gap:3px;">⚠️Manutenção Sab.</span></div>` : ''}
         </div>
     `;
 
@@ -7872,6 +7878,7 @@ function _renderFormPropostaInt() {
                             <i id="ico-btn-prop-aditivo-operacao" class="ph ${window._propAditivoOperacao === 'substituir' ? 'ph-arrows-left-right' : (window._propAditivoOperacao === 'adicionar_manutencao' ? 'ph-wrench' : 'ph-plus-circle')}" style="font-size:1rem;"></i>
                             <span id="lbl-btn-prop-aditivo-operacao">${window._propAditivoOperacao === 'substituir' ? 'Substituir' : (window._propAditivoOperacao === 'adicionar_manutencao' ? 'Adicionar Manutenção' : 'Adicionar')}</span>
                         </button>
+                        <span id="badge-prop-manut-sabado" title="Aprovação de entrega com manutenção no sábado" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(prop)) ? 'inline-flex' : 'none'}; background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:0.42rem 0.78rem; border-radius:6px; font-weight:800; font-size:0.8rem; align-items:center; gap:4px; white-space:nowrap;">⚠️Manutenção Sab.</span>
                         <button type="button" id="btn-prop-aprovacao-comercial" onclick="if(window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva()){ window.abrirModalAprovacaoEntregaPropostas(_propostasEditandoId || ${id || 'null'}); }" title="${v('numero_aprovacao') ? `Abrir Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))} (histórico e resposta)` : 'Abrir Aprovação de Entrega'}" style="display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(prop)) && Boolean(v('numero_aprovacao') || v('aprov_entrega_status'))) ? 'inline-flex' : 'none'}; background:#ea580c; color:#ffffff; border:1px solid #c2410c; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:800; font-size:0.82rem; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#c2410c'" onmouseout="this.style.background='#ea580c'" onfocus="this.blur()">
                             <i class="ph ph-seal-check" style="font-size:1rem;"></i> <span id="lbl-btn-prop-aprovacao-comercial">${v('numero_aprovacao') ? `Aprovação Nº ${_escHtmlProp(String(v('numero_aprovacao')).padStart(2, '0'))}` : 'Aprovação'}</span>
                         </button>
@@ -9616,6 +9623,19 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
         } else {
             btnAprovCom.style.display = 'none';
         }
+    }
+
+    const badgeManutSabEl = document.getElementById('badge-prop-manut-sabado');
+    if (badgeManutSabEl) {
+        const mostrarSab = Boolean(
+            !dispensaAprovLogBtn &&
+            window._modoTelaComercial !== 'contrato' &&
+            _propostasEditandoId &&
+            prop &&
+            window.propostaTemManutencaoSabadoAprovada &&
+            window.propostaTemManutencaoSabadoAprovada(prop)
+        );
+        badgeManutSabEl.style.display = mostrarSab ? 'inline-flex' : 'none';
     }
 
     const btnAprovVal = document.getElementById('btn-prop-aprovacao-valores');
@@ -50838,6 +50858,21 @@ window.tipoPropostaDispensaAprovacaoLogistica = function(tipoOpcional = null, pr
     );
 };
 
+window.propostaTemManutencaoSabadoAprovada = function(propObj) {
+    if (!propObj) return false;
+    const st = String(propObj.aprov_entrega_status || propObj.prop_aprov_entrega_status || propObj.status || '').trim().toLowerCase();
+    if (st === 'aguardando_aprovador' || st === 'encerrada_negada') return false;
+    const fase = String(propObj.fase_negociacao || propObj.prop_fase_real || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    if (fase.includes('REPROVAD') || fase.includes('RECUSAD') || fase.includes('CANCELAD') || fase.includes('SEM RESPOSTA')) return false;
+    const res = String(propObj.aprov_entrega_resultado || propObj.prop_aprov_entrega_resultado || propObj.resultado || '').trim().toLowerCase();
+    if (res && res !== 'sim_data_proposta' && res !== 'nao_outra_data') return false;
+    const dias = String(propObj.aprov_entrega_dias_manut_aprovados || propObj.prop_aprov_entrega_dias_manut_aprovados || propObj.dias_manut_aprovados || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    return /\bsab/.test(dias);
+};
+
 window.aplicarVisualBotaoAprovacaoEntregaPropostas = function(btn, prop) {
     if (!btn) return;
     const ico = document.getElementById('ico-btn-prop-aprov-entrega') || btn.querySelector('i');
@@ -50944,8 +50979,13 @@ window._sincronizarPosAcaoAprovacaoEntrega = async function(propostaId, recarreg
         if (estaComEssaPropostaAberta) {
             if (recarregarFormAberto && typeof abrirFormProposta === 'function') {
                 await abrirFormProposta(propostaId);
-            } else if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
-                window.atualizarVisibilidadeBotoesPosSalvoProposta();
+            } else {
+                if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
+                    window.atualizarVisibilidadeBotoesPosSalvoProposta();
+                }
+                if (typeof atualizarResumoProposta === 'function') {
+                    atualizarResumoProposta();
+                }
             }
         }
         if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
@@ -51517,6 +51557,7 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                             ${r.tipo ? `<span style="font-weight:600; color:#94a3b8; font-size:0.88rem;">(${_escHtmlProp(r.tipo)})</span>` : ''}
                         </span>
                         ${badgeStatusHtml}
+                        ${(window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(ap)) ? `<span style="background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:4px 10px; border-radius:999px; font-size:0.76rem; font-weight:800; display:inline-flex; align-items:center; gap:4px;">⚠️Manutenção Sab.</span>` : ''}
                     </div>
                     <div style="display:flex; align-items:center; gap:8px; flex-shrink:0; margin-left:auto;">
                         <button type="button" onclick="window.abrirPropostaAPartirDoModalAprovacaoEntrega(${pid})" style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; height:34px; padding:0 12px; border-radius:8px; cursor:pointer; font-size:0.78rem; font-weight:700; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
@@ -52535,6 +52576,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                                 : `<span style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:700; white-space:nowrap;"><i class="ph ph-clock"></i> Não aprovado</span>`
                             }
                             ${subBadgeEnt}
+                            ${(window.propostaTemManutencaoSabadoAprovada && window.propostaTemManutencaoSabadoAprovada(p)) ? `<span style="background:#ffedd5; color:#c2410c; border:1px solid #fb923c; padding:2px 7px; border-radius:6px; font-size:0.67rem; font-weight:800; display:inline-flex; align-items:center; gap:3px; white-space:nowrap;">⚠️Manutenção Sab.</span>` : ''}
                         </div>
                     </td>
                     <td style="padding:8px;">
