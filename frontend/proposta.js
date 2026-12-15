@@ -41796,15 +41796,17 @@ window._ctrMontarDrawerComentarios = function() {
                     </div>
                 </div>
 
-                <!-- Lista de Histórico de Comentários (rolável, mais antigos em cima e mais novos embaixo) -->
-                <div id="prop-comentarios-contrato-lista-wrap" style="overflow-y:auto; flex:1; padding:12px 16px; background:#f8fafc; min-height:180px;">
-                    <div style="text-align:center; color:#64748b; font-size:0.82rem; padding:0.95rem; background:#ffffff; border:1px dashed #cbd5e1; border-radius:8px;">
-                        Carregando histórico de comentários deste contrato...
+                <!-- Corpo Rolável Unificado (Histórico + Solicitações Especiais + Campo Comentários) -->
+                <div id="ctr-comentarios-scroll-body" style="flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column;">
+                    <!-- Lista de Histórico de Comentários (rolável, mais antigos em cima e mais novos embaixo) -->
+                    <div id="prop-comentarios-contrato-lista-wrap" style="overflow-y:auto; flex:1 1 auto; padding:10px 16px; background:#f8fafc; min-height:56px;">
+                        <div style="text-align:center; color:#64748b; font-size:0.82rem; padding:0.75rem; background:#ffffff; border:1px dashed #cbd5e1; border-radius:8px;">
+                            Carregando histórico de comentários deste contrato...
+                        </div>
                     </div>
-                </div>
 
-                <!-- Campo "Comentários" fixo na base do drawer para adicionar novo comentário e anexos (pasta ou Ctrl+V) -->
-                <div id="ctr-comentarios-composer-footer" style="padding:10px 16px; border-top:1px solid #e2e8f0; background:#ffffff; flex-shrink:0;">
+                    <!-- Campo "Comentários" na base do drawer para adicionar novo comentário, solicitações e anexos -->
+                    <div id="ctr-comentarios-composer-footer" style="padding:10px 16px; border-top:1px solid #e2e8f0; background:#ffffff; flex-shrink:0;">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px; flex-wrap:wrap;">
                         <label style="display:block; font-size:0.76rem; font-weight:800; color:#4c1d95; margin:0; text-transform:none;">
                             <i class="ph ph-chat-centered-text"></i> Comentários
@@ -41835,6 +41837,7 @@ window._ctrMontarDrawerComentarios = function() {
                         </button>
                     </div>
                 </div>
+                </div>
             </div>
         `;
         document.body.appendChild(wrapper);
@@ -41842,7 +41845,14 @@ window._ctrMontarDrawerComentarios = function() {
         document.addEventListener('mousedown', function _ctrClickForaComentarios(e) {
             if (!window._ctrDrawerComentariosAberto) return;
             const w = document.getElementById('ctr-comentarios-drawer-wrapper');
-            if (w && !w.contains(e.target) && !e.target.closest('.swal2-container')) {
+            if (!w) return;
+            const t = e && e.target;
+            const path = (e && typeof e.composedPath === 'function') ? e.composedPath() : [];
+            const clicouDentroDrawer = w.contains(t)
+                || path.includes(w)
+                || Boolean(t && t.closest && (t.closest('#ctr-comentarios-drawer-wrapper') || t.closest('#drawer-aprov-cond-drop') || t.closest('.drawer-aprov-cond-opt')))
+                || Boolean(t && !document.contains(t));
+            if (!clicouDentroDrawer && !(t && t.closest && t.closest('.swal2-container'))) {
                 window._ctrToggleDrawerComentarios(false);
             }
         });
@@ -41864,6 +41874,21 @@ window._ctrMontarDrawerComentarios = function() {
     window._ctrAtualizarVisibilidadeDrawerComentarios();
 };
 
+window._ctrAjustarAlturaPainelComentarios = function() {
+    const panel = document.getElementById('ctr-comentarios-drawer-panel');
+    if (!panel || !window._ctrDrawerComentariosAberto) return;
+    const ehModoPropostaDrawer = window._modoTelaComercial !== 'contrato';
+    const temSolicAberta = Boolean(
+        typeof window._possuiSolicitacaoEstruturadaDrawerAtiva === 'function'
+        && window._possuiSolicitacaoEstruturadaDrawerAtiva()
+    );
+    const alturaAberta = ehModoPropostaDrawer
+        ? (temSolicAberta ? 'min(80vh, calc(100vh - 84px))' : '58vh')
+        : '50vh';
+    panel.style.maxHeight = alturaAberta;
+    panel.style.height = alturaAberta;
+};
+
 window._ctrToggleDrawerComentarios = function(forcarEstado) {
     window._ctrMontarDrawerComentarios();
     const panel = document.getElementById('ctr-comentarios-drawer-panel');
@@ -41872,7 +41897,13 @@ window._ctrToggleDrawerComentarios = function(forcarEstado) {
     const novoEstado = (typeof forcarEstado === 'boolean') ? forcarEstado : !window._ctrDrawerComentariosAberto;
     window._ctrDrawerComentariosAberto = novoEstado;
     const ehModoPropostaDrawer = window._modoTelaComercial !== 'contrato';
-    const alturaAberta = ehModoPropostaDrawer ? '62vh' : '50vh';
+    const temSolicAberta = Boolean(
+        typeof window._possuiSolicitacaoEstruturadaDrawerAtiva === 'function'
+        && window._possuiSolicitacaoEstruturadaDrawerAtiva()
+    );
+    const alturaAberta = ehModoPropostaDrawer
+        ? (temSolicAberta ? 'min(80vh, calc(100vh - 84px))' : '58vh')
+        : '50vh';
     panel.style.maxHeight = novoEstado ? alturaAberta : '0';
     panel.style.height = novoEstado ? alturaAberta : 'auto';
     panel.style.borderTop = novoEstado ? '1.5px solid #cbd5e1' : 'none';
@@ -52699,7 +52730,31 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         const ehObra = tipoRaw.includes('OBRA');
         const lista = [];
 
-        (Array.isArray(window._propProdutosAdicionados) ? window._propProdutosAdicionados : []).forEach((p, idx) => {
+        const propSalva = _propostasEditandoId
+            ? (_propostasData || []).find(pr => Number(pr.id) === Number(_propostasEditandoId)) || null
+            : null;
+
+        let fonteProds = Array.isArray(window._propProdutosAdicionados) && window._propProdutosAdicionados.length > 0
+            ? window._propProdutosAdicionados
+            : [];
+        if (!fonteProds.length && propSalva && propSalva.itens) {
+            try {
+                const parsedP = typeof propSalva.itens === 'string' ? JSON.parse(propSalva.itens || '[]') : propSalva.itens;
+                if (Array.isArray(parsedP)) fonteProds = parsedP;
+            } catch (_) {}
+        }
+
+        let fonteServs = Array.isArray(window._propServicosAdicionados) && window._propServicosAdicionados.length > 0
+            ? window._propServicosAdicionados
+            : [];
+        if (!fonteServs.length && propSalva && propSalva.itens_servicos) {
+            try {
+                const parsedS = typeof propSalva.itens_servicos === 'string' ? JSON.parse(propSalva.itens_servicos || '[]') : propSalva.itens_servicos;
+                if (Array.isArray(parsedS)) fonteServs = parsedS;
+            } catch (_) {}
+        }
+
+        fonteProds.forEach((p, idx) => {
             if (!p || p._substituido_por_aditivo) return;
             const nome = String(p.produto || p.descricao || p.nome || '').trim();
             if (!nome) return;
@@ -52719,39 +52774,44 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                 diarias,
                 valor_tabela_unit: vTab,
                 valor_atual_unit: vUnitAtu,
-                subtotal_tabela: Number((vTab * qtd * diarias).toFixed(2))
+                subtotal_tabela: Number((vTab * qtd * diarias).toFixed(2)),
+                compoe_total_proposta: true
             });
         });
 
-        if (!ehObra) {
-            (Array.isArray(window._propServicosAdicionados) ? window._propServicosAdicionados : []).forEach((s, idx) => {
-                if (!s || s._substituido_por_aditivo || s.frete_fob) return;
-                const nome = String(s.servico || s.produto || s.descricao || s.nome || '').trim();
-                if (!nome) return;
-                const qtd = Math.max(1, parseInt(s.quantidade ?? s.qtde ?? 1, 10) || 1);
-                const vUnitAtu = Number(s.valor ?? s.valor_unitario ?? (Number(s.valor_total || 0) / qtd)) || 0;
-                const vTab = Number(s.valor_base) > 0 ? Number(s.valor_base) : vUnitAtu;
-                lista.push({
-                    key: `servico_${idx}`,
-                    tipo_item: 'servico',
-                    index: idx,
-                    codigo: String(s.codigo || '').trim(),
-                    nome,
-                    quantidade: qtd,
-                    diarias: 1,
-                    valor_tabela_unit: vTab,
-                    valor_atual_unit: vUnitAtu,
-                    subtotal_tabela: Number((vTab * qtd).toFixed(2))
-                });
+        fonteServs.forEach((s, idx) => {
+            if (!s || s._substituido_por_aditivo || s.frete_fob) return;
+            const nome = String(s.servico || s.produto || s.descricao || s.nome || '').trim();
+            if (!nome) return;
+            const qtd = Math.max(1, parseInt(s.quantidade ?? s.qtde ?? 1, 10) || 1);
+            const vUnitAtu = Number(s.valor ?? s.valor_unitario ?? (Number(s.valor_total || 0) / qtd)) || 0;
+            const vTab = Number(s.valor_base) > 0 ? Number(s.valor_base) : vUnitAtu;
+            lista.push({
+                key: `servico_${idx}`,
+                tipo_item: 'servico',
+                index: idx,
+                codigo: String(s.codigo || '').trim(),
+                nome,
+                quantidade: qtd,
+                diarias: 1,
+                valor_tabela_unit: vTab,
+                valor_atual_unit: vUnitAtu,
+                subtotal_tabela: Number((vTab * qtd).toFixed(2)),
+                compoe_total_proposta: !ehObra
             });
-        }
+        });
+
         return lista;
     }
 
     function calcularSubtotalTabelaAtivo() {
         const itens = coletarItensAtuaisPropostaParaSolicitacao();
-        const soma = itens.reduce((acc, it) => acc + Number(it.subtotal_tabela || 0), 0);
+        const soma = itens
+            .filter(it => it.compoe_total_proposta !== false)
+            .reduce((acc, it) => acc + Number(it.subtotal_tabela || 0), 0);
         if (soma > 0) return Number(soma.toFixed(2));
+        const somaTodos = itens.reduce((acc, it) => acc + Number(it.subtotal_tabela || 0), 0);
+        if (somaTodos > 0) return Number(somaTodos.toFixed(2));
         return parseMoedaBr(document.getElementById('prop-valor-total')?.value || '0');
     }
 
@@ -52838,15 +52898,20 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                             <input type="text" id="drawer-aprov-cond-inp" autocomplete="off"
                                 value="${escH(stateDrawerVal.condicaoSolicitada)}"
                                 placeholder="Digite para filtrar e selecionar a condição solicitada..."
+                                onclick="window._abrirDropCondicaoDrawerAprovValores(true)"
                                 onfocus="window._abrirDropCondicaoDrawerAprovValores(true)"
                                 oninput="window._filtrarDropCondicaoDrawerAprovValores(this.value)"
                                 style="width:100%; height:31px; padding:4px 28px 4px 9px; border:1px solid #7dd3fc; border-radius:6px; font-size:0.77rem; font-weight:700; color:#0f172a; box-sizing:border-box; text-transform:none;">
-                            <i class="ph ph-caret-down" style="position:absolute; right:8px; top:50%; transform:translateY(-50%); color:#64748b; pointer-events:none;"></i>
-                            <div id="drawer-aprov-cond-drop" style="display:none; position:absolute; bottom:calc(100% + 4px); left:0; right:0; max-height:190px; overflow-y:auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 10px 24px rgba(15,23,42,0.16); z-index:9999;">
+                            <button type="button" tabindex="-1"
+                                onmousedown="event.preventDefault(); event.stopPropagation(); const d=document.getElementById('drawer-aprov-cond-drop'); window._abrirDropCondicaoDrawerAprovValores(!d || d.style.display==='none');"
+                                style="position:absolute; right:4px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#64748b; cursor:pointer; padding:4px; display:inline-flex; align-items:center; justify-content:center;">
+                                <i class="ph ph-caret-down"></i>
+                            </button>
+                            <div id="drawer-aprov-cond-drop" style="display:none; position:fixed; max-height:200px; overflow-y:auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; box-shadow:0 10px 24px rgba(15,23,42,0.2); z-index:10050;">
                                 ${opcoesCond.map(op => `
                                     <div class="drawer-aprov-cond-opt" data-val="${escH(op)}"
-                                        onmousedown="event.preventDefault(); window._selecionarCondicaoDrawerAprovValores('${escH(op)}')"
-                                        style="padding:6px 10px; font-size:0.76rem; font-weight:700; color:#1e293b; cursor:pointer; border-bottom:1px solid #f1f5f9;"
+                                        onmousedown="event.preventDefault(); event.stopPropagation(); window._selecionarCondicaoDrawerAprovValores('${escH(op)}')"
+                                        style="padding:7px 10px; font-size:0.76rem; font-weight:700; color:#1e293b; cursor:pointer; border-bottom:1px solid #f1f5f9;"
                                         onmouseover="this.style.background='#f0f9ff'" onmouseout="this.style.background='#ffffff'">
                                         ${escH(op)}
                                     </div>
@@ -52888,7 +52953,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                         ${stateDrawerVal.escopoDesconto === 'itens' ? (
                             itensLista.length === 0
                                 ? `<div style="font-size:0.75rem; color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:6px 9px;">Adicione e salve pelo menos 1 produto ou serviço na proposta para solicitar desconto por item.</div>`
-                                : `<div style="max-height:115px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px;">
+                                : `<div style="max-height:150px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:6px;">
                                     <table style="width:100%; border-collapse:collapse; font-size:0.74rem; table-layout:fixed;">
                                         <colgroup>
                                             <col style="width:42%;">
@@ -52910,9 +52975,12 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                                                 const valStr = draft && draft.valorUnitStr !== undefined
                                                     ? draft.valorUnitStr
                                                     : fmtMoedaBr(it.valor_atual_unit);
+                                                const badgeTipoItem = it.tipo_item === 'servico'
+                                                    ? '<span style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; font-size:0.65rem; font-weight:800; padding:1px 5px; border-radius:4px; margin-right:5px;">Serviço</span>'
+                                                    : '<span style="background:#fef3c7; color:#92400e; border:1px solid #fde68a; font-size:0.65rem; font-weight:800; padding:1px 5px; border-radius:4px; margin-right:5px;">Produto</span>';
                                                 return `
                                                     <tr style="border-bottom:1px solid #f1f5f9;">
-                                                        <td style="padding:4px 8px; font-weight:700; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escH(it.nome)}">${escH(it.nome)}</td>
+                                                        <td style="padding:4px 8px; font-weight:700; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escH(it.nome)}">${badgeTipoItem}${escH(it.nome)}</td>
                                                         <td style="padding:4px 6px; text-align:center; font-weight:700; color:#475569;">${it.quantidade}${it.diarias > 1 ? ` × ${it.diarias}d` : ''}</td>
                                                         <td style="padding:4px 6px; text-align:right; color:#64748b;">R$ ${fmtMoedaBr(it.valor_tabela_unit)}</td>
                                                         <td style="padding:3px 8px; text-align:right;">
@@ -52955,17 +53023,56 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                 ` : ''}
             </div>
         `;
+        if (typeof window._ctrAjustarAlturaPainelComentarios === 'function') {
+            window._ctrAjustarAlturaPainelComentarios();
+        }
     };
+
+    function _rolarDrawerParaBaseSolicitacao() {
+        setTimeout(() => {
+            const sb = document.getElementById('ctr-comentarios-scroll-body');
+            if (sb) sb.scrollTop = sb.scrollHeight;
+        }, 40);
+    }
+
+    function _posicionarDropCondicaoDrawerFixo() {
+        const inp = document.getElementById('drawer-aprov-cond-inp');
+        const drop = document.getElementById('drawer-aprov-cond-drop');
+        if (!inp || !drop) return;
+        const rect = inp.getBoundingClientRect();
+        const espacoAcima = rect.top - 12;
+        const espacoAbaixo = window.innerHeight - rect.bottom - 12;
+        drop.style.left = `${Math.max(8, rect.left)}px`;
+        drop.style.width = `${Math.max(220, rect.width)}px`;
+        if (espacoAcima >= 180 || espacoAcima >= espacoAbaixo) {
+            drop.style.top = 'auto';
+            drop.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 4)}px`;
+            drop.style.maxHeight = `${Math.min(210, Math.max(110, espacoAcima))}px`;
+        } else {
+            drop.style.bottom = 'auto';
+            drop.style.top = `${rect.bottom + 4}px`;
+            drop.style.maxHeight = `${Math.min(210, Math.max(110, espacoAbaixo))}px`;
+        }
+    }
 
     window._toggleOpcaoDrawerAprovValores = function (qual) {
         if (qual === 'condicao') stateDrawerVal.solicitaCondicao = !stateDrawerVal.solicitaCondicao;
         if (qual === 'desconto') stateDrawerVal.solicitaDesconto = !stateDrawerVal.solicitaDesconto;
         window.renderizarPainelSolicitacaoValoresNoDrawer();
+        if ((qual === 'condicao' && stateDrawerVal.solicitaCondicao) || (qual === 'desconto' && stateDrawerVal.solicitaDesconto)) {
+            _rolarDrawerParaBaseSolicitacao();
+        }
     };
 
     window._abrirDropCondicaoDrawerAprovValores = function (abrir) {
         const drop = document.getElementById('drawer-aprov-cond-drop');
-        if (drop) drop.style.display = abrir ? 'block' : 'none';
+        if (!drop) return;
+        if (abrir) {
+            _posicionarDropCondicaoDrawerFixo();
+            drop.style.display = 'block';
+        } else {
+            drop.style.display = 'none';
+        }
     };
 
     window._filtrarDropCondicaoDrawerAprovValores = function (val) {
@@ -52973,6 +53080,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
         const q = normSemAcento(val);
         const drop = document.getElementById('drawer-aprov-cond-drop');
         if (drop) {
+            _posicionarDropCondicaoDrawerFixo();
             drop.style.display = 'block';
             drop.querySelectorAll('.drawer-aprov-cond-opt').forEach(el => {
                 const txt = normSemAcento(el.getAttribute('data-val') || '');
@@ -52994,6 +53102,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
     window._setEscopoDescontoDrawerAprovValores = function (escNovo) {
         stateDrawerVal.escopoDesconto = escNovo === 'total' ? 'total' : 'itens';
         window.renderizarPainelSolicitacaoValoresNoDrawer();
+        _rolarDrawerParaBaseSolicitacao();
     };
 
     window._setTipoDescontoTotalDrawerAprov = function (tipoNovo) {
