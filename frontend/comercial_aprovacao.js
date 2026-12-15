@@ -1011,14 +1011,6 @@
                     ${esc(cliFmt)}
                 </div>
 
-                <!-- Contato -->
-                ${a.contato_nome ? `
-                    <div style="font-size:0.72rem; color:#475569; display:flex; align-items:center; gap:4px;">
-                        <i class="ph ph-user" style="color:#64748b;"></i>
-                        <span><strong>Contato:</strong> ${esc(a.contato_nome)}</span>
-                    </div>
-                ` : ''}
-
                 <!-- Data e Horário de Entrega -->
                 ${entregaBadgeHtml ? `<div style="display:flex; flex-wrap:wrap; gap:4px;">${entregaBadgeHtml}</div>` : ''}
 

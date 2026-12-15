@@ -57263,38 +57263,22 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
     let diasManutAprovados = null;
 
     if (exigeAprovacaoManutObra) {
-      manutStatus = String((req.body && req.body.manut_status) || 'sim_solicitada').trim().toLowerCase();
-      if (!['sim_solicitada', 'outra_quantidade'].includes(manutStatus)) {
-        return res.status(400).json({ error: 'Selecione a aprovação da quantidade de manutenções para propostas de Obra.' });
-      }
       qtdManutSolicitada = infoManutProp.max_qtd_manut || 1;
       const diasRaw = req.body && req.body.dias_manut_aprovados;
       const diasListaArr = Array.isArray(diasRaw)
         ? diasRaw.map(d => String(d || '').trim()).filter(Boolean)
         : String(diasRaw || '').split(',').map(d => d.trim()).filter(Boolean);
-      diasManutAprovados = diasListaArr.length ? diasListaArr.join(', ') : null;
-      if (manutStatus === 'sim_solicitada') {
-        if (diasListaArr.length > 0 && diasListaArr.length !== qtdManutSolicitada) {
-          manutStatus = 'outra_quantidade';
-          qtdManutAprovada = diasListaArr.length;
-        } else {
-          qtdManutAprovada = qtdManutSolicitada;
-        }
-      } else {
-        const qReq = parseInt(req.body && req.body.qtd_manut_aprovada, 10);
-        if (isNaN(qReq) || qReq < 1 || qReq > 7) {
-          return res.status(400).json({ error: 'Informe obrigatoriamente a quantidade de manutenções por semana disponível (1x a 7x).' });
-        }
-        if (diasListaArr.length > 0 && diasListaArr.length !== qReq) {
-          return res.status(400).json({
-            error: `A quantidade de manutenções selecionada (${qReq}x por semana) precisa coincidir com a quantidade de dias marcados (${diasListaArr.length} ${diasListaArr.length === 1 ? 'dia' : 'dias'}: ${diasManutAprovados}).`
-          });
-        }
-        qtdManutAprovada = qReq;
-        if (qtdManutAprovada === qtdManutSolicitada) {
-          manutStatus = 'sim_solicitada';
-        }
+      if (!diasListaArr.length) {
+        return res.status(400).json({ error: 'Selecione obrigatoriamente os dias da semana disponíveis para manutenção.' });
       }
+      if (diasListaArr.length > qtdManutSolicitada) {
+        return res.status(400).json({
+          error: `Não é possível selecionar mais dias da semana (${diasListaArr.length}) do que a quantidade solicitada na proposta (${qtdManutSolicitada}x).`
+        });
+      }
+      diasManutAprovados = diasListaArr.join(', ');
+      qtdManutAprovada = diasListaArr.length;
+      manutStatus = (qtdManutAprovada === qtdManutSolicitada) ? 'sim_solicitada' : 'outra_quantidade';
     }
 
     const dataAceitaAgora = resultado === 'sim_data_proposta' ? 1 : 0;

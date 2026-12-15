@@ -51335,20 +51335,10 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                                     Solicitado na proposta: ${_escHtmlProp(resumoManutSolicResp)}
                                 </span>
                             </div>
-                            <div style="display:flex; flex-direction:column; gap:7px; margin-top:8px;">
-                                <label style="display:flex; align-items:center; gap:9px; padding:8px 11px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; font-size:0.83rem; font-weight:700; color:#15803d;">
-                                    <input type="radio" name="rad-resp-aprov-manut" value="sim_solicitada" onchange="window._onChangeRadioManutAprovEntrega(this)" checked>
-                                    <span>Sim, conseguimos atender a quantidade solicitada (${_escHtmlProp(resumoManutSolicResp)})</span>
-                                </label>
-                                <label style="display:flex; align-items:center; gap:9px; padding:8px 11px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; font-size:0.83rem; font-weight:700; color:#b45309;">
-                                    <input type="radio" name="rad-resp-aprov-manut" value="outra_quantidade" onchange="window._onChangeRadioManutAprovEntrega(this)">
-                                    <span>Não conseguimos essa quantidade — informar quantidade de manutenções disponível</span>
-                                </label>
-                            </div>
 
-                            <div style="margin-top:10px;">
+                            <div style="margin-top:8px; margin-bottom:10px;">
                                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:5px;">
-                                    <label style="display:block; font-size:0.76rem; font-weight:700; color:#475569;">Dias da semana disponíveis para manutenção</label>
+                                    <label style="display:block; font-size:0.76rem; font-weight:700; color:#475569;">Dias da semana disponíveis para manutenção * <span style="font-weight:600; color:#64748b;">(máx. ${qtdManutSolicResp} ${qtdManutSolicResp === 1 ? 'dia' : 'dias'})</span></label>
                                     <span id="badge-contagem-dias-manut-aprov" style="display:none; background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:800;"></span>
                                 </div>
                                 <div id="wrap-chips-dias-manut-aprov" style="display:flex; flex-wrap:wrap; gap:6px;">
@@ -51360,6 +51350,17 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                                         </button>
                                     `).join('')}
                                 </div>
+                            </div>
+
+                            <div style="display:flex; flex-direction:column; gap:7px;">
+                                <label style="display:flex; align-items:center; gap:9px; padding:8px 11px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; font-size:0.83rem; font-weight:700; color:#15803d;">
+                                    <input type="radio" name="rad-resp-aprov-manut" value="sim_solicitada" onchange="window._onChangeRadioManutAprovEntrega(this)">
+                                    <span>Sim, conseguimos atender a quantidade solicitada (${_escHtmlProp(resumoManutSolicResp)})</span>
+                                </label>
+                                <label style="display:flex; align-items:center; gap:9px; padding:8px 11px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; cursor:pointer; font-size:0.83rem; font-weight:700; color:#b45309;">
+                                    <input type="radio" name="rad-resp-aprov-manut" value="outra_quantidade" onchange="window._onChangeRadioManutAprovEntrega(this)">
+                                    <span>Não conseguimos essa quantidade — informar quantidade de manutenções disponível</span>
+                                </label>
                             </div>
                         </div>
                     ` : ''}
@@ -51535,11 +51536,8 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
 
                         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:10px; margin-bottom:12px;">
                             <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:7px; padding:8px 10px;">
-                                <div style="font-size:0.71rem; font-weight:700; color:#64748b;">CLIENTE / CONTATO</div>
+                                <div style="font-size:0.71rem; font-weight:700; color:#64748b;">CLIENTE</div>
                                 <div style="font-size:0.85rem; font-weight:800; color:#0f172a; margin-top:2px;">${_escHtmlProp(nomeClienteComIcone)}</div>
-                                <div style="font-size:0.77rem; color:#475569; margin-top:2px;">
-                                    Contato: ${_escHtmlProp(r.contato_nome || '—')}${r.contato_telefone ? ' · ' + _escHtmlProp(r.contato_telefone) : ''}
-                                </div>
                             </div>
                             <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:7px; padding:8px 10px;">
                                 <div style="font-size:0.71rem; font-weight:700; color:#64748b;">DATA DE ENTREGA / PERÍODO DA PROPOSTA</div>
@@ -51634,40 +51632,9 @@ window._extrairMaxManutObraListaItens = function(listaItens, tipoProposta = '') 
     return maxM;
 };
 
-window._onChangeRadioManutAprovEntrega = function(radioEl) {
-    if (radioEl && radioEl.value === 'sim_solicitada') {
-        document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov').forEach((btn) => {
-            btn.setAttribute('data-ativo', '0');
-            btn.style.background = '#ffffff';
-            btn.style.color = '#334155';
-            btn.style.borderColor = '#cbd5e1';
-        });
-        const badgeCont = document.getElementById('badge-contagem-dias-manut-aprov');
-        if (badgeCont) {
-            badgeCont.style.display = 'none';
-            badgeCont.textContent = '';
-        }
-    }
-    if (typeof window._atualizarCamposRespostaAprovEntrega === 'function') {
-        window._atualizarCamposRespostaAprovEntrega();
-    }
-};
-
-window._toggleChipDiaManutAprovEntrega = function(btn) {
-    if (!btn) return;
-    const ativo = btn.getAttribute('data-ativo') === '1';
-    if (ativo) {
-        btn.setAttribute('data-ativo', '0');
-        btn.style.background = '#ffffff';
-        btn.style.color = '#334155';
-        btn.style.borderColor = '#cbd5e1';
-    } else {
-        btn.setAttribute('data-ativo', '1');
-        btn.style.background = '#0d9488';
-        btn.style.color = '#ffffff';
-        btn.style.borderColor = '#0f766e';
-    }
-
+window._sincronizarRadiosManutPelosDiasAprovEntrega = function() {
+    const wrapManut = document.getElementById('wrap-resp-aprov-manut-obra');
+    const qtdSolic = Math.max(1, parseInt(wrapManut?.getAttribute('data-qtd-solicitada') || '1', 10) || 1);
     const chipsAtivos = Array.from(document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov[data-ativo="1"]'));
     const qtdChips = chipsAtivos.length;
     const diasTxt = chipsAtivos.map(c => String(c.getAttribute('data-dia') || '').trim()).filter(Boolean).join(', ');
@@ -51682,10 +51649,71 @@ window._toggleChipDiaManutAprovEntrega = function(btn) {
         }
     }
 
-    if (qtdChips > 0) {
-        const radOutra = document.querySelector('input[name="rad-resp-aprov-manut"][value="outra_quantidade"]');
+    const radSim = document.querySelector('input[name="rad-resp-aprov-manut"][value="sim_solicitada"]');
+    const radOutra = document.querySelector('input[name="rad-resp-aprov-manut"][value="outra_quantidade"]');
+    if (qtdChips === 0) {
+        if (radSim) radSim.checked = false;
+        if (radOutra) radOutra.checked = false;
+    } else if (qtdChips === qtdSolic) {
+        if (radSim) radSim.checked = true;
+        if (radOutra) radOutra.checked = false;
+    } else {
+        if (radSim) radSim.checked = false;
         if (radOutra) radOutra.checked = true;
     }
+};
+
+window._onChangeRadioManutAprovEntrega = function(radioEl) {
+    const wrapManut = document.getElementById('wrap-resp-aprov-manut-obra');
+    const qtdSolic = Math.max(1, parseInt(wrapManut?.getAttribute('data-qtd-solicitada') || '1', 10) || 1);
+    const chipsAtivos = Array.from(document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov[data-ativo="1"]'));
+    const qtdChips = chipsAtivos.length;
+    const valTentado = radioEl ? radioEl.value : '';
+
+    window._sincronizarRadiosManutPelosDiasAprovEntrega();
+
+    if (qtdChips === 0) {
+        Swal.fire('Atenção', 'Selecione acima os dias da semana disponíveis para manutenção.', 'info');
+    } else if (valTentado === 'sim_solicitada' && qtdChips < qtdSolic) {
+        Swal.fire('Atenção', `Para aprovar ${qtdSolic}x por semana, selecione ${qtdSolic} ${qtdSolic === 1 ? 'dia' : 'dias'} da semana acima.`, 'info');
+    } else if (valTentado === 'outra_quantidade' && qtdChips === qtdSolic) {
+        Swal.fire('Atenção', `Como estão selecionados ${qtdChips} ${qtdChips === 1 ? 'dia' : 'dias'} (igual ao solicitado), desmarque acima o dia que não será atendido para informar uma quantidade menor.`, 'info');
+    }
+
+    if (typeof window._atualizarCamposRespostaAprovEntrega === 'function') {
+        window._atualizarCamposRespostaAprovEntrega();
+    }
+};
+
+window._toggleChipDiaManutAprovEntrega = function(btn) {
+    if (!btn) return;
+    const wrapManut = document.getElementById('wrap-resp-aprov-manut-obra');
+    const qtdSolic = Math.max(1, parseInt(wrapManut?.getAttribute('data-qtd-solicitada') || '1', 10) || 1);
+    const ativo = btn.getAttribute('data-ativo') === '1';
+
+    if (ativo) {
+        btn.setAttribute('data-ativo', '0');
+        btn.style.background = '#ffffff';
+        btn.style.color = '#334155';
+        btn.style.borderColor = '#cbd5e1';
+    } else {
+        const chipsAtivosAtuais = document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov[data-ativo="1"]');
+        if (chipsAtivosAtuais.length >= qtdSolic) {
+            Swal.fire(
+                'Limite de Dias Atingido',
+                `A proposta solicita ${qtdSolic}x por semana — não é possível selecionar mais de ${qtdSolic} ${qtdSolic === 1 ? 'dia' : 'dias'} da semana. Desmarque um dia caso queira trocar.`,
+                'warning'
+            );
+            return;
+        }
+        btn.setAttribute('data-ativo', '1');
+        btn.style.background = '#0d9488';
+        btn.style.color = '#ffffff';
+        btn.style.borderColor = '#0f766e';
+    }
+
+    window._sincronizarRadiosManutPelosDiasAprovEntrega();
+
     if (typeof window._atualizarCamposRespostaAprovEntrega === 'function') {
         window._atualizarCamposRespostaAprovEntrega();
     }
@@ -51805,18 +51833,23 @@ window._enviarRespostaAprovacaoEntrega = async function(propostaId, btnEl) {
     let diasManutAprovados = '';
     const wrapManutEl = document.getElementById('wrap-resp-aprov-manut-obra');
     if (wrapManutEl && (resultado === 'sim_data_proposta' || resultado === 'nao_outra_data')) {
+        const qtdSolicForm = Math.max(1, parseInt(wrapManutEl.getAttribute('data-qtd-solicitada') || '1', 10) || 1);
         const chipsAtivos = Array.from(document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov[data-ativo="1"]'));
-        diasManutAprovados = chipsAtivos.map(c => String(c.getAttribute('data-dia') || '').trim()).filter(Boolean).join(', ');
-        const radManut = document.querySelector('input[name="rad-resp-aprov-manut"]:checked');
-        manutStatus = radManut ? String(radManut.value).trim() : 'sim_solicitada';
-
-        if (chipsAtivos.length > 0) {
-            manutStatus = 'outra_quantidade';
-            qtdManutAprovada = chipsAtivos.length;
-        } else if (manutStatus === 'outra_quantidade') {
-            Swal.fire('Atenção', 'Selecione os dias da semana disponíveis para manutenção.', 'warning');
+        if (chipsAtivos.length === 0) {
+            Swal.fire('Atenção', 'Selecione obrigatoriamente os dias da semana disponíveis para manutenção.', 'warning');
             return;
         }
+        if (chipsAtivos.length > qtdSolicForm) {
+            Swal.fire(
+                'Atenção',
+                `Não é possível selecionar mais dias da semana (${chipsAtivos.length}) do que a quantidade solicitada na proposta (${qtdSolicForm}x).`,
+                'warning'
+            );
+            return;
+        }
+        diasManutAprovados = chipsAtivos.map(c => String(c.getAttribute('data-dia') || '').trim()).filter(Boolean).join(', ');
+        qtdManutAprovada = chipsAtivos.length;
+        manutStatus = (qtdManutAprovada === qtdSolicForm) ? 'sim_solicitada' : 'outra_quantidade';
     }
 
     const observacao = String(document.getElementById('txt-resp-aprov-obs')?.value || '').trim();
