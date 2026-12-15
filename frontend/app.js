@@ -1727,21 +1727,32 @@ window.carregarPermissoesOnline = async function () {
         window.atualizarUiModoVisualizacaoThais();
     }
 
-    // Remove qualquer display-none forçado das categorias, subgrupos e títulos de seção primeiro (exceto Gestão, que depende de ser gestor ou Diretoria)
+    // Preserva as cores originais (--dept-color e --dept-bg) de cada menu lateral e remove qualquer display:none anterior
     document.querySelectorAll('.dept-item').forEach(el => {
+        if (el.dataset.origDeptColor === undefined) {
+            el.dataset.origDeptColor = el.style.getPropertyValue('--dept-color') || '';
+            el.dataset.origDeptBg = el.style.getPropertyValue('--dept-bg') || '';
+        } else {
+            if (el.dataset.origDeptColor && !el.style.getPropertyValue('--dept-color')) {
+                el.style.setProperty('--dept-color', el.dataset.origDeptColor);
+            }
+            if (el.dataset.origDeptBg && !el.style.getPropertyValue('--dept-bg')) {
+                el.style.setProperty('--dept-bg', el.dataset.origDeptBg);
+            }
+        }
         if (el.id === 'dept-item-gestao') {
             el.style.setProperty('display', (isTopAdmin || isThaisRicciUser || simulandoUsuarioNormalThais) ? 'flex' : 'none', 'important');
         } else {
-            el.style.display = '';
+            el.style.removeProperty('display');
         }
     });
     document.querySelectorAll('.nav-group').forEach(group => {
-        group.style.display = '';
+        group.style.removeProperty('display');
     });
     document.querySelectorAll('.dept-submenu').forEach(submenu => {
         Array.from(submenu.children).forEach(el => {
             if (el.tagName === 'DIV' && el.children.length === 0) {
-                el.style.display = '';
+                el.style.removeProperty('display');
             }
         });
     });
@@ -1784,9 +1795,9 @@ window.carregarPermissoesOnline = async function () {
         document.querySelectorAll('.nav-item').forEach(el => {
             const tgt = el.getAttribute('data-target');
             if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs', 'gestao-sorteio'].includes(tgt) || (tgt && tgt.includes('em-breve'))) {
-                el.style.cssText = 'display: none !important;';
+                el.style.setProperty('display', 'none', 'important');
             } else {
-                el.style.display = '';
+                el.style.removeProperty('display');
             }
         });
         if (typeof window.aplicarPermissoesAbasEstoque === 'function') window.aplicarPermissoesAbasEstoque();
@@ -1812,16 +1823,18 @@ window.carregarPermissoesOnline = async function () {
         document.querySelectorAll('.nav-item').forEach(el => {
             const tgt = el.getAttribute('data-target');
             if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(tgt)) {
-                el.style.cssText = 'display: none !important;';
+                el.style.setProperty('display', 'none', 'important');
             } else if (tgt === 'gestao-sorteio') {
-                el.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
+                if (isThaisRicciUser) el.style.removeProperty('display');
+                else el.style.setProperty('display', 'none', 'important');
             } else {
-                el.style.display = '';
+                el.style.removeProperty('display');
             }
         });
         const navSortAdm = document.getElementById('nav-gestao-sorteio-item');
         if (navSortAdm) {
-            navSortAdm.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
+            if (isThaisRicciUser) navSortAdm.style.removeProperty('display');
+            else navSortAdm.style.setProperty('display', 'none', 'important');
         }
         if (typeof window.aplicarPermissoesProntuario === 'function') window.aplicarPermissoesProntuario();
         if (typeof window.aplicarPermissoesAbasEstoque === 'function') window.aplicarPermissoesAbasEstoque();
@@ -1831,9 +1844,9 @@ window.carregarPermissoesOnline = async function () {
     }
 
     if (!currentUser.grupo_permissao_id) {
-        // Usuário comum sem permissões. Ocultar tudo.
-        document.querySelectorAll('.nav-item').forEach(el => el.style.cssText = 'display: none !important;');
-        document.querySelectorAll('.dept-item').forEach(el => el.style.cssText = 'display: none !important;');
+        // Usuário comum sem permissões. Ocultar tudo preservando variáveis CSS de cor (--dept-color / --dept-bg).
+        document.querySelectorAll('.nav-item').forEach(el => el.style.setProperty('display', 'none', 'important'));
+        document.querySelectorAll('.dept-item').forEach(el => el.style.setProperty('display', 'none', 'important'));
         return;
     }
 
@@ -2001,21 +2014,22 @@ window.carregarPermissoesOnline = async function () {
             const pathId = link.getAttribute('data-target');
 
             if (['comercial-contatos', 'comercial-enderecos', 'logistica-entregas', 'logistica-itinerantes', 'logistica-mtrs'].includes(pathId)) {
-                link.style.cssText = 'display: none !important;';
+                link.style.setProperty('display', 'none', 'important');
                 return;
             }
 
             // Hardcode: módulos "Em breve" nunca devem aparecer para usuários comuns, 
             // mesmo que marcados sem querer no banco.
             if (pathId && pathId.includes('em-breve')) {
-                link.style.cssText = 'display: none !important;';
+                link.style.setProperty('display', 'none', 'important');
                 mapPerms[pathId] = false; // Força no mapa para ocultar a bolota também
                 return;
             }
 
             // Sorteio (Gestão) é exclusivo para o usuário thais.ricci
             if (pathId === 'gestao-sorteio') {
-                link.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
+                if (isThaisRicciUser) link.style.removeProperty('display');
+                else link.style.setProperty('display', 'none', 'important');
                 return;
             }
 
@@ -2023,11 +2037,11 @@ window.carregarPermissoesOnline = async function () {
             // (dept-item-gestao), não pelo sistema de permissões. Não ocultar aqui.
             if (link.closest('#dept-item-gestao')) return;
 
-            // Se existir no mapa de permissoes e for TRUE, mostra. Senão, esconde robustamente.
+            // Se existir no mapa de permissoes e for TRUE, mostra. Senão, esconde sem apagar outros estilos inline.
             if (mapPerms[pathId]) {
-                link.style.display = '';
+                link.style.removeProperty('display');
             } else {
-                link.style.cssText = 'display: none !important;';
+                link.style.setProperty('display', 'none', 'important');
             }
         });
 
@@ -2037,9 +2051,9 @@ window.carregarPermissoesOnline = async function () {
             if (navItems.length > 0) {
                 const isAnyVisible = navItems.some(i => mapPerms[i.getAttribute('data-target')] === true);
                 if (!isAnyVisible) {
-                    group.style.cssText = 'display: none !important;';
+                    group.style.setProperty('display', 'none', 'important');
                 } else {
-                    group.style.display = '';
+                    group.style.removeProperty('display');
                 }
             }
         });
@@ -2057,13 +2071,13 @@ window.carregarPermissoesOnline = async function () {
                 // Checa diretamente no mapa de permissões se o cara tem algo liberado aqui!
                 const isAnyVisible = navItems.some(i => mapPerms[i.getAttribute('data-target')] === true);
                 if (!isAnyVisible) {
-                    headerObj.style.cssText = 'display: none !important;';
+                    headerObj.style.setProperty('display', 'none', 'important');
                 } else {
-                    headerObj.style.display = '';
+                    headerObj.style.removeProperty('display');
                 }
             } else {
                 // Tem departamentos sem links ainda em desenvolvimento
-                headerObj.style.cssText = 'display: none !important;';
+                headerObj.style.setProperty('display', 'none', 'important');
             }
         });
         
@@ -2150,7 +2164,8 @@ window.carregarPermissoesOnline = async function () {
             }
             const navSortEl = document.getElementById('nav-gestao-sorteio-item');
             if (navSortEl) {
-                navSortEl.style.cssText = isThaisRicciUser ? '' : 'display: none !important;';
+                if (isThaisRicciUser) navSortEl.style.removeProperty('display');
+                else navSortEl.style.setProperty('display', 'none', 'important');
             }
         } catch (err) {
             console.error('Erro Gestao', err);
@@ -2173,8 +2188,8 @@ window.carregarPermissoesOnline = async function () {
         console.error("Erro no carregamento de permissões: ", err);
         // Fail-closed de segurança: se a API de permissões falhar (ex.: HTTP 500), NUNCA deixar os menus abertos para usuários comuns
         if (!isTopAdmin) {
-            document.querySelectorAll('.nav-item').forEach(el => { el.style.cssText = 'display: none !important;'; });
-            document.querySelectorAll('.dept-item').forEach(el => { el.style.cssText = 'display: none !important;'; });
+            document.querySelectorAll('.nav-item').forEach(el => { el.style.setProperty('display', 'none', 'important'); });
+            document.querySelectorAll('.dept-item').forEach(el => { el.style.setProperty('display', 'none', 'important'); });
         }
     }
 };
