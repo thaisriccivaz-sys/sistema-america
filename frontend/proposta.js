@@ -206,7 +206,6 @@ const PROP_COND_PAG = [
     'BOLETO - DDL 30 DIAS',
     'BOLETO - DDL 45 DIAS',
     'BOLETO - DDL 60 DIAS',
-    'PIX FATURADO',
     'PIX 100% ANTECIPADO',
     'PIX 50% RESERVA + 50% ANTES DA ENTREGA',
     'REMESSA SEM COBRANÇA'
@@ -46173,29 +46172,46 @@ window._aplicarCondPagScoreBaixoCreditHub = function(ativo, notaScore = '', opco
             return;
         }
 
-        const valBoletoAnt = 'BOLETO ANTECIPADO';
-        let opt = Array.from(condPagEl.options || []).find(o => String(o.value || '').trim().toUpperCase() === valBoletoAnt);
+        const valPixPadrao = 'PIX 100% ANTECIPADO';
+        let opt = Array.from(condPagEl.options || []).find(o => String(o.value || '').trim().toUpperCase() === valPixPadrao);
         if (!opt) {
             opt = document.createElement('option');
-            opt.value = valBoletoAnt;
-            opt.textContent = valBoletoAnt;
+            opt.value = valPixPadrao;
+            opt.textContent = valPixPadrao;
             condPagEl.appendChild(opt);
         }
         opt.style.color = '#dc2626';
         opt.style.fontWeight = '700';
 
-        const jaAprovScore = typeof window._condicaoPagamentoJaAprovadaNaPropostaAtual === 'function' && window._condicaoPagamentoJaAprovadaNaPropostaAtual(condPagEl.value);
-        if (!condPagEl.disabled && !jaAprovScore && (opcoes.forcarValor || condPagEl.getAttribute('data-liberada-manual-sessao') !== '1')) {
+        const jaEhPixValido = typeof window._ehCondicaoPixAntecipadoProposta === 'function'
+            && window._ehCondicaoPixAntecipadoProposta(condPagEl.value);
+        const jaAprovScore = typeof window._condicaoPagamentoJaAprovadaNaPropostaAtual === 'function'
+            && window._condicaoPagamentoJaAprovadaNaPropostaAtual(condPagEl.value);
+        const jaLiberadaManual = condPagEl.getAttribute('data-liberada-manual-sessao') === '1'
+            || (condPagEl.getAttribute('data-senha-gestor-liberada') && condPagEl.getAttribute('data-senha-gestor-liberada') === window._normalizarCondicaoPagamentoComercial(condPagEl.value));
+
+        if (!condPagEl.disabled && !jaEhPixValido && !jaAprovScore && (opcoes.forcarValor || !jaLiberadaManual)) {
             condPagEl.value = opt.value;
             condPagEl.setAttribute('data-valor-anterior', opt.value);
-            condPagEl.setAttribute('data-senha-gestor-liberada', valBoletoAnt);
+            condPagEl.setAttribute('data-senha-gestor-liberada', valPixPadrao);
         }
 
-        const valorEhBoletoAnt = String(condPagEl.value || '').trim().toUpperCase() === valBoletoAnt;
-        window._aplicarEstiloVermelhoCondPagScore(condPagEl, valorEhBoletoAnt);
-        condPagEl.title = valorEhBoletoAnt
-            ? `Score CreditHub Nota ${notaUp} (de C para baixo): Condição preenchida automaticamente como Boleto Antecipado`
+        const valorAtualEhPix = typeof window._ehCondicaoPixAntecipadoProposta === 'function'
+            ? window._ehCondicaoPixAntecipadoProposta(condPagEl.value)
+            : (String(condPagEl.value || '').trim().toUpperCase() === valPixPadrao);
+        window._aplicarEstiloVermelhoCondPagScore(condPagEl, valorAtualEhPix);
+        condPagEl.title = valorAtualEhPix
+            ? `Score CreditHub Nota ${notaUp} (abaixo de B): Condição definida em PIX Antecipado (qualquer opção de PIX pode ser selecionada sem senha)`
             : '';
+        if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
+            window.sincronizarVisibilidadeDiasPixFaturado();
+        }
+        if (typeof window.sincronizarVisibilidadeDatasPagamentoPixContrato === 'function') {
+            window.sincronizarVisibilidadeDatasPagamentoPixContrato();
+        }
+        if (typeof window.renderizarBlocoComprovanteNoQuadroAnexos === 'function') {
+            window.renderizarBlocoComprovanteNoQuadroAnexos();
+        }
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
             window.atualizarQuadroResumoPropostaContrato();
         }
@@ -46206,12 +46222,13 @@ window._aplicarCondPagScoreBaixoCreditHub = function(ativo, notaScore = '', opco
         condPagEl.title = '';
         window._aplicarEstiloVermelhoCondPagScore(condPagEl, false);
         Array.from(condPagEl.options || []).forEach(o => {
-            if (String(o.value || '').trim().toUpperCase() === 'BOLETO ANTECIPADO') {
+            const ov = String(o.value || '').trim().toUpperCase();
+            if (ov === 'BOLETO ANTECIPADO' || ov === 'PIX 100% ANTECIPADO') {
                 o.style.removeProperty('color');
                 o.style.removeProperty('font-weight');
             }
         });
-        if (tinhaScoreBaixo && !condPagEl.disabled && String(condPagEl.value || '').trim().toUpperCase() === 'BOLETO ANTECIPADO' && (!_propostasEditandoId || opcoes.trocouCliente)) {
+        if (tinhaScoreBaixo && !condPagEl.disabled && String(condPagEl.value || '').trim().toUpperCase() === 'PIX 100% ANTECIPADO' && (!_propostasEditandoId || opcoes.trocouCliente)) {
             const tipoAtu = document.getElementById('prop-tipo')?.value || '';
             const condPadrao = typeof window.obterCondicaoPagamentoPadraoPorTipo === 'function'
                 ? window.obterCondicaoPagamentoPadraoPorTipo(tipoAtu)
@@ -46220,6 +46237,9 @@ window._aplicarCondPagScoreBaixoCreditHub = function(ativo, notaScore = '', opco
                 condPagEl.value = condPadrao;
                 condPagEl.setAttribute('data-valor-anterior', condPadrao);
             }
+        }
+        if (typeof window.sincronizarVisibilidadeDatasPagamentoPixContrato === 'function') {
+            window.sincronizarVisibilidadeDatasPagamentoPixContrato();
         }
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
             window.atualizarQuadroResumoPropostaContrato();
@@ -46250,12 +46270,19 @@ window._aplicarCondPagPessoaFisicaCpf = function(ativo, cliObj = null) {
         }
         opt.style.color = '#dc2626';
         opt.style.fontWeight = '700';
-        const valorMudou = String(condPagEl.value || '').trim().toUpperCase() !== valPf;
+        const cliAntId = condPagEl.getAttribute('data-cliente-pf-id') || '';
+        const cliNovoId = (cliObj && cliObj.id) ? String(cliObj.id) : '';
+        const trocouCliPf = Boolean(cliNovoId && cliAntId && cliNovoId !== cliAntId);
         condPagEl.setAttribute('data-cliente-pf-cpf', '1');
-        if (cliObj && cliObj.id) condPagEl.setAttribute('data-cliente-pf-id', String(cliObj.id));
+        if (cliNovoId) condPagEl.setAttribute('data-cliente-pf-id', cliNovoId);
         condPagEl.classList.add('cond-pag-pf-obrigatorio');
-        const jaAprovPf = typeof window._condicaoPagamentoJaAprovadaNaPropostaAtual === 'function' && window._condicaoPagamentoJaAprovadaNaPropostaAtual(condPagEl.value);
-        if (!condPagEl.disabled && !jaAprovPf) {
+        const jaEhPixPf = !trocouCliPf && typeof window._ehCondicaoPixAntecipadoProposta === 'function'
+            && window._ehCondicaoPixAntecipadoProposta(condPagEl.value);
+        const jaAprovPf = !trocouCliPf && (
+            (typeof window._condicaoPagamentoJaAprovadaNaPropostaAtual === 'function' && window._condicaoPagamentoJaAprovadaNaPropostaAtual(condPagEl.value))
+            || (condPagEl.getAttribute('data-senha-gestor-liberada') && condPagEl.getAttribute('data-senha-gestor-liberada') === window._normalizarCondicaoPagamentoComercial(condPagEl.value))
+        );
+        if (!condPagEl.disabled && !jaEhPixPf && !jaAprovPf) {
             condPagEl.value = opt.value;
             condPagEl.setAttribute('data-valor-anterior', opt.value);
             condPagEl.setAttribute('data-senha-gestor-liberada', valPf);
@@ -46265,7 +46292,7 @@ window._aplicarCondPagPessoaFisicaCpf = function(ativo, cliObj = null) {
         condPagEl.style.setProperty('color', '#dc2626', 'important');
         condPagEl.style.setProperty('border-color', '#dc2626', 'important');
         condPagEl.style.setProperty('font-weight', '700', 'important');
-        condPagEl.title = 'Cadastro Pessoa Física (CPF): forma de pagamento obrigatória PIX 100% ANTECIPADO';
+        condPagEl.title = 'Cadastro Pessoa Física (CPF): padrão PIX 100% ANTECIPADO (qualquer opção de PIX pode ser selecionada sem senha)';
         if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
             window.sincronizarVisibilidadeDiasPixFaturado();
         }
@@ -47013,11 +47040,11 @@ window._normalizarCondicaoPagamentoComercial = function(cond) {
 
 window._ehCondicaoPixAntecipadoProposta = function(cond) {
     const c = window._normalizarCondicaoPagamentoComercial(cond);
-    return [
-        'PIX 100% ANTECIPADO',
-        'PIX 100% ADIANTADO',
-        'PIX 50% RESERVA + 50% ANTES DA ENTREGA'
-    ].includes(c);
+    if (!c || c.startsWith('PIX FATURADO')) return false;
+    return c === 'PIX 100% ANTECIPADO'
+        || c === 'PIX 100% ADIANTADO'
+        || c === 'PIX 50% RESERVA + 50% ANTES DA ENTREGA'
+        || c.startsWith('PIX ');
 };
 
 window._ehTipoEventoOuEquipamentosProposta = function(tipoOpcional) {
@@ -47280,9 +47307,9 @@ window._condicaoExigeLiberacaoGestorNaProposta = function(el, novaCond) {
     const normNova = window._normalizarCondicaoPagamentoComercial(novaCond);
     if (!normNova) return { exige: false, contexto: '' };
 
-    // 1. Pessoa Física com CPF: padrão PIX 100% ANTECIPADO; qualquer outra condição exige aprovação/senha (e Score A/B se faturada)
+    // 1. Pessoa Física com CPF: padrão PIX 100% ANTECIPADO; qualquer forma de PIX é livre sem senha, demais condições exigem aprovação/senha
     if (el.getAttribute('data-cliente-pf-cpf') === '1') {
-        if (normNova !== 'PIX 100% ANTECIPADO' && normNova !== 'PIX 100% ADIANTADO') {
+        if (!window._ehCondicaoPixAntecipadoProposta(novaCond)) {
             return { exige: true, contexto: 'PESSOA FÍSICA (CPF)', fallback: 'PIX 100% ANTECIPADO' };
         }
         return { exige: false, contexto: '' };
@@ -47290,16 +47317,16 @@ window._condicaoExigeLiberacaoGestorNaProposta = function(el, novaCond) {
 
     // 2. Cliente com faturamento bloqueado no cadastro
     if (el.getAttribute('data-faturamento-bloqueado') === '1') {
-        if (normNova !== 'PIX 100% ANTECIPADO' && normNova !== 'PIX 100% ADIANTADO') {
+        if (!window._ehCondicaoPixAntecipadoProposta(novaCond)) {
             return { exige: true, contexto: 'CLIENTE COM RESTRIÇÃO DE FATURAMENTO', fallback: 'PIX 100% ANTECIPADO' };
         }
         return { exige: false, contexto: '' };
     }
 
-    // 3. Cliente com Score C, D, E ou F (de C para baixo) tentando escolher condição faturada
+    // 3. Cliente com Score abaixo de B (C, D, E ou F): padrão PIX 100% ANTECIPADO; qualquer forma de PIX é livre sem senha, demais condições exigem senha/aprovação
     const notaBaixa = el.getAttribute('data-score-baixo-credithub') || '';
-    if (notaBaixa && window.condicaoPagamentoExigeScoreABProposta(novaCond)) {
-        return { exige: true, contexto: `SCORE CREDITHUB NOTA ${notaBaixa}`, fallback: 'BOLETO ANTECIPADO' };
+    if (notaBaixa && !window._ehCondicaoPixAntecipadoProposta(novaCond)) {
+        return { exige: true, contexto: `SCORE CREDITHUB NOTA ${notaBaixa}`, fallback: 'PIX 100% ANTECIPADO' };
     }
 
     // 4. Propostas do tipo Evento ou Equipamentos saindo de PIX Antecipado
@@ -47322,22 +47349,22 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
     const sincronizarEstiloScore = () => {
         const notaSc = el.getAttribute('data-score-baixo-credithub');
         if (notaSc && typeof window._aplicarEstiloVermelhoCondPagScore === 'function') {
-            const ehBolAnt = String(el.value || '').trim().toUpperCase() === 'BOLETO ANTECIPADO';
-            if (!ehBolAnt) el.setAttribute('data-liberada-manual-sessao', '1');
-            window._aplicarEstiloVermelhoCondPagScore(el, ehBolAnt);
+            const ehPixAtu = window._ehCondicaoPixAntecipadoProposta(el.value || '');
+            if (!ehPixAtu) el.setAttribute('data-liberada-manual-sessao', '1');
+            window._aplicarEstiloVermelhoCondPagScore(el, ehPixAtu);
         }
     };
     if (window._modoTelaComercial === 'contrato') {
         if (el.getAttribute('data-cliente-pf-cpf') === '1') {
             const normCtrPf = window._normalizarCondicaoPagamentoComercial(el.value || '');
             const jaAprovCtrPf = window._condicaoPagamentoJaAprovadaNaPropostaAtual(el.value || '') || el.getAttribute('data-senha-gestor-liberada') === normCtrPf;
-            if (!jaAprovCtrPf && normCtrPf !== 'PIX 100% ANTECIPADO' && normCtrPf !== 'PIX 100% ADIANTADO') {
+            if (!jaAprovCtrPf && !window._ehCondicaoPixAntecipadoProposta(el.value || '')) {
                 window._aplicarCondPagPessoaFisicaCpf(true);
                 if (typeof Swal !== 'undefined') {
                     Swal.fire({
                         icon: 'warning',
                         title: 'Cadastro Pessoa Física (CPF)',
-                        text: 'Para clientes Pessoa Física cadastrados com CPF, a forma de pagamento padrão é PIX 100% ANTECIPADO (ou condição previamente aprovada na proposta).'
+                        text: 'Para clientes Pessoa Física cadastrados com CPF, selecione uma das formas de PIX (ou utilize condição previamente aprovada na proposta).'
                     });
                 }
                 return;
@@ -47408,7 +47435,7 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
     if (!autorizado) {
         const valorAnt = el.getAttribute('data-valor-anterior') || '';
         const antValida = valorAnt && (!window._condicaoExigeLiberacaoGestorNaProposta(el, valorAnt).exige || el.getAttribute('data-senha-gestor-liberada') === window._normalizarCondicaoPagamentoComercial(valorAnt) || window._condicaoPagamentoJaAprovadaNaPropostaAtual(valorAnt));
-        const fallbackCond = antValida ? valorAnt : (aval.fallback || (el.getAttribute('data-score-baixo-credithub') ? 'BOLETO ANTECIPADO' : 'PIX 100% ANTECIPADO'));
+        const fallbackCond = antValida ? valorAnt : (aval.fallback || 'PIX 100% ANTECIPADO');
         el.value = fallbackCond;
         el.setAttribute('data-valor-anterior', fallbackCond);
         if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
@@ -47653,23 +47680,20 @@ window.validarRegrasCreditoEEnvioContrato = async function(propIdOpcional = null
     let orientacaoAlternativaSemSenha = '';
 
     if (ehObraComRestricaoProdutoOuFob && notaDeCParaBaixo) {
-        if (!ehBoletoAdiantado && !ehPixAntecipado) {
+        if (!ehPixAntecipado) {
             exigeSenhaGestor = true;
-            mensagemBloqueioCondicao = `Este contrato de <strong>${esc(tipoNorm)}</strong> possui Frete FOB ou locação exclusiva de Chuveiro/Hidráulico/Guarita (sem Banheiro Standard, Luxo ou Extra Luxo junto) e o cliente obteve <strong>Nota ${esc(notaScore)}</strong> no Score CreditHub (de C para baixo).`;
-            orientacaoAlternativaSemSenha = `Para esse perfil, a condição obrigatória é <strong>BOLETO ANTECIPADO</strong>. Você pode fechar este aviso e alterar a Condição de Pagamento na tela do contrato para <strong>BOLETO ANTECIPADO</strong> (não exige senha), ou informar a <strong>Senha do Gestor</strong> abaixo para liberar o envio na condição atual (<strong>${esc(condPagRaw)}</strong>).`;
+            mensagemBloqueioCondicao = `Este contrato de <strong>${esc(tipoNorm)}</strong> possui Frete FOB ou locação exclusiva de Chuveiro/Hidráulico/Guarita (sem Banheiro Standard, Luxo ou Extra Luxo junto) e o cliente obteve <strong>Nota ${esc(notaScore)}</strong> no Score CreditHub (abaixo de B).`;
+            orientacaoAlternativaSemSenha = `Para Score abaixo de B, você pode fechar este aviso e selecionar qualquer forma de <strong>PIX</strong> na tela do contrato (não exige senha), ou informar a <strong>Senha do Gestor</strong> abaixo para liberar o envio na condição atual (<strong>${esc(condPagRaw)}</strong>).`;
         }
     } else if (ehEventoOuEquip && !ehPixAntecipado) {
         exigeSenhaGestor = true;
         mensagemBloqueioCondicao = `Este contrato é do tipo <strong>${esc(tipoNorm)}</strong> com a condição de pagamento <strong>${esc(condPagRaw)}</strong>${notaScore ? ` (Score CreditHub: <strong>Nota ${esc(notaScore)}</strong>)` : ''}.`;
-        orientacaoAlternativaSemSenha = `Em contratos de Evento ou Equipamentos, condições fora de PIX Antecipado (<strong>PIX 100% ANTECIPADO</strong> ou <strong>PIX 50% RESERVA + 50% ANTES DA ENTREGA</strong>) exigem liberação com a <strong>Senha do Gestor</strong> (ou altere a condição na tela do contrato para uma das opções de PIX Antecipado para enviar sem senha).`;
+        orientacaoAlternativaSemSenha = `Em contratos de Evento ou Equipamentos, condições fora de PIX (<strong>PIX 100% ANTECIPADO</strong> ou <strong>PIX 50% RESERVA + 50% ANTES DA ENTREGA</strong>) exigem liberação com a <strong>Senha do Gestor</strong> (ou altere a condição na tela do contrato para uma das opções de PIX para enviar sem senha).`;
     } else if (notaDeCParaBaixo) {
-        const condicaoLiberadaParaNotaRuim = ehObra ? (ehBoletoAdiantado || ehPixAntecipado) : ehPixAntecipado;
-        if (!condicaoLiberadaParaNotaRuim) {
+        if (!ehPixAntecipado) {
             exigeSenhaGestor = true;
-            mensagemBloqueioCondicao = `O cliente possui <strong>Nota ${esc(notaScore)}</strong> na consulta de crédito da CreditHub (classificação de C para baixo) e o contrato está com a condição de pagamento <strong>${esc(condPagRaw)}</strong>.`;
-            orientacaoAlternativaSemSenha = ehObra
-                ? `Altere a Condição de Pagamento na tela do contrato para <strong>BOLETO ANTECIPADO</strong> (não exige senha), ou informe a <strong>Senha do Gestor</strong> abaixo para autorizar o envio na condição atual.`
-                : `Altere a Condição de Pagamento na tela do contrato para uma das opções de <strong>PIX Antecipado</strong> (não exige senha), ou informe a <strong>Senha do Gestor</strong> abaixo para autorizar o envio na condição atual.`;
+            mensagemBloqueioCondicao = `O cliente possui <strong>Nota ${esc(notaScore)}</strong> na consulta de crédito da CreditHub (abaixo de B) e o contrato está com a condição de pagamento <strong>${esc(condPagRaw)}</strong>.`;
+            orientacaoAlternativaSemSenha = `Altere a Condição de Pagamento na tela do contrato para qualquer forma de <strong>PIX</strong> (não exige senha), ou informe a <strong>Senha do Gestor</strong> abaixo para autorizar o envio na condição atual.`;
         }
     }
 
@@ -52757,7 +52781,7 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
             : [
                 'BOLETO ANTECIPADO', 'BOLETO - DDL 7 DIAS', 'BOLETO - DDL 10 DIAS', 'BOLETO - DDL 15 DIAS',
                 'BOLETO - DDL 21 DIAS', 'BOLETO - DDL 28 DIAS', 'BOLETO - DDL 30 DIAS', 'BOLETO - DDL 45 DIAS',
-                'BOLETO - DDL 60 DIAS', 'PIX FATURADO', 'PIX 100% ANTECIPADO', 'PIX 50% RESERVA + 50% ANTES DA ENTREGA'
+                'BOLETO - DDL 60 DIAS', 'PIX 100% ANTECIPADO', 'PIX 50% RESERVA + 50% ANTES DA ENTREGA'
             ];
 
         const ehPixFatSel = String(stateDrawerVal.condicaoSolicitada || '').toUpperCase().startsWith('PIX FATURADO');

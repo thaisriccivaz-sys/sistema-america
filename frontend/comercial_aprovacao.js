@@ -4547,7 +4547,7 @@
                 : [
                     'BOLETO ANTECIPADO', 'BOLETO - DDL 7 DIAS', 'BOLETO - DDL 10 DIAS', 'BOLETO - DDL 15 DIAS',
                     'BOLETO - DDL 21 DIAS', 'BOLETO - DDL 28 DIAS', 'BOLETO - DDL 30 DIAS', 'BOLETO - DDL 45 DIAS',
-                    'BOLETO - DDL 60 DIAS', 'PIX FATURADO', 'PIX 100% ANTECIPADO', 'PIX 50% RESERVA + 50% ANTES DA ENTREGA'
+                    'BOLETO - DDL 60 DIAS', 'PIX 100% ANTECIPADO', 'PIX 50% RESERVA + 50% ANTES DA ENTREGA'
                 ];
 
             const condSolicOriginal = String(aprv.condicao_solicitada || aprv.condicao_aprovada || '').trim();
