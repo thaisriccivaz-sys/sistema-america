@@ -635,8 +635,41 @@ async function buscarContatosNaAbil(cfg, dadosContato) {
     return Array.from(encontradosMap.values());
 }
 
+const _cachePipelinesAbil = { loadedAt: 0, locId: '', pipelines: new Map(), stages: new Map() };
+
+async function obterMapaPipelinesAbil(cfg) {
+    const loc = String((cfg && cfg.location_id) || '').trim();
+    if (!loc) return { pipelines: new Map(), stages: new Map() };
+    if (_cachePipelinesAbil.locId === loc && (Date.now() - _cachePipelinesAbil.loadedAt) < 60000 && _cachePipelinesAbil.pipelines.size > 0) {
+        return { pipelines: _cachePipelinesAbil.pipelines, stages: _cachePipelinesAbil.stages };
+    }
+    try {
+        const resp = await requisitarAbilApi(cfg, 'GET', `/opportunities/pipelines?locationId=${encodeURIComponent(loc)}`);
+        const lista = Array.isArray(resp.pipelines) ? resp.pipelines : [];
+        const pMap = new Map();
+        const sMap = new Map();
+        for (const p of lista) {
+            if (!p || !p.id) continue;
+            pMap.set(String(p.id), String(p.name || ''));
+            if (Array.isArray(p.stages)) {
+                for (const st of p.stages) {
+                    if (st && st.id) sMap.set(String(st.id), String(st.name || ''));
+                }
+            }
+        }
+        _cachePipelinesAbil.loadedAt = Date.now();
+        _cachePipelinesAbil.locId = loc;
+        _cachePipelinesAbil.pipelines = pMap;
+        _cachePipelinesAbil.stages = sMap;
+        return { pipelines: pMap, stages: sMap };
+    } catch (_) {
+        return { pipelines: new Map(), stages: new Map() };
+    }
+}
+
 async function buscarOportunidadesAbertasPorContatos(cfg, contatosAbil = []) {
     const oportMap = new Map();
+    const { pipelines, stages } = await obterMapaPipelinesAbil(cfg);
     for (const c of contatosAbil) {
         if (!c || !c.id) continue;
         const resp = await requisitarAbilApi(
@@ -649,16 +682,27 @@ async function buscarOportunidadesAbertasPorContatos(cfg, contatosAbil = []) {
             if (!op || !op.id) continue;
             const st = String(op.status || 'open').trim().toLowerCase();
             if (st !== 'open') continue;
+            const pipId = String(op.pipelineId || '');
+            const stgId = String(op.pipelineStageId || '');
+            const cId = String((op.contact && op.contact.id) || op.contactId || c.id);
             oportMap.set(String(op.id), {
                 id: String(op.id),
                 name: String(op.name || 'Oportunidade sem título'),
                 status: st,
                 monetaryValue: Number(op.monetaryValue || 0),
-                pipelineId: String(op.pipelineId || ''),
-                pipelineStageId: String(op.pipelineStageId || ''),
-                contactId: String((op.contact && op.contact.id) || op.contactId || c.id),
+                pipelineId: pipId,
+                pipelineName: pipelines.get(pipId) || '',
+                pipelineStageId: stgId,
+                pipelineStageName: stages.get(stgId) || '',
+                contactId: cId,
                 contactName: String((op.contact && op.contact.name) || c.contactName || c.name || `${c.firstName || ''} ${c.lastName || ''}`.trim() || ''),
-                createdAt: String(op.createdAt || '')
+                contactPhone: String((op.contact && op.contact.phone) || c.phone || ''),
+                contactEmail: String((op.contact && op.contact.email) || c.email || ''),
+                source: String(op.source || ''),
+                createdAt: String(op.createdAt || ''),
+                updatedAt: String(op.updatedAt || op.lastStatusChangeAt || ''),
+                locationId: String(cfg.location_id || ''),
+                abilContactUrl: `https://crm.abilcrm.com/v2/location/${encodeURIComponent(cfg.location_id)}/contacts/detail/${encodeURIComponent(cId)}`
             });
         }
     }
@@ -1090,6 +1134,166 @@ async function sincronizarCamposOportunidadeDaProposta(dbOrFn, propostaId, opcoe
     }
 }
 
+function traduzirTipoCanalMensagemAbil(rawType) {
+    const t = String(rawType || '').toUpperCase();
+    if (t.includes('WHATSAPP')) return 'WhatsApp';
+    if (t.includes('EMAIL') || t === '3') return 'E-mail';
+    if (t.includes('SMS') || t === '2') return 'SMS';
+    if (t.includes('CALL') || t === '1') return 'Ligação';
+    if (t.includes('IG') || t.includes('INSTAGRAM')) return 'Instagram';
+    if (t.includes('FB') || t.includes('FACEBOOK')) return 'Facebook';
+    if (t.includes('LIVE_CHAT') || t.includes('WEBCHAT')) return 'Webchat';
+    if (t.includes('ACTIVITY')) return 'Atividade';
+    return 'Mensagem';
+}
+
+async function requisitarComFallbackVersaoAbil(cfg, path, versions = ['2021-04-15', '2021-07-28', '2023-02-21']) {
+    let ultimoErro = null;
+    for (const ver of versions) {
+        try {
+            return await requisitarAbilApi(cfg, 'GET', path, undefined, { 'Version': ver });
+        } catch (err) {
+            ultimoErro = err;
+            if (err && (err.status === 400 || err.status === 404 || err.status === 422)) {
+                continue;
+            }
+            // Se não for erro de versão/rota, interrompe (ex.: 401/403)
+            break;
+        }
+    }
+    if (ultimoErro) throw ultimoErro;
+    return {};
+}
+
+async function obterConversaLeadOportunidadeAbil(dbOrFn, opcoes = {}) {
+    const cfg = await obterConfigAbil(dbOrFn);
+    if (!cfg.possui_token) {
+        throw new Error('A integração com o CRM Abil ainda não está configurada.');
+    }
+    let contactId = String(opcoes.contact_id || '').trim();
+    const opportunityId = String(opcoes.opportunity_id || '').trim();
+
+    let oportunidadeDetalhe = null;
+    if (opportunityId) {
+        try {
+            const rOp = await requisitarAbilApi(cfg, 'GET', `/opportunities/${encodeURIComponent(opportunityId)}`);
+            const opObj = (rOp && (rOp.opportunity || rOp)) || null;
+            if (opObj && opObj.id) {
+                const { pipelines, stages } = await obterMapaPipelinesAbil(cfg);
+                if (!contactId) {
+                    contactId = String((opObj.contact && opObj.contact.id) || opObj.contactId || '').trim();
+                }
+                oportunidadeDetalhe = {
+                    id: String(opObj.id),
+                    name: String(opObj.name || ''),
+                    status: String(opObj.status || ''),
+                    monetaryValue: Number(opObj.monetaryValue || 0),
+                    pipelineName: pipelines.get(String(opObj.pipelineId || '')) || '',
+                    pipelineStageName: stages.get(String(opObj.pipelineStageId || '')) || '',
+                    source: String(opObj.source || ''),
+                    createdAt: String(opObj.createdAt || ''),
+                    updatedAt: String(opObj.updatedAt || '')
+                };
+            }
+        } catch (_) {}
+    }
+
+    if (!contactId) {
+        throw new Error('Contato da oportunidade não identificado na Abil.');
+    }
+
+    // 1. Buscar conversas vinculadas ao contato
+    let conversas = [];
+    try {
+        const rSearch = await requisitarComFallbackVersaoAbil(
+            cfg,
+            `/conversations/search?locationId=${encodeURIComponent(cfg.location_id)}&contactId=${encodeURIComponent(contactId)}&limit=10`,
+            ['2021-04-15', '2021-07-28']
+        );
+        if (Array.isArray(rSearch.conversations)) {
+            conversas = rSearch.conversations;
+        }
+    } catch (_) {}
+
+    const convPrincipal = conversas[0] || null;
+    const conversationId = convPrincipal && convPrincipal.id ? String(convPrincipal.id) : '';
+
+    // 2. Buscar histórico de mensagens da conversa
+    const mensagens = [];
+    for (const conv of conversas.slice(0, 3)) {
+        if (!conv || !conv.id) continue;
+        try {
+            const rMsg = await requisitarComFallbackVersaoAbil(
+                cfg,
+                `/conversations/${encodeURIComponent(conv.id)}/messages?limit=50`,
+                ['2021-04-15', '2023-02-21', '2021-07-28']
+            );
+            const rawList = Array.isArray(rMsg.messages)
+                ? rMsg.messages
+                : (rMsg.messages && Array.isArray(rMsg.messages.messages) ? rMsg.messages.messages : []);
+
+            for (const m of rawList) {
+                if (!m) continue;
+                const anexos = Array.isArray(m.attachments) ? m.attachments.filter(Boolean) : [];
+                const corpo = String(m.body || m.text || m.subject || m.altId || '').trim();
+                const tipoStr = String(m.messageType || m.type || '');
+                // Ignora eventos internos vazios de sistema sem texto nem anexo
+                if (!corpo && anexos.length === 0) continue;
+                mensagens.push({
+                    id: String(m.id || `${conv.id}_${mensagens.length}`),
+                    conversationId: String(conv.id),
+                    body: corpo,
+                    direction: String(m.direction || 'inbound').toLowerCase() === 'outbound' ? 'outbound' : 'inbound',
+                    canal: traduzirTipoCanalMensagemAbil(tipoStr),
+                    messageType: tipoStr,
+                    status: String(m.status || ''),
+                    dateAdded: m.dateAdded || m.createdAt || '',
+                    attachments: anexos
+                });
+            }
+        } catch (_) {}
+    }
+
+    // Ordenar mensagens da mais antiga para a mais recente
+    mensagens.sort((a, b) => {
+        const ta = a.dateAdded ? new Date(a.dateAdded).getTime() : 0;
+        const tb = b.dateAdded ? new Date(b.dateAdded).getTime() : 0;
+        return (isNaN(ta) ? 0 : ta) - (isNaN(tb) ? 0 : tb);
+    });
+
+    // 3. Buscar notas do contato/lead para ajudar a diferenciar oportunidades
+    let notas = [];
+    try {
+        const rNotes = await requisitarAbilApi(cfg, 'GET', `/contacts/${encodeURIComponent(contactId)}/notes`);
+        const rawNotes = Array.isArray(rNotes.notes) ? rNotes.notes : [];
+        notas = rawNotes
+            .filter(n => n && String(n.bodyText || n.body || '').trim())
+            .map(n => ({
+                id: String(n.id || ''),
+                body: String(n.bodyText || n.body || '').trim(),
+                dateAdded: n.dateAdded || ''
+            }))
+            .slice(0, 10);
+    } catch (_) {}
+
+    const abilUrl = conversationId
+        ? `https://crm.abilcrm.com/v2/location/${encodeURIComponent(cfg.location_id)}/conversations/conversations/${encodeURIComponent(conversationId)}`
+        : `https://crm.abilcrm.com/v2/location/${encodeURIComponent(cfg.location_id)}/contacts/detail/${encodeURIComponent(contactId)}`;
+    const abilContactUrl = `https://crm.abilcrm.com/v2/location/${encodeURIComponent(cfg.location_id)}/contacts/detail/${encodeURIComponent(contactId)}`;
+
+    return {
+        contact_id: contactId,
+        opportunity_id: opportunityId,
+        conversation_id: conversationId,
+        ultimo_resumo: convPrincipal ? String(convPrincipal.lastMessageBody || '') : '',
+        oportunidade: oportunidadeDetalhe,
+        mensagens,
+        notas,
+        abil_url: abilUrl,
+        abil_contact_url: abilContactUrl
+    };
+}
+
 module.exports = {
     _wrapDb,
     inicializarTabelasAbil,
@@ -1099,5 +1303,6 @@ module.exports = {
     criarCamposFaltantesOportunidadeAbil,
     resolverDadosContatoDaProposta,
     enviarPropostaParaClienteAbil,
-    sincronizarCamposOportunidadeDaProposta
+    sincronizarCamposOportunidadeDaProposta,
+    obterConversaLeadOportunidadeAbil
 };

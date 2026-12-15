@@ -17914,33 +17914,213 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
     }
 };
 
+window._formatarDataHoraCurtaAbil = function(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+};
+
+window._abrirModalConversaOportunidadeAbil = async function(propId, idxOport) {
+    const lista = Array.isArray(window._oportunidadesSeletorAbilCache) ? window._oportunidadesSeletorAbilCache : [];
+    const op = lista[Number(idxOport)] || null;
+    if (!op) return;
+
+    const existente = document.getElementById('modal-conversa-oportunidade-abil-overlay');
+    if (existente) existente.remove();
+
+    const ov = document.createElement('div');
+    ov.id = 'modal-conversa-oportunidade-abil-overlay';
+    ov.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.68); z-index:2147483500; display:flex; align-items:center; justify-content:center; padding:16px; backdrop-filter:blur(2px); font-family:Inter,sans-serif;';
+    ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+    document.body.appendChild(ov);
+
+    const funilTxt = [op.pipelineName, op.pipelineStageName].filter(Boolean).join(' → ');
+    const idSafe = String(op.id || '').replace(/'/g, "\\'");
+
+    ov.innerHTML = `
+        <div style="background:#ffffff; border-radius:14px; width:min(700px, 96vw); max-height:88vh; display:flex; flex-direction:column; box-shadow:0 26px 65px rgba(15,23,42,0.42); overflow:hidden;">
+            <div style="padding:14px 18px; background:#0f172a; color:#ffffff; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                <div style="min-width:0; flex:1;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <i class="ph-fill ph-chat-circle-text" style="color:#38bdf8; font-size:1.2rem;"></i>
+                        <span style="font-size:0.96rem; font-weight:800; text-transform:none;">${_escHtmlProp(op.name || 'Oportunidade')}</span>
+                        ${funilTxt ? `<span style="background:rgba(56,189,248,0.18); color:#bae6fd; border:1px solid rgba(56,189,248,0.35); padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:700; text-transform:none;">${_escHtmlProp(funilTxt)}</span>` : ''}
+                    </div>
+                    <div style="font-size:0.75rem; color:#94a3b8; margin-top:3px; text-transform:none;">
+                        Contato: ${_escHtmlProp(op.contactName || '—')}${op.contactPhone ? ' · ' + _escHtmlProp(op.contactPhone) : ''}${op.contactEmail ? ' · ' + _escHtmlProp(op.contactEmail) : ''}
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <a id="lnk-abrir-conversa-abil-ext" href="${_escHtmlProp(op.abilContactUrl || '#')}" target="_blank" rel="noopener noreferrer"
+                        style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; padding:6px 11px; border-radius:8px; font-size:0.75rem; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; text-transform:none;">
+                        <i class="ph ph-arrow-square-out"></i> Abrir na Abil
+                    </a>
+                    <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove()"
+                        style="background:rgba(255,255,255,0.14); color:#ffffff; border:none; width:32px; height:32px; border-radius:8px; cursor:pointer; font-size:1rem; font-weight:800;">✕</button>
+                </div>
+            </div>
+
+            <div id="corpo-conversa-oportunidade-abil" style="flex:1; overflow-y:auto; background:#f1f5f9; padding:16px; display:flex; flex-direction:column; gap:10px; min-height:260px;">
+                <div style="margin:auto; text-align:center; color:#475569; padding:30px 10px;">
+                    <i class="ph ph-circle-notch ph-spin" style="font-size:1.6rem; color:#0284c7; display:inline-block;"></i>
+                    <div style="margin-top:8px; font-size:0.84rem; font-weight:700;">Carregando conversa vinculada na Abil...</div>
+                </div>
+            </div>
+
+            <div style="padding:12px 18px; background:#ffffff; border-top:1px solid #e2e8f0; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove()"
+                    style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:8px 14px; border-radius:8px; font-size:0.8rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                    <i class="ph ph-arrow-left"></i> Voltar para Oportunidades
+                </button>
+                <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove(); Swal.close(); window.enviarPropostaParaClienteAbil(${Number(propId)}, null, '${idSafe}');"
+                    style="background:#0f766e; color:#ffffff; border:none; padding:9px 16px; border-radius:8px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; text-transform:none;">
+                    <i class="ph ph-paper-plane-tilt"></i> Vincular esta Oportunidade e Enviar
+                </button>
+            </div>
+        </div>
+    `;
+
+    try {
+        const qs = `contact_id=${encodeURIComponent(op.contactId || '')}&opportunity_id=${encodeURIComponent(op.id || '')}`;
+        const resp = await apiGet(`/integracao/abil/oportunidade-conversa?${qs}`);
+        const box = document.getElementById('corpo-conversa-oportunidade-abil');
+        if (!box) return;
+
+        const lnkExt = document.getElementById('lnk-abrir-conversa-abil-ext');
+        if (lnkExt && resp && resp.abil_url) {
+            lnkExt.href = resp.abil_url;
+        }
+
+        const notas = Array.isArray(resp?.notas) ? resp.notas : [];
+        const mensagens = Array.isArray(resp?.mensagens) ? resp.mensagens : [];
+
+        let html = '';
+
+        if (notas.length > 0) {
+            const qtdNotasTxt = notas.length === 1 ? '1 nota interna no lead' : `${notas.length} notas internas no lead`;
+            html += `
+                <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:10px 12px; margin-bottom:4px;">
+                    <div style="font-size:0.75rem; font-weight:800; color:#92400e; margin-bottom:5px; display:flex; align-items:center; gap:5px; text-transform:none;">
+                        <i class="ph-fill ph-note"></i> ${_escHtmlProp(qtdNotasTxt)}
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:6px;">
+                        ${notas.map(n => `
+                            <div style="font-size:0.79rem; color:#78350f; background:#ffffff; border:1px solid #fef3c7; border-radius:7px; padding:6px 9px; white-space:pre-wrap; overflow-wrap:break-word; text-transform:none;">
+                                ${_escHtmlProp(n.body || '')}
+                                ${n.dateAdded ? `<div style="font-size:0.68rem; color:#b45309; margin-top:3px;">${_escHtmlProp(window._formatarDataHoraCurtaAbil(n.dateAdded))}</div>` : ''}
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        if (mensagens.length === 0) {
+            html += `
+                <div style="margin:auto; text-align:center; padding:32px 16px; color:#64748b;">
+                    <i class="ph ph-chats-circle" style="font-size:2.2rem; color:#94a3b8; display:block; margin-bottom:8px;"></i>
+                    <div style="font-size:0.86rem; font-weight:700; color:#334155; text-transform:none;">Nenhuma mensagem registrada nesta conversa ainda.</div>
+                    ${resp?.ultimo_resumo ? `<div style="margin-top:8px; font-size:0.8rem; color:#475569; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:8px 12px; text-transform:none;">Último registro: ${_escHtmlProp(resp.ultimo_resumo)}</div>` : ''}
+                </div>
+            `;
+        } else {
+            html += mensagens.map(m => {
+                const ehEnviada = m.direction === 'outbound';
+                const dtFmt = window._formatarDataHoraCurtaAbil(m.dateAdded);
+                const anexos = Array.isArray(m.attachments) ? m.attachments : [];
+                const anexosHtml = anexos.map((urlAnx, idxAnx) => {
+                    const uStr = String(urlAnx || '').trim();
+                    if (!uStr) return '';
+                    const ehImg = /\.(png|jpe?g|gif|webp)(\?|$)/i.test(uStr);
+                    const ehAudio = /\.(mp3|ogg|wav|m4a|opus)(\?|$)/i.test(uStr);
+                    if (ehImg) {
+                        return `<a href="${_escHtmlProp(uStr)}" target="_blank" rel="noopener noreferrer" style="display:block; margin-top:6px;"><img src="${_escHtmlProp(uStr)}" alt="Anexo" style="max-width:240px; max-height:180px; border-radius:8px; border:1px solid rgba(0,0,0,0.1);"></a>`;
+                    }
+                    if (ehAudio) {
+                        return `<audio controls src="${_escHtmlProp(uStr)}" style="margin-top:6px; max-width:250px; height:34px;"></audio>`;
+                    }
+                    return `<a href="${_escHtmlProp(uStr)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; margin-top:6px; padding:4px 9px; background:rgba(15,23,42,0.06); border-radius:6px; font-size:0.75rem; font-weight:700; color:#0284c7; text-decoration:none; text-transform:none;"><i class="ph ph-paperclip"></i> Abrir anexo ${idxAnx + 1}</a>`;
+                }).join('');
+
+                return `
+                    <div style="display:flex; flex-direction:column; align-items:${ehEnviada ? 'flex-end' : 'flex-start'};">
+                        <div style="max-width:82%; background:${ehEnviada ? '#dcfce7' : '#ffffff'}; color:#0f172a; border:1px solid ${ehEnviada ? '#bbf7d0' : '#e2e8f0'}; border-radius:${ehEnviada ? '12px 12px 3px 12px' : '12px 12px 12px 3px'}; padding:9px 12px; box-shadow:0 1px 3px rgba(15,23,42,0.06);">
+                            <div style="font-size:0.69rem; font-weight:800; color:${ehEnviada ? '#15803d' : '#0369a1'}; margin-bottom:3px; display:flex; align-items:center; justify-content:space-between; gap:10px; text-transform:none;">
+                                <span>${ehEnviada ? 'América Rental' : _escHtmlProp(op.contactName || 'Cliente')} · ${_escHtmlProp(m.canal || 'Mensagem')}</span>
+                                ${dtFmt ? `<span style="font-weight:600; color:#64748b;">${_escHtmlProp(dtFmt)}</span>` : ''}
+                            </div>
+                            ${m.body ? `<div style="font-size:0.82rem; line-height:1.42; white-space:pre-wrap; overflow-wrap:break-word; text-transform:none;">${_escHtmlProp(m.body)}</div>` : ''}
+                            ${anexosHtml}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        box.innerHTML = html;
+        setTimeout(() => { try { box.scrollTop = box.scrollHeight; } catch (_) {} }, 30);
+    } catch (err) {
+        const box = document.getElementById('corpo-conversa-oportunidade-abil');
+        if (box) {
+            box.innerHTML = `
+                <div style="margin:auto; text-align:center; padding:24px; color:#991b1b;">
+                    <i class="ph ph-warning-circle" style="font-size:2rem; display:block; margin-bottom:6px;"></i>
+                    <div style="font-size:0.84rem; font-weight:700; text-transform:none;">${_escHtmlProp(err.message || 'Não foi possível carregar a conversa desta oportunidade.')}</div>
+                </div>
+            `;
+        }
+    }
+};
+
 window._abrirSeletorOportunidadesAbil = function(propId, oportunidades = [], contatoInfo = {}) {
-    const qtd = oportunidades.length;
+    window._oportunidadesSeletorAbilCache = Array.isArray(oportunidades) ? oportunidades : [];
+    const qtd = window._oportunidadesSeletorAbilCache.length;
     const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
     const renderItens = (filtro = '') => {
         const q = norm(filtro);
-        const filtradas = q
-            ? oportunidades.filter(o => norm(`${o.name} ${o.contactName} ${o.monetaryValue}`).includes(q))
-            : oportunidades;
-        if (!filtradas.length) {
+        const pares = window._oportunidadesSeletorAbilCache
+            .map((op, idx) => ({ op, idx }))
+            .filter(({ op }) => !q || norm(`${op.name} ${op.contactName} ${op.pipelineName} ${op.pipelineStageName} ${op.monetaryValue}`).includes(q));
+
+        if (!pares.length) {
             return '<div style="padding:16px; text-align:center; color:#64748b; font-size:0.82rem;">Nenhuma oportunidade encontrada para o filtro digitado.</div>';
         }
-        return filtradas.map(op => {
+        return pares.map(({ op, idx }) => {
             const valFmt = Number(op.monetaryValue || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
             const idSafe = String(op.id || '').replace(/'/g, "\\'");
+            const funilEtapa = [op.pipelineName, op.pipelineStageName].filter(Boolean).join(' → ');
+            const criadaFmt = window._formatarDataHoraCurtaAbil(op.createdAt);
             return `
-                <div style="padding:10px 12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                <div style="padding:11px 13px; background:#ffffff; border:1px solid #cbd5e1; border-radius:9px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
                     <div style="text-align:left; min-width:0; flex:1;">
-                        <div style="font-size:0.86rem; font-weight:800; color:#0f172a;">${_escHtmlProp(op.name || 'Oportunidade')}</div>
-                        <div style="font-size:0.76rem; color:#475569; margin-top:2px;">
+                        <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                            <span style="font-size:0.87rem; font-weight:800; color:#0f172a; text-transform:none;">${_escHtmlProp(op.name || 'Oportunidade')}</span>
+                            ${funilEtapa ? `<span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:700; text-transform:none;">${_escHtmlProp(funilEtapa)}</span>` : ''}
+                        </div>
+                        <div style="font-size:0.76rem; color:#475569; margin-top:3px; text-transform:none;">
                             Contato: ${_escHtmlProp(op.contactName || contatoInfo.contato_nome || '—')} · Valor atual: <strong>${_escHtmlProp(valFmt)}</strong>
+                            ${criadaFmt ? ` · <span style="color:#64748b;">Criada em ${_escHtmlProp(criadaFmt)}</span>` : ''}
                         </div>
                     </div>
-                    <button type="button" onclick="Swal.close(); window.enviarPropostaParaClienteAbil(${Number(propId)}, null, '${idSafe}');"
-                        style="background:#0f766e; color:#ffffff; border:none; padding:8px 14px; border-radius:7px; font-size:0.79rem; font-weight:800; cursor:pointer; white-space:nowrap; text-transform:none;">
-                        Vincular e Enviar
-                    </button>
+                    <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                        <button type="button" onclick="window._abrirModalConversaOportunidadeAbil(${Number(propId)}, ${Number(idx)})"
+                            title="Visualizar mensagens e notas vinculadas a este lead na Abil"
+                            style="background:#f0f9ff; color:#0369a1; border:1px solid #bae6fd; padding:8px 11px; border-radius:7px; font-size:0.78rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                            <i class="ph ph-chat-circle-text" style="font-size:0.95rem;"></i> Ver Conversa
+                        </button>
+                        <button type="button" onclick="Swal.close(); window.enviarPropostaParaClienteAbil(${Number(propId)}, null, '${idSafe}');"
+                            style="background:#0f766e; color:#ffffff; border:none; padding:8px 13px; border-radius:7px; font-size:0.79rem; font-weight:800; cursor:pointer; white-space:nowrap; text-transform:none;">
+                            Vincular e Enviar
+                        </button>
+                    </div>
                 </div>
             `;
         }).join('');
@@ -17948,15 +18128,15 @@ window._abrirSeletorOportunidadesAbil = function(propId, oportunidades = [], con
 
     Swal.fire({
         title: `Selecione a Oportunidade na Abil (${qtd} ${qtd === 1 ? 'aberta' : 'abertas'})`,
-        width: '620px',
+        width: '680px',
         html: `
             <div style="text-align:left; font-family:'Inter',sans-serif; display:flex; flex-direction:column; gap:10px;">
                 <div style="font-size:0.82rem; color:#475569;">
                     Encontramos ${qtd} ${qtd === 1 ? 'oportunidade aberta' : 'oportunidades abertas'} para <strong>${_escHtmlProp(contatoInfo.contato_nome || 'este contato')}</strong>. Escolha em qual delas preencher o número da proposta e enviar o link:
                 </div>
-                <input type="text" id="inp-busca-oport-abil" placeholder="Filtrar oportunidade por nome ou valor..."
+                <input type="text" id="inp-busca-oport-abil" placeholder="Filtrar oportunidade por nome, funil, etapa ou valor..."
                     style="width:100%; padding:8px 11px; border:1px solid #cbd5e1; border-radius:7px; font-size:0.83rem; box-sizing:border-box; text-transform:none;">
-                <div id="lista-oport-abil-box" style="display:flex; flex-direction:column; gap:8px; max-height:310px; overflow-y:auto;">
+                <div id="lista-oport-abil-box" style="display:flex; flex-direction:column; gap:8px; max-height:330px; overflow-y:auto;">
                     ${renderItens('')}
                 </div>
             </div>

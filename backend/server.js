@@ -58467,6 +58467,25 @@ app.post('/api/integracao/abil/criar-campos-faltantes', authenticateToken, async
   }
 });
 
+// GET /api/integracao/abil/oportunidade-conversa - Busca conversa, mensagens e notas vinculadas à oportunidade/lead na Abil
+app.get('/api/integracao/abil/oportunidade-conversa', authenticateToken, async (req, res) => {
+  try {
+    const contactId = String(req.query.contact_id || '').trim();
+    const opportunityId = String(req.query.opportunity_id || '').trim();
+    if (!contactId && !opportunityId) {
+      return res.status(400).json({ error: 'Informe o contato ou a oportunidade da Abil.' });
+    }
+    const dados = await abilCrm.obterConversaLeadOportunidadeAbil(db, {
+      contact_id: contactId,
+      opportunity_id: opportunityId
+    });
+    res.json(Object.assign({ success: true }, dados));
+  } catch (err) {
+    console.error('[ABIL-CRM] Erro em GET /api/integracao/abil/oportunidade-conversa:', err.message);
+    res.status(400).json({ error: err.message || 'Não foi possível carregar a conversa desta oportunidade na Abil.' });
+  }
+});
+
 // POST /api/propostas/:id/enviar-abil - Gera o link público, preenche a Oportunidade na Abil e envia ao cliente
 app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) => {
   try {
