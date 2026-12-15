@@ -55046,6 +55046,14 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     const dispensaAprovLogPut = typeof global.tipoPropostaDispensaAprovacaoLogisticaServer === 'function'
       && global.tipoPropostaDispensaAprovacaoLogisticaServer(d.tipo || oldRow.tipo);
     if (isNovaAprovacaoProposta && !dispensaAprovLogPut) {
+      const mudancaPreAprov = typeof detectarMudancaManutOuPeriodoPropostaServer === 'function'
+        ? detectarMudancaManutOuPeriodoPropostaServer(oldRow, d)
+        : { houveMudanca: false };
+      if (mudancaPreAprov.houveMudanca) {
+        return res.status(400).json({
+          error: `Houve alteração na proposta (${mudancaPreAprov.descricao}). Salve a proposta para gerar nova solicitação de aprovação para a Logística e aguarde a aprovação antes de aprovar a proposta.`
+        });
+      }
       const checkManutAprovPut = typeof propostaObraExcedeManutAprovadaServer === 'function'
         ? propostaObraExcedeManutAprovadaServer(oldRow, d.itens !== undefined ? d.itens : oldRow.itens, d.tipo || oldRow.tipo)
         : { excede: false };
@@ -55403,7 +55411,7 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
       d.aditivo_itens_substituidos_json !== undefined ? (typeof d.aditivo_itens_substituidos_json === 'string' ? d.aditivo_itens_substituidos_json : JSON.stringify(d.aditivo_itens_substituidos_json || {})) : (oldRow.aditivo_itens_substituidos_json || null),
       dataPagPix1Final, dataPagPix2Final, assinadoLibTsFinal, assinadoLibEmFinal,
       agora, proposalId
-    ], function(errUpdate) {
+    ], async function(errUpdate) {
       if (errUpdate) return res.status(500).json({ error: errUpdate.message });
       if (this.changes === 0) return res.status(404).json({ error: 'Proposta não encontrada' });
       if (!ehOrigemPropostasPlural && typeof evSincronizarPropostaNoEvento === 'function' && d.nome_evento && String(d.nome_evento).trim()) {
@@ -55666,6 +55674,34 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           const mesmoEnderecoAprovado = String(d.endereco_instalacao ?? oldRow.endereco_instalacao ?? '').trim().toUpperCase() === String(oldRow.endereco_instalacao || '').trim().toUpperCase();
           const qtdNaoAumentou = somaQtdItens(d.itens !== undefined ? d.itens : oldRow.itens) <= Math.max(1, somaQtdItens(oldRow.itens));
 
+          const mudancaReaprov = typeof detectarMudancaManutOuPeriodoPropostaServer === 'function'
+            ? detectarMudancaManutOuPeriodoPropostaServer(oldRow, d)
+            : { houveMudanca: false, mudouManut: false, mudouPeriodo: false, newMaxManut: 0, aumentouDuracaoDias: false, descricao: '' };
+          const stOldEntLower = String(oldRow.aprov_entrega_status || '').trim().toLowerCase();
+          const manutStOldLower = String(oldRow.aprov_entrega_manut_status || '').trim().toLowerCase();
+          const qtdManutAprvOld = Number(oldRow.aprov_entrega_qtd_manut_aprovada || 0);
+          const ajusteManutExatoLogistica = !mudancaReaprov.mudouManut || (
+            manutStOldLower === 'outra_quantidade' &&
+            qtdManutAprvOld > 0 &&
+            mudancaReaprov.newMaxManut === qtdManutAprvOld &&
+            !checkManutPosSave.excede
+          );
+          const ajustePeriodoExatoLogistica = !mudancaReaprov.mudouPeriodo || (
+            dataBateComSugerida &&
+            !mudancaReaprov.aumentouDuracaoDias
+          );
+          const ehAjusteExatoPedidoPelaLogistica = Boolean(
+            Number(oldRow.aprov_entrega_liberada || 0) !== 1 &&
+            (stOldEntLower === 'aguardando_solicitante' || stOldEntLower === 'aguardando_cliente') &&
+            (manutStOldLower === 'outra_quantidade' || dataBateComSugerida) &&
+            ajusteManutExatoLogistica &&
+            ajustePeriodoExatoLogistica &&
+            !checkManutPosSave.excede &&
+            mesmaDataAprovada &&
+            mesmoEnderecoAprovado &&
+            qtdNaoAumentou
+          );
+
           if (ehFaseReprovOuCancel) {
             db.run("UPDATE propostas SET aprov_entrega_adiado_ate_ms = NULL WHERE id = ?", [proposalId], () => {
               db.get("SELECT id FROM comercial_aprovacoes WHERE proposta_id = ? LIMIT 1", [proposalId], (errApvEx, rowApvEx) => {
@@ -55678,87 +55714,96 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
                 }
               });
             });
-          } else if (
-            Number(oldRow.aprov_entrega_liberada || 0) !== 1 &&
-            (String(oldRow.aprov_entrega_manut_status || '').trim().toLowerCase() === 'outra_quantidade' || dataBateComSugerida) &&
-            !checkManutPosSave.excede &&
-            mesmaDataAprovada &&
-            mesmoEnderecoAprovado &&
-            qtdNaoAumentou
-          ) {
-            const stManterPosAjuste = String(oldRow.aprov_entrega_status || '').trim().toLowerCase() === 'aguardando_cliente'
+          } else if (ehAjusteExatoPedidoPelaLogistica) {
+            const stManterPosAjuste = stOldEntLower === 'aguardando_cliente'
               ? 'aguardando_cliente'
               : 'aguardando_solicitante';
             const detAjusteManut = `Proposta ajustada conforme retorno da Logística — aprovação liberada (ao reenviar a proposta ao cliente, seguirá para Aguardando Cliente).`;
-            db.run(
-              "UPDATE propostas SET aprov_entrega_liberada = 1, aprov_entrega_data_aceita = 1, aprov_entrega_status = ?, aprov_entrega_adiado_ate_ms = NULL WHERE id = ?",
-              [stManterPosAjuste, proposalId],
-              () => {
-                db.run(
-                  `INSERT INTO propostas_aprovacao_entrega_eventos (
-                    proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
-                    resultado, data_proposta_ref, data_sugerida, horario_periodo,
-                    manut_status, qtd_manut_solicitada, qtd_manut_aprovada, dias_manut_aprovados,
-                    observacao, criado_em
-                  ) VALUES (?, 'ajuste_manutencao_proposta', ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
-                  [
-                    proposalId,
-                    Number(req.user?.id || 0) || null,
-                    nomeAutorAcao || usuarioLog,
-                    oldRow.aprov_entrega_resultado || null,
-                    dataInicioSalva || null,
-                    oldRow.aprov_entrega_horario_resposta || oldRow.aprov_entrega_horario_solicitado || null,
-                    oldRow.aprov_entrega_manut_status || null,
-                    oldRow.aprov_entrega_qtd_manut_solicitada || null,
-                    oldRow.aprov_entrega_qtd_manut_aprovada || null,
-                    oldRow.aprov_entrega_dias_manut_aprovados || null,
-                    detAjusteManut,
-                    agora
-                  ],
-                  () => {}
-                );
-                if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
-                  sincronizarAprovacaoComercialDaProposta(proposalId, {
-                    usuario: nomeAutorAcao || usuarioLog,
-                    departamento: 'Comercial',
-                    acao: 'Ajuste Aplicado na Proposta',
-                    detalhe: detAjusteManut,
-                    comentario: detAjusteManut
-                  }).catch(() => {});
+            await new Promise((resolveAj) => {
+              db.run(
+                "UPDATE propostas SET aprov_entrega_liberada = 1, aprov_entrega_data_aceita = 1, aprov_entrega_status = ?, aprov_entrega_adiado_ate_ms = NULL WHERE id = ?",
+                [stManterPosAjuste, proposalId],
+                () => {
+                  db.run(
+                    `INSERT INTO propostas_aprovacao_entrega_eventos (
+                      proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
+                      resultado, data_proposta_ref, data_sugerida, horario_periodo,
+                      manut_status, qtd_manut_solicitada, qtd_manut_aprovada, dias_manut_aprovados,
+                      observacao, criado_em
+                    ) VALUES (?, 'ajuste_manutencao_proposta', ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                      proposalId,
+                      Number(req.user?.id || 0) || null,
+                      nomeAutorAcao || usuarioLog,
+                      oldRow.aprov_entrega_resultado || null,
+                      dataInicioSalva || null,
+                      oldRow.aprov_entrega_horario_resposta || oldRow.aprov_entrega_horario_solicitado || null,
+                      oldRow.aprov_entrega_manut_status || null,
+                      oldRow.aprov_entrega_qtd_manut_solicitada || null,
+                      oldRow.aprov_entrega_qtd_manut_aprovada || null,
+                      oldRow.aprov_entrega_dias_manut_aprovados || null,
+                      detAjusteManut,
+                      agora
+                    ],
+                    () => {}
+                  );
+                  if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                    sincronizarAprovacaoComercialDaProposta(proposalId, {
+                      usuario: nomeAutorAcao || usuarioLog,
+                      departamento: 'Comercial',
+                      acao: 'Ajuste Aplicado na Proposta',
+                      detalhe: detAjusteManut,
+                      comentario: detAjusteManut
+                    }).catch(() => {}).finally(() => resolveAj());
+                  } else {
+                    resolveAj();
+                  }
                 }
-              }
-            );
+              );
+            });
+          } else if (
+            !dispensaAprovLogPut &&
+            mudancaReaprov.houveMudanca &&
+            Boolean(oldRow.aprov_entrega_status || oldRow.aprovacao_id || oldRow.numero_aprovacao || eraOuEstaEnviada) &&
+            typeof global.reabrirSolicitacaoAprovacaoEntregaPorAlteracao === 'function'
+          ) {
+            await global.reabrirSolicitacaoAprovacaoEntregaPorAlteracao(
+              proposalId,
+              req.user,
+              mudancaReaprov.descricao
+            ).catch(() => null);
           } else if (
             Number(oldRow.aprov_entrega_liberada || 0) === 1 &&
             checkManutPosSave.excede
           ) {
-            db.run(
-              "UPDATE propostas SET aprov_entrega_liberada = 0, aprov_entrega_status = 'aguardando_solicitante' WHERE id = ?",
-              [proposalId],
-              () => {
-                if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
-                  sincronizarAprovacaoComercialDaProposta(proposalId, {
-                    usuario: nomeAutorAcao || usuarioLog,
-                    departamento: 'Comercial',
-                    acao: 'Manutenção Alterada Acima do Aprovado',
-                    detalhe: `Produto alterado para ${checkManutPosSave.max_atual}x de manutenção por semana (aprovado: ${checkManutPosSave.qtd_aprovada}x) — requer ajuste ou nova aprovação.`
-                  }).catch(() => {});
+            await new Promise((resolveEx) => {
+              db.run(
+                "UPDATE propostas SET aprov_entrega_liberada = 0, aprov_entrega_status = 'aguardando_solicitante' WHERE id = ?",
+                [proposalId],
+                () => {
+                  if (typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+                    sincronizarAprovacaoComercialDaProposta(proposalId, {
+                      usuario: nomeAutorAcao || usuarioLog,
+                      departamento: 'Comercial',
+                      acao: 'Manutenção Alterada Acima do Aprovado',
+                      detalhe: `Produto alterado para ${checkManutPosSave.max_atual}x de manutenção por semana (aprovado: ${checkManutPosSave.qtd_aprovada}x) — requer ajuste ou nova aprovação.`
+                    }).catch(() => {}).finally(() => resolveEx());
+                  } else {
+                    resolveEx();
+                  }
                 }
-              }
-            );
+              );
+            });
           } else if (
             ['PROPOSTA ENVIADA', 'PROPOSTA ENVIADA PARA ASSINATURA', 'ENVIADO PARA ASSINATURA'].includes(reqFaseNormEnv) ||
             (houveAlteracaoNaProposta && eraOuEstaEnviada && !isAgoraAprovada)
           ) {
-            global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, 'Envio da proposta para assinatura do cliente')
-              .then((resAuto) => {
-                if ((!resAuto || !resAuto.disparado) && (oldRow.aprovacao_id || oldRow.aprov_entrega_status) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
-                  sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
-                }
-              })
-              .catch(() => {});
+            const resAuto = await global.dispararSolicitacaoAprovacaoEntregaAutomatica(proposalId, req.user, 'Envio da proposta para assinatura do cliente').catch(() => null);
+            if ((!resAuto || !resAuto.disparado) && (oldRow.aprovacao_id || oldRow.aprov_entrega_status) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
+              await sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
+            }
           } else if ((oldRow.aprovacao_id || oldRow.aprov_entrega_status) && typeof sincronizarAprovacaoComercialDaProposta === 'function') {
-            sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
+            await sincronizarAprovacaoComercialDaProposta(proposalId, null).catch(() => {});
           }
         }
       }
@@ -56382,6 +56427,111 @@ function propostaObraExcedeManutAprovadaServer(row, itensOverride = undefined, t
   };
 }
 
+function detectarMudancaManutOuPeriodoPropostaServer(oldRow, d) {
+  if (!oldRow || !d) {
+    return { houveMudanca: false, mudouManut: false, mudouPeriodo: false, newMaxManut: 0, aumentouDuracaoDias: false, descricao: '' };
+  }
+  const fmtIsoBr = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : (String(iso || '').trim() || '—'));
+  const parseArr = (raw) => {
+    if (Array.isArray(raw)) return raw;
+    if (!raw) return [];
+    try {
+      const p = JSON.parse(raw);
+      return Array.isArray(p) ? p : [];
+    } catch (_) {
+      return [];
+    }
+  };
+
+  // 1. Verificar mudança na quantidade de manutenções (x no código / frequência dos produtos)
+  const extrairSigManut = (itensRaw, tipoRef) => {
+    const arr = parseArr(itensRaw);
+    const ehObra = ehPropostaTipoObraAprovEntrega(tipoRef);
+    const freqs = [];
+    const tokensX = [];
+    arr.forEach((it) => {
+      if (!it || typeof it !== 'object' || it._substituido_por_aditivo || it.eh_servico) return;
+      const grp = String(it.grupo_produto || it.grupo || it.categoria || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (grp.includes('servico') || grp.includes('parceiro')) return;
+      if (produtoObraSemManutencaoAtreladaServer(it)) return;
+      const comb = `${it.codigo || ''} ${it.produto || ''} ${it.descricao || ''} ${it.nome || ''}`.trim();
+      const mCodX = comb.match(/(?:^|[^A-Za-z0-9])[Oo0]0?([1-9])\s*[Xx]?(?:Z[VvAaCc]|VZ)?(?=$|[^A-Za-z0-9])/i);
+      const q = ehObra ? extrairQtdManutItemObraServer(it) : (mCodX ? parseInt(mCodX[1], 10) : 0);
+      if (q > 0) freqs.push(q);
+      if (mCodX && mCodX[1]) tokensX.push(`${parseInt(mCodX[1], 10)}X`);
+    });
+    const unicas = Array.from(new Set(freqs)).sort((a, b) => a - b);
+    const maxM = unicas.length ? unicas[unicas.length - 1] : 0;
+    const label = unicas.length
+      ? `${unicas.map(n => `${n}x`).join(' e ')} por semana`
+      : 'sem manutenção semanal';
+    return {
+      sigFreqs: freqs.join(','),
+      sigTokensX: tokensX.join(','),
+      maxManut: maxM,
+      label
+    };
+  };
+
+  const oldTipo = oldRow.tipo || '';
+  const newTipo = d.tipo !== undefined ? d.tipo : oldTipo;
+  const oldManutSig = extrairSigManut(oldRow.itens, oldTipo);
+  const newManutSig = extrairSigManut(d.itens !== undefined ? d.itens : oldRow.itens, newTipo);
+  const mudouManut = Boolean(
+    d.itens !== undefined &&
+    (oldManutSig.sigFreqs !== newManutSig.sigFreqs || oldManutSig.sigTokensX !== newManutSig.sigTokensX)
+  );
+
+  // 2. Verificar mudança no período da proposta (periodo_inicio, periodo_fim ou dias_evento)
+  const oldIni = String(oldRow.periodo_inicio || '').trim().slice(0, 10);
+  const newIni = String(d.periodo_inicio !== undefined ? (d.periodo_inicio || '') : oldIni).trim().slice(0, 10);
+  const oldFim = String(oldRow.periodo_fim || '').trim().slice(0, 10);
+  const newFim = String(d.periodo_fim !== undefined ? (d.periodo_fim || '') : oldFim).trim().slice(0, 10);
+
+  const normDiasEv = (rawEv) => {
+    const arr = parseArr(rawEv);
+    return arr.map((x) => {
+      if (typeof x === 'string') return x.trim().slice(0, 10);
+      if (x && typeof x === 'object') return `${String(x.data || x.dia || '').trim().slice(0, 10)}|${String(x.hora_inicio || x.inicio || '').trim()}|${String(x.hora_fim || x.fim || '').trim()}`;
+      return '';
+    }).filter(Boolean).join(';');
+  };
+  const oldDiasEvSig = normDiasEv(oldRow.dias_evento);
+  const newDiasEvSig = d.dias_evento !== undefined ? normDiasEv(d.dias_evento) : oldDiasEvSig;
+  const mudouPeriodo = Boolean(oldIni !== newIni || oldFim !== newFim || oldDiasEvSig !== newDiasEvSig);
+
+  const calcSpanDias = (ini, fim) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ini) || !/^\d{4}-\d{2}-\d{2}$/.test(fim)) return 0;
+    const diff = new Date(fim + 'T00:00:00Z').getTime() - new Date(ini + 'T00:00:00Z').getTime();
+    return isNaN(diff) ? 0 : Math.round(diff / 86400000);
+  };
+  const aumentouDuracaoDias = calcSpanDias(newIni, newFim) > calcSpanDias(oldIni, oldFim);
+
+  const motivos = [];
+  if (mudouManut) {
+    motivos.push(`Manutenção do produto alterada de ${oldManutSig.label} para ${newManutSig.label}`);
+  }
+  if (mudouPeriodo) {
+    if (oldIni !== newIni || oldFim !== newFim) {
+      const antPer = `${fmtIsoBr(oldIni)}${oldFim ? ' até ' + fmtIsoBr(oldFim) : ''}`;
+      const novPer = `${fmtIsoBr(newIni)}${newFim ? ' até ' + fmtIsoBr(newFim) : ''}`;
+      motivos.push(`Período alterado de ${antPer} para ${novPer}`);
+    } else {
+      motivos.push('Diárias/datas do período alteradas na proposta');
+    }
+  }
+
+  return {
+    houveMudanca: Boolean(mudouManut || mudouPeriodo),
+    mudouManut,
+    mudouPeriodo,
+    oldMaxManut: oldManutSig.maxManut,
+    newMaxManut: newManutSig.maxManut,
+    aumentouDuracaoDias,
+    descricao: motivos.join(' · ')
+  };
+}
+
 function formatarResultadoAprovacaoEntregaLabel(resultado, dataSugeridaIso, datasSugeridasJsonOuArr = null, manutStatus = null, qtdManutAprovada = null, diasManutAprovados = null) {
   const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : String(iso || '—'));
   const r = String(resultado || '').trim().toLowerCase();
@@ -56905,11 +57055,10 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
   if (row.atendente) {
     const uAtendAuto = await new Promise((resolve) => {
       db.get(
-        `SELECT u.id, COALESCE(c.nome_completo, u.nome) AS nome_real
+        `SELECT u.id, COALESCE(NULLIF(TRIM(u.nome), ''), u.username) AS nome_real
          FROM usuarios u
-         LEFT JOIN colaboradores c ON c.id = u.colaborador_id
          WHERE COALESCE(u.ativo, 1) = 1
-           AND (UPPER(TRIM(COALESCE(c.nome_completo, ''))) = UPPER(TRIM(?)) OR UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?)))
+           AND (UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?)) OR UPPER(TRIM(COALESCE(u.username, ''))) = UPPER(TRIM(?)))
          LIMIT 1`,
         [String(row.atendente), String(row.atendente)],
         (e, r) => resolve(e ? null : r)
@@ -57002,6 +57151,160 @@ global.dispararSolicitacaoAprovacaoEntregaAutomatica = async function dispararSo
     aprov_entrega_status: 'aguardando_aprovador',
     numero_aprovacao: syncAuto ? syncAuto.numero_aprovacao : (row.numero_aprovacao || null),
     aprovacao_id: syncAuto ? syncAuto.id : (row.aprovacao_id || null)
+  };
+};
+
+// Reabre/dispara automaticamente uma NOVA Solicitação de Aprovação de Entrega para a Logística
+// sempre que o vendedor alterar a quantidade de X de manutenção do produto (ex.: O01XZC -> O02XZC)
+// ou o período da proposta, bloqueando o botão Aprovar e movendo o card para a coluna "Solicitação".
+global.reabrirSolicitacaoAprovacaoEntregaPorAlteracao = async function reabrirSolicitacaoAprovacaoEntregaPorAlteracao(propostaId, reqUser, motivoAlteracao = '') {
+  const pid = Number(propostaId);
+  if (!pid) return { disparado: false };
+
+  const row = await new Promise((resolve) => {
+    db.get('SELECT * FROM propostas WHERE id = ?', [pid], (err, r) => resolve(err ? null : r));
+  });
+  if (!row) return { disparado: false };
+  if (global.tipoPropostaDispensaAprovacaoLogisticaServer(row.tipo)) {
+    return { disparado: false, dispensado_por_tipo: true };
+  }
+
+  const faseUp = String(row.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  if (['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(faseUp) || faseUp.includes('REPROVAD') || faseUp.includes('CANCELAD')) {
+    return { disparado: false };
+  }
+
+  const perm = await resolverContextoAprovacaoEntrega({ user: reqUser || {} }, row);
+  const agoraBr = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19);
+  const codProp = resolverCodigoExibPropostaAprov(row);
+  const fmtIso = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || '').slice(0, 10)) ? String(iso).slice(0, 10).split('-').reverse().join('/') : 'A definir');
+  const dataPropRef = String(row.periodo_inicio || '').trim().slice(0, 10) || null;
+  const infoManut = obterResumoManutObraPropostaServer(row.itens, row.tipo);
+  const novaQtdManutSolic = infoManut.eh_obra && infoManut.max_qtd_manut > 0 ? infoManut.max_qtd_manut : null;
+
+  let horarioPadrao = String(row.aprov_entrega_horario_solicitado || '').trim();
+  if (!horarioPadrao) {
+    const hIni = String(row.hora_inicio || '').trim();
+    const hFim = String(row.hora_fim || '').trim();
+    horarioPadrao = (hIni && hIni !== '00:00')
+      ? `Horário Específico: ${hIni}${hFim && hFim !== '00:00' ? ' às ' + hFim : ''}`
+      : 'Horário Comercial';
+  }
+
+  let solicId = perm.myUserId;
+  let solicNome = String(row.atendente || perm.autorNome || '').trim() || perm.autorNome;
+  if (row.atendente) {
+    const uAtend = await new Promise((resolve) => {
+      db.get(
+        `SELECT u.id, COALESCE(NULLIF(TRIM(u.nome), ''), u.username) AS nome_real
+         FROM usuarios u
+         WHERE COALESCE(u.ativo, 1) = 1
+           AND (UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?)) OR UPPER(TRIM(COALESCE(u.username, ''))) = UPPER(TRIM(?)))
+         LIMIT 1`,
+        [String(row.atendente), String(row.atendente)],
+        (e, r) => resolve(e ? null : r)
+      );
+    });
+    if (uAtend && uAtend.id) {
+      solicId = Number(uAtend.id);
+      if (uAtend.nome_real) solicNome = String(uAtend.nome_real).trim();
+    }
+  }
+
+  const obsReabertura = motivoAlteracao
+    ? `Nova solicitação gerada automaticamente por alteração na proposta: ${motivoAlteracao}.`
+    : 'Nova solicitação gerada automaticamente por alteração de produto/período na proposta.';
+
+  await new Promise((resolve, reject) => {
+    db.run(
+      `UPDATE propostas
+       SET aprov_entrega_status = 'aguardando_aprovador',
+           aprov_entrega_liberada = 0,
+           aprov_entrega_data_aceita = 0,
+           aprov_entrega_resultado = NULL,
+           aprov_entrega_data_sugerida = NULL,
+           aprov_entrega_datas_sugeridas_json = NULL,
+           aprov_entrega_manut_status = NULL,
+           aprov_entrega_qtd_manut_solicitada = ?,
+           aprov_entrega_qtd_manut_aprovada = NULL,
+           aprov_entrega_dias_manut_aprovados = NULL,
+           aprov_entrega_adiado_ate_ms = NULL,
+           aprov_entrega_horario_solicitado = ?,
+           aprov_entrega_solicitante_id = ?,
+           aprov_entrega_solicitante_nome = ?,
+           aprov_entrega_solicitado_em = ?,
+           aprov_entrega_ultima_obs = ?,
+           atualizado_em = ?
+       WHERE id = ?`,
+      [novaQtdManutSolic, horarioPadrao, solicId, solicNome, agoraBr, obsReabertura, agoraBr, pid],
+      (err) => err ? reject(err) : resolve()
+    );
+  });
+
+  await new Promise((resolve, reject) => {
+    db.run(
+      `INSERT INTO propostas_aprovacao_entrega_eventos (
+        proposta_id, tipo_evento, autor_usuario_id, autor_nome, autor_foto_url,
+        resultado, data_proposta_ref, data_sugerida, horario_periodo, observacao, criado_em
+      ) VALUES (?, 'solicitacao', ?, ?, ?, NULL, ?, NULL, ?, ?, ?)`,
+      [pid, perm.myUserId, perm.autorNome, perm.autorFotoUrl, dataPropRef, horarioPadrao, obsReabertura, agoraBr],
+      (err) => err ? reject(err) : resolve()
+    );
+  });
+
+  const snapLog = JSON.stringify({ _origem_log: 'aprovacao_entrega', proposta_id: pid, tipo_evento: 'solicitacao', reabertura_alteracao: true });
+  db.run(
+    `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
+     VALUES (?, 'Proposta', 'Aprovação de Entrega (Nova Solicitação por Alteração)', ?, ?, ?, ?)`,
+    [
+      perm.autorNome,
+      String(row.aprov_entrega_status || 'Anterior'),
+      `${obsReabertura} — Entrega em ${fmtIso(dataPropRef)} (${horarioPadrao})`,
+      pid,
+      snapLog
+    ],
+    () => {}
+  );
+
+  if (Array.isArray(perm.idsQuadro) && perm.idsQuadro.length > 0) {
+    const cliLimpo = String(row.cliente_nome || 'Cliente').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim();
+    const msgNotif = `Nova Solicitação de Aprovação de Entrega (Alteração) — Proposta Nº ${codProp} (${cliLimpo}): ${motivoAlteracao || 'Produto/período alterado'} (${fmtIso(dataPropRef)}).`;
+    const dadosJson = JSON.stringify({
+      proposta_id: pid,
+      numero_proposta: codProp,
+      cliente_nome: cliLimpo,
+      data_entrega: fmtIso(dataPropRef),
+      horario_periodo: horarioPadrao,
+      solicitante: perm.autorNome,
+      motivo_alteracao: motivoAlteracao,
+      automatico: true
+    });
+    perm.idsQuadro.forEach(uid => {
+      db.run(
+        `INSERT INTO notificacoes_usuarios (usuario_id, tipo, mensagem, dados, lida, criado_em)
+         VALUES (?, 'aprovacao_tela_propostas', ?, ?, 0, ?)`,
+        [uid, msgNotif, dadosJson, agoraBr],
+        () => {}
+      );
+    });
+  }
+
+  const syncReab = await sincronizarAprovacaoComercialDaProposta(pid, {
+    usuario: perm.autorNome,
+    foto_url: perm.autorFotoUrl,
+    departamento: 'Comercial',
+    acao: 'Nova Solicitação por Alteração na Proposta (SLA 15 min)',
+    detalhe: obsReabertura,
+    comentario: obsReabertura,
+    reiniciar_sla: true
+  }).catch(() => null);
+
+  return {
+    disparado: true,
+    reaberto: true,
+    aprov_entrega_status: 'aguardando_aprovador',
+    numero_aprovacao: syncReab ? syncReab.numero_aprovacao : (row.numero_aprovacao || null),
+    aprovacao_id: syncReab ? syncReab.id : (row.aprovacao_id || null)
   };
 };
 
@@ -57145,11 +57448,10 @@ app.post('/api/propostas/:id/aprovacao-entrega/solicitar', authenticateToken, as
     if (row.atendente) {
       const uAtendSol = await new Promise((resolve) => {
         db.get(
-          `SELECT u.id, COALESCE(c.nome_completo, u.nome) AS nome_real
+          `SELECT u.id, COALESCE(NULLIF(TRIM(u.nome), ''), u.username) AS nome_real
            FROM usuarios u
-           LEFT JOIN colaboradores c ON c.id = u.colaborador_id
            WHERE COALESCE(u.ativo, 1) = 1
-             AND (UPPER(TRIM(COALESCE(c.nome_completo, ''))) = UPPER(TRIM(?)) OR UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?)))
+             AND (UPPER(TRIM(COALESCE(u.nome, ''))) = UPPER(TRIM(?)) OR UPPER(TRIM(COALESCE(u.username, ''))) = UPPER(TRIM(?)))
            LIMIT 1`,
           [String(row.atendente), String(row.atendente)],
           (e, r) => resolve(e ? null : r)

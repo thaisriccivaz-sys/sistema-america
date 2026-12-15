@@ -3069,6 +3069,12 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
             if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
                 window.atualizarBarraPendenciasUnificada(true);
             }
+            if (typeof window._carregarComercialAprovacoes === 'function') {
+                window._carregarComercialAprovacoes(true);
+            }
+            if (window._comercialAprovacao && typeof window._comercialAprovacao.recarregar === 'function') {
+                window._comercialAprovacao.recarregar().catch(() => {});
+            }
             const descTipoPdfEnviado = ehModoContrato
                 ? (modoAssinEnvio === 'assinafy_pdf' ? 'PDF diferenciado anexado ao contrato' : 'PDF do contrato (modelo do sistema)')
                 : 'PDF da proposta';
@@ -15386,6 +15392,12 @@ window.confirmarSalvarProposta = async function(shouldPrint = false) {
             if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
                 window.atualizarBarraPendenciasUnificada(true);
             }
+            if (typeof window._carregarComercialAprovacoes === 'function') {
+                window._carregarComercialAprovacoes(true);
+            }
+            if (window._comercialAprovacao && typeof window._comercialAprovacao.recarregar === 'function') {
+                window._comercialAprovacao.recarregar().catch(() => {});
+            }
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso(ehModoContratoSalvar
                     ? 'Contrato atualizado com sucesso!'
@@ -15429,6 +15441,12 @@ window.marcarPropostaEnviadaPosVenda = async function(btnEl = null) {
             }
             if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
                 window.atualizarBarraPendenciasUnificada(true);
+            }
+            if (typeof window._carregarComercialAprovacoes === 'function') {
+                window._carregarComercialAprovacoes(true);
+            }
+            if (window._comercialAprovacao && typeof window._comercialAprovacao.recarregar === 'function') {
+                window._comercialAprovacao.recarregar().catch(() => {});
             }
             if (typeof window.verificarPendenciasBloqueioOsComercial === 'function') {
                 window.verificarPendenciasBloqueioOsComercial(true);
@@ -51393,6 +51411,18 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
             `;
         })();
 
+        const montarBadgesDiasSemanaManutHtml = (diasRaw, ehParcial = false) => {
+            const lista = String(diasRaw || '').split(',').map(d => d.trim()).filter(Boolean);
+            if (!lista.length) return '';
+            return lista.map(dia => {
+                const ehSab = /\bsab/.test(dia.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+                const bg = ehSab ? '#ffedd5' : (ehParcial ? '#ffedd5' : '#dcfce7');
+                const fg = ehSab ? '#c2410c' : (ehParcial ? '#9a3412' : '#166534');
+                const bd = ehSab ? '#fb923c' : (ehParcial ? '#fdba74' : '#86efac');
+                return `<span style="display:inline-flex; align-items:center; padding:2px 9px; border-radius:999px; font-size:0.74rem; font-weight:800; background:${bg}; color:${fg}; border:1px solid ${bd}; line-height:1.25;">${_escHtmlProp(dia)}</span>`;
+            }).join('');
+        };
+
         const timelineHtml = eventos.length === 0
             ? '<div style="padding:14px; text-align:center; color:#94a3b8; font-size:0.82rem; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px;">Nenhuma movimentação registrada ainda nesta aprovação de entrega.</div>'
             : eventos.map(ev => {
@@ -51459,10 +51489,11 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                     const qAprvEv = Number(ev.qtd_manut_aprovada || 0);
                     const qSolEv = Number(ev.qtd_manut_solicitada || 0);
                     const dAprvEv = String(ev.dias_manut_aprovados || '').trim();
+                    const badgesDiasEvHtml = montarBadgesDiasSemanaManutHtml(dAprvEv, mStEv === 'outra_quantidade');
                     if (mStEv === 'outra_quantidade' && qAprvEv > 0) {
-                        linhaManutEventoHtml = `<div style="margin-top:4px; display:inline-flex; align-items:center; gap:5px; background:#fff7ed; color:#9a3412; border:1px solid #fdba74; padding:3px 9px; border-radius:6px; font-size:0.75rem; font-weight:800;">🔧 Manutenção disponível: ${qAprvEv}x por semana${dAprvEv ? ' · Dias: ' + _escHtmlProp(dAprvEv) : ''}${qSolEv > 0 && qSolEv !== qAprvEv ? ' (solicitado ' + qSolEv + 'x)' : ''}</div>`;
+                        linhaManutEventoHtml = `<div style="margin-top:5px; display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap; background:#fff7ed; color:#9a3412; border:1px solid #fdba74; padding:4px 9px; border-radius:6px; font-size:0.75rem; font-weight:800;"><span>🔧 Manutenção disponível: ${qAprvEv}x por semana</span>${badgesDiasEvHtml}${qSolEv > 0 && qSolEv !== qAprvEv ? `<span>(solicitado ${qSolEv}x)</span>` : ''}</div>`;
                     } else if (mStEv === 'sim_solicitada' && qAprvEv > 0) {
-                        linhaManutEventoHtml = `<div style="margin-top:4px; display:inline-flex; align-items:center; gap:5px; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 9px; border-radius:6px; font-size:0.75rem; font-weight:800;">🔧 Manutenção aprovada: ${qAprvEv}x por semana${dAprvEv ? ' · Dias: ' + _escHtmlProp(dAprvEv) : ''}</div>`;
+                        linhaManutEventoHtml = `<div style="margin-top:5px; display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap; background:#f0fdf4; color:#166534; border:1px solid #86efac; padding:4px 9px; border-radius:6px; font-size:0.75rem; font-weight:800;"><span>🔧 Manutenção aprovada: ${qAprvEv}x por semana</span>${badgesDiasEvHtml}</div>`;
                     }
                 }
 
@@ -51636,7 +51667,7 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
             const avisoAjusteManutHtml = '';
 
             const helperMsgRetorno = ap.liberada
-                ? 'A entrega foi aprovada! Você já pode clicar em <strong>Encerrar como OK</strong> (o botão <strong>Aprovar</strong> da proposta já está liberado).'
+                ? ''
                 : (pendAjusteManut
                     ? ''
                     : (ehOutraData
@@ -51645,12 +51676,29 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                             ? 'Responda abaixo com as informações solicitadas para reenviar aos aprovadores e retirar esta pendência.'
                             : 'Caso o cliente desista, clique em <strong>Encerrar como OK</strong> para retirar o alerta da barra superior (o botão Aprovar continuará bloqueado), ou envie uma nova observação abaixo para reavaliação.')));
 
+            const labelRetornoPrincipal = String(ap.resultado_label || 'Verifique a resposta acima')
+                .replace(/\s*·\s*Manuten[çc][ãa]o\s+(?:aprovada|dispon[íi]vel):[\s\S]*$/i, '')
+                .trim();
+            const manutStRet = String(ap.manut_status || '').trim().toLowerCase();
+            const temLinhaManutRet = Boolean((resLower === 'sim_data_proposta' || resLower === 'nao_outra_data') && qtdManutAprvRet > 0 && manutStRet);
+            const ehParcialManutRet = manutStRet === 'outra_quantidade';
+            const badgesDiasRetHtml = montarBadgesDiasSemanaManutHtml(diasManutAprvRet, ehParcialManutRet);
+            const linhaManutRetornoHtml = temLinhaManutRet
+                ? `
+                    <div style="margin-top:6px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:0.84rem; font-weight:800; color:${ehParcialManutRet ? '#9a3412' : '#166534'};">
+                        <span>${ehParcialManutRet ? 'Manutenção disponível' : 'Manutenção aprovada'}: ${qtdManutAprvRet}x por semana</span>
+                        ${badgesDiasRetHtml}
+                    </div>
+                `
+                : '';
+
             acaoPanelHtml = `
                 <div style="padding:15px; background:${ehSolicMaisInfo ? '#f5f3ff' : '#fffbeb'}; border:2px solid ${ehSolicMaisInfo ? '#8b5cf6' : '#f59e0b'}; border-radius:10px; display:flex; flex-direction:column; gap:12px;">
                     <div>
-                        <div style="font-size:0.9rem; font-weight:800; color:${ehSolicMaisInfo ? '#5b21b6' : '#92400e'}; margin-bottom:${helperMsgRetorno || (ehSolicMaisInfo && ap.ultima_obs) ? '4px' : '0'};">
-                            ${ehSolicMaisInfo ? '❓' : '💬'} Retorno Recebido: ${_escHtmlProp(ap.resultado_label || 'Verifique a resposta acima')}
+                        <div style="font-size:0.9rem; font-weight:800; color:${ehSolicMaisInfo ? '#5b21b6' : '#92400e'}; margin-bottom:${helperMsgRetorno || linhaManutRetornoHtml || (ehSolicMaisInfo && ap.ultima_obs) ? '4px' : '0'};">
+                            ${ehSolicMaisInfo ? '❓' : '💬'} Retorno Recebido: ${_escHtmlProp(labelRetornoPrincipal || 'Verifique a resposta acima')}
                         </div>
+                        ${linhaManutRetornoHtml}
                         ${ehSolicMaisInfo && ap.ultima_obs ? `
                             <div style="margin:6px 0 8px; padding:8px 10px; background:#ffffff; border:1px solid #c4b5fd; border-radius:7px; font-size:0.83rem; color:#1e293b; font-weight:600; white-space:pre-wrap;">${_escHtmlProp(ap.ultima_obs)}</div>
                         ` : ''}
@@ -53226,6 +53274,12 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
             if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
                 window.atualizarBarraPendenciasUnificada(true);
             }
+            if (typeof window._carregarComercialAprovacoes === 'function') {
+                window._carregarComercialAprovacoes(true);
+            }
+            if (window._comercialAprovacao && typeof window._comercialAprovacao.recarregar === 'function') {
+                window._comercialAprovacao.recarregar().catch(() => {});
+            }
             if (typeof mostrarToastSucesso === 'function') {
                 mostrarToastSucesso('Controle da proposta salvo com sucesso!');
             }
@@ -53994,6 +54048,12 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
             await window._recarregarMetaAprovacaoValoresPropostaAtiva(propId, data.aprovacao);
             if (typeof window.atualizarBarraPendenciasUnificada === 'function') {
                 window.atualizarBarraPendenciasUnificada(true);
+            }
+            if (typeof window._carregarComercialAprovacoes === 'function') {
+                window._carregarComercialAprovacoes(true);
+            }
+            if (window._comercialAprovacao && typeof window._comercialAprovacao.recarregar === 'function') {
+                window._comercialAprovacao.recarregar().catch(() => {});
             }
             if (typeof mostrarToastSucesso === 'function') {
                 const numFmt = data.aprovacao && data.aprovacao.numero_aprovacao ? ` (Aprov. Val. Nº ${String(data.aprovacao.numero_aprovacao).padStart(2, '0')})` : '';
