@@ -1385,6 +1385,7 @@ window.carregarPermissoesOnline = async function () {
         window.activeUserPerms = {
             'sac': true,
             'sac-atribuidos': simulandoSoLeituraThais,
+            'sac-gestao': false,
             'colaboradores': true,
             'colaboradores-total': !simulandoSoLeituraThais,
             'colaboradores-parcial': simulandoSoLeituraThais,
@@ -1481,9 +1482,9 @@ window.carregarPermissoesOnline = async function () {
         // Expõe se é acesso parcial para a tela de colaboradores usar
         window.isColaboradoresParcial = mapPerms['colaboradores-parcial'] && !mapPerms['colaboradores-total'];
 
-        // Usuário com acesso SAC (Atribuídos) deve ver a tela SAC no menu,
+        // Usuário com acesso SAC (Atribuídos) ou SAC (gestão) deve ver a tela SAC no menu,
         // mesmo que não tenha o item 'sac' completo liberado.
-        if (mapPerms['sac-atribuidos'] && !mapPerms['sac']) {
+        if ((mapPerms['sac-atribuidos'] || mapPerms['sac-gestao']) && !mapPerms['sac']) {
             mapPerms['sac'] = true;
         }
 

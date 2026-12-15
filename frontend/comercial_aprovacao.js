@@ -575,6 +575,21 @@
 
     function extrairQtdManutencaoItem(it, tipoProposta = '') {
         if (!it || typeof it !== 'object') return 0;
+        const textoSemManut = normStr(`${it.codigo || ''} ${it.produto || ''} ${it.descricao || ''} ${it.nome || ''}`);
+        if (
+            textoSemManut.includes('hidraulic') ||
+            textoSemManut.includes('chuveiro') ||
+            textoSemManut.includes('guarita') ||
+            textoSemManut.includes('lavatorio') ||
+            /\bpia\b/.test(textoSemManut) ||
+            /\bpb\s*ii+\b/.test(textoSemManut) ||
+            /\bpb[23]\b/.test(textoSemManut) ||
+            textoSemManut.includes('torneira') ||
+            textoSemManut.includes('carrinho') ||
+            (textoSemManut.includes('caixa') && textoSemManut.includes('agua'))
+        ) {
+            return 0;
+        }
         if (it.qtd_manutencao !== undefined && it.qtd_manutencao !== null && it.qtd_manutencao !== '') {
             const qm = parseInt(it.qtd_manutencao, 10);
             if (!isNaN(qm) && qm >= 0) return qm;

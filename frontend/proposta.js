@@ -7397,9 +7397,12 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         somaProdutos += totLinha;
 
         const assoc = window.associarProdutoComEquipamentoResumoComercial(p, tipoRaw);
-        const numManut = parseInt(String(p.manut_semana || '').replace(/\D+/g, ''), 10)
+        const semManutResumo = Boolean(window.produtoSemManutencaoAtrelada && window.produtoSemManutencaoAtrelada(p));
+        const numManut = semManutResumo ? 0 : (
+            parseInt(String(p.manut_semana || '').replace(/\D+/g, ''), 10)
             || (!ehEvento && !ehVenda && typeof window.extrairManutSemanaDeProduto === 'function' ? window.extrairManutSemanaDeProduto(nomeP || p.codigo) : 0)
-            || 0;
+            || 0
+        );
         const detFreq = ehEvento
             ? `${multDias} ${multDias === 1 ? 'diária' : 'diárias'}`
             : (!ehVenda && numManut > 0 ? `${numManut}x` : '');
@@ -35330,6 +35333,7 @@ window.adicionarProdutoProposta = async function() {
         eh_servico: Boolean(ehProdServico),
         manut_semana: (() => {
             if (ehProdServico) return 0;
+            if (window.produtoSemManutencaoAtrelada && window.produtoSemManutencaoAtrelada({ codigo, produto: produtoNome })) return 0;
             const usaM = typeof window.tipoPropostaUsaManutencoes === 'function' ? window.tipoPropostaUsaManutencoes() : false;
             if (!usaM) return 0;
             const mSel = (typeof window.obterManutSemanaSelecionada === 'function') ? window.obterManutSemanaSelecionada() : 0;
@@ -51498,8 +51502,12 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                 </div>
             `;
         } else if (st === 'aguardando_aprovador' && perm.pode_responder_aprovador) {
-            const ehTipoObraResp = Boolean(r.eh_obra || String(r.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().includes('OBRA'));
-            const qtdManutSolicResp = Math.max(1, Number(r.max_qtd_manut_solicitada || ap.qtd_manut_solicitada || 1));
+            const qtdManutRealProp = Number(r.max_qtd_manut_solicitada || 0);
+            const ehTipoObraResp = Boolean(
+                qtdManutRealProp > 0 &&
+                (r.eh_obra || String(r.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().includes('OBRA'))
+            );
+            const qtdManutSolicResp = Math.max(1, qtdManutRealProp || Number(ap.qtd_manut_solicitada || 1));
             const resumoManutSolicResp = String(r.resumo_manut_solicitada || `${qtdManutSolicResp}x por semana`).trim();
             const qtdSugeridaPadrao = qtdManutSolicResp > 1 ? (qtdManutSolicResp - 1) : 1;
             const diasSemanaOpcoes = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -51845,6 +51853,29 @@ window._adicionarCampoDataSugeridaAprovEntrega = function() {
     if (inp) inp.focus();
 };
 
+window.produtoSemManutencaoAtrelada = window.produtoSemManutencaoAtrelada || function(itemOuTexto) {
+    let texto = '';
+    if (itemOuTexto && typeof itemOuTexto === 'object') {
+        texto = `${itemOuTexto.codigo || ''} ${itemOuTexto.produto || ''} ${itemOuTexto.descricao || ''} ${itemOuTexto.nome || ''}`;
+    } else {
+        texto = String(itemOuTexto || '');
+    }
+    const n = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (!n.trim()) return false;
+    return (
+        n.includes('hidraulic') ||
+        n.includes('chuveiro') ||
+        n.includes('guarita') ||
+        n.includes('lavatorio') ||
+        /\bpia\b/.test(n) ||
+        /\bpb\s*ii+\b/.test(n) ||
+        /\bpb[23]\b/.test(n) ||
+        n.includes('torneira') ||
+        n.includes('carrinho') ||
+        (n.includes('caixa') && n.includes('agua'))
+    );
+};
+
 window._extrairMaxManutObraListaItens = function(listaItens, tipoProposta = '') {
     const tNorm = String(tipoProposta || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
     if (!tNorm.includes('OBRA')) return 0;
@@ -51854,9 +51885,8 @@ window._extrairMaxManutObraListaItens = function(listaItens, tipoProposta = '') 
         if (!it || it._substituido_por_aditivo || it.eh_servico) return;
         const grp = String(it.grupo_produto || it.grupo || it.categoria || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
         if (grp.includes('servico') || grp.includes('parceiro')) return;
+        if (window.produtoSemManutencaoAtrelada && window.produtoSemManutencaoAtrelada(it)) return;
         const nm = String(it.produto || it.descricao || it.nome || '').trim();
-        const nmNorm = nm.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-        if (nmNorm.includes('carrinho') || (nmNorm.includes('caixa') && nmNorm.includes('agua'))) return;
         let m = parseInt(String(it.manut_semana ?? it.qtd_manutencao ?? '').replace(/\D+/g, ''), 10) || 0;
         if (m <= 0 && typeof window.extrairManutSemanaDeProduto === 'function') {
             m = parseInt(window.extrairManutSemanaDeProduto(`${it.codigo || ''} ${nm}`), 10) || 0;

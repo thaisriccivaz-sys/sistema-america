@@ -78,10 +78,34 @@
         return last;
     };
 
+    window.produtoSemManutencaoAtrelada = function (itemOuTexto) {
+        let texto = '';
+        if (itemOuTexto && typeof itemOuTexto === 'object') {
+            texto = `${itemOuTexto.codigo || ''} ${itemOuTexto.produto || ''} ${itemOuTexto.descricao || ''} ${itemOuTexto.nome || ''}`;
+        } else {
+            texto = String(itemOuTexto || '');
+        }
+        const n = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        if (!n.trim()) return false;
+        return (
+            n.includes('hidraulic') ||
+            n.includes('chuveiro') ||
+            n.includes('guarita') ||
+            n.includes('lavatorio') ||
+            /\bpia\b/.test(n) ||
+            /\bpb\s*ii+\b/.test(n) ||
+            /\bpb[23]\b/.test(n) ||
+            n.includes('torneira') ||
+            n.includes('carrinho') ||
+            (n.includes('caixa') && n.includes('agua'))
+        );
+    };
+
     /* Extrai a quantidade de manutenções por semana do código/nome do produto (ex: O01X -> 1, O02X -> 2, O03X -> 3, 002XZC -> 2) */
     window.extrairManutSemanaDeProduto = function (nome) {
         const s = String(nome || '').trim();
         if (!s) return 0;
+        if (window.produtoSemManutencaoAtrelada && window.produtoSemManutencaoAtrelada(s)) return 0;
         const codZona = window.extrairCodigoZonaProduto(s);
         if (codZona && Number.isInteger(codZona.manut) && codZona.manut > 0) {
             return codZona.manut;
@@ -98,6 +122,11 @@
     window.preencherManutSemanaPorProduto = function (nome) {
         const el = document.getElementById('prop-prod-manut');
         if (!el) return 0;
+        if (window.produtoSemManutencaoAtrelada && window.produtoSemManutencaoAtrelada(nome)) {
+            el.value = '';
+            el.dataset.prevManut = '';
+            return 0;
+        }
         const n = window.extrairManutSemanaDeProduto(nome);
         if (n > 0) {
             el.value = `${n} x`;

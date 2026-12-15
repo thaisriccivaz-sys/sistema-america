@@ -124,6 +124,7 @@ const TELAS_SISTEMA = [
     // Módulo Processos
     { modulo: 'Processos', pagina_id: 'sac', pagina_nome: 'SAC (Ver Todos)', icone: 'ph-headset' },
     { modulo: 'Processos', pagina_id: 'sac-atribuidos', pagina_nome: 'SAC (Atribuídos)', icone: 'ph-user-focus' },
+    { modulo: 'Processos', pagina_id: 'sac-gestao', pagina_nome: 'SAC (gestão)', icone: 'ph-seal-check' },
     // Módulo Diretoria / Sistema
     { modulo: 'Diretoria', pagina_id: 'usuarios-permissoes',   pagina_nome: 'Usuários e Permissões', icone: 'ph-users-three' },
     { modulo: 'Diretoria', pagina_id: 'diretoria-senhas-exclusao', pagina_nome: 'Senhas de Exclusão', icone: 'ph-lock-key' },
@@ -926,7 +927,7 @@ const MENU_HIERARQUIA = [
     },
     {
         modulo: 'Processos', icone: 'ph-headset', cor: '#ef4444',
-        grupos: [{ titulo: 'Telas', telas: ['sac', 'sac-atribuidos'] }]
+        grupos: [{ titulo: 'Telas', telas: ['sac', 'sac-atribuidos', 'sac-gestao'] }]
     },
     {
         modulo: 'APP', icone: 'ph-device-mobile', cor: '#556b2f',

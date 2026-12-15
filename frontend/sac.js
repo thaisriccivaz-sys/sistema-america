@@ -2359,32 +2359,6 @@
                 </div>`;
             })()}
 
-            ${(() => {
-                const SAC_CONFERIDO_USERS = (typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais()) ? ['renata.comercial'] : ['Thais.Ricci', 'renata.comercial'];
-                const _cu = currentUsername();
-                if (!SAC_CONFERIDO_USERS.includes(_cu) || t.stage !== 'concluido') return '';
-                const _checked = t.conferido ? 'checked' : '';
-                const _checkedStyle = t.conferido
-                    ? 'background:#16a34a;border-color:#16a34a;'
-                    : 'background:#fff;border-color:#d1d5db;';
-                const _labelColor = t.conferido ? '#16a34a' : '#64748b';
-                const _conferidoInfo = t.conferido && t.conferidoPor
-                    ? `<div style="font-size:0.68rem;color:#94a3b8;margin-top:4px;">Conferido por ${t.conferidoPor}${t.conferidoAt ? ' em ' + new Date(t.conferidoAt).toLocaleString('pt-BR') : ''}</div>`
-                    : '';
-                return `
-                <div style="margin-top:16px;padding:12px 14px;border-radius:10px;border:1.5px solid ${t.conferido ? '#bbf7d0' : '#e2e8f0'};background:${t.conferido ? '#f0fdf4' : '#f8fafc'};transition:all 0.2s;">
-                    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;" onclick="SAC.toggleConferido('${t.id}')">
-                        <div style="width:20px;height:20px;border-radius:5px;border:2px solid;${_checkedStyle}display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all 0.2s;">
-                            ${t.conferido ? '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><polyline points="1.5,6 4.5,9 10.5,3" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}
-                        </div>
-                        <span style="font-size:0.85rem;font-weight:700;color:${_labelColor};">
-                            ${t.conferido ? '✓ Conferido' : 'Marcar como Conferido'}
-                        </span>
-                    </label>
-                    ${_conferidoInfo}
-                </div>`;
-            })()}
-
             <div style="display:none;margin-top:24px;">
                 <div style="font-size:0.75rem;font-weight:700;color:#94a3b8;text-transform:uppercase;margin-bottom:8px;">Próximos Passos</div>
                 <div style="background:#f8fafc;border-radius:8px;padding:12px;font-size:0.85rem;color:#475569;border:1px solid #e2e8f0;white-space:pre-wrap;">${(t.nextSteps||'Nenhum próximo passo registrado.').replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')}</div>
@@ -2550,6 +2524,21 @@
                         <input type="checkbox" ${t.isUrgent ? 'checked' : ''} onchange="SAC.toggleUrgent('${t.id}', this.checked)" style="accent-color:#dc2626;cursor:pointer;width:14px;height:14px;">
                         Chamado Urgente
                     </label>
+                    ${(() => {
+                        const _simulandoNormal = typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais();
+                        const _permsSac = window.activeUserPerms || {};
+                        const _podeConferir = !_simulandoNormal && Boolean(window.isTopAdmin || _permsSac['sac-gestao'] === true);
+                        const _infoConfTxt = (t.conferido && t.conferidoPor)
+                            ? `Conferido por ${t.conferidoPor}${t.conferidoAt ? ' em ' + new Date(t.conferidoAt).toLocaleString('pt-BR') : ''}`
+                            : '';
+                        const _titleConf = _podeConferir
+                            ? (_infoConfTxt || 'Marcar ou desmarcar chamado como Conferido')
+                            : (_infoConfTxt ? `${_infoConfTxt} — Apenas usuários com permissão SAC (gestão) podem alterar` : 'Apenas usuários com permissão SAC (gestão) podem clicar em Conferido');
+                        return `<label title="${String(_titleConf).replace(/"/g, '&quot;')}" style="cursor:${_podeConferir ? 'pointer' : 'not-allowed'};font-size:0.8rem;font-weight:700;color:${t.conferido ? '#15803d' : '#166534'};display:flex;align-items:center;gap:6px;background:${t.conferido ? '#dcfce7' : '#f0fdf4'};padding:4px 8px;border-radius:6px;border:1px solid ${t.conferido ? '#86efac' : '#bbf7d0'};opacity:${(!_podeConferir && !t.conferido) ? '0.68' : '1'};user-select:none;">
+                            <input type="checkbox" ${t.conferido ? 'checked' : ''} ${_podeConferir ? `onchange="SAC.toggleConferido('${t.id}', this)"` : 'disabled'} style="accent-color:#16a34a;cursor:${_podeConferir ? 'pointer' : 'not-allowed'};width:14px;height:14px;">
+                            Conferido
+                        </label>`;
+                    })()}
                 </div>
             </div>
             <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;display:flex;flex-direction:column;flex:1;min-height:500px;margin-bottom:24px;">
@@ -3250,10 +3239,18 @@
       showToast('Dados atualizados', 'success');
       if (btn) btn.innerHTML = '<i class="ph ph-arrows-clockwise"></i>';
     },
-    async toggleConferido(id) {
+    async toggleConferido(id, checkboxEl = null) {
       const t = _tickets.find(x => x.id === id);
       if (!t) return;
-      const novoValor = !t.conferido;
+      const simulandoNormal = typeof window.estaSimulandoUsuarioNormalThais === 'function' && window.estaSimulandoUsuarioNormalThais();
+      const permsSac = window.activeUserPerms || {};
+      const podeConferir = !simulandoNormal && Boolean(window.isTopAdmin || permsSac['sac-gestao'] === true);
+      if (!podeConferir) {
+        if (checkboxEl) checkboxEl.checked = !!t.conferido;
+        showToast('Apenas usuários com a liberação SAC (gestão) podem marcar como Conferido.', 'error');
+        return;
+      }
+      const novoValor = checkboxEl ? Boolean(checkboxEl.checked) : !t.conferido;
       try {
         const token = localStorage.getItem('erp_token') || sessionStorage.getItem('erp_token');
         const r = await fetch(`/api/sac/tickets/${id}/conferido`, {
@@ -3262,20 +3259,20 @@
           body: JSON.stringify({ conferido: novoValor })
         });
         if (!r.ok) {
+          if (checkboxEl) checkboxEl.checked = !!t.conferido;
           const err = await r.json().catch(() => ({}));
           showToast(err.error || 'Erro ao salvar', 'error');
           return;
         }
         const data = await r.json();
-        // Atualiza o ticket local
         t.conferido   = data.conferido;
         t.conferidoPor = data.conferidoPor;
         t.conferidoAt  = data.conferidoAt;
-        // Re-renderiza: modal e kanban
         if (_selectedTicket && _selectedTicket.id === id) renderDetailModal();
         renderAll();
         showToast(novoValor ? 'Chamado marcado como Conferido ✓' : 'Conferência removida', 'success');
       } catch(e) {
+        if (checkboxEl) checkboxEl.checked = !!t.conferido;
         showToast('Erro de conexão', 'error');
       }
     },

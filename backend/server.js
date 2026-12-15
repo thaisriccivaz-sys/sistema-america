@@ -56263,14 +56263,34 @@ function ehPropostaTipoObraAprovEntrega(tipo) {
   return t.includes('OBRA');
 }
 
+function produtoObraSemManutencaoAtreladaServer(it) {
+  if (!it || typeof it !== 'object') return false;
+  const texto = `${it.codigo || ''} ${it.produto || ''} ${it.descricao || ''} ${it.nome || ''}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (!texto.trim()) return false;
+  return (
+    texto.includes('hidraulic') ||
+    texto.includes('chuveiro') ||
+    texto.includes('guarita') ||
+    texto.includes('lavatorio') ||
+    /\bpia\b/.test(texto) ||
+    /\bpb\s*ii+\b/.test(texto) ||
+    /\bpb[23]\b/.test(texto) ||
+    texto.includes('torneira') ||
+    texto.includes('carrinho') ||
+    (texto.includes('caixa') && texto.includes('agua'))
+  );
+}
+
 function extrairQtdManutItemObraServer(it) {
   if (!it || typeof it !== 'object' || it._substituido_por_aditivo || it.eh_servico) return 0;
   const grp = String(it.grupo_produto || it.grupo || it.categoria || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (grp.includes('servico') || grp.includes('parceiro')) return 0;
   const nomeDesc = String(it.produto || it.descricao || it.nome || '').trim();
   const codStr = String(it.codigo || '').trim();
-  const nomeNorm = nomeDesc.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (nomeNorm.includes('carrinho') || (nomeNorm.includes('caixa') && nomeNorm.includes('agua'))) return 0;
+  if (produtoObraSemManutencaoAtreladaServer(it)) return 0;
 
   if (it.manut_semana !== undefined && it.manut_semana !== null && String(it.manut_semana).trim() !== '') {
     const ms = parseInt(String(it.manut_semana).replace(/\D+/g, ''), 10);
@@ -56318,14 +56338,24 @@ function obterResumoManutObraPropostaServer(itensRaw, tipo) {
     if (q > 0) qtds.push(q);
   });
   const unicas = Array.from(new Set(qtds)).sort((a, b) => a - b);
-  const maxQ = unicas.length ? unicas[unicas.length - 1] : 1;
+  if (!unicas.length) {
+    return {
+      eh_obra: false,
+      tem_manutencao: false,
+      max_qtd_manut: 0,
+      qtds_distintas: [],
+      texto_resumo: ''
+    };
+  }
+  const maxQ = unicas[unicas.length - 1];
   const textoResumo = unicas.length > 1
     ? `${unicas.map(n => `${n}x`).join(' e ')} por semana`
     : `${maxQ}x por semana`;
   return {
     eh_obra: true,
+    tem_manutencao: true,
     max_qtd_manut: maxQ,
-    qtds_distintas: unicas.length ? unicas : [1],
+    qtds_distintas: unicas,
     texto_resumo: textoResumo
   };
 }
@@ -56533,8 +56563,9 @@ function montarResumoPropostaSemValores(row, clienteRow = null, contatoRow = nul
   const produtos = itensRaw.map(it => {
     const diasEvIt = Array.isArray(it.dias_evento) ? it.dias_evento : [];
     const padraoLog = mapearProdutoPadraoOsLogistica(it);
-    let manutTxt = String(it.manutencao || it.frequencia_manutencao || it.frequencia || '').trim();
-    if (!manutTxt) {
+    const semManutItem = produtoObraSemManutencaoAtreladaServer(it);
+    let manutTxt = semManutItem ? '' : String(it.manutencao || it.frequencia_manutencao || it.frequencia || '').trim();
+    if (!semManutItem && !manutTxt) {
       const nManut = parseInt(String(it.manut_semana || '').replace(/\D+/g, ''), 10) || (() => {
         const mCod = (String(it.produto || it.descricao || '') + ' ' + String(it.codigo || '')).match(/\b[Oo0]0?(\d{1,2})\s*[Xx]?(?:Z[VvAaCc]|VZ)?\b/i);
         return (mCod && parseInt(mCod[1], 10) > 0) ? parseInt(mCod[1], 10) : 0;
@@ -57276,7 +57307,7 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
     }
 
     const infoManutProp = obterResumoManutObraPropostaServer(row.itens, row.tipo);
-    const exigeAprovacaoManutObra = Boolean(infoManutProp.eh_obra && (resultado === 'sim_data_proposta' || resultado === 'nao_outra_data'));
+    const exigeAprovacaoManutObra = Boolean(infoManutProp.eh_obra && Number(infoManutProp.max_qtd_manut || 0) > 0 && (resultado === 'sim_data_proposta' || resultado === 'nao_outra_data'));
     let manutStatus = null;
     let qtdManutSolicitada = null;
     let qtdManutAprovada = null;
@@ -71753,23 +71784,66 @@ app.post('/api/sac/tickets', authenticateToken, (req, res) => {
 
 
 
-// ── PATCH: marcar/desmarcar "Conferido" (apenas Thais.Ricci e renata.comercial) ──
+// ── PATCH: marcar/desmarcar "Conferido" (usuários com permissão SAC (gestão) ou Top Admin) ──
 app.patch('/api/sac/tickets/:id/conferido', authenticateToken, (req, res) => {
-    const ALLOWED = ['Thais.Ricci', 'renata.comercial'];
-    const user = req.user?.username || req.user?.nome || '';
-    if (req.user?._simulando_usuario_normal || !ALLOWED.includes(user)) {
+    if (req.user?._simulando_usuario_normal) {
         return res.status(403).json({ error: 'Sem permissão para conferir chamados.' });
     }
-    const { conferido } = req.body;
-    const conferidoPor = conferido ? user : null;
-    const conferidoAt  = conferido ? new Date().toISOString() : null;
-    db.run(
-        `UPDATE sac_tickets SET conferido = ?, conferido_por = ?, conferido_at = ? WHERE id = ?`,
-        [conferido ? 1 : 0, conferidoPor, conferidoAt, req.params.id],
-        function(err) {
-            if (err) return res.status(500).json({ error: err.message });
-            if (this.changes === 0) return res.status(404).json({ error: 'Chamado nao encontrado.' });
-            res.json({ success: true, conferido: !!conferido, conferidoPor, conferidoAt });
+    const uid = Number(req.user?.id || 0);
+    const uname = String(req.user?.username || '').trim();
+    db.get(
+        `SELECT u.id, u.username, u.nome, u.role, u.departamento, u.grupo_permissao_id,
+                g.nome AS grupo_nome, c.nome_completo AS colaborador_nome
+         FROM usuarios u
+         LEFT JOIN grupos_permissao g ON g.id = u.grupo_permissao_id
+         LEFT JOIN colaboradores c ON c.id = u.colaborador_id
+         WHERE (? > 0 AND u.id = ?) OR (TRIM(?) != '' AND LOWER(TRIM(u.username)) = LOWER(TRIM(?)))
+         LIMIT 1`,
+        [uid, uid, uname, uname],
+        (errU, uRow) => {
+            if (errU) return res.status(500).json({ error: errU.message });
+            const isTopAdmin = Boolean(
+                uRow && (
+                    uRow.role === 'Diretoria' ||
+                    uRow.role === 'Administrador' ||
+                    uRow.departamento === 'Diretoria' ||
+                    String(uRow.grupo_nome || '').trim().toLowerCase() === 'diretoria' ||
+                    String(uRow.username || '').trim().toLowerCase() === 'thais.ricci'
+                )
+            ) || String(uname).toLowerCase() === 'thais.ricci';
+
+            const aplicarConferencia = () => {
+                const { conferido } = req.body || {};
+                const nomeAutor = String((uRow && (uRow.colaborador_nome || uRow.nome || uRow.username)) || req.user?.nome || uname || 'Usuário').trim();
+                const conferidoPor = conferido ? nomeAutor : null;
+                const conferidoAt = conferido ? new Date().toISOString() : null;
+                db.run(
+                    `UPDATE sac_tickets SET conferido = ?, conferido_por = ?, conferido_at = ? WHERE id = ?`,
+                    [conferido ? 1 : 0, conferidoPor, conferidoAt, req.params.id],
+                    function(errUp) {
+                        if (errUp) return res.status(500).json({ error: errUp.message });
+                        if (this.changes === 0) return res.status(404).json({ error: 'Chamado não encontrado.' });
+                        res.json({ success: true, conferido: !!conferido, conferidoPor, conferidoAt });
+                    }
+                );
+            };
+
+            if (isTopAdmin) return aplicarConferencia();
+            if (!uRow || !uRow.grupo_permissao_id) {
+                return res.status(403).json({ error: 'Apenas usuários com a liberação SAC (gestão) podem conferir chamados.' });
+            }
+            db.get(
+                `SELECT visualizar FROM permissoes_grupo WHERE grupo_id = ? AND pagina_id = 'sac-gestao' LIMIT 1`,
+                [uRow.grupo_permissao_id],
+                (errP, pRow) => {
+                    if (errP) return res.status(500).json({ error: errP.message });
+                    const temPerm = Boolean(pRow && (pRow.visualizar === 1 || pRow.visualizar === '1' || pRow.visualizar === true));
+                    if (!temPerm) {
+                        return res.status(403).json({ error: 'Apenas usuários com a liberação SAC (gestão) podem conferir chamados.' });
+                    }
+                    aplicarConferencia();
+                }
+            );
         }
     );
 });
