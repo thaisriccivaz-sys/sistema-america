@@ -9594,7 +9594,10 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
 
     const btnAprovCom = document.getElementById('btn-prop-aprovacao-comercial');
     if (btnAprovCom) {
+        const dispensaAprovLogBtn = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function'
+            && window.tipoPropostaDispensaAprovacaoLogistica(null, prop);
         const temAprovGeradaPlural = Boolean(
+            !dispensaAprovLogBtn &&
             window._modoTelaComercial !== 'contrato' &&
             _propostasEditandoId &&
             ehTelaPropostasNovaAtu &&
@@ -15720,6 +15723,8 @@ window.aprovarPropostaEdicao = async function() {
         const propCheckAprovEnt = (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null;
         if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(propCheckAprovEnt)) {
             const tipoFormAprov = String(document.getElementById('prop-tipo')?.value || propCheckAprovEnt?.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^PROPOSTA\s+/i, '').trim();
+            const dispensaAprovLogAprovar = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function'
+                && window.tipoPropostaDispensaAprovacaoLogistica(tipoFormAprov, propCheckAprovEnt);
             const ehObraCheck = tipoFormAprov.includes('OBRA');
             const manutStProp = String(propCheckAprovEnt?.aprov_entrega_manut_status || '').trim().toLowerCase();
             const qtdManutAprvProp = Number(propCheckAprovEnt?.aprov_entrega_qtd_manut_aprovada || 0);
@@ -15727,9 +15732,9 @@ window.aprovarPropostaEdicao = async function() {
             const maxManutAtualProp = ehObraCheck && typeof window._extrairMaxManutObraListaItens === 'function'
                 ? window._extrairMaxManutObraListaItens(window._propProdutosAdicionados, tipoFormAprov)
                 : 0;
-            const excedeManutAprovada = Boolean(ehObraCheck && manutStProp === 'outra_quantidade' && qtdManutAprvProp > 0 && maxManutAtualProp > qtdManutAprvProp);
+            const excedeManutAprovada = Boolean(!dispensaAprovLogAprovar && ehObraCheck && manutStProp === 'outra_quantidade' && qtdManutAprvProp > 0 && maxManutAtualProp > qtdManutAprvProp);
 
-            if (excedeManutAprovada || Number(propCheckAprovEnt?.aprov_entrega_liberada || 0) !== 1) {
+            if (!dispensaAprovLogAprovar && (excedeManutAprovada || Number(propCheckAprovEnt?.aprov_entrega_liberada || 0) !== 1)) {
                 const stEnt = String(propCheckAprovEnt?.aprov_entrega_status || '').trim().toLowerCase();
                 const resEnt = String(propCheckAprovEnt?.aprov_entrega_resultado || '').trim().toLowerCase();
                 let msgBloq = 'Para aprovar uma proposta na tela <strong>Propostas</strong>, envie a proposta ao cliente para disparar automaticamente a <strong>Aprovação de Entrega</strong> e aguarde o retorno.';
@@ -17512,7 +17517,8 @@ window.baixarPdfProposta = async function(id = null) {
                 detalhe: 'PDF da proposta Nº ' + cod + ' baixado pelo usuário'
             }).then(() => {
                 if (p && window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
-                    if (!p.aprov_entrega_status) p.aprov_entrega_status = 'aguardando_aprovador';
+                    const dispensaPdf = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, p);
+                    if (!dispensaPdf && !p.aprov_entrega_status) p.aprov_entrega_status = 'aguardando_aprovador';
                     if (typeof carregarPropostas === 'function') carregarPropostas().catch(() => {});
                     if (typeof window.atualizarBarraPendenciasUnificada === 'function') window.atualizarBarraPendenciasUnificada(true);
                 }
@@ -17593,10 +17599,11 @@ window.copiarLinkProposta = async function(id) {
         }
         window._marcarPropostaComoEnviadaAuto(propId, false);
         if (p && window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
-            if (resp.aprov_entrega_disparada || !p.aprov_entrega_status) {
+            const dispensaLink = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, p);
+            if (!dispensaLink && resp.aprov_entrega_disparada) {
                 p.aprov_entrega_status = 'aguardando_aprovador';
             }
-            if (resp.numero_aprovacao) {
+            if (!dispensaLink && resp.numero_aprovacao) {
                 p.numero_aprovacao = resp.numero_aprovacao;
             }
             if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
@@ -17737,10 +17744,11 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
             p.abil_opportunity_id = j.opportunity_id || p.abil_opportunity_id;
             p.abil_opportunity_nome = j.opportunity_name || p.abil_opportunity_nome;
             if (window.ehTelaPropostasPluralAtiva && window.ehTelaPropostasPluralAtiva(p)) {
-                if (j.aprov_entrega_disparada || !p.aprov_entrega_status) {
+                const dispensaAbil = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, p);
+                if (!dispensaAbil && j.aprov_entrega_disparada) {
                     p.aprov_entrega_status = 'aguardando_aprovador';
                 }
-                if (j.numero_aprovacao) {
+                if (!dispensaAbil && j.numero_aprovacao) {
                     p.numero_aprovacao = j.numero_aprovacao;
                 }
             }
@@ -50556,6 +50564,38 @@ window._confirmarEnvioProspeccaoComercial = async function(btnEl) {
 // SOLICITAÇÃO DE APROVAÇÃO DE ENTREGA — EXCLUSIVO TELA COMERCIAL → PROPOSTAS
 // ════════════════════════════════════════════════════════════════════════════
 
+window.tipoPropostaDispensaAprovacaoLogistica = function(tipoOpcional = null, propOpcional = null) {
+    let raw = (tipoOpcional !== undefined && tipoOpcional !== null && String(tipoOpcional).trim() !== '')
+        ? String(tipoOpcional)
+        : '';
+    if (!raw && propOpcional && Number(propOpcional.id) === Number(_propostasEditandoId)) {
+        raw = String(document.getElementById('prop-tipo')?.value || propOpcional.tipo || '');
+    } else if (!raw && propOpcional) {
+        raw = String(propOpcional.tipo || '');
+    } else if (!raw) {
+        raw = String(document.getElementById('prop-tipo')?.value || '');
+    }
+    const efetivo = (!propOpcional || Number(propOpcional.id) === Number(_propostasEditandoId))
+        && typeof window.obterTipoEfetivoProposta === 'function'
+        ? (window.obterTipoEfetivoProposta(raw) || raw)
+        : raw;
+    const t = String(efetivo || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase()
+        .replace(/^PROPOSTA\s+/, '')
+        .trim();
+    if (!t) return false;
+    return (
+        t === 'VENDA' ||
+        t === 'VENDAS' ||
+        t.startsWith('VENDA ') ||
+        t === 'EQUIPAMENTOS' ||
+        t === 'EQUIPAMENTO' ||
+        t.startsWith('EQUIPAMENTO')
+    );
+};
+
 window.aplicarVisualBotaoAprovacaoEntregaPropostas = function(btn, prop) {
     if (!btn) return;
     const ico = document.getElementById('ico-btn-prop-aprov-entrega') || btn.querySelector('i');
@@ -52143,22 +52183,26 @@ window._marcarAprovEntregaEnviadoCliente = async function(propostaId, btnEl) {
                 ? window.montarHtmlNomeUsuarioColaborador15(atendenteRaw)
                 : esc(atendenteRaw);
 
+            const dispensaAprovLog = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function'
+                && window.tipoPropostaDispensaAprovacaoLogistica(p.tipo, p);
             let subBadgeEnt = '';
-            if (entLib) {
-                subBadgeEnt = `<span style="font-size:0.67rem; color:#0f766e; font-weight:700;"><i class="ph ph-truck"></i> Entrega liberada</span>`;
-            } else if (stEnt === 'aguardando_aprovador') {
-                subBadgeEnt = `<span style="font-size:0.67rem; color:#d97706; font-weight:700;"><i class="ph ph-hourglass"></i> Aguard. aprovação</span>`;
-            } else if (stEnt === 'aguardando_cliente') {
-                subBadgeEnt = `<span style="font-size:0.67rem; color:#1d4ed8; font-weight:700;"><i class="ph ph-paper-plane-tilt"></i> Aguardando cliente</span>`;
-            } else if (stEnt === 'aguardando_solicitante') {
-                subBadgeEnt = `<span style="font-size:0.67rem; color:#2563eb; font-weight:700;"><i class="ph ph-chat-circle-text"></i> Entrega respondida</span>`;
-            } else if (stEnt === 'encerrada_negada') {
-                subBadgeEnt = `<span style="font-size:0.67rem; color:#dc2626; font-weight:700;"><i class="ph ph-x-circle"></i> Entrega negada</span>`;
+            if (!dispensaAprovLog) {
+                if (entLib) {
+                    subBadgeEnt = `<span style="font-size:0.67rem; color:#0f766e; font-weight:700;"><i class="ph ph-truck"></i> Entrega liberada</span>`;
+                } else if (stEnt === 'aguardando_aprovador') {
+                    subBadgeEnt = `<span style="font-size:0.67rem; color:#d97706; font-weight:700;"><i class="ph ph-hourglass"></i> Aguard. aprovação</span>`;
+                } else if (stEnt === 'aguardando_cliente') {
+                    subBadgeEnt = `<span style="font-size:0.67rem; color:#1d4ed8; font-weight:700;"><i class="ph ph-paper-plane-tilt"></i> Aguardando cliente</span>`;
+                } else if (stEnt === 'aguardando_solicitante') {
+                    subBadgeEnt = `<span style="font-size:0.67rem; color:#2563eb; font-weight:700;"><i class="ph ph-chat-circle-text"></i> Entrega respondida</span>`;
+                } else if (stEnt === 'encerrada_negada') {
+                    subBadgeEnt = `<span style="font-size:0.67rem; color:#dc2626; font-weight:700;"><i class="ph ph-x-circle"></i> Entrega negada</span>`;
+                }
             }
 
             const numAprvRaw = String(p.numero_aprovacao || '').trim();
             const numAprvFmt = numAprvRaw ? numAprvRaw.padStart(2, '0') : '';
-            const temAprovacaoVinc = Boolean(numAprvFmt || Number(p.aprovacao_id || 0) > 0 || stEnt);
+            const temAprovacaoVinc = !dispensaAprovLog && Boolean(numAprvFmt || Number(p.aprovacao_id || 0) > 0 || stEnt);
             const podeAlterarSit = typeof window.usuarioEhGestorQualquerDepartamentoAtivo === 'function' && window.usuarioEhGestorQualquerDepartamentoAtivo();
 
             return `
