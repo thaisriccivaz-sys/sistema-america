@@ -56332,6 +56332,68 @@ function formatarResultadoAprovacaoEntregaLabel(resultado, dataSugeridaIso, data
   return String(resultado || '—');
 }
 
+// Reconciliação automática: corrigir aprovações de entrega de Obra onde os dias marcados (ex.: Ter, Qui = 2 dias) divergiam da quantidade gravada (ex.: 3x)
+setTimeout(() => {
+  db.all(
+    `SELECT * FROM propostas
+     WHERE origem_tela = 'propostas'
+       AND LOWER(TRIM(COALESCE(aprov_entrega_manut_status, ''))) = 'sim_solicitada'
+       AND TRIM(COALESCE(aprov_entrega_dias_manut_aprovados, '')) != ''`,
+    [],
+    async (errRep, rowsRep) => {
+      if (errRep || !Array.isArray(rowsRep) || !rowsRep.length) return;
+      for (const rProp of rowsRep) {
+        try {
+          const diasStr = String(rProp.aprov_entrega_dias_manut_aprovados || '').trim();
+          const diasArr = diasStr.split(',').map(s => s.trim()).filter(Boolean);
+          const qtdGravada = Number(rProp.aprov_entrega_qtd_manut_aprovada || 0);
+          if (diasArr.length < 1 || diasArr.length > 7 || diasArr.length === qtdGravada) continue;
+
+          const infoM = obterResumoManutObraPropostaServer(rProp.itens, rProp.tipo);
+          const excedeAgora = Boolean(infoM.eh_obra && infoM.max_qtd_manut > diasArr.length);
+          const faseNorm = String(rProp.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+          const jaFaseFinal = ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA', 'CONTRATO ENVIADO', 'ENTREGA REALIZADA', 'CONTRATO ASSINADO'].includes(faseNorm);
+          const novaLib = (!jaFaseFinal && excedeAgora) ? 0 : Number(rProp.aprov_entrega_liberada || 0);
+          const stAtu = String(rProp.aprov_entrega_status || '').trim().toLowerCase();
+          const novoSt = (!jaFaseFinal && excedeAgora && stAtu === 'encerrada_aprovada') ? 'aguardando_solicitante' : rProp.aprov_entrega_status;
+
+          await new Promise((resolve) => {
+            db.run(
+              `UPDATE propostas
+               SET aprov_entrega_manut_status = 'outra_quantidade',
+                   aprov_entrega_qtd_manut_aprovada = ?,
+                   aprov_entrega_liberada = ?,
+                   aprov_entrega_status = ?
+               WHERE id = ?`,
+              [diasArr.length, novaLib, novoSt, rProp.id],
+              () => resolve()
+            );
+          });
+
+          await new Promise((resolve) => {
+            db.run(
+              `UPDATE propostas_aprovacao_entrega_eventos
+               SET manut_status = 'outra_quantidade',
+                   qtd_manut_aprovada = ?
+               WHERE proposta_id = ?
+                 AND tipo_evento = 'resposta_aprovador'
+                 AND LOWER(TRIM(COALESCE(manut_status, ''))) = 'sim_solicitada'
+                 AND TRIM(COALESCE(dias_manut_aprovados, '')) = ?`,
+              [diasArr.length, rProp.id, diasStr],
+              () => resolve()
+            );
+          });
+
+          await sincronizarAprovacaoComercialDaProposta(rProp.id).catch(() => null);
+          console.log(`[APROV-ENTREGA FIX] Proposta #${rProp.id}: ajustada manutenção aprovada de ${qtdGravada}x para ${diasArr.length}x (${diasStr}).`);
+        } catch (eFix) {
+          console.warn('[APROV-ENTREGA FIX] Falha ao reconciliar proposta:', eFix.message);
+        }
+      }
+    }
+  );
+}, 2500);
+
 function montarResumoPropostaSemValores(row, clienteRow = null, contatoRow = null) {
   const parseJsonArr = (val) => {
     if (Array.isArray(val)) return val;
@@ -57087,19 +57149,31 @@ app.post('/api/propostas/:id/aprovacao-entrega/responder', authenticateToken, as
       }
       qtdManutSolicitada = infoManutProp.max_qtd_manut || 1;
       const diasRaw = req.body && req.body.dias_manut_aprovados;
-      if (Array.isArray(diasRaw)) {
-        diasManutAprovados = diasRaw.map(d => String(d || '').trim()).filter(Boolean).join(', ') || null;
-      } else {
-        diasManutAprovados = String(diasRaw || '').trim() || null;
-      }
+      const diasListaArr = Array.isArray(diasRaw)
+        ? diasRaw.map(d => String(d || '').trim()).filter(Boolean)
+        : String(diasRaw || '').split(',').map(d => d.trim()).filter(Boolean);
+      diasManutAprovados = diasListaArr.length ? diasListaArr.join(', ') : null;
       if (manutStatus === 'sim_solicitada') {
-        qtdManutAprovada = qtdManutSolicitada;
+        if (diasListaArr.length > 0 && diasListaArr.length !== qtdManutSolicitada) {
+          manutStatus = 'outra_quantidade';
+          qtdManutAprovada = diasListaArr.length;
+        } else {
+          qtdManutAprovada = qtdManutSolicitada;
+        }
       } else {
         const qReq = parseInt(req.body && req.body.qtd_manut_aprovada, 10);
         if (isNaN(qReq) || qReq < 1 || qReq > 7) {
           return res.status(400).json({ error: 'Informe obrigatoriamente a quantidade de manutenções por semana disponível (1x a 7x).' });
         }
+        if (diasListaArr.length > 0 && diasListaArr.length !== qReq) {
+          return res.status(400).json({
+            error: `A quantidade de manutenções selecionada (${qReq}x por semana) precisa coincidir com a quantidade de dias marcados (${diasListaArr.length} ${diasListaArr.length === 1 ? 'dia' : 'dias'}: ${diasManutAprovados}).`
+          });
+        }
         qtdManutAprovada = qReq;
+        if (qtdManutAprovada === qtdManutSolicitada) {
+          manutStatus = 'sim_solicitada';
+        }
       }
     }
 

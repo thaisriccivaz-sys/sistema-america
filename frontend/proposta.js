@@ -51315,7 +51315,7 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                     </div>
 
                     ${ehTipoObraResp ? `
-                        <div id="wrap-resp-aprov-manut-obra" style="margin-bottom:12px; padding:12px; background:#ffffff; border:1.5px solid #99f6e4; border-radius:9px;">
+                        <div id="wrap-resp-aprov-manut-obra" data-qtd-solicitada="${qtdManutSolicResp}" style="margin-bottom:12px; padding:12px; background:#ffffff; border:1.5px solid #99f6e4; border-radius:9px;">
                             <div style="font-size:0.82rem; font-weight:800; color:#0f766e; margin-bottom:4px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
                                 <span><i class="ph ph-wrench"></i> 2. Aprovação da Quantidade de Manutenções Disponível *</span>
                                 <span style="background:#f0fdfa; color:#115e59; border:1px solid #99f6e4; padding:2px 9px; border-radius:999px; font-size:0.74rem; font-weight:800;">
@@ -51343,7 +51343,10 @@ window.abrirModalAprovacaoEntregaPropostas = async function(propostaId) {
                             </div>
 
                             <div style="margin-top:10px;">
-                                <label style="display:block; font-size:0.76rem; font-weight:700; color:#475569; margin-bottom:5px;">Dias da semana disponíveis para manutenção (opcional)</label>
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:5px;">
+                                    <label style="display:block; font-size:0.76rem; font-weight:700; color:#475569;">Dias da semana disponíveis para manutenção (opcional — ajusta a quantidade automaticamente)</label>
+                                    <span id="badge-contagem-dias-manut-aprov" style="display:none; background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:800;"></span>
+                                </div>
                                 <div id="wrap-chips-dias-manut-aprov" style="display:flex; flex-wrap:wrap; gap:6px;">
                                     ${diasSemanaOpcoes.map(dia => `
                                         <button type="button" class="chip-dia-manut-aprov" data-dia="${dia}" data-ativo="0"
@@ -51654,6 +51657,39 @@ window._toggleChipDiaManutAprovEntrega = function(btn) {
         btn.style.color = '#ffffff';
         btn.style.borderColor = '#0f766e';
     }
+
+    const wrapManut = document.getElementById('wrap-resp-aprov-manut-obra');
+    const qtdSolic = Math.max(1, parseInt(wrapManut?.getAttribute('data-qtd-solicitada') || '1', 10) || 1);
+    const chipsAtivos = Array.from(document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov[data-ativo="1"]'));
+    const qtdChips = chipsAtivos.length;
+    const diasTxt = chipsAtivos.map(c => String(c.getAttribute('data-dia') || '').trim()).filter(Boolean).join(', ');
+    const badgeCont = document.getElementById('badge-contagem-dias-manut-aprov');
+    if (badgeCont) {
+        if (qtdChips > 0) {
+            badgeCont.style.display = 'inline-flex';
+            badgeCont.textContent = `${qtdChips}x (${qtdChips} ${qtdChips === 1 ? 'dia marcado' : 'dias marcados'}: ${diasTxt})`;
+        } else {
+            badgeCont.style.display = 'none';
+            badgeCont.textContent = '';
+        }
+    }
+
+    if (qtdChips > 0) {
+        if (qtdChips !== qtdSolic) {
+            const radOutra = document.querySelector('input[name="rad-resp-aprov-manut"][value="outra_quantidade"]');
+            if (radOutra) radOutra.checked = true;
+            const selQtd = document.getElementById('sel-resp-aprov-manut-qtd');
+            if (selQtd && qtdChips >= 1 && qtdChips <= 7) {
+                selQtd.value = String(qtdChips);
+            }
+        } else {
+            const radSim = document.querySelector('input[name="rad-resp-aprov-manut"][value="sim_solicitada"]');
+            if (radSim) radSim.checked = true;
+        }
+        if (typeof window._atualizarCamposRespostaAprovEntrega === 'function') {
+            window._atualizarCamposRespostaAprovEntrega();
+        }
+    }
 };
 
 window._atualizarCamposRespostaAprovEntrega = function() {
@@ -51779,8 +51815,30 @@ window._enviarRespostaAprovacaoEntrega = async function(propostaId, btnEl) {
     let diasManutAprovados = '';
     const wrapManutEl = document.getElementById('wrap-resp-aprov-manut-obra');
     if (wrapManutEl && (resultado === 'sim_data_proposta' || resultado === 'nao_outra_data')) {
+        const qtdSolicForm = Math.max(1, parseInt(wrapManutEl.getAttribute('data-qtd-solicitada') || '1', 10) || 1);
+        const chipsAtivos = Array.from(document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov[data-ativo="1"]'));
+        diasManutAprovados = chipsAtivos.map(c => String(c.getAttribute('data-dia') || '').trim()).filter(Boolean).join(', ');
         const radManut = document.querySelector('input[name="rad-resp-aprov-manut"]:checked');
         manutStatus = radManut ? String(radManut.value).trim() : 'sim_solicitada';
+
+        if (manutStatus === 'sim_solicitada' && chipsAtivos.length > 0 && chipsAtivos.length !== qtdSolicForm) {
+            const radOutra = document.querySelector('input[name="rad-resp-aprov-manut"][value="outra_quantidade"]');
+            if (radOutra) radOutra.checked = true;
+            const selQtd = document.getElementById('sel-resp-aprov-manut-qtd');
+            if (selQtd && chipsAtivos.length >= 1 && chipsAtivos.length <= 7) {
+                selQtd.value = String(chipsAtivos.length);
+            }
+            if (typeof window._atualizarCamposRespostaAprovEntrega === 'function') {
+                window._atualizarCamposRespostaAprovEntrega();
+            }
+            Swal.fire(
+                'Confira a Quantidade de Manutenções',
+                `A proposta solicita ${qtdSolicForm}x por semana, mas foram marcados ${chipsAtivos.length} ${chipsAtivos.length === 1 ? 'dia' : 'dias'} (${diasManutAprovados}). Ajustamos a opção para ${chipsAtivos.length}x por semana — confira e clique em Enviar Resposta novamente.`,
+                'warning'
+            );
+            return;
+        }
+
         if (manutStatus === 'outra_quantidade') {
             qtdManutAprovada = parseInt(document.getElementById('sel-resp-aprov-manut-qtd')?.value || '0', 10) || 0;
             if (qtdManutAprovada < 1 || qtdManutAprovada > 7) {
@@ -51788,9 +51846,18 @@ window._enviarRespostaAprovacaoEntrega = async function(propostaId, btnEl) {
                 document.getElementById('sel-resp-aprov-manut-qtd')?.focus();
                 return;
             }
+            if (chipsAtivos.length > 0 && chipsAtivos.length !== qtdManutAprovada) {
+                Swal.fire(
+                    'Atenção',
+                    `Você selecionou ${qtdManutAprovada}x por semana, mas marcou ${chipsAtivos.length} ${chipsAtivos.length === 1 ? 'dia' : 'dias'} da semana (${diasManutAprovados}). Deixe a quantidade semanal igual aos dias selecionados.`,
+                    'warning'
+                );
+                return;
+            }
+            if (qtdManutAprovada === qtdSolicForm) {
+                manutStatus = 'sim_solicitada';
+            }
         }
-        const chipsAtivos = Array.from(document.querySelectorAll('#wrap-chips-dias-manut-aprov .chip-dia-manut-aprov[data-ativo="1"]'));
-        diasManutAprovados = chipsAtivos.map(c => String(c.getAttribute('data-dia') || '').trim()).filter(Boolean).join(', ');
     }
 
     const observacao = String(document.getElementById('txt-resp-aprov-obs')?.value || '').trim();
