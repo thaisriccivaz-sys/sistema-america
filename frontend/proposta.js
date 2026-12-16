@@ -12418,10 +12418,7 @@ window.modalBuscarCNPJ = async function() {
             console.error(e);
         }
 
-        if (!modalFoundCliInterno) {
-            const cnpjFmtModal = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
-            window.mostrarAvisoSemFecharModal('CNPJ não cadastrado no sistema', `Não foi localizado nenhum cadastro no sistema com o CNPJ ${cnpjFmtModal}. Os dados da Receita Federal foram preenchidos para realizar o novo cadastro.`, 'info');
-        } else if (typeof mostrarToastSucesso === 'function') {
+        if (modalFoundCliInterno && typeof mostrarToastSucesso === 'function') {
             const extra = source === 'cnpjws' ? '' : ' (Inscrição Estadual indisponível no fallback)';
             mostrarToastSucesso('Dados do CNPJ importados com sucesso!' + extra);
         }
@@ -21209,10 +21206,7 @@ window.buscarCNPJ = async function() {
             if (existingCli) document.getElementById('cli-im').value = existingCli.inscricao_municipal;
         }
 
-        if (!foundCli) {
-            const cnpjFmtMain = cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
-            window.mostrarAvisoSemFecharModal('CNPJ não cadastrado no sistema', `Não foi localizado nenhum cadastro no sistema com o CNPJ ${cnpjFmtMain}. Os dados da Receita Federal foram preenchidos para realizar o novo cadastro.`, 'info');
-        } else if (typeof mostrarToastSucesso === 'function') {
+        if (foundCli && typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso('Dados do CNPJ importados com sucesso!');
         }
     } catch(e) {
