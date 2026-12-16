@@ -17881,6 +17881,13 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
             ? '<div style="margin-top:8px; color:#0f766e; font-size:0.81rem; font-weight:700;">🚚 Solicitação de Aprovação de Entrega disparada automaticamente!</div>'
             : '';
 
+        const msgEnvHtml = j.mensagem_enviada
+            ? `<div style="margin-top:4px; padding:9px 11px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px;">
+                   <div style="font-size:0.74rem; font-weight:800; color:#0369a1; margin-bottom:4px;">💬 Mensagem enviada na conversa do cliente na Abil:</div>
+                   <div style="font-size:0.78rem; color:#1e293b; white-space:pre-wrap; overflow-wrap:break-word; line-height:1.4; text-transform:none;">${_escHtmlProp(j.mensagem_enviada)}</div>
+               </div>`
+            : '';
+
         await Swal.fire({
             icon: 'success',
             title: 'Proposta enviada para o cliente!',
@@ -17891,6 +17898,7 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
                         <div style="margin-top:3px;"><strong>Nº da Proposta preenchido:</strong> ${_escHtmlProp(j.numero_proposta || '—')}</div>
                         <div style="margin-top:3px;"><strong>Valor atualizado na Abil:</strong> ${_escHtmlProp(valorFmt)}</div>
                     </div>
+                    ${msgEnvHtml}
                     <div style="font-size:0.78rem; color:#475569;">
                         Link enviado: <input type="text" readonly onclick="this.select()" value="${_escHtmlProp(j.url || '')}" style="width:100%; margin-top:3px; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.77rem; box-sizing:border-box; text-transform:none;">
                     </div>

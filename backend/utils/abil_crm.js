@@ -771,30 +771,304 @@ async function atualizarOportunidadeNaAbil(cfg, opportunityId, valores) {
     }
 }
 
-async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio) {
-    const modo = String(cfg.modo_disparo || 'tag_workflow').trim();
-    const resultadosDisparo = [];
+function parseArrayJsonSeguroAbil(raw) {
+    if (Array.isArray(raw)) return raw;
+    if (!raw) return [];
+    try {
+        const p = JSON.parse(raw);
+        return Array.isArray(p) ? p : [];
+    } catch (_) {
+        return [];
+    }
+}
 
-    // 1. Tag no Contato para disparar Workflow da Abil (remove antes para garantir reentrada em reenvios)
-    if ((modo === 'tag_workflow' || modo === 'tag_e_webhook') && cfg.tag_envio_proposta && contextoEnvio.contact_id) {
-        const tag = cfg.tag_envio_proposta;
-        await requisitarAbilApi(
-            cfg,
-            'DELETE',
-            `/contacts/${encodeURIComponent(contextoEnvio.contact_id)}/tags`,
-            { tags: [tag] }
-        ).catch(() => {});
+function itemPropostaSemManutencaoAbil(it) {
+    if (!it || typeof it !== 'object') return false;
+    const texto = normalizarTextoComparacao(`${it.codigo || ''} ${it.produto || ''} ${it.descricao || ''} ${it.nome || ''}`);
+    if (!texto) return false;
+    return (
+        texto.includes('hidraulic') ||
+        texto.includes('chuveiro') ||
+        texto.includes('guarita') ||
+        texto.includes('lavatorio') ||
+        /\bpia\b/.test(texto) ||
+        /\bpb\s*ii+\b/.test(texto) ||
+        /\bpb[23]\b/.test(texto) ||
+        texto.includes('torneira') ||
+        texto.includes('carrinho') ||
+        (texto.includes('caixa') && texto.includes('agua'))
+    );
+}
 
-        await requisitarAbilApi(
-            cfg,
-            'POST',
-            `/contacts/${encodeURIComponent(contextoEnvio.contact_id)}/tags`,
-            { tags: [tag] }
-        );
-        resultadosDisparo.push(`Tag "${tag}" aplicada no contato para disparar o Workflow da Abil`);
+function propostaPossuiManutencaoVinculadaAbil(prop) {
+    if (!prop || typeof prop !== 'object') return false;
+    const tipoNorm = normalizarTextoComparacao(prop.tipo || '').toUpperCase().replace(/^PROPOSTA\s+/, '').trim();
+    const itens = parseArrayJsonSeguroAbil(prop.itens).filter(it => it && !it._substituido_por_aditivo);
+    const servicos = parseArrayJsonSeguroAbil(prop.itens_servicos).filter(sv => sv && !sv._substituido_por_aditivo);
+
+    const textoTemManutOuSuccao = (obj) => {
+        const txt = normalizarTextoComparacao(`${obj?.codigo || ''} ${obj?.servico || ''} ${obj?.produto || ''} ${obj?.descricao || ''} ${obj?.nome || ''}`);
+        return txt.includes('manutencao') || txt.includes('succao') || txt.includes('limpa fossa');
+    };
+
+    if (servicos.some(textoTemManutOuSuccao)) {
+        return true;
     }
 
-    // 2. Inbound Webhook do Workflow da Abil (caso configurado)
+    if (tipoNorm.startsWith('OBRA')) {
+        return itens.some(it => {
+            if (it.eh_servico) return textoTemManutOuSuccao(it);
+            const grp = normalizarTextoComparacao(it.grupo_produto || it.grupo || it.categoria || '');
+            if (grp.includes('servico') || grp.includes('parceiro')) return textoTemManutOuSuccao(it);
+            if (itemPropostaSemManutencaoAbil(it)) return false;
+            const nomeOuCod = `${it.codigo || ''} ${it.produto || ''} ${it.descricao || ''} ${it.nome || ''}`.trim();
+            if (!nomeOuCod) return false;
+            if (it.manut_semana !== undefined && it.manut_semana !== null && String(it.manut_semana).trim() !== '') {
+                const n = parseInt(String(it.manut_semana).replace(/\D+/g, ''), 10);
+                return !isNaN(n) && n > 0;
+            }
+            if (it.qtd_manutencao !== undefined && it.qtd_manutencao !== null && String(it.qtd_manutencao).trim() !== '') {
+                const n = parseInt(String(it.qtd_manutencao).replace(/\D+/g, ''), 10);
+                return !isNaN(n) && n > 0;
+            }
+            return true;
+        });
+    }
+
+    if (tipoNorm.startsWith('EVENTO')) {
+        const diasProp = parseArrayJsonSeguroAbil(prop.dias_evento).filter(Boolean);
+        return itens.some(it => {
+            if (textoTemManutOuSuccao(it)) return true;
+            if (it.eh_servico) return false;
+            if (itemPropostaSemManutencaoAbil(it)) return false;
+            const nSem = parseInt(String(it.manut_semana || it.qtd_manutencao || '').replace(/\D+/g, ''), 10);
+            if (!isNaN(nSem) && nSem > 0) return true;
+            const manutTxt = String(it.manutencao || it.frequencia_manutencao || '').trim();
+            if (manutTxt && !/^0\b|sem\s+manut/i.test(manutTxt)) return true;
+            const diasIt = Array.isArray(it.dias_evento) ? it.dias_evento.filter(Boolean) : [];
+            const qtdDiarias = diasIt.length > 0 ? diasIt.length : diasProp.length;
+            // Em Evento com equipamento químico, 2 ou mais diárias possuem sucção/manutenção entre os dias
+            return qtdDiarias >= 2;
+        });
+    }
+
+    return false;
+}
+
+function montarMensagemEnvioPropostaAbil(prop, linkProposta) {
+    const link = String(linkProposta || '').trim();
+    const tipoNorm = normalizarTextoComparacao((prop && prop.tipo) || '').toUpperCase().replace(/^PROPOSTA\s+/, '').trim();
+
+    // 1. Limpa Fossa
+    if (tipoNorm.startsWith('LIMPA FOSSA')) {
+        return [
+            'Agradecemos pelo seu interesse em nossos serviços. Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
+            `Link: ${link}`,
+            '',
+            'Qualquer dúvida estou a disposição! 😊'
+        ].join('\n');
+    }
+
+    // 2. Equipamentos e Venda (e demais tipos que dispensam aprovação logística: Aditivo / Avaria)
+    if (
+        tipoNorm.startsWith('EQUIPAMENTO') ||
+        tipoNorm.startsWith('VENDA') ||
+        tipoNorm.startsWith('ADITIVO') ||
+        tipoNorm.startsWith('AVARIA')
+    ) {
+        return [
+            'Agradecemos pelo seu interesse em nossos produtos e serviços. Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
+            `Link: ${link}`,
+            '',
+            'Qualquer dúvida estou a disposição! 😊'
+        ].join('\n');
+    }
+
+    const temManut = propostaPossuiManutencaoVinculadaAbil(prop);
+
+    // 3. Evento (inclui retirada; inclui manutenções apenas se tiver manutenção vinculada)
+    if (tipoNorm.startsWith('EVENTO')) {
+        const linhaLogEvento = temManut
+            ? 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega, retirada e de manutenções.'
+            : 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega e retirada.';
+        return [
+            'Agradecemos pelo seu interesse em nossos produtos e serviços. Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
+            `Link: ${link}`,
+            linhaLogEvento,
+            'Qualquer dúvida estou a disposição! 😊'
+        ].join('\n');
+    }
+
+    // 4. Obra (sem retirada; inclui manutenções apenas se tiver manutenção vinculada)
+    const linhaLogObra = temManut
+        ? 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega e de manutenções.'
+        : 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega.';
+
+    return [
+        'Agradecemos pelo seu interesse em nossos produtos e serviços. Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
+        `Link: ${link}`,
+        linhaLogObra,
+        'Qualquer dúvida estou a disposição! 😊'
+    ].join('\n');
+}
+
+async function detectarCanalAtivoConversaContatoAbil(cfg, contactId) {
+    try {
+        const rSearch = await requisitarComFallbackVersaoAbil(
+            cfg,
+            `/conversations/search?locationId=${encodeURIComponent(cfg.location_id)}&contactId=${encodeURIComponent(contactId)}&limit=5`,
+            ['2021-04-15', '2021-07-28']
+        );
+        const convs = Array.isArray(rSearch.conversations) ? rSearch.conversations : [];
+        for (const conv of convs) {
+            if (!conv || !conv.id) continue;
+            const rMsg = await requisitarComFallbackVersaoAbil(
+                cfg,
+                `/conversations/${encodeURIComponent(conv.id)}/messages?limit=15`,
+                ['2021-04-15', '2023-02-21', '2021-07-28']
+            ).catch(() => ({}));
+            const rawList = Array.isArray(rMsg.messages)
+                ? rMsg.messages
+                : (rMsg.messages && Array.isArray(rMsg.messages.messages) ? rMsg.messages.messages : []);
+
+            for (const m of rawList) {
+                if (!m) continue;
+                const provId = String(m.conversationProviderId || '').trim();
+                const mType = String(m.messageType || m.type || '').toUpperCase();
+                if (provId) {
+                    const tipoEnv = mType.includes('WHATSAPP') ? 'WhatsApp' : (mType.includes('SMS') ? 'SMS' : 'Custom');
+                    return { type: tipoEnv, conversationProviderId: provId };
+                }
+                if (mType.includes('WHATSAPP')) {
+                    return { type: 'WhatsApp', conversationProviderId: '' };
+                }
+                if (mType.includes('SMS') || mType === '2') {
+                    return { type: 'SMS', conversationProviderId: '' };
+                }
+            }
+
+            const lastT = String(conv.lastMessageType || '').toUpperCase();
+            if (lastT.includes('WHATSAPP')) return { type: 'WhatsApp', conversationProviderId: '' };
+            if (lastT.includes('CUSTOM')) return { type: 'Custom', conversationProviderId: '' };
+            if (lastT.includes('SMS')) return { type: 'SMS', conversationProviderId: '' };
+        }
+    } catch (_) {}
+    return null;
+}
+
+async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, msgFinal) {
+    const contactId = String(contextoEnvio.contact_id || '').trim();
+    if (!contactId) return null;
+
+    const temTelefone = Boolean(String(contextoEnvio.contato_whatsapp || '').trim());
+    const temEmail = Boolean(String(contextoEnvio.contato_email || '').trim());
+
+    const tentativas = [];
+    const detectado = await detectarCanalAtivoConversaContatoAbil(cfg, contactId);
+
+    if (detectado && detectado.conversationProviderId) {
+        tentativas.push({ type: detectado.type, conversationProviderId: detectado.conversationProviderId });
+        if (detectado.type !== 'Custom') {
+            tentativas.push({ type: 'Custom', conversationProviderId: detectado.conversationProviderId });
+        }
+        if (detectado.type !== 'SMS') {
+            tentativas.push({ type: 'SMS', conversationProviderId: detectado.conversationProviderId });
+        }
+    } else if (detectado && detectado.type) {
+        tentativas.push({ type: detectado.type });
+    }
+
+    if (temTelefone) {
+        const canalPref = String(cfg.canal_mensagem_direta || 'WhatsApp').trim();
+        if (!tentativas.some(t => !t.conversationProviderId && t.type === canalPref)) {
+            tentativas.push({ type: canalPref });
+        }
+        if (!tentativas.some(t => !t.conversationProviderId && t.type === 'WhatsApp')) {
+            tentativas.push({ type: 'WhatsApp' });
+        }
+        if (!tentativas.some(t => !t.conversationProviderId && t.type === 'SMS')) {
+            tentativas.push({ type: 'SMS' });
+        }
+    }
+
+    if (temEmail && (!temTelefone || String(cfg.canal_mensagem_direta || '').toLowerCase() === 'email')) {
+        tentativas.push({ type: 'Email' });
+    }
+
+    let ultimoErro = null;
+    for (const tent of tentativas) {
+        const payloadMsg = {
+            type: tent.type,
+            contactId,
+            message: msgFinal
+        };
+        if (tent.conversationProviderId) {
+            payloadMsg.conversationProviderId = tent.conversationProviderId;
+        }
+        if (String(tent.type).toLowerCase() === 'email') {
+            payloadMsg.subject = `Proposta Comercial Nº ${contextoEnvio.numero_proposta} - América Rental`;
+            payloadMsg.html = msgFinal.replace(/\n/g, '<br>');
+        }
+
+        try {
+            const rEnv = await requisitarAbilApi(
+                cfg,
+                'POST',
+                '/conversations/messages',
+                payloadMsg,
+                { 'Version': '2021-04-15' }
+            );
+            return {
+                enviado: true,
+                canal: tent.type,
+                message_id: (rEnv && (rEnv.messageId || rEnv.id)) || ''
+            };
+        } catch (errEnv) {
+            ultimoErro = errEnv;
+        }
+    }
+
+    if (ultimoErro) {
+        throw ultimoErro;
+    }
+    return null;
+}
+
+async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop) {
+    const modo = String(cfg.modo_disparo || 'mensagem_direta').trim();
+    const resultadosDisparo = [];
+
+    // 1. Envio automático da mensagem padronizada com o link da proposta direto na conversa da Abil
+    const msgFinal = montarMensagemEnvioPropostaAbil(prop, contextoEnvio.link_proposta);
+    if (contextoEnvio.contact_id) {
+        const envConv = await enviarMensagemConversaContatoAbil(cfg, contextoEnvio, msgFinal);
+        if (envConv && envConv.enviado) {
+            resultadosDisparo.push(`Mensagem com o link enviada na conversa da Abil (${envConv.canal})`);
+        }
+    }
+
+    // 2. Tag opcional no Contato (não bloqueante) caso também exista Workflow configurado na Abil
+    if ((modo === 'tag_workflow' || modo === 'tag_e_webhook') && cfg.tag_envio_proposta && contextoEnvio.contact_id) {
+        const tag = cfg.tag_envio_proposta;
+        try {
+            await requisitarAbilApi(
+                cfg,
+                'DELETE',
+                `/contacts/${encodeURIComponent(contextoEnvio.contact_id)}/tags`,
+                { tags: [tag] }
+            ).catch(() => {});
+
+            await requisitarAbilApi(
+                cfg,
+                'POST',
+                `/contacts/${encodeURIComponent(contextoEnvio.contact_id)}/tags`,
+                { tags: [tag] }
+            );
+            resultadosDisparo.push(`Tag "${tag}" aplicada no contato`);
+        } catch (_) {}
+    }
+
+    // 3. Inbound Webhook opcional do Workflow da Abil (caso configurado)
     if ((modo === 'webhook_workflow' || modo === 'tag_e_webhook' || cfg.inbound_webhook_url) && cfg.inbound_webhook_url) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 15000);
@@ -802,7 +1076,7 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio) {
             const rHook = await fetch(cfg.inbound_webhook_url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(contextoEnvio),
+                body: JSON.stringify(Object.assign({}, contextoEnvio, { mensagem_enviada: msgFinal })),
                 signal: controller.signal
             });
             if (!rHook.ok) {
@@ -815,30 +1089,10 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio) {
         }
     }
 
-    // 3. Envio direto via API de Conversas da Abil (Opção B opcional)
-    if (modo === 'mensagem_direta' && contextoEnvio.contact_id) {
-        const tpl = cfg.mensagem_direta_template || 'Olá {{contato_nome}}, segue o link da sua Proposta Nº {{numero_proposta}}: {{link_proposta}}';
-        const msgFinal = tpl
-            .replace(/\{\{\s*contato_nome\s*\}\}/gi, contextoEnvio.contato_nome || '')
-            .replace(/\{\{\s*cliente_nome\s*\}\}/gi, contextoEnvio.cliente_nome || '')
-            .replace(/\{\{\s*numero_proposta\s*\}\}/gi, contextoEnvio.numero_proposta || '')
-            .replace(/\{\{\s*link_proposta\s*\}\}/gi, contextoEnvio.link_proposta || '')
-            .replace(/\{\{\s*valor_proposta\s*\}\}/gi, Number(contextoEnvio.valor_proposta || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
-
-        const payloadMsg = {
-            type: cfg.canal_mensagem_direta || 'WhatsApp',
-            contactId: contextoEnvio.contact_id,
-            message: msgFinal
-        };
-        if (String(payloadMsg.type).toLowerCase() === 'email') {
-            payloadMsg.subject = `Proposta Comercial Nº ${contextoEnvio.numero_proposta} - América Rental`;
-            payloadMsg.html = msgFinal.replace(/\n/g, '<br>');
-        }
-        await requisitarAbilApi(cfg, 'POST', '/conversations/messages', payloadMsg);
-        resultadosDisparo.push(`Mensagem enviada diretamente via ${payloadMsg.type} na Abil`);
-    }
-
-    return resultadosDisparo;
+    return {
+        resultadosDisparo,
+        mensagemEnviada: msgFinal
+    };
 }
 
 async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
@@ -970,7 +1224,9 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
         atendente: String(prop.atendente || opcoes.autor_nome || '').trim()
     };
 
-    const detalhesDisparo = await dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio);
+    const disp = await dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop);
+    const detalhesDisparo = disp.resultadosDisparo || [];
+    const mensagemEnviada = disp.mensagemEnviada || '';
     const agora = agoraBrSql();
 
     await dbRun(
@@ -1001,7 +1257,8 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
         numero_proposta: numeroProposta,
         link_proposta: linkProposta,
         valor_proposta: valorProposta,
-        detalhes_disparo: detalhesDisparo
+        detalhes_disparo: detalhesDisparo,
+        mensagem_enviada: mensagemEnviada
     };
 }
 
@@ -1304,5 +1561,7 @@ module.exports = {
     resolverDadosContatoDaProposta,
     enviarPropostaParaClienteAbil,
     sincronizarCamposOportunidadeDaProposta,
-    obterConversaLeadOportunidadeAbil
+    obterConversaLeadOportunidadeAbil,
+    montarMensagemEnvioPropostaAbil,
+    propostaPossuiManutencaoVinculadaAbil
 };

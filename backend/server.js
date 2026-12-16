@@ -58578,6 +58578,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
       numero_proposta: resAbil.numero_proposta,
       valor_proposta: resAbil.valor_proposta,
       detalhes_disparo: resAbil.detalhes_disparo || [],
+      mensagem_enviada: resAbil.mensagem_enviada || '',
       aprov_entrega_disparada: Boolean(aprovEntregaAuto && aprovEntregaAuto.disparado),
       aprov_entrega_status: (aprovEntregaAuto && aprovEntregaAuto.aprov_entrega_status) || prop.aprov_entrega_status || null,
       numero_aprovacao: (aprovEntregaAuto && aprovEntregaAuto.numero_aprovacao) || prop.numero_aprovacao || null
