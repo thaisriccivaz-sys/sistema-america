@@ -1205,6 +1205,58 @@ let _contatoEditandoId = null;
 let _empresaSelecionadaId = null;
 let _empresaSelecionadaCodigo = null;
 
+// Helper que exibe aviso sem fechar o modal SweetAlert2 que estiver aberto por trás (z-index acima de .swal2-container = 999999)
+window.mostrarAvisoSemFecharModal = function(titulo, msg, icone = 'warning') {
+    if (typeof Swal !== 'undefined' && Swal.isVisible && Swal.isVisible()) {
+        const existing = document.getElementById('custom-submodal-alert-overlay');
+        if (existing) existing.remove();
+        const overlay = document.createElement('div');
+        overlay.id = 'custom-submodal-alert-overlay';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.45);z-index:1000200;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;animation:fadeIn 0.15s ease;';
+        const isError = icone === 'error';
+        const isSuccess = icone === 'success';
+        const color = isError ? '#dc2626' : (isSuccess ? '#16a34a' : '#f59e0b');
+        const bgIcon = isError ? '#fee2e2' : (isSuccess ? '#dcfce7' : '#fef3c7');
+        const symbol = isError ? '✕' : (isSuccess ? '✓' : '!');
+        const safeTitle = String(titulo || 'Aviso').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const safeMsg = String(msg || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        overlay.innerHTML = `
+            <div style="background:#fff;border-radius:12px;padding:24px 28px;max-width:440px;width:92%;box-shadow:0 20px 40px rgba(0,0,0,0.28);text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px;">
+                <div style="width:58px;height:58px;border-radius:50%;background:${bgIcon};color:${color}; border:2px solid ${color};display:flex;align-items:center;justify-content:center;font-size:1.75rem;font-weight:800;">${symbol}</div>
+                <div style="font-size:1.2rem;font-weight:800;color:#1e293b;">${safeTitle}</div>
+                <div style="font-size:0.92rem;color:#475569;line-height:1.45;">${safeMsg}</div>
+                <button type="button" id="btn-close-submodal-alert" style="margin-top:6px;background:#2563eb;color:#fff;border:none;border-radius:6px;padding:9px 28px;font-size:0.9rem;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(37,99,235,0.25);">Ok</button>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        const btnOk = document.getElementById('btn-close-submodal-alert');
+        if (btnOk) {
+            btnOk.onclick = () => overlay.remove();
+            setTimeout(() => btnOk.focus(), 30);
+        }
+        overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
+        return;
+    }
+    if (typeof Swal !== 'undefined') {
+        Swal.fire({
+            title: titulo || 'Aviso',
+            text: msg,
+            icon: icone || 'warning',
+            confirmButtonText: 'Ok'
+        });
+    } else if (typeof window._originalNativeAlert === 'function') {
+        window._originalNativeAlert(msg);
+    }
+};
+
+if (!window._alertPreservaModalInstalado) {
+    window._alertPreservaModalInstalado = true;
+    window._originalNativeAlert = window.alert ? window.alert.bind(window) : null;
+    window.alert = function(msg) {
+        window.mostrarAvisoSemFecharModal('Aviso', msg, 'warning');
+    };
+}
+
 /* ── Inicialização ──────────────────────────────────────────────────── */
 async function inicializarPropostas(defaultTab) {
     if (defaultTab === 'contratos') { window._modoTelaComercial = 'contrato'; window._ehTelaPropostasNova = false; _propostasEditandoId = window._propostasEditandoId_contrato || null; defaultTab = 'form'; }
@@ -1219,55 +1271,6 @@ async function inicializarPropostas(defaultTab) {
         _currentPropostaTab = window._pendingPropostaTab;
         window._pendingPropostaTab = null;
     }
-    // Helper que exibe aviso sem fechar o modal SweetAlert2 que estiver aberto por trás
-    window.mostrarAvisoSemFecharModal = function(titulo, msg, icone = 'warning') {
-        if (typeof Swal !== 'undefined' && Swal.isVisible && Swal.isVisible()) {
-            const existing = document.getElementById('custom-submodal-alert-overlay');
-            if (existing) existing.remove();
-            const overlay = document.createElement('div');
-            overlay.id = 'custom-submodal-alert-overlay';
-            overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.45);z-index:200000;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;animation:fadeIn 0.15s ease;';
-            const isError = icone === 'error';
-            const isSuccess = icone === 'success';
-            const color = isError ? '#dc2626' : (isSuccess ? '#16a34a' : '#f59e0b');
-            const bgIcon = isError ? '#fee2e2' : (isSuccess ? '#dcfce7' : '#fef3c7');
-            const symbol = isError ? '✕' : (isSuccess ? '✓' : '!');
-            const safeTitle = String(titulo || 'Aviso').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            const safeMsg = String(msg || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            overlay.innerHTML = `
-                <div style="background:#fff;border-radius:12px;padding:24px 28px;max-width:440px;width:92%;box-shadow:0 20px 40px rgba(0,0,0,0.28);text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px;">
-                    <div style="width:58px;height:58px;border-radius:50%;background:${bgIcon};color:${color}; border:2px solid ${color};display:flex;align-items:center;justify-content:center;font-size:1.75rem;font-weight:800;">${symbol}</div>
-                    <div style="font-size:1.2rem;font-weight:800;color:#1e293b;">${safeTitle}</div>
-                    <div style="font-size:0.92rem;color:#475569;line-height:1.45;">${safeMsg}</div>
-                    <button type="button" id="btn-close-submodal-alert" style="margin-top:6px;background:#2563eb;color:#fff;border:none;border-radius:6px;padding:9px 28px;font-size:0.9rem;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(37,99,235,0.25);">Ok</button>
-                </div>
-            `;
-            document.body.appendChild(overlay);
-            const btnOk = document.getElementById('btn-close-submodal-alert');
-            if (btnOk) {
-                btnOk.onclick = () => overlay.remove();
-                setTimeout(() => btnOk.focus(), 30);
-            }
-            overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
-            return;
-        }
-        if (typeof Swal !== 'undefined') {
-            Swal.fire({
-                title: titulo || 'Aviso',
-                text: msg,
-                icon: icone || 'warning',
-                confirmButtonText: 'Ok'
-            });
-        } else if (typeof originalAlert === 'function') {
-            originalAlert(msg);
-        }
-    };
-
-    // Redireciona o alert nativo do navegador para o aviso que preserva modais abertos
-    const originalAlert = window.alert;
-    window.alert = function(msg) {
-        window.mostrarAvisoSemFecharModal('Aviso', msg, 'warning');
-    };
 
     await carregarPropostas();
     renderTelaPropostas();
@@ -10933,11 +10936,12 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
     const hoje = new Date().toISOString().split('T')[0];
     const dataCadastro = client ? (client.data_cadastro || hoje) : hoje;
     const inativoChecked = client ? (client.inativo === 1 ? 'checked' : '') : '';
-    const bloquearFatChecked = client && window.clienteTemFaturamentoBloqueado(client) ? 'checked' : '';
+    const bloqueadoFaturamento = Boolean(client && window.clienteTemFaturamentoBloqueado(client));
+    const bloquearFatChecked = bloqueadoFaturamento ? 'checked' : '';
     const bloqInputClass = bloquearFatChecked ? ' input-faturamento-bloqueado' : '';
     const ufSelect = (selectedUf) => {
         const ufs = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
-        return ufs.map(uf => `<option value="${uf}" ${selectedUf === uf ? 'selected' : ''}>dots ${uf}</option>`).join('').replace(/\.\.\. /g, '');
+        return ufs.map(uf => `<option value="${uf}" ${selectedUf === uf ? 'selected' : ''}>${uf}</option>`).join('');
     };
 
     const enquadramentoOptions = (selectedVal) => {
@@ -11728,6 +11732,12 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
             if (typeof window.renderAnexosCliente === 'function') {
                 window.renderAnexosCliente('modal', _modalClienteEditandoId);
             }
+        },
+        willClose: () => {
+            ['custom-popup-nome-parecido-overlay', 'custom-submodal-alert-overlay', 'centralizador-search-overlay', 'custom-vincular-cli-grupo-overlay', 'custom-tipo-criacao-cli-overlay'].forEach((ovId) => {
+                const elOv = document.getElementById(ovId);
+                if (elOv) elOv.remove();
+            });
         }
     });
 };
@@ -12395,11 +12405,11 @@ window.modalBuscarCNPJ = async function() {
 window._bloquearCnpjBaixado = function(result) {
     if (!result || !result.baixado) return false;
     const sit = result.situacao || 'BAIXADA';
-    Swal.fire({
-        icon: 'error',
-        title: 'CNPJ não permitido',
-        html: 'Este CNPJ está com a situação <b>' + String(sit).toUpperCase() + '</b> na Receita Federal.<br>Não é possível cadastrar cliente com CNPJ baixado.'
-    });
+    window.mostrarAvisoSemFecharModal(
+        'CNPJ não permitido',
+        `Este CNPJ está com a situação ${String(sit).toUpperCase()} na Receita Federal. Não é possível cadastrar cliente com CNPJ baixado.`,
+        'error'
+    );
     return true;
 };
 
@@ -12407,7 +12417,7 @@ window.modalBuscarCEP = async function() {
     const cepRaw = document.getElementById('modal-cli-cep')?.value || '';
     const cep = cepRaw.replace(/\D/g, '');
     if (cep.length !== 8) {
-        Swal.fire('Aviso', 'Por favor, informe um CEP válido com 8 dígitos.', 'warning');
+        window.mostrarAvisoSemFecharModal('Aviso', 'Por favor, informe um CEP válido com 8 dígitos.', 'warning');
         return;
     }
     
@@ -12430,7 +12440,7 @@ window.modalBuscarCEP = async function() {
         }
     } catch(e) {
         console.error(e);
-        Swal.fire('Erro', 'Erro ao buscar CEP: ' + e.message, 'error');
+        window.mostrarAvisoSemFecharModal('Erro', 'Erro ao buscar CEP: ' + e.message, 'error');
     }
 };
 
@@ -12516,16 +12526,7 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
         ? 'Cliente Interveniente'
         : (window._tipoVinculoGrupoNovoCliente || '');
 
-    if (!clientId && typeof window.perguntarVinculoClienteNomeParecido === 'function') {
-        const respVinc = await window.perguntarVinculoClienteNomeParecido(razaoSocial, nomeFantasia, centModalVal, tipoVinculoModal, clientId);
-        if (!respVinc || !respVinc.confirmado) return;
-        tipoVinculoModal = respVinc.tipo_vinculo_grupo || 'Cliente Base';
-        centModalVal = respVinc.cliente_centralizador || '';
-        const inpCentDom = document.getElementById('modal-cli-centralizador');
-        if (inpCentDom) inpCentDom.value = centModalVal;
-    }
-    window._tipoVinculoGrupoNovoCliente = '';
-
+    // Captura todos os campos do formulário do modal antes de qualquer await de subpopup
     const payload = {
         codigo: clientId ? (document.getElementById('modal-cli-codigo')?.getAttribute('data-codigo-real') || null) : null,
         data_cadastro: document.getElementById('modal-cli-data-cadastro')?.value || '',
@@ -12559,15 +12560,15 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
         uf: document.getElementById('modal-cli-uf')?.value || '',
         municipio: document.getElementById('modal-cli-municipio')?.value || '',
         pais: document.getElementById('modal-cli-pais')?.value || 'BRASIL',
-        telefone: document.getElementById('modal-cli-telefone')?.value || '',
+        telefone: telefone,
         ramal: document.getElementById('modal-cli-ramal')?.value || '',
-        telefone_2: document.getElementById('modal-cli-telefone2')?.value || '',
+        telefone_2: tel2Modal,
         ramal_2: document.getElementById('modal-cli-ramal2')?.value || '',
         fax: document.getElementById('modal-cli-fax')?.value || '',
         website: document.getElementById('modal-cli-website')?.value || '',
         email: document.getElementById('modal-cli-email')?.value || '',
         celular_ddi: document.getElementById('modal-cli-celular-ddi')?.value || '',
-        celular: document.getElementById('modal-cli-celular')?.value || '',
+        celular: celular,
         parametros: JSON.stringify(parametros),
         fiscal: JSON.stringify(fiscal),
         contatos: JSON.stringify(window._modalClienteContatos || []),
@@ -12585,6 +12586,18 @@ window.modalSalvarCliente = async function(clientId, btnTrigger = null) {
         window.mostrarAvisoSemFecharModal('Contato Duplicado', dupModalLista.mensagem, 'warning');
         return;
     }
+
+    if (!clientId && typeof window.perguntarVinculoClienteNomeParecido === 'function') {
+        const respVinc = await window.perguntarVinculoClienteNomeParecido(razaoSocial, nomeFantasia, centModalVal, tipoVinculoModal, clientId);
+        if (!respVinc || !respVinc.confirmado) return;
+        tipoVinculoModal = respVinc.tipo_vinculo_grupo || 'Cliente Base';
+        centModalVal = respVinc.cliente_centralizador || '';
+        payload.tipo_vinculo_grupo = tipoVinculoModal || undefined;
+        payload.cliente_centralizador = centModalVal;
+        const inpCentDom = document.getElementById('modal-cli-centralizador');
+        if (inpCentDom) inpCentDom.value = centModalVal;
+    }
+    window._tipoVinculoGrupoNovoCliente = '';
 
     if (btnSalvarModal && typeof window.ativarLoadingBotao === 'function') {
         window.ativarLoadingBotao(btnSalvarModal, 'Salvando...');
@@ -20724,7 +20737,7 @@ window.abrirModalPesquisaCentralizador = async function(targetInputId = 'cli-cen
 
     const overlay = document.createElement('div');
     overlay.id = 'centralizador-search-overlay';
-    overlay.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:99999; display:flex; align-items:center; justify-content:center; font-family:Inter, sans-serif;';
+    overlay.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:1000100; display:flex; align-items:center; justify-content:center; font-family:Inter, sans-serif;';
     overlay.innerHTML = `
         <div style="background:#fff; width:780px; max-width:95vw; border-radius:8px; box-shadow:0 20px 40px rgba(0,0,0,0.25); padding:1.5rem 1.75rem; display:flex; flex-direction:column;">
             <h2 style="margin:0 0 1.1rem 0; text-align:center; font-size:1.35rem; font-weight:700; color:#1e293b;">Pesquisar Cliente</h2>
@@ -38207,7 +38220,7 @@ window._abrirPopupPesquisaNomeLocal = async function(escopo) {
 
     const overlay = document.createElement('div');
     overlay.id = 'pesq-nome-local-overlay';
-    overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:200000; display:flex; align-items:center; justify-content:center; font-family:Inter, sans-serif; padding:1rem;';
+    overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:1000100; display:flex; align-items:center; justify-content:center; font-family:Inter, sans-serif; padding:1rem;';
     overlay.innerHTML = `
         <div style="background:#fff; width:920px; max-width:96vw; border-radius:10px; box-shadow:0 20px 45px rgba(0,0,0,0.3); padding:1.25rem 1.5rem; display:flex; flex-direction:column; gap:0.75rem;">
             <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #e2e8f0; padding-bottom:0.6rem;">
@@ -38442,7 +38455,7 @@ window.abrirMapaSelecaoLatLong = async function(escopo = 'page') {
 
     const overlay = document.createElement('div');
     overlay.id = 'mapa-latlong-os-overlay';
-    overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:200000; display:flex; align-items:center; justify-content:center; font-family:Inter, sans-serif; padding:1rem;';
+    overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:1000100; display:flex; align-items:center; justify-content:center; font-family:Inter, sans-serif; padding:1rem;';
     overlay.innerHTML = `
         <div style="background:#fff; width:920px; max-width:96vw; border-radius:12px; box-shadow:0 25px 50px rgba(0,0,0,0.35); overflow:hidden; display:flex; flex-direction:column;">
             <div style="background:#f8fafc; border-bottom:1px solid #e2e8f0; padding:0.85rem 1.25rem; display:flex; justify-content:space-between; align-items:center;">
@@ -39135,7 +39148,7 @@ window.abrirModalVincularClienteGrupoInterveniente = async function(escopo = 'ma
 
     const overlay = document.createElement('div');
     overlay.id = 'custom-vincular-cli-grupo-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.52);z-index:200005;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.52);z-index:1000105;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;';
 
     overlay.innerHTML = `
         <div style="background:#fff;border-radius:12px;width:94%;max-width:760px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 24px 48px rgba(15,23,42,0.28);overflow:hidden;">
@@ -39245,7 +39258,7 @@ window.perguntarTipoVinculoCriacaoCliente = function(centralizadorSugerido = '')
         if (existing) existing.remove();
         const overlay = document.createElement('div');
         overlay.id = 'custom-tipo-criacao-cli-overlay';
-        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:200010;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:1000110;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;';
         overlay.innerHTML = `
             <div style="background:#fff;border-radius:12px;width:92%;max-width:480px;padding:22px 24px;box-shadow:0 24px 48px rgba(15,23,42,0.3);text-align:left;">
                 <div style="font-size:1.05rem;font-weight:800;color:#0f172a;margin-bottom:6px;">Qual o tipo do cliente que está sendo criado?</div>
@@ -39406,7 +39419,7 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
         if (existing) existing.remove();
         const overlay = document.createElement('div');
         overlay.id = 'custom-popup-nome-parecido-overlay';
-        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:200015;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:1000115;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;';
 
         const temSimilares = similares.length > 0;
         const centInicial = centralizadorAtual || '';
@@ -49025,7 +49038,7 @@ window.abrirModalRelatorioCreditHub = function(resposta) {
 
     const overlay = document.createElement('div');
     overlay.id = 'modal-credithub-relatorio';
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.65);z-index:10050;display:flex;align-items:center;justify-content:center;padding:1rem;box-sizing:border-box;font-family:"Inter",Arial,sans-serif;';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.65);z-index:1000120;display:flex;align-items:center;justify-content:center;padding:1rem;box-sizing:border-box;font-family:"Inter",Arial,sans-serif;';
 
     overlay.innerHTML = `
         <div style="background:#f1f5f9;border-radius:14px;width:100%;max-width:1080px;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 25px 60px rgba(0,0,0,0.35);overflow:hidden;">
