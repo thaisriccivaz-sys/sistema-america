@@ -61653,6 +61653,7 @@ db.serialize(() => {
   db.run("ALTER TABLE clientes_enderecos_entrega ADD COLUMN razao_social TEXT", () => {});
   db.run("ALTER TABLE clientes_enderecos_entrega ADD COLUMN nome_fantasia TEXT", () => {});
   db.run("ALTER TABLE clientes_enderecos_entrega ADD COLUMN data_cadastro TEXT", () => {});
+  db.run("ALTER TABLE clientes_enderecos_entrega ADD COLUMN link_localizacao TEXT", () => {});
   db.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='clientes_enderecos_entrega'", [], (err, row) => {
     if (!err && row && row.sql && /FOREIGN KEY/i.test(row.sql)) {
       db.serialize(() => {
@@ -61677,6 +61678,7 @@ db.serialize(() => {
             telefone TEXT,
             ramal TEXT,
             coordenadas TEXT,
+            link_localizacao TEXT,
             razao_social TEXT,
             nome_fantasia TEXT,
             data_cadastro TEXT,
@@ -61687,12 +61689,12 @@ db.serialize(() => {
           INSERT OR IGNORE INTO clientes_enderecos_entrega_new (
             id, cliente_id, sequencia, nome_local, cpf_cnpj, inscricao_estadual, cep,
             endereco, numero, complemento, bairro, uf, municipio, contato, telefone, ramal,
-            coordenadas, razao_social, nome_fantasia, data_cadastro
+            coordenadas, link_localizacao, razao_social, nome_fantasia, data_cadastro
           )
           SELECT
             id, COALESCE(cliente_id, 0), sequencia, nome_local, cpf_cnpj, inscricao_estadual, cep,
             endereco, numero, complemento, bairro, uf, municipio, contato, telefone, ramal,
-            coordenadas, razao_social, nome_fantasia, data_cadastro
+            coordenadas, link_localizacao, razao_social, nome_fantasia, data_cadastro
           FROM clientes_enderecos_entrega
         `);
         db.run('DROP TABLE clientes_enderecos_entrega');
@@ -62249,8 +62251,33 @@ app.post('/api/clientes/:clienteId/enderecos', authenticateToken, (req, res) => 
   d.uf = upEndField(d.uf);
   d.municipio = upEndField(d.municipio);
   d.contato = upEndField(d.contato);
+  d.link_localizacao = String(d.link_localizacao || '').trim();
   d.razao_social = global.normalizarNomeClienteMaiusculoServer ? global.normalizarNomeClienteMaiusculoServer(d.razao_social) : upEndField(d.razao_social);
   d.nome_fantasia = global.normalizarNomeClienteMaiusculoServer ? global.normalizarNomeClienteMaiusculoServer(d.nome_fantasia) : upEndField(d.nome_fantasia);
+
+  const numNormEnd = String(d.numero || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  const endSemNumero = !numNormEnd || /^(S\s*[\/.\-]?\s*N[º°.]?|SEM\s*N(UMERO|[º°.])?|N\s*\/\s*A|\-+|0+)$/.test(numNormEnd);
+  const regexLinkLocValido = /^(https?:\/\/\S+|(?:www\.|maps\.app\.goo\.gl\/|goo\.gl\/|google\.[a-z.]+\/maps|waze\.com\/|ul\.waze\.com\/)\S+)/i;
+  if (endSemNumero) {
+    if (!d.link_localizacao) {
+      return res.status(400).json({
+        error: 'Quando o endereço não possuir número (em branco ou S/N), é obrigatório preencher o campo Link da Localização para cadastrar o endereço no sistema.'
+      });
+    }
+    if (!regexLinkLocValido.test(d.link_localizacao)) {
+      return res.status(400).json({
+        error: 'Informe um link válido no campo Link da Localização (ex: https://maps.app.goo.gl/...).'
+      });
+    }
+  } else if (d.link_localizacao && !regexLinkLocValido.test(d.link_localizacao)) {
+    return res.status(400).json({
+      error: 'Informe um link válido no campo Link da Localização (ex: https://maps.app.goo.gl/...).'
+    });
+  }
+  if (d.link_localizacao && !/^https?:\/\//i.test(d.link_localizacao)) {
+    d.link_localizacao = 'https://' + d.link_localizacao;
+  }
+
   if (d.cpf_cnpj && String(d.cpf_cnpj).trim()) {
     const chkEndDoc = global.validarCpfCnpjPadraoServer(d.cpf_cnpj, 'ambos');
     if (!chkEndDoc.valido) {
@@ -62283,13 +62310,13 @@ app.post('/api/clientes/:clienteId/enderecos', authenticateToken, (req, res) => 
       `UPDATE clientes_enderecos_entrega SET
         cliente_id=?, nome_local=?, cpf_cnpj=?, inscricao_estadual=?, cep=?,
         endereco=?, numero=?, complemento=?, bairro=?, uf=?, municipio=?,
-        contato=?, telefone=?, ramal=?, coordenadas=?,
+        contato=?, telefone=?, ramal=?, coordenadas=?, link_localizacao=?,
         razao_social=?, nome_fantasia=?, data_cadastro=?
        WHERE id=?`,
       [
         clienteId, d.nome_local, d.cpf_cnpj, d.inscricao_estadual, d.cep,
         d.endereco, d.numero, d.complemento, d.bairro, d.uf, d.municipio,
-        d.contato, d.telefone, d.ramal, d.coordenadas,
+        d.contato, d.telefone, d.ramal, d.coordenadas, d.link_localizacao || '',
         d.razao_social || '', d.nome_fantasia || '', d.data_cadastro || '',
         editId
       ],
@@ -62304,13 +62331,13 @@ app.post('/api/clientes/:clienteId/enderecos', authenticateToken, (req, res) => 
       db.run(
         `INSERT INTO clientes_enderecos_entrega (
           cliente_id, sequencia, nome_local, cpf_cnpj, inscricao_estadual, cep,
-          endereco, numero, complemento, bairro, uf, municipio, contato, telefone, ramal, coordenadas,
+          endereco, numero, complemento, bairro, uf, municipio, contato, telefone, ramal, coordenadas, link_localizacao,
           razao_social, nome_fantasia, data_cadastro
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           clienteId, uniqueSeq, d.nome_local, d.cpf_cnpj, d.inscricao_estadual, d.cep,
           d.endereco, d.numero, d.complemento, d.bairro, d.uf, d.municipio,
-          d.contato, d.telefone, d.ramal, d.coordenadas,
+          d.contato, d.telefone, d.ramal, d.coordenadas, d.link_localizacao || '',
           d.razao_social || '', d.nome_fantasia || '', d.data_cadastro || ''
         ],
         function(err) {
@@ -66287,7 +66314,7 @@ app.get('/api/comercial/relatorios/enderecos', authenticateToken, (req, res) => 
     SELECT e.id, e.sequencia, e.cliente_id,
            COALESCE(NULLIF(TRIM(e.razao_social), ''), c.nome_razao_social, c.nome_fantasia, '') AS cliente_nome,
            COALESCE(c.grupo_clientes, '') AS grupo_clientes,
-           e.nome_local, e.endereco, e.numero, e.bairro, e.municipio, e.uf, e.cep
+           e.nome_local, e.endereco, e.numero, e.bairro, e.municipio, e.uf, e.cep, e.link_localizacao
     FROM clientes_enderecos_entrega e
     LEFT JOIN clientes c ON c.id = e.cliente_id
     ORDER BY e.sequencia ASC, e.id ASC
@@ -66368,7 +66395,7 @@ app.get('/api/comercial/enderecos-por-cliente', authenticateToken, (req, res) =>
       db.all(
         `SELECT e.id, e.sequencia, e.cliente_id, e.razao_social,
                 c.nome_razao_social AS cli_razao, c.nome_fantasia AS cli_fantasia,
-                e.nome_local, e.endereco, e.numero, e.complemento, e.bairro, e.municipio, e.uf, e.cep, e.coordenadas
+                e.nome_local, e.endereco, e.numero, e.complemento, e.bairro, e.municipio, e.uf, e.cep, e.coordenadas, e.link_localizacao
          FROM clientes_enderecos_entrega e
          LEFT JOIN clientes c ON c.id = e.cliente_id
          ORDER BY e.sequencia ASC, e.id ASC`,

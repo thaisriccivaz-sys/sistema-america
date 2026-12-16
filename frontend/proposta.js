@@ -75,12 +75,12 @@
             #view-comercial-os #cos-resumo-lateral-body,
             #form-cadastro-cliente input[type="text"]:not([id*="email"]):not([id*="website"]):not([id*="site"]):not([id*="busca"]):not([id*="atendente"]),
             #form-cadastro-cliente textarea,
-            #modal-cli-subview-cadastro input[type="text"]:not([id*="email"]):not([id*="website"]):not([id*="site"]):not([id*="busca"]):not([id*="atendente"]):not([id*="coords"]),
+            #modal-cli-subview-cadastro input[type="text"]:not([id*="email"]):not([id*="website"]):not([id*="site"]):not([id*="busca"]):not([id*="atendente"]):not([id*="coords"]):not([id*="maps-link"]),
             #modal-cli-subview-cadastro textarea,
             .mcon-container input[type="text"]:not([id*="email"]):not([id*="site"]):not([id*="representante"]),
             .mcon-container textarea,
-            .cc-container-modal input[type="text"]:not([id*="coords"]),
-            .cc-container-end input[type="text"]:not([id*="coords"]),
+            .cc-container-modal input[type="text"]:not([id*="coords"]):not([id*="maps-link"]),
+            .cc-container-end input[type="text"]:not([id*="coords"]):not([id*="maps-link"]),
             #prop-view-cadastro-eventos input[type="text"]:not([id*="busca"]),
             #prop-nome-evento,
             #swal-novo-ev-nome,
@@ -11511,10 +11511,17 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                                 <!-- Formulário Inline de Novo/Edição Endereço no Modal de Cliente -->
                                 <div id="modal-cli-endereco-inst-form" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:0.8rem; margin-bottom:1rem; gap:0.55rem; flex-direction:column; text-align:left;">
                                     <input type="hidden" id="modal-new-end-edit-idx" value="-1">
-                                    <div style="display:grid; grid-template-columns:1.6fr 1fr 2.2fr 0.8fr; gap:0.65rem;">
+                                    <div style="display:grid; grid-template-columns:1.35fr 1.35fr 0.95fr 1.8fr 0.7fr; gap:0.65rem;">
                                         <div class="mcli-field">
                                             <label>Nome do Local *</label>
                                             <input type="text" id="modal-new-end-nome" class="mcli-input" placeholder="Ex: Obra / Filial / Evento" style="text-transform:none;">
+                                        </div>
+                                        <div class="mcli-field">
+                                            <label>Link da Localização <span id="modal-new-end-maps-link-req" style="color:#dc2626;">*</span></label>
+                                            <div style="display:flex; gap:4px;">
+                                                <input type="url" id="modal-new-end-maps-link" class="mcli-input" placeholder="https://maps.app.goo.gl/..." autocomplete="off" spellcheck="false" oninput="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-new-end')" style="flex:1; text-transform:none !important;">
+                                                <button type="button" onclick="window.abrirLinkLocalizacaoEnderecoInput('modal-new-end-maps-link')" title="Abrir Link da Localização no Mapa" style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:0 7px; border-radius:4px; cursor:pointer; height:28px; display:inline-flex; align-items:center; justify-content:center;"><i class="ph ph-arrow-square-out"></i></button>
+                                            </div>
                                         </div>
                                         <div class="mcli-field">
                                             <label style="display:flex; align-items:center; justify-content:space-between; gap:4px;"><span>CEP *</span><span id="modal-new-end-cep-zona-badge"></span></label>
@@ -11528,8 +11535,8 @@ window.abrirModalCadastroCliente = async function(clientId = null, prefilledName
                                             <input type="text" id="modal-new-end-rua" class="mcli-input" style="text-transform:none;">
                                         </div>
                                         <div class="mcli-field">
-                                            <label>Número *</label>
-                                            <input type="text" id="modal-new-end-num" class="mcli-input" style="text-transform:none;">
+                                            <label>Número <span id="modal-new-end-num-req" style="color:#dc2626;">*</span></label>
+                                            <input type="text" id="modal-new-end-num" class="mcli-input" oninput="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-new-end')" onchange="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-new-end')" style="text-transform:none;">
                                         </div>
                                     </div>
                                     <div style="display:grid; grid-template-columns:1.2fr 1.4fr 0.6fr 1.4fr 1.4fr; gap:0.65rem;">
@@ -24991,6 +24998,56 @@ window.excluirContato = async function() {
     }
 };
 
+// ── Validação e helpers de Link da Localização para Endereços sem Número (vazio ou S/N) ──
+window.enderecoSemNumeroValido = function(numRaw) {
+    const n = String(numRaw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+    if (!n) return true;
+    return /^(S\s*[\/.\-]?\s*N[º°.]?|SEM\s*N(UMERO|[º°.])?|N\s*\/\s*A|\-+|0+)$/.test(n);
+};
+
+window.linkLocalizacaoEnderecoValido = function(urlRaw) {
+    const u = String(urlRaw || '').trim();
+    if (!u) return false;
+    return /^(https?:\/\/\S+|(?:www\.|maps\.app\.goo\.gl\/|goo\.gl\/|google\.[a-z.]+\/maps|waze\.com\/|ul\.waze\.com\/)\S+)/i.test(u);
+};
+
+window.normalizarLinkLocalizacaoEndereco = function(urlRaw) {
+    const u = String(urlRaw || '').trim();
+    if (!u) return '';
+    if (/^https?:\/\//i.test(u)) return u;
+    if (/^(?:www\.|maps\.app\.goo\.gl\/|goo\.gl\/|google\.[a-z.]+\/maps|waze\.com\/|ul\.waze\.com\/)\S+/i.test(u)) {
+        return 'https://' + u;
+    }
+    return u;
+};
+
+window.atualizarObrigatoriedadeLinkLocalizacaoEndereco = function(prefix) {
+    const numEl = document.getElementById(`${prefix}-num`);
+    const linkEl = document.getElementById(`${prefix}-maps-link`);
+    const astLinkEl = document.getElementById(`${prefix}-maps-link-req`);
+    const astNumEl = document.getElementById(`${prefix}-num-req`);
+    const semNum = window.enderecoSemNumeroValido(numEl ? numEl.value : '');
+    if (astLinkEl) {
+        astLinkEl.style.display = semNum ? 'inline' : 'none';
+    }
+    if (astNumEl) {
+        const temLinkValido = Boolean(linkEl && window.linkLocalizacaoEnderecoValido(linkEl.value));
+        astNumEl.style.display = temLinkValido ? 'none' : 'inline';
+    }
+};
+
+window.abrirLinkLocalizacaoEnderecoInput = function(inputId) {
+    const el = document.getElementById(inputId);
+    const raw = el ? String(el.value || '').trim() : '';
+    if (!window.linkLocalizacaoEnderecoValido(raw)) {
+        window.mostrarAvisoSemFecharModal('Link da Localização', 'Informe primeiro um link válido da localização (ex: https://maps.app.goo.gl/...) para abrir no mapa.', 'info');
+        el?.focus();
+        return;
+    }
+    const url = window.normalizarLinkLocalizacaoEndereco(raw);
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+};
+
 // ── Endereços de Instalação dentro do Cadastro de Cliente (main e modal) ──
 window._obterListaUnificadaEnderecosCliente = function(escopo = 'main') {
     const salvos = escopo === 'modal'
@@ -25058,11 +25115,15 @@ window.renderEnderecosInstalacaoCliente = function(escopo = 'main') {
         const badgePend = e._origem_lista === 'pendente'
             ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 6px; border-radius:999px; font-size:0.65rem; font-weight:700; margin-left:5px;">Novo (salvar cliente)</span>`
             : '';
+        const lnkLoc = window.normalizarLinkLocalizacaoEndereco ? window.normalizarLinkLocalizacaoEndereco(e.link_localizacao || '') : '';
+        const badgeLinkHtml = (lnkLoc && window.linkLocalizacaoEnderecoValido(lnkLoc))
+            ? `<a href="${esc(lnkLoc)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" title="Abrir Link da Localização no Mapa" style="display:inline-flex; align-items:center; gap:3px; margin-left:5px; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; font-size:0.65rem; font-weight:700; text-decoration:none; text-transform:none;"><i class="ph ph-map-pin-line"></i> Mapa</a>`
+            : '';
         return `
             <tr onclick="window.editarEnderecoInstalacaoCliente('${escopo}', '${e._origem_lista}', ${e._idx_origem})" style="border-bottom:1px solid #f1f5f9; transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''" title="Clique para editar este endereço de instalação">
                 <td style="padding:0.65rem 0.5rem; text-align:center; color:#475569; font-weight:700;">${esc(e.sequencia || (rowIdx + 1))}</td>
                 <td style="padding:0.65rem 0.75rem; overflow-wrap:break-word;">
-                    <span style="color:#2563eb; font-weight:700; text-decoration:underline;">${esc(e.nome_local || '—')}</span>${badgePend}
+                    <span style="color:#2563eb; font-weight:700; text-decoration:underline;">${esc(e.nome_local || '—')}</span>${badgePend}${badgeLinkHtml}
                 </td>
                 <td style="padding:0.65rem 0.75rem; color:#334155; overflow-wrap:break-word;">${esc(endLinha || '—')}</td>
                 <td style="padding:0.65rem 0.75rem; color:#475569; overflow-wrap:break-word;">${esc(cidUf)}</td>
@@ -25220,6 +25281,9 @@ window.abrirFormEnderecoInstalacaoModalInline = function(item = null, origemList
     formEl.dataset.editId = item && item.id ? String(item.id) : '';
     document.getElementById('modal-new-end-edit-idx').value = item ? String(idxOrigem) : '-1';
     document.getElementById('modal-new-end-nome').value = item ? (item.nome_local || '') : '';
+    if (document.getElementById('modal-new-end-maps-link')) {
+        document.getElementById('modal-new-end-maps-link').value = item ? (item.link_localizacao || '') : '';
+    }
     document.getElementById('modal-new-end-cep').value = item ? (item.cep || '') : '';
     const parsed = (item && typeof window._separarRuaENumeroEnderecos === 'function')
         ? window._separarRuaENumeroEnderecos(item.endereco, item.numero)
@@ -25232,6 +25296,7 @@ window.abrirFormEnderecoInstalacaoModalInline = function(item = null, origemList
     document.getElementById('modal-new-end-cidade').value = item ? (item.municipio || '') : '';
     document.getElementById('modal-new-end-coords').value = item ? (item.coordenadas || '') : '';
     if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-new-end');
+    if (typeof window.atualizarObrigatoriedadeLinkLocalizacaoEndereco === 'function') window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-new-end');
 };
 
 window.modalBuscarCepEnderecoInline = async function() {
@@ -25256,6 +25321,7 @@ window.modalBuscarCepEnderecoInline = async function() {
 window.modalSalvarEnderecoInstalacaoInline = async function(btnEl) {
     const formEl = document.getElementById('modal-cli-endereco-inst-form');
     const nome = String(document.getElementById('modal-new-end-nome')?.value || '').trim();
+    const linkLocRaw = String(document.getElementById('modal-new-end-maps-link')?.value || '').trim();
     const cep = String(document.getElementById('modal-new-end-cep')?.value || '').trim();
     const rua = String(document.getElementById('modal-new-end-rua')?.value || '').trim();
     const num = String(document.getElementById('modal-new-end-num')?.value || '').trim();
@@ -25265,13 +25331,32 @@ window.modalSalvarEnderecoInstalacaoInline = async function(btnEl) {
     const cidade = String(document.getElementById('modal-new-end-cidade')?.value || '').trim();
     const coords = String(document.getElementById('modal-new-end-coords')?.value || '').trim();
 
-    if (!nome || !cep || !rua || !num || !bairro || !uf || !cidade) {
-        alert('Preencha Nome do Local, CEP, Endereço, Número, Bairro, UF e Município.');
+    if (!nome || !cep || !rua || !bairro || !uf || !cidade) {
+        window.mostrarAvisoSemFecharModal('Campos Obrigatórios', 'Preencha Nome do Local, CEP, Endereço, Bairro, UF e Município.', 'warning');
         return;
     }
+    const semNumInline = window.enderecoSemNumeroValido(num);
+    if (semNumInline) {
+        if (!linkLocRaw) {
+            window.mostrarAvisoSemFecharModal('Link da Localização Obrigatório', 'Quando o endereço não possuir número (em branco ou S/N), é obrigatório preencher o campo Link da Localização para cadastrar o endereço no sistema.', 'warning');
+            document.getElementById('modal-new-end-maps-link')?.focus();
+            return;
+        }
+        if (!window.linkLocalizacaoEnderecoValido(linkLocRaw)) {
+            window.mostrarAvisoSemFecharModal('Link da Localização Inválido', 'Informe um link válido no campo Link da Localização (ex: https://maps.app.goo.gl/...).', 'warning');
+            document.getElementById('modal-new-end-maps-link')?.focus();
+            return;
+        }
+    } else if (linkLocRaw && !window.linkLocalizacaoEnderecoValido(linkLocRaw)) {
+        window.mostrarAvisoSemFecharModal('Link da Localização Inválido', 'Informe um link válido no campo Link da Localização (ex: https://maps.app.goo.gl/...).', 'warning');
+        document.getElementById('modal-new-end-maps-link')?.focus();
+        return;
+    }
+    const linkLoc = window.normalizarLinkLocalizacaoEndereco(linkLocRaw);
     const objEnd = {
         id: formEl?.dataset?.editId ? Number(formEl.dataset.editId) : null,
         nome_local: nome,
+        link_localizacao: linkLoc,
         cep,
         endereco: rua,
         numero: num,
@@ -25469,14 +25554,17 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
                 .cc-grid-modal-row4 {
                     grid-template-columns: 4fr 4fr 2fr;
                 }
+                .cc-grid-modal-row-top {
+                    grid-template-columns: 90px 1.15fr 1.15fr;
+                }
                 @media (max-width: 992px) {
-                    .cc-grid-modal-row1, .cc-grid-modal-row2, .cc-grid-modal-row3, .cc-grid-modal-row4 {
+                    .cc-grid-modal-row-top, .cc-grid-modal-row1, .cc-grid-modal-row2, .cc-grid-modal-row3, .cc-grid-modal-row4 {
                         grid-template-columns: 1fr 1fr !important;
                         align-items: stretch !important;
                     }
                 }
                 @media (max-width: 576px) {
-                    .cc-grid-modal-row1, .cc-grid-modal-row2, .cc-grid-modal-row3, .cc-grid-modal-row4 {
+                    .cc-grid-modal-row-top, .cc-grid-modal-row1, .cc-grid-modal-row2, .cc-grid-modal-row3, .cc-grid-modal-row4 {
                         grid-template-columns: 1fr !important;
                     }
                 }
@@ -25558,7 +25646,7 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
                         <span style="display:inline-flex; align-items:center; gap:0.4rem;"><i class="ph ph-map-pin"></i> Detalhes do Endereço de Entrega</span>
                         <span id="modal-end-modo-badge" style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; padding:1px 8px; border-radius:999px; font-size:0.68rem; font-weight:800; text-transform:none;">Novo Endereço</span>
                     </div>
-                    <div class="cc-grid-modal" style="grid-template-columns: 90px 1fr; margin-bottom: 0.4rem;">
+                    <div class="cc-grid-modal cc-grid-modal-row-top" style="margin-bottom: 0.4rem;">
                         <div>
                             <label class="prop-lbl-modal">Seq.</label>
                             <input type="text" id="modal-end-seq" readonly value="1" class="cc-input-modal" style="text-align:center; font-weight:bold;">
@@ -25568,6 +25656,13 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
                             <div style="display:flex; gap:0.35rem;">
                                 <input type="text" id="modal-end-nome" class="cc-input-modal" placeholder="Ex: Endereço de Faturamento / Filial..." style="flex:1;" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.modalBuscarPorNomeLocal();}">
                                 <button type="button" onclick="window.modalBuscarPorNomeLocal()" style="background:#2563eb; color:#fff; border:none; padding:0 8px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.2s; height:28px;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" title="Pesquisar por Nome do Local"><i class="ph ph-magnifying-glass" style="font-size:0.9rem;"></i></button>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="prop-lbl-modal">Link da Localização <span id="modal-end-maps-link-req" style="color:#dc2626;">*</span></label>
+                            <div style="display:flex; gap:0.35rem;">
+                                <input type="url" id="modal-end-maps-link" class="cc-input-modal" placeholder="https://maps.app.goo.gl/..." autocomplete="off" spellcheck="false" oninput="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-end')" style="flex:1; text-transform:none !important;">
+                                <button type="button" onclick="window.abrirLinkLocalizacaoEnderecoInput('modal-end-maps-link')" style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:0 8px; border-radius:4px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.2s; height:28px;" onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'" title="Abrir Link da Localização no Mapa"><i class="ph ph-arrow-square-out" style="font-size:0.9rem;"></i></button>
                             </div>
                         </div>
                     </div>
@@ -25585,8 +25680,8 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
                             <input type="text" id="modal-end-rua" class="cc-input-modal" oninput="window.agendarAtualizacaoCoordsEnd && window.agendarAtualizacaoCoordsEnd('modal')" onchange="window.atualizarCoordsPorEnderecoENumero && window.atualizarCoordsPorEnderecoENumero('modal')">
                         </div>
                         <div>
-                            <label class="prop-lbl-modal">Número *</label>
-                            <input type="text" id="modal-end-num" class="cc-input-modal" oninput="window.agendarAtualizacaoCoordsEnd && window.agendarAtualizacaoCoordsEnd('modal')" onchange="window.atualizarCoordsPorEnderecoENumero && window.atualizarCoordsPorEnderecoENumero('modal')">
+                            <label class="prop-lbl-modal">Número <span id="modal-end-num-req" style="color:#dc2626;">*</span></label>
+                            <input type="text" id="modal-end-num" class="cc-input-modal" oninput="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-end'); window.agendarAtualizacaoCoordsEnd && window.agendarAtualizacaoCoordsEnd('modal')" onchange="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-end'); window.atualizarCoordsPorEnderecoENumero && window.atualizarCoordsPorEnderecoENumero('modal')">
                         </div>
                         <div>
                             <label class="prop-lbl-modal">Complemento</label>
@@ -25693,6 +25788,7 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
                 }
                 document.getElementById('modal-end-seq').value = itemEd.sequencia || 1;
                 document.getElementById('modal-end-nome').value = itemEd.nome_local || '';
+                if (document.getElementById('modal-end-maps-link')) document.getElementById('modal-end-maps-link').value = itemEd.link_localizacao || '';
                 if (document.getElementById('modal-end-cnpj')) document.getElementById('modal-end-cnpj').value = itemEd.cpf_cnpj || '';
                 if (document.getElementById('modal-end-ie')) document.getElementById('modal-end-ie').value = itemEd.inscricao_estadual || '';
                 document.getElementById('modal-end-cep').value = itemEd.cep || '';
@@ -25708,6 +25804,7 @@ window.abrirModalEnderecosEntrega = async function(preSelectedClient = null, end
                 document.getElementById('modal-end-fone').value = itemEd.telefone || '';
                 document.getElementById('modal-end-ramal').value = itemEd.ramal || '';
                 if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-end');
+                if (typeof window.atualizarObrigatoriedadeLinkLocalizacaoEndereco === 'function') window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-end');
             };
 
             if (ehModoRascunhoCli) {
@@ -25773,11 +25870,15 @@ window.modalRenderEnderecos = function() {
         const cliNome = e.cliente_razao || e.razao_social || e.cliente_razao_social || '';
         const showCliSub = !window._modalSelectedClienteId && cliNome;
         const infoZonaKm = window.obterDadosZonaEKmEndereco ? window.obterDadosZonaEKmEndereco(e) : { badgeHtml: '—', kmFmt: '—' };
+        const lnkModalRow = window.normalizarLinkLocalizacaoEndereco ? window.normalizarLinkLocalizacaoEndereco(e.link_localizacao || '') : '';
+        const badgeMapaModal = (lnkModalRow && window.linkLocalizacaoEnderecoValido(lnkModalRow))
+            ? ` <a href="${_escHtmlProp(lnkModalRow)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" title="Abrir Link da Localização no Mapa" style="display:inline-flex; align-items:center; gap:2px; margin-left:4px; padding:1px 5px; border-radius:999px; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; font-size:0.63rem; font-weight:700; text-decoration:none; text-transform:none;"><i class="ph ph-map-pin-line"></i> Mapa</a>`
+            : '';
         return `
         <tr onclick="window.modalCarregarEnderecoForm(${idx})" ondblclick="window.modalSelecionarEndereco(${idx})" style="border-bottom:1px solid #f1f5f9; transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''">
             <td style="padding:5px 8px; text-align:center; color:#475569; font-weight:bold;">${e.sequencia}</td>
             <td style="padding:5px 8px; color:#1e293b; font-weight:600; text-transform:uppercase;">
-                ${String(e.nome_local || '—').toUpperCase()}
+                ${String(e.nome_local || '—').toUpperCase()}${badgeMapaModal}
                 ${showCliSub ? `<div style="font-size:0.68rem; color:#64748b; font-weight:500;">${String(cliNome).toUpperCase()}</div>` : ''}
             </td>
             <td style="padding:5px 8px; color:#475569; text-transform:uppercase;">${String(e.endereco || '').toUpperCase()}${e.numero ? ', ' + String(e.numero).toUpperCase() : ''}${e.bairro ? ' - ' + String(e.bairro).toUpperCase() : ''}</td>
@@ -25834,6 +25935,7 @@ window.modalCarregarEnderecoForm = function(idx) {
     }
     document.getElementById('modal-end-seq').value = seqNum;
     document.getElementById('modal-end-nome').value = e.nome_local || '';
+    if (document.getElementById('modal-end-maps-link')) document.getElementById('modal-end-maps-link').value = e.link_localizacao || '';
     if (document.getElementById('modal-end-cnpj')) document.getElementById('modal-end-cnpj').value = e.cpf_cnpj || '';
     if (document.getElementById('modal-end-ie')) document.getElementById('modal-end-ie').value = e.inscricao_estadual || '';
     document.getElementById('modal-end-cep').value = e.cep || '';
@@ -25849,6 +25951,7 @@ window.modalCarregarEnderecoForm = function(idx) {
     document.getElementById('modal-end-fone').value = e.telefone || '';
     document.getElementById('modal-end-ramal').value = e.ramal || '';
     if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-end');
+    if (typeof window.atualizarObrigatoriedadeLinkLocalizacaoEndereco === 'function') window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-end');
 };
 
 window.modalNovoEndereco = function() {
@@ -25871,6 +25974,7 @@ window.modalNovoEndereco = function() {
 
     document.getElementById('modal-end-seq').value = nextSeq;
     document.getElementById('modal-end-nome').value = '';
+    if (document.getElementById('modal-end-maps-link')) document.getElementById('modal-end-maps-link').value = '';
     if (document.getElementById('modal-end-cnpj')) document.getElementById('modal-end-cnpj').value = '';
     if (document.getElementById('modal-end-ie')) document.getElementById('modal-end-ie').value = '';
     document.getElementById('modal-end-cep').value = '';
@@ -25885,6 +25989,7 @@ window.modalNovoEndereco = function() {
     document.getElementById('modal-end-fone').value = '';
     document.getElementById('modal-end-ramal').value = '';
     if (typeof window.atualizarBadgeZonaCepFormulario === 'function') window.atualizarBadgeZonaCepFormulario('modal-end');
+    if (typeof window.atualizarObrigatoriedadeLinkLocalizacaoEndereco === 'function') window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-end');
 };
 
 window.modalSalvarEndereco = async function(btnEl = null) {
@@ -25898,6 +26003,7 @@ window.modalSalvarEndereco = async function(btnEl = null) {
 
     const seqVal = parseInt(document.getElementById('modal-end-seq').value) || 1;
     const nomeVal = document.getElementById('modal-end-nome').value.trim();
+    const linkLocRaw = (document.getElementById('modal-end-maps-link')?.value || '').trim();
     const cepVal = document.getElementById('modal-end-cep').value.trim();
     const ruaVal = document.getElementById('modal-end-rua').value.trim();
     const numVal = document.getElementById('modal-end-num').value.trim();
@@ -25908,10 +26014,39 @@ window.modalSalvarEndereco = async function(btnEl = null) {
     if (!nomeVal) { alert('Por favor, preencha o Nome do Local.'); return; }
     if (!cepVal) { alert('Por favor, preencha o CEP.'); return; }
     if (!ruaVal) { alert('Por favor, preencha o Endereço.'); return; }
-    if (!numVal) { alert('Por favor, preencha o Número.'); return; }
+    const semNumModal = window.enderecoSemNumeroValido(numVal);
+    if (semNumModal) {
+        if (!linkLocRaw) {
+            window.mostrarAvisoSemFecharModal(
+                'Link da Localização Obrigatório',
+                'Quando o endereço não possuir número (em branco ou S/N), é obrigatório preencher o campo Link da Localização para cadastrar o endereço no sistema.',
+                'warning'
+            );
+            document.getElementById('modal-end-maps-link')?.focus();
+            return;
+        }
+        if (!window.linkLocalizacaoEnderecoValido(linkLocRaw)) {
+            window.mostrarAvisoSemFecharModal(
+                'Link da Localização Inválido',
+                'Informe um link válido no campo Link da Localização (ex: https://maps.app.goo.gl/...).',
+                'warning'
+            );
+            document.getElementById('modal-end-maps-link')?.focus();
+            return;
+        }
+    } else if (linkLocRaw && !window.linkLocalizacaoEnderecoValido(linkLocRaw)) {
+        window.mostrarAvisoSemFecharModal(
+            'Link da Localização Inválido',
+            'Informe um link válido no campo Link da Localização (ex: https://maps.app.goo.gl/...).',
+            'warning'
+        );
+        document.getElementById('modal-end-maps-link')?.focus();
+        return;
+    }
     if (!bairroVal) { alert('Por favor, preencha o Bairro.'); return; }
     if (!ufVal) { alert('Por favor, preencha a UF.'); return; }
     if (!cidadeVal) { alert('Por favor, preencha o Município.'); return; }
+    const linkLocFinal = window.normalizarLinkLocalizacaoEndereco(linkLocRaw);
 
     const limparPrefixo = (s) => typeof window.limparPrefixoGrupoCliente === 'function'
         ? window.limparPrefixoGrupoCliente(s || '')
@@ -25936,6 +26071,7 @@ window.modalSalvarEndereco = async function(btnEl = null) {
         uf: ufVal,
         municipio: cidadeVal,
         coordenadas: document.getElementById('modal-end-coords').value.trim(),
+        link_localizacao: linkLocFinal,
         contato: document.getElementById('modal-end-contato').value.trim(),
         telefone: document.getElementById('modal-end-fone').value.trim(),
         ramal: document.getElementById('modal-end-ramal').value.trim(),
@@ -26035,7 +26171,7 @@ window.modalSalvarEndereco = async function(btnEl = null) {
             if (typeof window._onOsComercialEnderecoSalvo === 'function') {
                 const cbOsEnd = window._onOsComercialEnderecoSalvo;
                 window._onOsComercialEnderecoSalvo = null;
-                cbOsEnd(fullAddress);
+                cbOsEnd(fullAddress, payload.link_localizacao || '');
             }
 
             window._ultimoClienteEnderecosCarregado = '';
@@ -26342,14 +26478,17 @@ function _renderEnderecosInt() {
             .cc-grid-end-row4 {
                 grid-template-columns: 4fr 4fr 2fr;
             }
+            .cc-grid-end-row-top {
+                grid-template-columns: 100px 1.15fr 1.15fr;
+            }
             @media (max-width: 992px) {
-                .cc-grid-end-row1, .cc-grid-end-row2, .cc-grid-end-row3, .cc-grid-end-row4 {
+                .cc-grid-end-row-top, .cc-grid-end-row1, .cc-grid-end-row2, .cc-grid-end-row3, .cc-grid-end-row4 {
                     grid-template-columns: 1fr 1fr !important;
                     align-items: stretch !important;
                 }
             }
             @media (max-width: 576px) {
-                .cc-grid-end-row1, .cc-grid-end-row2, .cc-grid-end-row3, .cc-grid-end-row4 {
+                .cc-grid-end-row-top, .cc-grid-end-row1, .cc-grid-end-row2, .cc-grid-end-row3, .cc-grid-end-row4 {
                     grid-template-columns: 1fr !important;
                 }
             }
@@ -26412,7 +26551,7 @@ function _renderEnderecosInt() {
                     <button type="button" onclick="window.pageNovoEndereco()" style="background:#3b82f6; color:white; border:none; padding:0 1rem; border-radius:6px; height:38px; cursor:pointer; font-weight:600; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px; transition:background 0.15s;" onmouseover="this.style.background='#2563eb'" onmouseout="this.style.background='#3b82f6'">
                         <i class="ph ph-file-text" style="font-size:1.1rem;"></i> Novo
                     </button>
-                    <button type="button" onclick="window.pageSalvarEndereco()" style="background:#16a34a; color:white; border:none; padding:0 1rem; border-radius:6px; height:38px; cursor:pointer; font-weight:600; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
+                    <button type="button" onclick="window.pageSalvarEndereco(this)" style="background:#16a34a; color:white; border:none; padding:0 1rem; border-radius:6px; height:38px; cursor:pointer; font-weight:600; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'">
                         <i class="ph ph-check" style="font-size:1.15rem;"></i> Salvar
                     </button>
                 </div>
@@ -26451,7 +26590,7 @@ function _renderEnderecosInt() {
                 <div class="cc-section-title-end">
                     <i class="ph ph-map-pin"></i> Detalhes do Endereço de Entrega
                 </div>
-                <div class="cc-grid-end" style="grid-template-columns: 100px 1fr; margin-bottom: 0.75rem;">
+                <div class="cc-grid-end cc-grid-end-row-top" style="margin-bottom: 0.75rem;">
                     <div>
                         <label class="prop-lbl-end">Seq.</label>
                         <input type="text" id="page-end-seq" readonly value="1" class="cc-input-end" style="text-align:center; font-weight:bold;">
@@ -26461,6 +26600,13 @@ function _renderEnderecosInt() {
                         <div style="display:flex; gap:0.35rem;">
                             <input type="text" id="page-end-nome" class="cc-input-end" placeholder="Ex: Endereço de Faturamento / Filial..." style="flex:1;" onkeydown="if(event.key==='Enter'){event.preventDefault(); window.pageBuscarPorNomeLocal();}">
                             <button type="button" onclick="window.pageBuscarPorNomeLocal()" style="background:#2563eb; color:#fff; border:none; padding:0 12px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.2s; height:38px;" onmouseover="this.style.background='#1d4ed8'" onmouseout="this.style.background='#2563eb'" title="Pesquisar por Nome do Local"><i class="ph ph-magnifying-glass" style="font-size:1rem;"></i></button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="prop-lbl-end">Link da Localização <span id="page-end-maps-link-req" style="color:#dc2626;">*</span></label>
+                        <div style="display:flex; gap:0.35rem;">
+                            <input type="url" id="page-end-maps-link" class="cc-input-end" placeholder="https://maps.app.goo.gl/..." autocomplete="off" spellcheck="false" oninput="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('page-end')" style="flex:1; text-transform:none !important;">
+                            <button type="button" onclick="window.abrirLinkLocalizacaoEnderecoInput('page-end-maps-link')" style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:0 12px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:all 0.2s; height:38px;" onmouseover="this.style.background='#dbeafe'" onmouseout="this.style.background='#eff6ff'" title="Abrir Link da Localização no Mapa"><i class="ph ph-arrow-square-out" style="font-size:1rem;"></i></button>
                         </div>
                     </div>
                 </div>
@@ -26478,8 +26624,8 @@ function _renderEnderecosInt() {
                         <input type="text" id="page-end-rua" class="cc-input-end" oninput="window.agendarAtualizacaoCoordsEnd && window.agendarAtualizacaoCoordsEnd('page')" onchange="window.atualizarCoordsPorEnderecoENumero && window.atualizarCoordsPorEnderecoENumero('page')">
                     </div>
                     <div>
-                        <label class="prop-lbl-end">Número *</label>
-                        <input type="text" id="page-end-num" class="cc-input-end" oninput="window.agendarAtualizacaoCoordsEnd && window.agendarAtualizacaoCoordsEnd('page')" onchange="window.atualizarCoordsPorEnderecoENumero && window.atualizarCoordsPorEnderecoENumero('page')">
+                        <label class="prop-lbl-end">Número <span id="page-end-num-req" style="color:#dc2626;">*</span></label>
+                        <input type="text" id="page-end-num" class="cc-input-end" oninput="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('page-end'); window.agendarAtualizacaoCoordsEnd && window.agendarAtualizacaoCoordsEnd('page')" onchange="window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('page-end'); window.atualizarCoordsPorEnderecoENumero && window.atualizarCoordsPorEnderecoENumero('page')">
                     </div>
                     <div>
                         <label class="prop-lbl-end">Complemento</label>
@@ -26612,11 +26758,15 @@ window.pageRenderEnderecos = function() {
         const cliNome = e.cliente_razao || e.razao_social || e.cliente_razao_social || '';
         const showCliSub = !window._pageSelectedClienteId && cliNome;
         const infoZonaKm = window.obterDadosZonaEKmEndereco ? window.obterDadosZonaEKmEndereco(e) : { badgeHtml: '—', kmFmt: '—' };
+        const lnkPageRow = window.normalizarLinkLocalizacaoEndereco ? window.normalizarLinkLocalizacaoEndereco(e.link_localizacao || '') : '';
+        const badgeMapaPage = (lnkPageRow && window.linkLocalizacaoEnderecoValido(lnkPageRow))
+            ? ` <a href="${_escHtmlProp(lnkPageRow)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" title="Abrir Link da Localização no Mapa" style="display:inline-flex; align-items:center; gap:3px; margin-left:5px; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; font-size:0.68rem; font-weight:700; text-decoration:none; text-transform:none;"><i class="ph ph-map-pin-line"></i> Mapa</a>`
+            : '';
         return `
         <tr onclick="window.pageCarregarEnderecoForm(${idx})" style="border-bottom:1px solid #f1f5f9; transition:background 0.15s; cursor:pointer;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background=''">
             <td style="padding:10px 12px; text-align:center; color:#475569; font-weight:bold;">${e.sequencia}</td>
             <td style="padding:10px 12px; color:#1e293b; font-weight:600;">
-                ${e.nome_local || '—'}
+                ${e.nome_local || '—'}${badgeMapaPage}
                 ${showCliSub ? `<div style="font-size:0.72rem; color:#64748b; font-weight:500; margin-top:2px;">${_escHtmlProp(window.formatarNomeClienteComIcone(cliNome))}</div>` : ''}
             </td>
             <td style="padding:10px 12px; color:#475569;">${e.endereco || ''}${e.numero ? ', ' + e.numero : ''}${e.bairro ? ' - ' + e.bairro : ''}</td>
@@ -26658,6 +26808,7 @@ window.pageCarregarEnderecoForm = function(idx) {
     const seqNum = e.sequencia || (idx + 1);
     document.getElementById('page-end-seq').value = seqNum;
     document.getElementById('page-end-nome').value = e.nome_local || '';
+    if (document.getElementById('page-end-maps-link')) document.getElementById('page-end-maps-link').value = e.link_localizacao || '';
     if (document.getElementById('page-end-cnpj')) document.getElementById('page-end-cnpj').value = e.cpf_cnpj || '';
     if (document.getElementById('page-end-ie')) document.getElementById('page-end-ie').value = e.inscricao_estadual || '';
     document.getElementById('page-end-cep').value = e.cep || '';
@@ -26672,6 +26823,7 @@ window.pageCarregarEnderecoForm = function(idx) {
     document.getElementById('page-end-contato').value = e.contato || '';
     document.getElementById('page-end-fone').value = e.telefone || '';
     document.getElementById('page-end-ramal').value = e.ramal || '';
+    if (typeof window.atualizarObrigatoriedadeLinkLocalizacaoEndereco === 'function') window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('page-end');
 };
 
 window.pageNovoEndereco = function() {
@@ -26686,6 +26838,7 @@ window.pageNovoEndereco = function() {
 
     document.getElementById('page-end-seq').value = nextSeq;
     document.getElementById('page-end-nome').value = '';
+    if (document.getElementById('page-end-maps-link')) document.getElementById('page-end-maps-link').value = '';
     if (document.getElementById('page-end-cnpj')) document.getElementById('page-end-cnpj').value = '';
     if (document.getElementById('page-end-ie')) document.getElementById('page-end-ie').value = '';
     document.getElementById('page-end-cep').value = '';
@@ -26699,9 +26852,10 @@ window.pageNovoEndereco = function() {
     document.getElementById('page-end-contato').value = '';
     document.getElementById('page-end-fone').value = '';
     document.getElementById('page-end-ramal').value = '';
+    if (typeof window.atualizarObrigatoriedadeLinkLocalizacaoEndereco === 'function') window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('page-end');
 };
 
-window.pageSalvarEndereco = async function() {
+window.pageSalvarEndereco = async function(btnEl = null) {
     if (!window._pageSelectedClienteId) {
         Swal.fire('Aviso', 'O cliente deve estar cadastrado no sistema para cadastrar um novo endereço vinculado a ele. Pesquise o cliente na lupa ao lado de Razão Social ou clique no botão + para cadastrá-lo.', 'warning');
         return;
@@ -26710,6 +26864,7 @@ window.pageSalvarEndereco = async function() {
 
     const seqVal = parseInt(document.getElementById('page-end-seq').value) || 1;
     const nomeVal = document.getElementById('page-end-nome').value.trim();
+    const linkLocRaw = (document.getElementById('page-end-maps-link')?.value || '').trim();
     const cepVal = document.getElementById('page-end-cep').value.trim();
     const ruaVal = document.getElementById('page-end-rua').value.trim();
     const numVal = document.getElementById('page-end-num').value.trim();
@@ -26729,8 +26884,33 @@ window.pageSalvarEndereco = async function() {
         alert('Por favor, preencha o Endereço.');
         return;
     }
-    if (!numVal) {
-        alert('Por favor, preencha o Número.');
+    const semNumPage = window.enderecoSemNumeroValido(numVal);
+    if (semNumPage) {
+        if (!linkLocRaw) {
+            window.mostrarAvisoSemFecharModal(
+                'Link da Localização Obrigatório',
+                'Quando o endereço não possuir número (em branco ou S/N), é obrigatório preencher o campo Link da Localização para cadastrar o endereço no sistema.',
+                'warning'
+            );
+            document.getElementById('page-end-maps-link')?.focus();
+            return;
+        }
+        if (!window.linkLocalizacaoEnderecoValido(linkLocRaw)) {
+            window.mostrarAvisoSemFecharModal(
+                'Link da Localização Inválido',
+                'Informe um link válido no campo Link da Localização (ex: https://maps.app.goo.gl/...).',
+                'warning'
+            );
+            document.getElementById('page-end-maps-link')?.focus();
+            return;
+        }
+    } else if (linkLocRaw && !window.linkLocalizacaoEnderecoValido(linkLocRaw)) {
+        window.mostrarAvisoSemFecharModal(
+            'Link da Localização Inválido',
+            'Informe um link válido no campo Link da Localização (ex: https://maps.app.goo.gl/...).',
+            'warning'
+        );
+        document.getElementById('page-end-maps-link')?.focus();
         return;
     }
     if (!bairroVal) {
@@ -26745,6 +26925,7 @@ window.pageSalvarEndereco = async function() {
         alert('Por favor, preencha o Município.');
         return;
     }
+    const linkLocFinal = window.normalizarLinkLocalizacaoEndereco(linkLocRaw);
 
     const rawEndDocPage = (document.getElementById('page-end-cnpj')?.value || '').trim();
     if (rawEndDocPage && typeof window.validarCpfCnpjQuantidadeDigitos === 'function') {
@@ -26765,6 +26946,7 @@ window.pageSalvarEndereco = async function() {
         uf: ufVal,
         municipio: cidadeVal,
         coordenadas: document.getElementById('page-end-coords').value.trim(),
+        link_localizacao: linkLocFinal,
         contato: document.getElementById('page-end-contato').value.trim(),
         telefone: document.getElementById('page-end-fone').value.trim(),
         ramal: document.getElementById('page-end-ramal').value.trim(),
@@ -26773,6 +26955,9 @@ window.pageSalvarEndereco = async function() {
         data_cadastro: (document.getElementById('page-cli-data')?.value || '').trim()
     };
 
+    if (btnEl && typeof window.ativarLoadingBotao === 'function') {
+        window.ativarLoadingBotao(btnEl, 'Salvando...');
+    }
     try {
         const res = await apiPost(`/clientes/${cid}/enderecos`, payload);
         if (res && res.success) {
@@ -26786,6 +26971,10 @@ window.pageSalvarEndereco = async function() {
     } catch(err) {
         console.error(err);
         alert('Erro ao salvar endereço: ' + err.message);
+    } finally {
+        if (btnEl && typeof window.restaurarLoadingBotao === 'function') {
+            window.restaurarLoadingBotao(btnEl);
+        }
     }
 };
 
@@ -38364,6 +38553,7 @@ window._abrirPopupPesquisaNomeLocal = async function(escopo) {
             if (document.getElementById('modal-end-seq')) document.getElementById('modal-end-seq').value = end.sequencia || '';
             if (document.getElementById('modal-end-inativo')) document.getElementById('modal-end-inativo').checked = end.inativo === 1;
             if (document.getElementById('modal-end-nome')) document.getElementById('modal-end-nome').value = end.nome_local || '';
+            if (document.getElementById('modal-end-maps-link')) document.getElementById('modal-end-maps-link').value = end.link_localizacao || '';
             if (document.getElementById('modal-end-cnpj')) document.getElementById('modal-end-cnpj').value = end.cpf_cnpj_local || '';
             if (document.getElementById('modal-end-cep')) document.getElementById('modal-end-cep').value = end.cep || '';
             if (document.getElementById('modal-end-rua')) document.getElementById('modal-end-rua').value = parsedEnd.rua || '';
@@ -38373,11 +38563,13 @@ window._abrirPopupPesquisaNomeLocal = async function(escopo) {
             if (document.getElementById('modal-end-uf')) document.getElementById('modal-end-uf').value = end.uf || '';
             if (document.getElementById('modal-end-cidade')) document.getElementById('modal-end-cidade').value = end.municipio || '';
             if (document.getElementById('modal-end-coords')) document.getElementById('modal-end-coords').value = end.coordenadas || '';
+            if (typeof window.atualizarObrigatoriedadeLinkLocalizacaoEndereco === 'function') window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('modal-end');
         } else {
             window._pageEnderecoEditandoId = end.id;
             if (document.getElementById('page-end-seq')) document.getElementById('page-end-seq').value = end.sequencia || '';
             if (document.getElementById('page-end-inativo')) document.getElementById('page-end-inativo').checked = end.inativo === 1;
             if (document.getElementById('page-end-nome')) document.getElementById('page-end-nome').value = end.nome_local || '';
+            if (document.getElementById('page-end-maps-link')) document.getElementById('page-end-maps-link').value = end.link_localizacao || '';
             if (document.getElementById('page-end-cnpj')) document.getElementById('page-end-cnpj').value = end.cpf_cnpj_local || '';
             if (document.getElementById('page-end-cep')) document.getElementById('page-end-cep').value = end.cep || '';
             if (document.getElementById('page-end-rua')) document.getElementById('page-end-rua').value = parsedEnd.rua || '';
@@ -38387,6 +38579,7 @@ window._abrirPopupPesquisaNomeLocal = async function(escopo) {
             if (document.getElementById('page-end-uf')) document.getElementById('page-end-uf').value = end.uf || '';
             if (document.getElementById('page-end-cidade')) document.getElementById('page-end-cidade').value = end.municipio || '';
             if (document.getElementById('page-end-coords')) document.getElementById('page-end-coords').value = end.coordenadas || '';
+            if (typeof window.atualizarObrigatoriedadeLinkLocalizacaoEndereco === 'function') window.atualizarObrigatoriedadeLinkLocalizacaoEndereco('page-end');
         }
         if (typeof mostrarToastSucesso === 'function') {
             mostrarToastSucesso(`Endereço "${end.nome_local || ''}" carregado!`);
@@ -38987,6 +39180,7 @@ window.CONTRATO_MNEMONICOS_CATALOGO = [
     { tag: '{{NOME_EVENTO}}', label: 'Nome do Evento', categoria: 'Período e Local', exemplo: 'Festival América 2026' },
     { tag: '{{ENDERECO_INSTALACAO}}', label: 'Endereço(s) de Entrega / Instalação (separados por |)', categoria: 'Período e Local', exemplo: 'Rua da Obra, 250 - Centro - Guarulhos/SP | Av. Brasil, 100 - Centro - Guarulhos/SP' },
     { tag: '{{ENDERECOS_INSTALACAO}}', label: 'Endereços de Instalação (separados por |)', categoria: 'Período e Local', exemplo: 'Rua da Obra, 250 - Centro - Guarulhos/SP | Av. Brasil, 100 - Centro - Guarulhos/SP' },
+    { tag: '{{LINK_LOCALIZACAO_ENDERECO}}', label: 'Link da Localização do Endereço de Instalação', categoria: 'Período e Local', exemplo: 'https://maps.app.goo.gl/exemplo' },
     { tag: '{{REGIAO_INSTALACAO}}', label: 'Região de Instalação (Zona)', categoria: 'Período e Local', exemplo: 'Zona Central' },
     { tag: '{{DISTANCIA_KM}}', label: 'Distância (KM)', categoria: 'Período e Local', exemplo: '12,5 km' },
 
@@ -43780,6 +43974,38 @@ window.montarContextoMnemonicosContrato = function(pRaw, clientObj, contatoObj, 
             const rawEnd = String(p.endereco_instalacao || `${cli.endereco || 'Local da Obra'}, ${cli.numero || 'S/N'} - ${cli.bairro || 'Centro'} - ${cli.municipio || 'Guarulhos'}/${cli.uf || 'SP'}`).trim();
             const arrEnd = rawEnd.split(/\s*\|\s*/).map(s => String(s || '').trim()).filter(Boolean);
             return arrEnd.length > 0 ? arrEnd.join(' | ') : rawEnd;
+        })(),
+        '{{LINK_LOCALIZACAO_ENDERECO}}': (() => {
+            if (p._isPreviewModelo) return 'https://maps.app.goo.gl/exemplo';
+            const normL = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            const rawEnd = String(p.endereco_instalacao || '').trim();
+            const arrEnd = rawEnd.split(/\s*\|\s*/).map(s => String(s || '').trim()).filter(Boolean);
+            const poolEnds = [
+                ...(Array.isArray(cli.enderecos_tabela) ? cli.enderecos_tabela : []),
+                ...(Array.isArray(window._todosEnderecosCache) ? window._todosEnderecosCache : [])
+            ];
+            const fmtCand = (e) => {
+                const parsed = typeof window._separarRuaENumeroEnderecos === 'function'
+                    ? window._separarRuaENumeroEnderecos(e.endereco, e.numero)
+                    : { rua: e.endereco || '', numero: e.numero || '' };
+                const endComNum = parsed.numero ? `${parsed.rua}, ${parsed.numero}` : parsed.rua;
+                return `${e.nome_local ? e.nome_local + ' - ' : ''}${endComNum}${e.complemento ? ' (' + e.complemento + ')' : ''}${e.bairro ? ' - ' + e.bairro : ''}${e.municipio ? ' - ' + e.municipio : ''}${e.uf ? '/' + e.uf : ''}`;
+            };
+            const linksEncontrados = [];
+            arrEnd.forEach(endTxt => {
+                const alvoN = normL(endTxt);
+                const found = poolEnds.find(e => {
+                    if (!e || !e.link_localizacao) return false;
+                    if (cli && cli.id && e.cliente_id && Number(e.cliente_id) !== Number(cli.id)) return false;
+                    const cFull = normL(fmtCand(e));
+                    const cRua = normL(e.endereco);
+                    return cFull === alvoN || (cRua && alvoN.includes(cRua));
+                });
+                if (found && found.link_localizacao && !linksEncontrados.includes(found.link_localizacao)) {
+                    linksEncontrados.push(String(found.link_localizacao).trim());
+                }
+            });
+            return linksEncontrados.length > 0 ? linksEncontrados.join(' | ') : '—';
         })(),
         '{{REGIAO_INSTALACAO}}': String(p.regiao || 'Zona Central').trim(),
         '{{DISTANCIA_KM}}': p.distancia_km ? `${Number(p.distancia_km).toFixed(1)} km` : '0,0 km',

@@ -5505,6 +5505,21 @@
                 });
                 this._enderecosCacheAtualOs = ends;
                 this._enderecosCacheKeyOs = key;
+                if (state.dadosOs) {
+                    const mapaLinks = obterMapaLinksMapsEnderecosOs(state.dadosOs);
+                    let preencheuAlgumLink = false;
+                    ends.forEach(e => {
+                        const kEnd = normStr(e && e.texto_completo);
+                        const lnkEnd = String((e && e.link_localizacao) || '').trim();
+                        if (kEnd && lnkEnd && !mapaLinks[kEnd]) {
+                            mapaLinks[kEnd] = lnkEnd;
+                            preencheuAlgumLink = true;
+                        }
+                    });
+                    if (preencheuAlgumLink && typeof this.sincronizarChipsEnderecosOs === 'function') {
+                        this.sincronizarChipsEnderecosOs();
+                    }
+                }
                 return ends;
             })().finally(() => {
                 this._enderecosLoadPromiseOs = null;
@@ -5658,11 +5673,17 @@
                 cliObj = idSalvo ? { id: idSalvo, nome_razao_social: cliNome } : { nome_razao_social: cliNome };
             }
 
-            window._onOsComercialEnderecoSalvo = (fullAddress) => {
+            window._onOsComercialEnderecoSalvo = (fullAddress, linkLocalizacaoSalvo = '') => {
                 this._enderecosCacheAtualOs = null;
                 this._enderecosCacheKeyOs = '';
                 this._enderecosLoadPromiseOs = null;
                 const txtNovo = String(fullAddress || '').trim();
+                const lnkNovo = String(linkLocalizacaoSalvo || '').trim();
+                if (txtNovo && lnkNovo) {
+                    if (!state.dadosOs) state.dadosOs = {};
+                    const mapa = obterMapaLinksMapsEnderecosOs(state.dadosOs);
+                    mapa[normStr(txtNovo)] = lnkNovo;
+                }
                 const inp = document.getElementById('cos-endereco-instalacao');
                 const valAtual = inp ? inp.value : ((state.osAtual && state.osAtual.id) ? state.osAtual.endereco_instalacao : (state.dadosOs && state.dadosOs.endereco_instalacao_draft));
                 const lista = this.obterListaEnderecosOs(valAtual || '');
