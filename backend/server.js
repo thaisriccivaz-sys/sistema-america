@@ -58529,7 +58529,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
 
     if (opportunityIdEscolhido) {
       const { normalizarNomeArquivo, sanitizarNomeParaStorage } = require('./utils/filenames');
-      const rawFileName = (req.body && req.body.pdf_filename) ? String(req.body.pdf_filename) : `Proposta_${codUrlPub}.pdf`;
+      const rawFileName = `Proposta_${codUrlPub}.pdf`;
       nomePdfExibicao = normalizarNomeArquivo(rawFileName, `Proposta_${codUrlPub}.pdf`);
       if (!/\.pdf$/i.test(nomePdfExibicao)) {
         nomePdfExibicao += '.pdf';

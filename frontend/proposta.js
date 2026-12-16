@@ -17789,8 +17789,12 @@ window.gerarPdfPropostaBase64ParaAbil = async function(propId) {
         return null;
     }
     const { dados, htmlCorpo } = await window.gerarHtmlImpressaoLinkProposta(propId);
-    const cod = String((dados && (dados.numero_exibicao || dados.codigo)) || propId).trim();
-    const filename = `Proposta_${cod.replace(/[^\w.\-]+/g, '_')}.pdf`;
+    const pMem = (Array.isArray(_propostasData) ? _propostasData : []).find(pr => Number(pr.id) === Number(propId)) || null;
+    const ehPl = pMem && String(pMem.origem_tela || '').trim().toLowerCase() === 'propostas';
+    const codReal = (ehPl && pMem.numero_propostas_tela)
+        ? String(pMem.numero_propostas_tela).trim()
+        : String((pMem && pMem.codigo) || (dados && (dados.numero_exibicao || dados.codigo)) || propId).trim();
+    const filename = `Proposta_${codReal.replace(/[^\w.\-]+/g, '_')}.pdf`;
     const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
 
     const host = document.createElement('div');
