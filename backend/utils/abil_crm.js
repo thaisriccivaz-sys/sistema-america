@@ -1088,50 +1088,10 @@ function montarMensagensEnvioPropostaAbil(prop, linkProposta) {
         return { mensagemTexto, mensagemLink };
     }
 
-    // 2. Equipamentos e Venda (e demais tipos que dispensam aprovação logística: Aditivo / Avaria)
-    if (
-        tipoNorm.startsWith('EQUIPAMENTO') ||
-        tipoNorm.startsWith('VENDA') ||
-        tipoNorm.startsWith('ADITIVO') ||
-        tipoNorm.startsWith('AVARIA')
-    ) {
-        const mensagemTexto = [
-            'Agradecemos pelo seu interesse em nossos produtos e serviços.',
-            'Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
-            '',
-            'Qualquer dúvida estou a disposição! 😊'
-        ].join('\n');
-        return { mensagemTexto, mensagemLink };
-    }
-
-    const temManut = propostaPossuiManutencaoVinculadaAbil(prop);
-
-    // 3. Evento (inclui retirada; inclui manutenções apenas se tiver manutenção vinculada)
-    if (tipoNorm.startsWith('EVENTO')) {
-        const linhaLogEvento = temManut
-            ? 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega, retirada e de manutenções.'
-            : 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega e retirada.';
-        const mensagemTexto = [
-            'Agradecemos pelo seu interesse em nossos produtos e serviços.',
-            'Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
-            '',
-            linhaLogEvento,
-            '',
-            'Qualquer dúvida estou a disposição! 😊'
-        ].join('\n');
-        return { mensagemTexto, mensagemLink };
-    }
-
-    // 4. Obra (sem retirada; inclui manutenções apenas se tiver manutenção vinculada)
-    const linhaLogObra = temManut
-        ? 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega e de manutenções.'
-        : 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega.';
-
+    // 2. Obra, Evento, Equipamentos, Venda e demais tipos de proposta
     const mensagemTexto = [
         'Agradecemos pelo seu interesse em nossos produtos e serviços.',
         'Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
-        '',
-        linhaLogObra,
         '',
         'Qualquer dúvida estou a disposição! 😊'
     ].join('\n');
