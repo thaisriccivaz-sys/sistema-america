@@ -58523,6 +58523,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
     let pdfBufferEnvio = null;
     let nomePdfExibicao = `Proposta_${codUrlPub}.pdf`;
     let urlPdfPublico = '';
+    let urlPdfR2Publico = '';
 
     if (opportunityIdEscolhido) {
       const { normalizarNomeArquivo, sanitizarNomeParaStorage } = require('./utils/filenames');
@@ -58544,18 +58545,12 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
         } catch (_) {}
       }
 
-      // Fallback no servidor caso o navegador não tenha enviado o PDF renderizado
-      if (!pdfBufferEnvio) {
+      // Fallback 100% nativo em pdf-lib (puro Node.js, sem Chromium/OOM no Render) caso o navegador não tenha enviado pdf_base64
+      if (!pdfBufferEnvio && typeof abilCrm.gerarPdfFallbackPropostaPdfLib === 'function') {
         try {
-          const pRenderFb = Object.assign({}, prop, { codigo: codUrlPub });
-          const htmlFb = gerarHtmlProposta(pRenderFb);
-          const htmlPdfMod = require('html-pdf-node');
-          pdfBufferEnvio = await htmlPdfMod.generatePdf(
-            { content: htmlFb },
-            { format: 'A4', margin: { top: '8mm', bottom: '8mm', left: '8mm', right: '8mm' }, printBackground: true }
-          );
-        } catch (errFbPdf) {
-          console.warn('[ABIL-CRM] Fallback html-pdf-node indisponível:', errFbPdf.message);
+          pdfBufferEnvio = await abilCrm.gerarPdfFallbackPropostaPdfLib(prop, urlLink);
+        } catch (errPdfLib) {
+          console.warn('[ABIL-CRM] Aviso no fallback pdf-lib:', errPdfLib.message);
         }
       }
 
@@ -58567,8 +58562,8 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
             const [ymdPart] = agoraBr.split(' ');
             const [yyyy, mm, dd] = ymdPart.split('-');
             const hashPdf = require('crypto').randomBytes(4).toString('hex');
-            const r2KeyPdf = `Comercial/PropostasEnviadas/${yyyy}/${mm}/${dd}_${hashPdf}_${nomeStorageAscii}`;
-            await r2Abil.uploadToR2(r2KeyPdf, pdfBufferEnvio, 'application/pdf');
+            const r2KeyPdf = `Comercial/PropostasEnviadas/${yyyy}/${mm}/${dd}_${hashPdf}/${nomeStorageAscii}`;
+            const retR2Url = await r2Abil.uploadToR2(r2KeyPdf, pdfBufferEnvio, 'application/pdf');
             await new Promise((resolve) => {
               db.run(
                 'UPDATE propostas SET pdf_enviado_r2_key = ?, pdf_enviado_nome = ? WHERE id = ?',
@@ -58576,6 +58571,11 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
                 () => resolve()
               );
             });
+            if (typeof retR2Url === 'string' && /^https?:\/\//i.test(retR2Url)) {
+              urlPdfR2Publico = retR2Url;
+            } else if (process.env.R2_PUBLIC_URL) {
+              urlPdfR2Publico = `${String(process.env.R2_PUBLIC_URL).replace(/\/+$/, '')}/${r2KeyPdf}`;
+            }
             urlPdfPublico = `${baseLinkPub}/api/public/proposta/${encodeURIComponent(codUrlPub)}/${tokenPub}/arquivo/${encodeURIComponent(nomeStorageAscii)}`;
           }
         } catch (errR2Pdf) {
@@ -58591,6 +58591,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
       autor_nome: autorNome,
       pdf_buffer: pdfBufferEnvio,
       pdf_filename: nomePdfExibicao,
+      pdf_r2_public_url: urlPdfR2Publico,
       pdf_public_url: urlPdfPublico
     });
 
@@ -58600,6 +58601,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
         precisa_escolher_oportunidade: true,
         oportunidades: resAbil.oportunidades,
         oportunidade_vinculada_id: resAbil.oportunidade_vinculada_id || '',
+        oportunidade_vinculada_nome: resAbil.oportunidade_vinculada_nome || '',
         contato: resAbil.contato
       });
     }

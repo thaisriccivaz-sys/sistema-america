@@ -1545,14 +1545,13 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
     });
 
     app.get('/api/public/proposta/:codigo/:token/arquivo/:nomePdf', limiteGeral, async (req, res) => {
-        cabecalhosPublicos(res);
         const naoEncontrada = () => res.status(404).send('Arquivo não encontrado ou link expirado.');
         try {
             const { codigo, token } = req.params;
             if (!CODIGO_RE.test(codigo) || !TOKEN_RE.test(token)) return naoEncontrada();
-            let p = await dbGet('SELECT id, codigo, token_publico, token_publico_revogado, validade, tipo, data_cadastro, fase_negociacao, pdf_enviado_r2_key, pdf_enviado_nome FROM propostas WHERE token_publico = ?', [token]);
+            let p = await dbGet('SELECT id, codigo, token_publico, token_publico_revogado, validade_proposta, tipo, data_cadastro, fase_negociacao, pdf_enviado_r2_key, pdf_enviado_nome FROM propostas WHERE token_publico = ?', [token]);
             if (!p) {
-                p = await dbGet('SELECT id, codigo, token_publico, token_publico_revogado, validade, tipo, data_cadastro, fase_negociacao, pdf_enviado_r2_key, pdf_enviado_nome FROM propostas WHERE codigo = ?', [codigo]);
+                p = await dbGet('SELECT id, codigo, token_publico, token_publico_revogado, validade_proposta, tipo, data_cadastro, fase_negociacao, pdf_enviado_r2_key, pdf_enviado_nome FROM propostas WHERE codigo = ?', [codigo]);
             }
             if (!p || !tokenConfere(token, p.token_publico)) return naoEncontrada();
             if (!p.pdf_enviado_r2_key) return naoEncontrada();
@@ -1562,6 +1561,12 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
             const nomeExib = p.pdf_enviado_nome || `Proposta_${p.codigo || p.id}.pdf`;
             const dl = await r2Mod.downloadStreamFromR2(p.pdf_enviado_r2_key);
             res.setHeader('Content-Type', 'application/pdf');
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+            if (dl && dl.contentLength) {
+                res.setHeader('Content-Length', String(dl.contentLength));
+            }
             res.setHeader('Content-Disposition', montarContentDisposition('inline', nomeExib, 'Proposta.pdf'));
             dl.stream.on('error', () => { if (!res.headersSent) res.status(404).end(); });
             dl.stream.pipe(res);

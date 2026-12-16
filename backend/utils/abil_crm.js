@@ -1041,62 +1041,207 @@ async function detectarCanalAtivoConversaContatoAbil(cfg, contactId) {
     return null;
 }
 
-function extrairUrlDeUploadAbil(json) {
-    if (!json || typeof json !== 'object') return '';
-    const candidatos = [];
-    const coletar = (val) => {
-        if (!val) return;
-        if (typeof val === 'string') {
-            const s = val.trim();
-            if (/^https?:\/\//i.test(s) || s.startsWith('/files/')) {
-                candidatos.push(s.startsWith('/files/') ? `${ABIL_API_BASE}${s}` : s);
-            }
-            return;
+function sanitizarWinAnsiPdfLib(texto) {
+    const s = limparPrefixoEmojiCliente(String(texto || ''))
+        .replace(/[—–]/g, '-')
+        .replace(/[•·]/g, '-')
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'");
+    let out = '';
+    for (let i = 0; i < s.length; i++) {
+        const code = s.charCodeAt(i);
+        if (code === 10 || (code >= 32 && code <= 126) || (code >= 160 && code <= 255)) {
+            out += s[i];
         }
-        if (Array.isArray(val)) {
-            val.forEach(coletar);
-            return;
-        }
-        if (typeof val === 'object') {
-            Object.values(val).forEach(coletar);
-        }
-    };
-    coletar(json.uploadedFiles);
-    coletar(json.urls);
-    coletar(json.url);
-    coletar(json.files);
-    return candidatos[0] || '';
+    }
+    return out;
 }
 
-async function uploadPdfParaConversaAbil(cfg, { contactId, conversationId, pdfBuffer, fileName }) {
+async function gerarPdfFallbackPropostaPdfLib(prop, linkProposta = '') {
+    const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+    const fs = require('fs');
+    const path = require('path');
+
+    const pdfDoc = await PDFDocument.create();
+    const fontReg = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const pageW = 595.28;
+    const pageH = 841.89;
+    const marginX = 36;
+    const contentW = pageW - marginX * 2;
+    let page = pdfDoc.addPage([pageW, pageH]);
+    let curY = pageH - 34;
+
+    const garantirEspaco = (alturaNecessaria) => {
+        if (curY - alturaNecessaria < 42) {
+            page = pdfDoc.addPage([pageW, pageH]);
+            curY = pageH - 38;
+        }
+    };
+
+    const quebrarLinhas = (txt, font, size, maxW) => {
+        const limpo = sanitizarWinAnsiPdfLib(txt);
+        if (!limpo) return [''];
+        const paragrafos = limpo.split('\n');
+        const linhas = [];
+        for (const par of paragrafos) {
+            const palavras = par.split(/\s+/).filter(Boolean);
+            if (!palavras.length) { linhas.push(''); continue; }
+            let atual = palavras[0];
+            for (let i = 1; i < palavras.length; i++) {
+                const cand = `${atual} ${palavras[i]}`;
+                if (font.widthOfTextAtSize(cand, size) <= maxW) {
+                    atual = cand;
+                } else {
+                    linhas.push(atual);
+                    atual = palavras[i];
+                }
+            }
+            linhas.push(atual);
+        }
+        return linhas;
+    };
+
+    // Cabeçalho com logo América Rental (se disponível)
+    try {
+        const logoPath = path.join(__dirname, '..', '..', 'frontend', 'assets', 'logo-header.png');
+        if (fs.existsSync(logoPath)) {
+            const logoBytes = fs.readFileSync(logoPath);
+            const pngImg = await pdfDoc.embedPng(logoBytes);
+            const imgH = Math.min(62, (contentW / pngImg.width) * pngImg.height);
+            page.drawImage(pngImg, { x: marginX, y: curY - imgH, width: contentW, height: imgH });
+            curY -= (imgH + 14);
+        }
+    } catch (_) {}
+
+    const numProp = obterNumeroExibicaoProposta(prop) || String((prop && prop.id) || '');
+    const tipoTxt = sanitizarWinAnsiPdfLib(String((prop && prop.tipo) || 'PROPOSTA COMERCIAL').toUpperCase());
+    page.drawRectangle({ x: marginX, y: curY - 34, width: contentW, height: 34, color: rgb(0.08, 0.19, 0.48) });
+    page.drawText(sanitizarWinAnsiPdfLib(`PROPOSTA COMERCIAL Nº ${numProp} - ${tipoTxt}`), {
+        x: marginX + 12,
+        y: curY - 22,
+        size: 11.5,
+        font: fontBold,
+        color: rgb(1, 1, 1)
+    });
+    curY -= 48;
+
+    const fmtDataBr = (iso) => {
+        const s = String(iso || '').trim().slice(0, 10);
+        return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.split('-').reverse().join('/') : sanitizarWinAnsiPdfLib(s || '-');
+    };
+    const fmtMoedaBr = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const desenharLinhaCampo = (rotulo, valor) => {
+        const valStr = sanitizarWinAnsiPdfLib(valor || '-');
+        const linhas = quebrarLinhas(valStr, fontReg, 9.5, contentW - 135);
+        const alt = Math.max(18, linhas.length * 13 + 5);
+        garantirEspaco(alt + 4);
+        page.drawText(sanitizarWinAnsiPdfLib(rotulo), { x: marginX, y: curY - 11, size: 9, font: fontBold, color: rgb(0.28, 0.33, 0.41) });
+        linhas.forEach((ln, idx) => {
+            page.drawText(ln, { x: marginX + 130, y: curY - 11 - idx * 13, size: 9.5, font: fontReg, color: rgb(0.08, 0.11, 0.18) });
+        });
+        curY -= alt;
+    };
+
+    desenharLinhaCampo('Cliente:', limparPrefixoEmojiCliente(prop.cliente_nome || '-'));
+    if (prop.contato_nome) desenharLinhaCampo('Contato:', prop.contato_nome);
+    if (prop.periodo_inicio || prop.periodo_fim) {
+        desenharLinhaCampo('Período:', `${fmtDataBr(prop.periodo_inicio)} até ${fmtDataBr(prop.periodo_fim)}`);
+    }
+    if (prop.condicao_pagamento) desenharLinhaCampo('Condição de Pagto:', prop.condicao_pagamento);
+    if (prop.validade_proposta) desenharLinhaCampo('Validade da Proposta:', fmtDataBr(prop.validade_proposta));
+
+    const enderecos = parseArrayJsonSeguroAbil(prop.enderecos_instalacao);
+    if (enderecos.length > 0) {
+        const txtEnd = enderecos.map(e => [e.logradouro || e.endereco, e.numero, e.bairro, e.cidade, e.uf].filter(Boolean).join(', ')).filter(Boolean).join(' | ');
+        if (txtEnd) desenharLinhaCampo(enderecos.length > 1 ? 'Endereços:' : 'Endereço:', txtEnd);
+    } else if (prop.endereco_evento || prop.endereco_obra) {
+        desenharLinhaCampo('Endereço:', prop.endereco_evento || prop.endereco_obra);
+    }
+
+    curY -= 8;
+    const itens = parseArrayJsonSeguroAbil(prop.itens).filter(it => it && !it._substituido_por_aditivo);
+    const servicos = parseArrayJsonSeguroAbil(prop.itens_servicos).filter(sv => sv && !sv._substituido_por_aditivo);
+    const todosItens = [
+        ...itens.map(it => ({
+            nome: it.produto || it.descricao || it.nome || it.codigo || 'Item',
+            qtd: Number(it.quantidade ?? it.qtde ?? 1) || 1,
+            unit: Number(it.valor_unitario ?? it.preco_unitario ?? 0) || 0,
+            total: Number(it.valor_total ?? it.subtotal ?? ((Number(it.quantidade ?? 1) || 1) * (Number(it.valor_unitario ?? 0) || 0))) || 0
+        })),
+        ...servicos.map(sv => ({
+            nome: sv.servico || sv.produto || sv.descricao || sv.nome || 'Serviço',
+            qtd: Number(sv.quantidade ?? sv.qtde ?? 1) || 1,
+            unit: Number(sv.valor_unitario ?? sv.preco_unitario ?? 0) || 0,
+            total: Number(sv.valor_total ?? sv.subtotal ?? ((Number(sv.quantidade ?? 1) || 1) * (Number(sv.valor_unitario ?? 0) || 0))) || 0
+        }))
+    ];
+
+    if (todosItens.length > 0) {
+        garantirEspaco(28);
+        page.drawRectangle({ x: marginX, y: curY - 20, width: contentW, height: 20, color: rgb(0.93, 0.95, 0.98) });
+        page.drawText('PRODUTOS E SERVICOS', { x: marginX + 8, y: curY - 14, size: 8.5, font: fontBold, color: rgb(0.08, 0.19, 0.48) });
+        page.drawText('QTD', { x: marginX + contentW - 165, y: curY - 14, size: 8.5, font: fontBold, color: rgb(0.08, 0.19, 0.48) });
+        page.drawText('UNIT.', { x: marginX + contentW - 125, y: curY - 14, size: 8.5, font: fontBold, color: rgb(0.08, 0.19, 0.48) });
+        page.drawText('TOTAL', { x: marginX + contentW - 58, y: curY - 14, size: 8.5, font: fontBold, color: rgb(0.08, 0.19, 0.48) });
+        curY -= 24;
+
+        for (const item of todosItens) {
+            const linhasNome = quebrarLinhas(item.nome, fontReg, 9, contentW - 180);
+            const altItem = Math.max(18, linhasNome.length * 12 + 6);
+            garantirEspaco(altItem + 4);
+            linhasNome.forEach((ln, idx) => {
+                page.drawText(ln, { x: marginX + 6, y: curY - 11 - idx * 12, size: 9, font: fontReg, color: rgb(0.1, 0.13, 0.2) });
+            });
+            page.drawText(String(item.qtd), { x: marginX + contentW - 162, y: curY - 11, size: 9, font: fontReg, color: rgb(0.1, 0.13, 0.2) });
+            page.drawText(sanitizarWinAnsiPdfLib(fmtMoedaBr(item.unit)), { x: marginX + contentW - 128, y: curY - 11, size: 8.5, font: fontReg, color: rgb(0.25, 0.3, 0.38) });
+            page.drawText(sanitizarWinAnsiPdfLib(fmtMoedaBr(item.total)), { x: marginX + contentW - 64, y: curY - 11, size: 9, font: fontBold, color: rgb(0.08, 0.19, 0.48) });
+            curY -= altItem;
+            page.drawLine({ start: { x: marginX, y: curY + 2 }, end: { x: marginX + contentW, y: curY + 2 }, thickness: 0.5, color: rgb(0.88, 0.91, 0.94) });
+        }
+    }
+
+    curY -= 10;
+    garantirEspaco(42);
+    page.drawRectangle({ x: marginX, y: curY - 32, width: contentW, height: 32, color: rgb(0.94, 0.99, 0.96), borderColor: rgb(0.08, 0.55, 0.38), borderWidth: 1 });
+    page.drawText('VALOR TOTAL DA PROPOSTA:', { x: marginX + 12, y: curY - 20, size: 10, font: fontBold, color: rgb(0.06, 0.38, 0.26) });
+    const totalTxt = sanitizarWinAnsiPdfLib(fmtMoedaBr(prop.valor_total || 0));
+    const wTot = fontBold.widthOfTextAtSize(totalTxt, 12);
+    page.drawText(totalTxt, { x: marginX + contentW - wTot - 14, y: curY - 20, size: 12, font: fontBold, color: rgb(0.06, 0.38, 0.26) });
+    curY -= 44;
+
+    if (linkProposta) {
+        garantirEspaco(34);
+        page.drawText('Acesse e aprove sua proposta online pelo link:', { x: marginX, y: curY - 10, size: 8.5, font: fontBold, color: rgb(0.3, 0.35, 0.43) });
+        page.drawText(sanitizarWinAnsiPdfLib(linkProposta), { x: marginX, y: curY - 23, size: 8.5, font: fontReg, color: rgb(0.05, 0.36, 0.75) });
+    }
+
+    const bytes = await pdfDoc.save();
+    return Buffer.from(bytes);
+}
+
+async function uploadPdfMediaLibraryAbil(cfg, { pdfBuffer, fileName }) {
     if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0) return '';
-    // Limite oficial da API de upload de conversa da Abil/HighLevel: 5 MB
-    if (pdfBuffer.length > 5 * 1024 * 1024) return '';
+    if (pdfBuffer.length > 25 * 1024 * 1024) return '';
     if (typeof FormData === 'undefined' || typeof Blob === 'undefined') return '';
 
     const token = String((cfg && cfg.api_token) || '').trim();
     if (!token) return '';
 
     const nomeLimpo = String(fileName || 'Proposta.pdf').replace(/[^\w.\-() ]+/g, '_').trim() || 'Proposta.pdf';
-    const versoes = ['2021-04-15', '2021-07-28'];
+    const versoes = ['2021-07-28', '2021-04-15'];
 
     for (const ver of versoes) {
         const form = new FormData();
-        if (conversationId) {
-            form.append('conversationId', String(conversationId));
-        }
-        if (contactId) {
-            form.append('contactId', String(contactId));
-        }
-        if (cfg.location_id) {
-            form.append('locationId', String(cfg.location_id));
-        }
-        form.append('fileAttachment', new Blob([pdfBuffer], { type: 'application/pdf' }), nomeLimpo);
+        form.append('file', new Blob([pdfBuffer], { type: 'application/pdf' }), nomeLimpo);
+        form.append('name', nomeLimpo);
 
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 25000);
         try {
-            const resp = await fetch(`${ABIL_API_BASE}/conversations/messages/upload`, {
+            const resp = await fetch(`${ABIL_API_BASE}/medias/upload-file`, {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${token}`,
@@ -1111,8 +1256,10 @@ async function uploadPdfParaConversaAbil(cfg, { contactId, conversationId, pdfBu
             if (!resp.ok) continue;
             let json = null;
             try { json = rawText ? JSON.parse(rawText) : {}; } catch (_) { json = {}; }
-            const urlUp = extrairUrlDeUploadAbil(json);
-            if (urlUp) return urlUp;
+            const urlPublica = String((json && (json.url || (json.data && json.data.url))) || '').trim();
+            if (/^https?:\/\//i.test(urlPublica)) {
+                return urlPublica;
+            }
         } catch (_) {
             clearTimeout(timer);
         }
@@ -1165,26 +1312,31 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, mensagensOu
         tentativas.push({ type: 'Email' });
     }
 
-    // Prepara URL(s) do PDF para anexar junto com a 1ª mensagem
+    // Prepara URL(s) 100% públicas do PDF para anexar na mensagem (compatível com Meta WhatsApp Cloud API e Abil)
     const urlsAnexoPdfCandidatas = [];
     const nomePdfAnexo = String(opcoesAnexo.pdf_filename || `Proposta_${contextoEnvio.numero_proposta || ''}.pdf`).trim();
     if (opcoesAnexo && Buffer.isBuffer(opcoesAnexo.pdf_buffer) && opcoesAnexo.pdf_buffer.length > 0) {
-        const urlHostedAbil = await uploadPdfParaConversaAbil(cfg, {
-            contactId,
-            conversationId: conversationIdDetectada,
+        const urlMediaAbil = await uploadPdfMediaLibraryAbil(cfg, {
             pdfBuffer: opcoesAnexo.pdf_buffer,
             fileName: nomePdfAnexo
         }).catch(() => '');
-        if (urlHostedAbil) {
-            urlsAnexoPdfCandidatas.push(urlHostedAbil);
+        if (urlMediaAbil) {
+            urlsAnexoPdfCandidatas.push(urlMediaAbil);
+        }
+    }
+    if (opcoesAnexo && opcoesAnexo.pdf_r2_public_url) {
+        const uR2 = String(opcoesAnexo.pdf_r2_public_url).trim();
+        if (/^https?:\/\//i.test(uR2) && !urlsAnexoPdfCandidatas.includes(uR2)) {
+            urlsAnexoPdfCandidatas.push(uR2);
         }
     }
     if (opcoesAnexo && opcoesAnexo.pdf_public_url) {
         const uPub = String(opcoesAnexo.pdf_public_url).trim();
-        if (uPub && !urlsAnexoPdfCandidatas.includes(uPub)) {
+        if (/^https?:\/\//i.test(uPub) && !urlsAnexoPdfCandidatas.includes(uPub)) {
             urlsAnexoPdfCandidatas.push(uPub);
         }
     }
+    console.log(`[ABIL-CRM] Proposta Nº ${contextoEnvio.numero_proposta}: ${urlsAnexoPdfCandidatas.length} URL(s) pública(s) de PDF preparada(s)${urlsAnexoPdfCandidatas[0] ? ' -> ' + urlsAnexoPdfCandidatas[0] : ''}`);
 
     const dispararUmaMensagem = async (tent, textoMsg, attachmentsArr = null) => {
         const payloadMsg = {
@@ -1379,7 +1531,7 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoes
 }
 
 async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
-    const { dbGet, dbRun } = _wrapDb(dbOrFn);
+    const { dbAll, dbGet, dbRun } = _wrapDb(dbOrFn);
     const propostaId = Number(opcoes.proposta_id);
     if (!propostaId) throw new Error('ID da proposta inválido.');
 
@@ -1456,11 +1608,51 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
 
     // Sempre exige a seleção/confirmação da oportunidade pelo usuário antes de disparar o envio e mudar a situação para Proposta Enviada
     if (!oportAlvo) {
+        const idsOps = oportunidadesAbertas.map(o => String(o.id || '').trim()).filter(Boolean);
+        const mapaOutrasPropsPorLead = new Map();
+        if (idsOps.length > 0) {
+            try {
+                const placeholders = idsOps.map(() => '?').join(',');
+                const rowsVinc = await dbAll(
+                    `SELECT id, codigo, origem_tela, numero_propostas_tela, abil_opportunity_id
+                     FROM propostas
+                     WHERE abil_opportunity_id IN (${placeholders})`,
+                    idsOps
+                );
+                for (const rv of rowsVinc) {
+                    const opIdVinc = String(rv.abil_opportunity_id || '').trim();
+                    if (!opIdVinc) continue;
+                    if (Number(rv.id) === Number(propostaId)) continue;
+                    const numExib = obterNumeroExibicaoProposta(rv) || String(rv.id);
+                    if (!mapaOutrasPropsPorLead.has(opIdVinc)) {
+                        mapaOutrasPropsPorLead.set(opIdVinc, []);
+                    }
+                    const listaNums = mapaOutrasPropsPorLead.get(opIdVinc);
+                    if (!listaNums.includes(numExib)) {
+                        listaNums.push(numExib);
+                    }
+                }
+            } catch (_) {}
+        }
+
+        const oportunidadesEnriquecidas = oportunidadesAbertas
+            .map(op => Object.assign({}, op, {
+                vinculada_proposta_atual: Boolean(idJaVinculado && String(op.id) === String(idJaVinculado)),
+                outras_propostas_vinculadas: mapaOutrasPropsPorLead.get(String(op.id)) || []
+            }))
+            .sort((a, b) => {
+                if (a.vinculada_proposta_atual !== b.vinculada_proposta_atual) {
+                    return a.vinculada_proposta_atual ? -1 : 1;
+                }
+                return 0;
+            });
+
         return {
             ok: false,
             precisa_escolher_oportunidade: true,
-            oportunidades: oportunidadesAbertas,
+            oportunidades: oportunidadesEnriquecidas,
             oportunidade_vinculada_id: idJaVinculado,
+            oportunidade_vinculada_nome: String(prop.abil_opportunity_nome || '').trim(),
             contato: dadosContato
         };
     }
@@ -1510,6 +1702,7 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
     const disp = await dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, {
         pdf_buffer: opcoes.pdf_buffer || null,
         pdf_filename: opcoes.pdf_filename || `Proposta_${numeroProposta}.pdf`,
+        pdf_r2_public_url: opcoes.pdf_r2_public_url || '',
         pdf_public_url: opcoes.pdf_public_url || ''
     });
     const detalhesDisparo = disp.resultadosDisparo || [];
@@ -1999,6 +2192,7 @@ module.exports = {
     moverFaseOportunidadeDaPropostaNaAbil,
     resolverStageDaOportunidadePorNome,
     obterConversaLeadOportunidadeAbil,
+    gerarPdfFallbackPropostaPdfLib,
     montarMensagensEnvioPropostaAbil,
     montarMensagemEnvioPropostaAbil,
     propostaPossuiManutencaoVinculadaAbil
