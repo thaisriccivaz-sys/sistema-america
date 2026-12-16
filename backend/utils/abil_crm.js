@@ -130,7 +130,9 @@ async function inicializarTabelasAbil(dbOrFn, secondFn) {
         'abil_opportunity_nome TEXT',
         'abil_enviado_em TEXT',
         'abil_ultimo_sync_em TEXT',
-        'abil_ultimo_erro TEXT'
+        'abil_ultimo_erro TEXT',
+        'pdf_enviado_r2_key TEXT',
+        'pdf_enviado_nome TEXT'
     ];
     for (const colDef of colsPropostas) {
         await dbRun(`ALTER TABLE propostas ADD COLUMN ${colDef}`).catch(() => {});
@@ -635,36 +637,93 @@ async function buscarContatosNaAbil(cfg, dadosContato) {
     return Array.from(encontradosMap.values());
 }
 
-const _cachePipelinesAbil = { loadedAt: 0, locId: '', pipelines: new Map(), stages: new Map() };
+const _cachePipelinesAbil = { loadedAt: 0, locId: '', pipelines: new Map(), stages: new Map(), stagesByPipeline: new Map() };
 
-async function obterMapaPipelinesAbil(cfg) {
+async function obterMapaPipelinesAbil(cfg, forceRefresh = false) {
     const loc = String((cfg && cfg.location_id) || '').trim();
-    if (!loc) return { pipelines: new Map(), stages: new Map() };
-    if (_cachePipelinesAbil.locId === loc && (Date.now() - _cachePipelinesAbil.loadedAt) < 60000 && _cachePipelinesAbil.pipelines.size > 0) {
-        return { pipelines: _cachePipelinesAbil.pipelines, stages: _cachePipelinesAbil.stages };
+    if (!loc) return { pipelines: new Map(), stages: new Map(), stagesByPipeline: new Map() };
+    if (!forceRefresh && _cachePipelinesAbil.locId === loc && (Date.now() - _cachePipelinesAbil.loadedAt) < 60000 && _cachePipelinesAbil.pipelines.size > 0) {
+        return {
+            pipelines: _cachePipelinesAbil.pipelines,
+            stages: _cachePipelinesAbil.stages,
+            stagesByPipeline: _cachePipelinesAbil.stagesByPipeline
+        };
     }
     try {
         const resp = await requisitarAbilApi(cfg, 'GET', `/opportunities/pipelines?locationId=${encodeURIComponent(loc)}`);
         const lista = Array.isArray(resp.pipelines) ? resp.pipelines : [];
         const pMap = new Map();
         const sMap = new Map();
+        const sbMap = new Map();
         for (const p of lista) {
             if (!p || !p.id) continue;
-            pMap.set(String(p.id), String(p.name || ''));
+            const pid = String(p.id);
+            pMap.set(pid, String(p.name || ''));
+            const arrStages = [];
             if (Array.isArray(p.stages)) {
                 for (const st of p.stages) {
-                    if (st && st.id) sMap.set(String(st.id), String(st.name || ''));
+                    if (st && st.id) {
+                        const sid = String(st.id);
+                        const sname = String(st.name || '');
+                        sMap.set(sid, sname);
+                        arrStages.push({ id: sid, name: sname });
+                    }
                 }
             }
+            sbMap.set(pid, arrStages);
         }
         _cachePipelinesAbil.loadedAt = Date.now();
         _cachePipelinesAbil.locId = loc;
         _cachePipelinesAbil.pipelines = pMap;
         _cachePipelinesAbil.stages = sMap;
-        return { pipelines: pMap, stages: sMap };
+        _cachePipelinesAbil.stagesByPipeline = sbMap;
+        return { pipelines: pMap, stages: sMap, stagesByPipeline: sbMap };
     } catch (_) {
-        return { pipelines: new Map(), stages: new Map() };
+        return { pipelines: new Map(), stages: new Map(), stagesByPipeline: new Map() };
     }
+}
+
+async function resolverStageDaOportunidadePorNome(cfg, pipelineId, nomeFaseAlvo) {
+    const alvoNorm = normalizarTextoComparacao(nomeFaseAlvo);
+    if (!alvoNorm) return null;
+    const pipIdLimpo = String(pipelineId || '').trim();
+
+    const buscarNoMapa = (mapa) => {
+        const encontrarEmLista = (pId, listaStages) => {
+            if (!Array.isArray(listaStages) || !listaStages.length) return null;
+            const exato = listaStages.find(st => normalizarTextoComparacao(st.name) === alvoNorm);
+            if (exato) return { pipelineId: pId, stageId: exato.id, stageName: exato.name };
+            const parcial = listaStages.find(st => normalizarTextoComparacao(st.name).includes(alvoNorm));
+            if (parcial) return { pipelineId: pId, stageId: parcial.id, stageName: parcial.name };
+            return null;
+        };
+
+        if (pipIdLimpo) {
+            const lista = mapa.stagesByPipeline.get(pipIdLimpo);
+            return encontrarEmLista(pipIdLimpo, lista);
+        }
+
+        // Fallback quando pipelineId não veio preenchido: prioriza pipeline "Comercial"
+        const entradas = Array.from(mapa.stagesByPipeline.entries());
+        entradas.sort((a, b) => {
+            const aCom = normalizarTextoComparacao(mapa.pipelines.get(a[0]) || '').includes('comercial') ? 0 : 1;
+            const bCom = normalizarTextoComparacao(mapa.pipelines.get(b[0]) || '').includes('comercial') ? 0 : 1;
+            return aCom - bCom;
+        });
+        for (const [pId, lista] of entradas) {
+            const achou = encontrarEmLista(pId, lista);
+            if (achou) return achou;
+        }
+        return null;
+    };
+
+    let mapa = await obterMapaPipelinesAbil(cfg, false);
+    let achado = buscarNoMapa(mapa);
+    if (!achado) {
+        mapa = await obterMapaPipelinesAbil(cfg, true);
+        achado = buscarNoMapa(mapa);
+    }
+    return achado;
 }
 
 async function buscarOportunidadesAbertasPorContatos(cfg, contatosAbil = []) {
@@ -742,6 +801,12 @@ async function atualizarOportunidadeNaAbil(cfg, opportunityId, valores) {
         const body = {};
         if (!isNaN(valorNum) && valores.valor_proposta !== undefined) {
             body.monetaryValue = valorNum;
+        }
+        if (valores.pipeline_id) {
+            body.pipelineId = String(valores.pipeline_id).trim();
+        }
+        if (valores.pipeline_stage_id) {
+            body.pipelineStageId = String(valores.pipeline_stage_id).trim();
         }
         const cf = montarCustomFieldsPayload(cfg, valores, propKey);
         if (cf.length > 0) {
@@ -855,18 +920,20 @@ function propostaPossuiManutencaoVinculadaAbil(prop) {
     return false;
 }
 
-function montarMensagemEnvioPropostaAbil(prop, linkProposta) {
+function montarMensagensEnvioPropostaAbil(prop, linkProposta) {
     const link = String(linkProposta || '').trim();
+    const mensagemLink = `*Proposta*: ${link}`;
     const tipoNorm = normalizarTextoComparacao((prop && prop.tipo) || '').toUpperCase().replace(/^PROPOSTA\s+/, '').trim();
 
     // 1. Limpa Fossa
     if (tipoNorm.startsWith('LIMPA FOSSA')) {
-        return [
-            'Agradecemos pelo seu interesse em nossos serviços. Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
-            `Link: ${link}`,
+        const mensagemTexto = [
+            'Agradecemos pelo seu interesse em nossos serviços.',
+            'Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
             '',
             'Qualquer dúvida estou a disposição! 😊'
         ].join('\n');
+        return { mensagemTexto, mensagemLink };
     }
 
     // 2. Equipamentos e Venda (e demais tipos que dispensam aprovação logística: Aditivo / Avaria)
@@ -876,12 +943,13 @@ function montarMensagemEnvioPropostaAbil(prop, linkProposta) {
         tipoNorm.startsWith('ADITIVO') ||
         tipoNorm.startsWith('AVARIA')
     ) {
-        return [
-            'Agradecemos pelo seu interesse em nossos produtos e serviços. Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
-            `Link: ${link}`,
+        const mensagemTexto = [
+            'Agradecemos pelo seu interesse em nossos produtos e serviços.',
+            'Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
             '',
             'Qualquer dúvida estou a disposição! 😊'
         ].join('\n');
+        return { mensagemTexto, mensagemLink };
     }
 
     const temManut = propostaPossuiManutencaoVinculadaAbil(prop);
@@ -891,12 +959,15 @@ function montarMensagemEnvioPropostaAbil(prop, linkProposta) {
         const linhaLogEvento = temManut
             ? 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega, retirada e de manutenções.'
             : 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega e retirada.';
-        return [
-            'Agradecemos pelo seu interesse em nossos produtos e serviços. Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
-            `Link: ${link}`,
+        const mensagemTexto = [
+            'Agradecemos pelo seu interesse em nossos produtos e serviços.',
+            'Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
+            '',
             linhaLogEvento,
+            '',
             'Qualquer dúvida estou a disposição! 😊'
         ].join('\n');
+        return { mensagemTexto, mensagemLink };
     }
 
     // 4. Obra (sem retirada; inclui manutenções apenas se tiver manutenção vinculada)
@@ -904,12 +975,20 @@ function montarMensagemEnvioPropostaAbil(prop, linkProposta) {
         ? 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega e de manutenções.'
         : 'Em alguns minutos a logística enviará uma mensagem passando a disponibilidade de entrega.';
 
-    return [
-        'Agradecemos pelo seu interesse em nossos produtos e serviços. Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
-        `Link: ${link}`,
+    const mensagemTexto = [
+        'Agradecemos pelo seu interesse em nossos produtos e serviços.',
+        'Conforme solicitado, segue link da proposta comercial com todos os detalhes sobre valores e condições.',
+        '',
         linhaLogObra,
+        '',
         'Qualquer dúvida estou a disposição! 😊'
     ].join('\n');
+    return { mensagemTexto, mensagemLink };
+}
+
+function montarMensagemEnvioPropostaAbil(prop, linkProposta) {
+    const { mensagemTexto, mensagemLink } = montarMensagensEnvioPropostaAbil(prop, linkProposta);
+    return `${mensagemTexto}\n\n${mensagemLink}`;
 }
 
 async function detectarCanalAtivoConversaContatoAbil(cfg, contactId) {
@@ -920,11 +999,14 @@ async function detectarCanalAtivoConversaContatoAbil(cfg, contactId) {
             ['2021-04-15', '2021-07-28']
         );
         const convs = Array.isArray(rSearch.conversations) ? rSearch.conversations : [];
+        let primeiraConvId = '';
         for (const conv of convs) {
             if (!conv || !conv.id) continue;
+            const convId = String(conv.id).trim();
+            if (!primeiraConvId) primeiraConvId = convId;
             const rMsg = await requisitarComFallbackVersaoAbil(
                 cfg,
-                `/conversations/${encodeURIComponent(conv.id)}/messages?limit=15`,
+                `/conversations/${encodeURIComponent(convId)}/messages?limit=15`,
                 ['2021-04-15', '2023-02-21', '2021-07-28']
             ).catch(() => ({}));
             const rawList = Array.isArray(rMsg.messages)
@@ -937,36 +1019,124 @@ async function detectarCanalAtivoConversaContatoAbil(cfg, contactId) {
                 const mType = String(m.messageType || m.type || '').toUpperCase();
                 if (provId) {
                     const tipoEnv = mType.includes('WHATSAPP') ? 'WhatsApp' : (mType.includes('SMS') ? 'SMS' : 'Custom');
-                    return { type: tipoEnv, conversationProviderId: provId };
+                    return { type: tipoEnv, conversationProviderId: provId, conversationId: convId };
                 }
                 if (mType.includes('WHATSAPP')) {
-                    return { type: 'WhatsApp', conversationProviderId: '' };
+                    return { type: 'WhatsApp', conversationProviderId: '', conversationId: convId };
                 }
                 if (mType.includes('SMS') || mType === '2') {
-                    return { type: 'SMS', conversationProviderId: '' };
+                    return { type: 'SMS', conversationProviderId: '', conversationId: convId };
                 }
             }
 
             const lastT = String(conv.lastMessageType || '').toUpperCase();
-            if (lastT.includes('WHATSAPP')) return { type: 'WhatsApp', conversationProviderId: '' };
-            if (lastT.includes('CUSTOM')) return { type: 'Custom', conversationProviderId: '' };
-            if (lastT.includes('SMS')) return { type: 'SMS', conversationProviderId: '' };
+            if (lastT.includes('WHATSAPP')) return { type: 'WhatsApp', conversationProviderId: '', conversationId: convId };
+            if (lastT.includes('CUSTOM')) return { type: 'Custom', conversationProviderId: '', conversationId: convId };
+            if (lastT.includes('SMS')) return { type: 'SMS', conversationProviderId: '', conversationId: convId };
+        }
+        if (primeiraConvId) {
+            return { type: '', conversationProviderId: '', conversationId: primeiraConvId };
         }
     } catch (_) {}
     return null;
 }
 
-async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, msgFinal) {
+function extrairUrlDeUploadAbil(json) {
+    if (!json || typeof json !== 'object') return '';
+    const candidatos = [];
+    const coletar = (val) => {
+        if (!val) return;
+        if (typeof val === 'string') {
+            const s = val.trim();
+            if (/^https?:\/\//i.test(s) || s.startsWith('/files/')) {
+                candidatos.push(s.startsWith('/files/') ? `${ABIL_API_BASE}${s}` : s);
+            }
+            return;
+        }
+        if (Array.isArray(val)) {
+            val.forEach(coletar);
+            return;
+        }
+        if (typeof val === 'object') {
+            Object.values(val).forEach(coletar);
+        }
+    };
+    coletar(json.uploadedFiles);
+    coletar(json.urls);
+    coletar(json.url);
+    coletar(json.files);
+    return candidatos[0] || '';
+}
+
+async function uploadPdfParaConversaAbil(cfg, { contactId, conversationId, pdfBuffer, fileName }) {
+    if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0) return '';
+    // Limite oficial da API de upload de conversa da Abil/HighLevel: 5 MB
+    if (pdfBuffer.length > 5 * 1024 * 1024) return '';
+    if (typeof FormData === 'undefined' || typeof Blob === 'undefined') return '';
+
+    const token = String((cfg && cfg.api_token) || '').trim();
+    if (!token) return '';
+
+    const nomeLimpo = String(fileName || 'Proposta.pdf').replace(/[^\w.\-() ]+/g, '_').trim() || 'Proposta.pdf';
+    const versoes = ['2021-04-15', '2021-07-28'];
+
+    for (const ver of versoes) {
+        const form = new FormData();
+        if (conversationId) {
+            form.append('conversationId', String(conversationId));
+        }
+        if (contactId) {
+            form.append('contactId', String(contactId));
+        }
+        if (cfg.location_id) {
+            form.append('locationId', String(cfg.location_id));
+        }
+        form.append('fileAttachment', new Blob([pdfBuffer], { type: 'application/pdf' }), nomeLimpo);
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
+        try {
+            const resp = await fetch(`${ABIL_API_BASE}/conversations/messages/upload`, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Version': ver,
+                    'Accept': 'application/json'
+                },
+                body: form,
+                signal: controller.signal
+            });
+            clearTimeout(timer);
+            const rawText = await resp.text().catch(() => '');
+            if (!resp.ok) continue;
+            let json = null;
+            try { json = rawText ? JSON.parse(rawText) : {}; } catch (_) { json = {}; }
+            const urlUp = extrairUrlDeUploadAbil(json);
+            if (urlUp) return urlUp;
+        } catch (_) {
+            clearTimeout(timer);
+        }
+    }
+    return '';
+}
+
+async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, mensagensOuTexto, opcoesAnexo = {}) {
     const contactId = String(contextoEnvio.contact_id || '').trim();
     if (!contactId) return null;
+
+    const listaMsgs = Array.isArray(mensagensOuTexto)
+        ? mensagensOuTexto.map(m => String(m || '').trim()).filter(Boolean)
+        : [String(mensagensOuTexto || '').trim()].filter(Boolean);
+    if (!listaMsgs.length) return null;
 
     const temTelefone = Boolean(String(contextoEnvio.contato_whatsapp || '').trim());
     const temEmail = Boolean(String(contextoEnvio.contato_email || '').trim());
 
     const tentativas = [];
     const detectado = await detectarCanalAtivoConversaContatoAbil(cfg, contactId);
+    const conversationIdDetectada = (detectado && detectado.conversationId) || '';
 
-    if (detectado && detectado.conversationProviderId) {
+    if (detectado && detectado.conversationProviderId && detectado.type) {
         tentativas.push({ type: detectado.type, conversationProviderId: detectado.conversationProviderId });
         if (detectado.type !== 'Custom') {
             tentativas.push({ type: 'Custom', conversationProviderId: detectado.conversationProviderId });
@@ -995,33 +1165,132 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, msgFinal) {
         tentativas.push({ type: 'Email' });
     }
 
-    let ultimoErro = null;
-    for (const tent of tentativas) {
+    // Prepara URL(s) do PDF para anexar junto com a 1ª mensagem
+    const urlsAnexoPdfCandidatas = [];
+    const nomePdfAnexo = String(opcoesAnexo.pdf_filename || `Proposta_${contextoEnvio.numero_proposta || ''}.pdf`).trim();
+    if (opcoesAnexo && Buffer.isBuffer(opcoesAnexo.pdf_buffer) && opcoesAnexo.pdf_buffer.length > 0) {
+        const urlHostedAbil = await uploadPdfParaConversaAbil(cfg, {
+            contactId,
+            conversationId: conversationIdDetectada,
+            pdfBuffer: opcoesAnexo.pdf_buffer,
+            fileName: nomePdfAnexo
+        }).catch(() => '');
+        if (urlHostedAbil) {
+            urlsAnexoPdfCandidatas.push(urlHostedAbil);
+        }
+    }
+    if (opcoesAnexo && opcoesAnexo.pdf_public_url) {
+        const uPub = String(opcoesAnexo.pdf_public_url).trim();
+        if (uPub && !urlsAnexoPdfCandidatas.includes(uPub)) {
+            urlsAnexoPdfCandidatas.push(uPub);
+        }
+    }
+
+    const dispararUmaMensagem = async (tent, textoMsg, attachmentsArr = null) => {
         const payloadMsg = {
             type: tent.type,
-            contactId,
-            message: msgFinal
+            contactId
         };
+        if (textoMsg !== undefined && textoMsg !== null && String(textoMsg).length > 0) {
+            payloadMsg.message = String(textoMsg);
+        }
+        if (Array.isArray(attachmentsArr) && attachmentsArr.length > 0) {
+            payloadMsg.attachments = attachmentsArr;
+        }
         if (tent.conversationProviderId) {
             payloadMsg.conversationProviderId = tent.conversationProviderId;
         }
         if (String(tent.type).toLowerCase() === 'email') {
             payloadMsg.subject = `Proposta Comercial Nº ${contextoEnvio.numero_proposta} - América Rental`;
-            payloadMsg.html = msgFinal.replace(/\n/g, '<br>');
+            payloadMsg.html = String(textoMsg || '').replace(/\n/g, '<br>');
+        }
+        return await requisitarAbilApi(
+            cfg,
+            'POST',
+            '/conversations/messages',
+            payloadMsg,
+            { 'Version': '2021-04-15' }
+        );
+    };
+
+    const dispararPrimeiraMensagemComPdf = async (tent, textoMsg1) => {
+        if (urlsAnexoPdfCandidatas.length === 0) {
+            const rSemPdf = await dispararUmaMensagem(tent, textoMsg1, null);
+            return { resp: rSemPdf, pdfAnexado: false };
         }
 
+        // 1ª tentativa: enviar o texto da 1ª mensagem + o PDF anexado na mesma mensagem
+        let ultimoErroAnexo = null;
+        for (const urlCand of urlsAnexoPdfCandidatas) {
+            try {
+                const rComPdf = await dispararUmaMensagem(tent, textoMsg1, [urlCand]);
+                return { resp: rComPdf, pdfAnexado: true, urlUsada: urlCand };
+            } catch (eComb) {
+                ultimoErroAnexo = eComb;
+                // Se o erro for do canal em si (ex.: provedor inválido / 401 / 403) e não do anexo, testa fallback abaixo
+            }
+        }
+
+        // 2ª tentativa (fallback para provedores WhatsApp que exigem texto e documento em chamadas separadas):
+        // envia o texto da 1ª mensagem e imediatamente o PDF em anexo antes da 2ª mensagem do link
+        const rTexto = await dispararUmaMensagem(tent, textoMsg1, null);
+        let pdfFoiSeparado = false;
+        for (const urlCand of urlsAnexoPdfCandidatas) {
+            try {
+                await new Promise(resolve => setTimeout(resolve, 450));
+                await dispararUmaMensagem(tent, '', [urlCand]);
+                pdfFoiSeparado = true;
+                break;
+            } catch (_) {
+                try {
+                    await dispararUmaMensagem(tent, nomePdfAnexo, [urlCand]);
+                    pdfFoiSeparado = true;
+                    break;
+                } catch (_2) {}
+            }
+        }
+        if (!pdfFoiSeparado && ultimoErroAnexo) {
+            console.warn('[ABIL-CRM] Aviso: mensagem enviada, mas provedor não aceitou anexo PDF:', ultimoErroAnexo.message);
+        }
+        return { resp: rTexto, pdfAnexado: pdfFoiSeparado };
+    };
+
+    let ultimoErro = null;
+    for (const tent of tentativas) {
         try {
-            const rEnv = await requisitarAbilApi(
-                cfg,
-                'POST',
-                '/conversations/messages',
-                payloadMsg,
-                { 'Version': '2021-04-15' }
-            );
+            const ehEmail = String(tent.type).toLowerCase() === 'email';
+            if (ehEmail) {
+                const corpoUnicoEmail = listaMsgs.join('\n\n');
+                const res1 = await dispararPrimeiraMensagemComPdf(tent, corpoUnicoEmail);
+                return {
+                    enviado: true,
+                    canal: tent.type,
+                    quantidade_mensagens: 1,
+                    pdf_anexado: res1.pdfAnexado,
+                    message_id: (res1.resp && (res1.resp.messageId || res1.resp.id)) || ''
+                };
+            }
+
+            // Envia a 1ª mensagem (texto + PDF da proposta em anexo) e em seguida a 2ª mensagem (*Proposta*: link)
+            const idsEnviados = [];
+            let pdfAnexadoFinal = false;
+            for (let i = 0; i < listaMsgs.length; i++) {
+                if (i === 0) {
+                    const res1 = await dispararPrimeiraMensagemComPdf(tent, listaMsgs[0]);
+                    pdfAnexadoFinal = Boolean(res1.pdfAnexado);
+                    idsEnviados.push((res1.resp && (res1.resp.messageId || res1.resp.id)) || '');
+                } else {
+                    await new Promise(resolve => setTimeout(resolve, 850));
+                    const rEnv = await dispararUmaMensagem(tent, listaMsgs[i], null);
+                    idsEnviados.push((rEnv && (rEnv.messageId || rEnv.id)) || '');
+                }
+            }
             return {
                 enviado: true,
                 canal: tent.type,
-                message_id: (rEnv && (rEnv.messageId || rEnv.id)) || ''
+                quantidade_mensagens: listaMsgs.length,
+                pdf_anexado: pdfAnexadoFinal,
+                message_id: idsEnviados.filter(Boolean).join(',')
             };
         } catch (errEnv) {
             ultimoErro = errEnv;
@@ -1034,16 +1303,23 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, msgFinal) {
     return null;
 }
 
-async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop) {
+async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoesAnexo = {}) {
     const modo = String(cfg.modo_disparo || 'mensagem_direta').trim();
     const resultadosDisparo = [];
+    let pdfAnexado = false;
 
-    // 1. Envio automático da mensagem padronizada com o link da proposta direto na conversa da Abil
-    const msgFinal = montarMensagemEnvioPropostaAbil(prop, contextoEnvio.link_proposta);
+    // 1. Envio automático em uma única mensagem direto na conversa da Abil (PDF da proposta em anexo + texto + *Proposta*: link)
+    const { mensagemTexto, mensagemLink } = montarMensagensEnvioPropostaAbil(prop, contextoEnvio.link_proposta);
+    const msgCombinada = `${mensagemTexto}\n\n${mensagemLink}`;
     if (contextoEnvio.contact_id) {
-        const envConv = await enviarMensagemConversaContatoAbil(cfg, contextoEnvio, msgFinal);
+        const envConv = await enviarMensagemConversaContatoAbil(cfg, contextoEnvio, [msgCombinada], opcoesAnexo);
         if (envConv && envConv.enviado) {
-            resultadosDisparo.push(`Mensagem com o link enviada na conversa da Abil (${envConv.canal})`);
+            pdfAnexado = Boolean(envConv.pdf_anexado);
+            resultadosDisparo.push(
+                pdfAnexado
+                    ? `Mensagem única + PDF da proposta enviados na conversa da Abil (${envConv.canal})`
+                    : `Mensagem única enviada na conversa da Abil (${envConv.canal})`
+            );
         }
     }
 
@@ -1076,7 +1352,12 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop) {
             const rHook = await fetch(cfg.inbound_webhook_url, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(Object.assign({}, contextoEnvio, { mensagem_enviada: msgFinal })),
+                body: JSON.stringify(Object.assign({}, contextoEnvio, {
+                    mensagem_enviada: msgCombinada,
+                    mensagem_texto: mensagemTexto,
+                    mensagem_link: mensagemLink,
+                    pdf_url: (opcoesAnexo && opcoesAnexo.pdf_public_url) || ''
+                })),
                 signal: controller.signal
             });
             if (!rHook.ok) {
@@ -1091,7 +1372,9 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop) {
 
     return {
         resultadosDisparo,
-        mensagemEnviada: msgFinal
+        pdfAnexado,
+        mensagemEnviada: msgCombinada,
+        mensagensEnviadas: [msgCombinada]
     };
 }
 
@@ -1193,12 +1476,16 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
         : undefined;
     const valorProposta = Number(prop.valor_total || 0);
 
+    const stageEnviada = await resolverStageDaOportunidadePorNome(cfg, oportAlvo.pipelineId, 'Proposta Enviada').catch(() => null);
+
     await atualizarOportunidadeNaAbil(cfg, oportAlvo.id, {
         valor_proposta: valorProposta,
         numero_proposta: numeroProposta,
         link_proposta: linkProposta,
         numero_contrato: numeroContrato,
-        numero_os: numeroOs
+        numero_os: numeroOs,
+        pipeline_id: (stageEnviada && stageEnviada.pipelineId) || oportAlvo.pipelineId || undefined,
+        pipeline_stage_id: (stageEnviada && stageEnviada.stageId) || undefined
     });
 
     const contextoEnvio = {
@@ -1220,9 +1507,18 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
         atendente: String(prop.atendente || opcoes.autor_nome || '').trim()
     };
 
-    const disp = await dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop);
+    const disp = await dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, {
+        pdf_buffer: opcoes.pdf_buffer || null,
+        pdf_filename: opcoes.pdf_filename || `Proposta_${numeroProposta}.pdf`,
+        pdf_public_url: opcoes.pdf_public_url || ''
+    });
     const detalhesDisparo = disp.resultadosDisparo || [];
     const mensagemEnviada = disp.mensagemEnviada || '';
+    const mensagensEnviadas = disp.mensagensEnviadas || [];
+    const pdfAnexado = Boolean(disp.pdfAnexado);
+    if (stageEnviada && stageEnviada.stageName) {
+        detalhesDisparo.push(`Fase da oportunidade alterada para "${stageEnviada.stageName}" na Abil`);
+    }
     const agora = agoraBrSql();
 
     await dbRun(
@@ -1238,7 +1534,9 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
     );
 
     const autorAudit = String(opcoes.autor_nome || prop.atendente || 'Sistema').trim();
-    const resumoAudit = `Proposta Nº ${numeroProposta} enviada via CRM Abil para ${dadosContato.contato_nome} (Oportunidade: "${oportAlvo.name}" · Valor: R$ ${valorProposta.toFixed(2)} · Link: ${linkProposta})`;
+    const txtFaseAbilAudit = (stageEnviada && stageEnviada.stageName) ? ` · Fase Abil: ${stageEnviada.stageName}` : '';
+    const txtPdfAudit = pdfAnexado ? ' · PDF anexado' : '';
+    const resumoAudit = `Proposta Nº ${numeroProposta} enviada via CRM Abil para ${dadosContato.contato_nome} (Oportunidade: "${oportAlvo.name}"${txtFaseAbilAudit}${txtPdfAudit} · Valor: R$ ${valorProposta.toFixed(2)} · Link: ${linkProposta})`;
     await dbRun(
         `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
          VALUES (?, 'Proposta', 'Enviar Proposta (CRM Abil)', ?, ?, ?)`,
@@ -1253,8 +1551,12 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
         numero_proposta: numeroProposta,
         link_proposta: linkProposta,
         valor_proposta: valorProposta,
+        fase_abil_atualizada: (stageEnviada && stageEnviada.stageName) || '',
+        pdf_anexado: pdfAnexado,
+        pdf_filename: opcoes.pdf_filename || `Proposta_${numeroProposta}.pdf`,
         detalhes_disparo: detalhesDisparo,
-        mensagem_enviada: mensagemEnviada
+        mensagem_enviada: mensagemEnviada,
+        mensagens_enviadas: mensagensEnviadas
     };
 }
 
@@ -1547,6 +1849,143 @@ async function obterConversaLeadOportunidadeAbil(dbOrFn, opcoes = {}) {
     };
 }
 
+async function moverFaseOportunidadeDaPropostaNaAbil(dbOrFn, propostaId, nomeFaseAlvo, opcoes = {}) {
+    try {
+        const { dbGet, dbRun } = _wrapDb(dbOrFn);
+        const pid = Number(propostaId);
+        if (!pid || !String(nomeFaseAlvo || '').trim()) {
+            return { movido: false, motivo: 'parametros_invalidos' };
+        }
+
+        const prop = await dbGet('SELECT * FROM propostas WHERE id = ?', [pid]);
+        if (!prop) return { movido: false, motivo: 'proposta_nao_encontrada' };
+
+        const cfg = await obterConfigAbil(dbOrFn);
+        if (!cfg.possui_token) {
+            return { movido: false, motivo: 'abil_sem_token' };
+        }
+
+        let opportunityId = String(prop.abil_opportunity_id || '').trim();
+        let contactId = String(prop.abil_contact_id || '').trim();
+        let opportunityName = String(prop.abil_opportunity_nome || '').trim();
+        let pipelineIdAtual = '';
+        let stageIdAtual = '';
+
+        if (!opportunityId && opcoes.tentar_vincular_unico !== false) {
+            const dadosContato = await resolverDadosContatoDaProposta(dbOrFn, prop);
+            if (dadosContato.whatsapp || dadosContato.email) {
+                const contatos = await buscarContatosNaAbil(cfg, dadosContato).catch(() => []);
+                if (contatos.length > 0) {
+                    const abertas = await buscarOportunidadesAbertasPorContatos(cfg, contatos).catch(() => []);
+                    if (abertas.length === 1) {
+                        opportunityId = abertas[0].id;
+                        contactId = abertas[0].contactId;
+                        opportunityName = abertas[0].name;
+                        pipelineIdAtual = abertas[0].pipelineId || '';
+                        stageIdAtual = abertas[0].pipelineStageId || '';
+                    }
+                }
+            }
+        }
+
+        if (!opportunityId) {
+            return { movido: false, motivo: 'sem_oportunidade_vinculada' };
+        }
+
+        if (!pipelineIdAtual) {
+            try {
+                const rOp = await requisitarAbilApi(cfg, 'GET', `/opportunities/${encodeURIComponent(opportunityId)}`);
+                const opObj = (rOp && (rOp.opportunity || rOp)) || null;
+                if (opObj) {
+                    pipelineIdAtual = String(opObj.pipelineId || '').trim();
+                    stageIdAtual = String(opObj.pipelineStageId || '').trim();
+                    if (!opportunityName && opObj.name) opportunityName = String(opObj.name).trim();
+                    if (!contactId) {
+                        contactId = String((opObj.contact && opObj.contact.id) || opObj.contactId || '').trim();
+                    }
+                }
+            } catch (_) {}
+        }
+
+        const alvoStage = await resolverStageDaOportunidadePorNome(cfg, pipelineIdAtual, nomeFaseAlvo);
+        if (!alvoStage || !alvoStage.stageId) {
+            return { movido: false, motivo: 'fase_nao_encontrada_no_pipeline', fase_alvo: nomeFaseAlvo };
+        }
+
+        const { stages } = await obterMapaPipelinesAbil(cfg);
+        const nomeStageAnterior = (stageIdAtual && stages.get(stageIdAtual)) || 'Fase anterior';
+
+        if (alvoStage.stageId !== stageIdAtual) {
+            const bodyPut = {
+                pipelineStageId: alvoStage.stageId
+            };
+            if (alvoStage.pipelineId || pipelineIdAtual) {
+                bodyPut.pipelineId = alvoStage.pipelineId || pipelineIdAtual;
+            }
+            try {
+                await requisitarAbilApi(
+                    cfg,
+                    'PUT',
+                    `/opportunities/${encodeURIComponent(opportunityId)}`,
+                    bodyPut
+                );
+            } catch (errPut) {
+                if (bodyPut.pipelineId && (errPut.status === 400 || errPut.status === 422)) {
+                    await requisitarAbilApi(
+                        cfg,
+                        'PUT',
+                        `/opportunities/${encodeURIComponent(opportunityId)}`,
+                        { pipelineStageId: alvoStage.stageId }
+                    );
+                } else {
+                    throw errPut;
+                }
+            }
+        }
+
+        const agora = agoraBrSql();
+        await dbRun(
+            `UPDATE propostas
+             SET abil_contact_id = COALESCE(NULLIF(TRIM(abil_contact_id), ''), ?),
+                 abil_opportunity_id = ?,
+                 abil_opportunity_nome = COALESCE(NULLIF(TRIM(abil_opportunity_nome), ''), ?),
+                 abil_ultimo_sync_em = ?,
+                 abil_ultimo_erro = NULL
+             WHERE id = ?`,
+            [contactId || null, opportunityId, opportunityName || null, agora, pid]
+        );
+
+        await dbRun(
+            `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
+             VALUES (?, 'Proposta', 'Fase da Oportunidade (CRM Abil)', ?, ?, ?)`,
+            [
+                String(opcoes.autor_nome || 'Sistema'),
+                nomeStageAnterior,
+                `Fase na Abil alterada para "${alvoStage.stageName}"${opcoes.motivo ? ' (' + opcoes.motivo + ')' : ''}`,
+                pid
+            ]
+        ).catch(() => {});
+
+        return {
+            movido: true,
+            opportunity_id: opportunityId,
+            pipeline_id: alvoStage.pipelineId || pipelineIdAtual,
+            stage_id: alvoStage.stageId,
+            stage_name: alvoStage.stageName
+        };
+    } catch (err) {
+        try {
+            const { dbRun } = _wrapDb(dbOrFn);
+            await dbRun(
+                'UPDATE propostas SET abil_ultimo_erro = ? WHERE id = ?',
+                [String(err.message || err).slice(0, 300), Number(propostaId)]
+            );
+        } catch (_) {}
+        console.warn(`[ABIL-CRM] Aviso ao mover oportunidade da proposta #${propostaId} para "${nomeFaseAlvo}":`, err.message);
+        return { movido: false, error: err.message };
+    }
+}
+
 module.exports = {
     _wrapDb,
     inicializarTabelasAbil,
@@ -1557,7 +1996,10 @@ module.exports = {
     resolverDadosContatoDaProposta,
     enviarPropostaParaClienteAbil,
     sincronizarCamposOportunidadeDaProposta,
+    moverFaseOportunidadeDaPropostaNaAbil,
+    resolverStageDaOportunidadePorNome,
     obterConversaLeadOportunidadeAbil,
+    montarMensagensEnvioPropostaAbil,
     montarMensagemEnvioPropostaAbil,
     propostaPossuiManutencaoVinculadaAbil
 };

@@ -52,7 +52,9 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
         'ultima_visualizacao_publica TEXT',
         'aceite_publico_em TEXT',
         'proposta_comparativa INTEGER DEFAULT 0',
-        'produtos_aprovados TEXT'
+        'produtos_aprovados TEXT',
+        'pdf_enviado_r2_key TEXT',
+        'pdf_enviado_nome TEXT'
     ].forEach(col => {
         db.run(`ALTER TABLE propostas ADD COLUMN ${col}`, (err) => {
             if (err && !String(err.message).includes('duplicate column name')) {
@@ -1516,6 +1518,20 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
 
             notificarPreAprovacaoProposta(p, agora, agoraBrFmt);
 
+            setImmediate(() => {
+                try {
+                    const abilCrm = require('./utils/abil_crm');
+                    abilCrm.moverFaseOportunidadeDaPropostaNaAbil(db, p.id, 'Proposta Aceita', {
+                        autor_nome: 'CLIENTE (Link da Proposta)',
+                        motivo: 'Cliente aprovou pelo link da proposta'
+                    }).catch((errAbil) => {
+                        console.warn('[PROPOSTA-PUBLICA] Aviso ao mover fase na Abil para Proposta Aceita:', errAbil.message);
+                    });
+                } catch (errReq) {
+                    console.warn('[PROPOSTA-PUBLICA] Aviso ao acionar integração Abil:', errReq.message);
+                }
+            });
+
             res.json({
                 success: true,
                 aceite_publico_em: agora,
@@ -1525,6 +1541,33 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
         } catch (e) {
             console.error('[PROPOSTA-PUBLICA] Erro ao aprovar:', e.message);
             res.status(500).json({ error: 'Não foi possível registrar o aceite agora.' });
+        }
+    });
+
+    app.get('/api/public/proposta/:codigo/:token/arquivo/:nomePdf', limiteGeral, async (req, res) => {
+        cabecalhosPublicos(res);
+        const naoEncontrada = () => res.status(404).send('Arquivo não encontrado ou link expirado.');
+        try {
+            const { codigo, token } = req.params;
+            if (!CODIGO_RE.test(codigo) || !TOKEN_RE.test(token)) return naoEncontrada();
+            let p = await dbGet('SELECT id, codigo, token_publico, token_publico_revogado, validade, tipo, data_cadastro, fase_negociacao, pdf_enviado_r2_key, pdf_enviado_nome FROM propostas WHERE token_publico = ?', [token]);
+            if (!p) {
+                p = await dbGet('SELECT id, codigo, token_publico, token_publico_revogado, validade, tipo, data_cadastro, fase_negociacao, pdf_enviado_r2_key, pdf_enviado_nome FROM propostas WHERE codigo = ?', [codigo]);
+            }
+            if (!p || !tokenConfere(token, p.token_publico)) return naoEncontrada();
+            if (!p.pdf_enviado_r2_key) return naoEncontrada();
+            const r2Mod = require('./utils/r2');
+            if (!r2Mod.isReady()) return naoEncontrada();
+            const { montarContentDisposition } = require('./utils/filenames');
+            const nomeExib = p.pdf_enviado_nome || `Proposta_${p.codigo || p.id}.pdf`;
+            const dl = await r2Mod.downloadStreamFromR2(p.pdf_enviado_r2_key);
+            res.setHeader('Content-Type', 'application/pdf');
+            res.setHeader('Content-Disposition', montarContentDisposition('inline', nomeExib, 'Proposta.pdf'));
+            dl.stream.on('error', () => { if (!res.headersSent) res.status(404).end(); });
+            dl.stream.pipe(res);
+        } catch (errPdfPub) {
+            console.warn('[PROPOSTA-PUBLICA] Aviso ao servir PDF público da proposta:', errPdfPub.message);
+            if (!res.headersSent) res.status(404).send('Arquivo não encontrado.');
         }
     });
 

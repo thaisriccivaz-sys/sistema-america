@@ -17783,6 +17783,88 @@ window.desativarLinkProposta = async function(id) {
 // ════════════════════════════════════════════════════════════════════════════
 // INTEGRAÇÃO CRM ABIL — BOTÃO "ENVIAR PROPOSTA PARA O CLIENTE" + CONFIGURAÇÃO
 // ════════════════════════════════════════════════════════════════════════════
+window.gerarPdfPropostaBase64ParaAbil = async function(propId) {
+    if (typeof html2pdf === 'undefined' || typeof window.gerarHtmlImpressaoLinkProposta !== 'function') {
+        return null;
+    }
+    const { dados, htmlCorpo } = await window.gerarHtmlImpressaoLinkProposta(propId);
+    const cod = String((dados && (dados.numero_exibicao || dados.codigo)) || propId).trim();
+    const filename = `Proposta_${cod.replace(/[^\w.\-]+/g, '_')}.pdf`;
+    const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:fixed; left:-12000px; top:0; width:794px; max-width:794px; background:#ffffff; padding:0; margin:0; z-index:-9999; pointer-events:none;';
+    wrap.innerHTML = htmlCorpo;
+    document.body.appendChild(wrap);
+
+    try {
+        const imgs = Array.from(wrap.querySelectorAll('img'));
+        await Promise.all(imgs.map(async (img) => {
+            const srcOrig = img.getAttribute('src') || '';
+            if (!srcOrig || srcOrig.startsWith('data:')) return;
+            try {
+                const urlAbs = new URL(srcOrig, window.location.href).href;
+                const precisaAuth = urlAbs.includes('/api/') && !urlAbs.includes('/api/public/');
+                const rImg = await fetch(urlAbs, precisaAuth && tk ? { headers: { 'Authorization': `Bearer ${tk}` } } : {});
+                if (rImg.ok) {
+                    const blob = await rImg.blob();
+                    const dataUrl = await new Promise((res, rej) => {
+                        const fr = new FileReader();
+                        fr.onload = () => res(fr.result);
+                        fr.onerror = rej;
+                        fr.readAsDataURL(blob);
+                    });
+                    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:')) {
+                        img.src = dataUrl;
+                    }
+                }
+            } catch (_) {
+                img.crossOrigin = 'anonymous';
+            }
+            if (!img.complete) {
+                await new Promise((resolve) => {
+                    const timer = setTimeout(resolve, 2500);
+                    const fim = () => { clearTimeout(timer); resolve(); };
+                    img.addEventListener('load', fim, { once: true });
+                    img.addEventListener('error', fim, { once: true });
+                });
+            }
+        }));
+
+        const renderizarComQualidade = async (escala, qualidadeJpg) => {
+            const opt = {
+                margin: [5, 3, 8, 3],
+                filename,
+                image: { type: 'jpeg', quality: qualidadeJpg },
+                html2canvas: {
+                    scale: escala,
+                    useCORS: true,
+                    backgroundColor: '#ffffff',
+                    logging: false,
+                    scrollX: 0,
+                    scrollY: 0,
+                    windowWidth: 794
+                },
+                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true },
+                pagebreak: { mode: ['css', 'legacy'], avoid: 'tr, .box-avoid-break' }
+            };
+            return await html2pdf().set(opt).from(wrap).outputPdf('datauristring');
+        };
+
+        let dataUri = await renderizarComQualidade(1.85, 0.92);
+        // Mantém abaixo do teto de 5 MB da API de upload de conversa da Abil
+        if (typeof dataUri === 'string' && dataUri.length > 6200000) {
+            dataUri = await renderizarComQualidade(1.35, 0.78);
+        }
+        if (!dataUri || typeof dataUri !== 'string') return null;
+        return { base64: dataUri, filename };
+    } finally {
+        if (wrap && wrap.parentNode) {
+            wrap.parentNode.removeChild(wrap);
+        }
+    }
+};
+
 window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, opportunityIdEscolhido = '') {
     const propId = Number(id || _propostasEditandoId || 0);
     if (!propId || window._propFormEditadoNaoSalvo) {
@@ -17798,6 +17880,21 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
     const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
 
     const executarEnvio = async () => {
+        let arqPdf = null;
+        if (opportunityIdEscolhido) {
+            Swal.fire({
+                title: 'Enviando proposta para o cliente...',
+                html: 'Gerando o PDF da proposta e enviando na conversa da Abil...',
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading()
+            });
+            try {
+                arqPdf = await window.gerarPdfPropostaBase64ParaAbil(propId);
+            } catch (ePdf) {
+                console.warn('[ABIL-CRM] Aviso ao gerar PDF no navegador para anexo Abil:', ePdf);
+            }
+        }
+
         const res = await fetch(`${API_URL}/propostas/${propId}/enviar-abil`, {
             method: 'POST',
             headers: {
@@ -17805,10 +17902,15 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                opportunity_id: opportunityIdEscolhido || undefined
+                opportunity_id: opportunityIdEscolhido || undefined,
+                pdf_base64: arqPdf ? arqPdf.base64 : undefined,
+                pdf_filename: arqPdf ? arqPdf.filename : undefined
             })
         });
         const j = await res.json().catch(() => ({}));
+        if (opportunityIdEscolhido) {
+            Swal.close();
+        }
 
         if (!res.ok) {
             if (j && j.codigo === 'ABIL_NAO_CONFIGURADA') {
@@ -17905,11 +18007,22 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
             ? '<div style="margin-top:8px; color:#0f766e; font-size:0.81rem; font-weight:700;">🚚 Solicitação de Aprovação de Entrega disparada automaticamente!</div>'
             : '';
 
-        const msgEnvHtml = j.mensagem_enviada
-            ? `<div style="margin-top:4px; padding:9px 11px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px;">
-                   <div style="font-size:0.74rem; font-weight:800; color:#0369a1; margin-bottom:4px;">💬 Mensagem enviada na conversa do cliente na Abil:</div>
-                   <div style="font-size:0.78rem; color:#1e293b; white-space:pre-wrap; overflow-wrap:break-word; line-height:1.4; text-transform:none;">${_escHtmlProp(j.mensagem_enviada)}</div>
+        const badgePdfAnexoHtml = j.pdf_anexado
+            ? `<div style="display:flex; align-items:center; gap:7px; padding:6px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:0.76rem; font-weight:700; color:#1d4ed8; text-transform:none;">
+                   <i class="ph-fill ph-file-pdf" style="color:#dc2626; font-size:1.05rem;"></i>
+                   <span>${_escHtmlProp(j.pdf_filename || 'Proposta.pdf')} (anexado na mensagem)</span>
                </div>`
+            : '';
+        const msgUnicaTxt = j.mensagem_enviada || (Array.isArray(j.mensagens_enviadas) ? j.mensagens_enviadas.join('\n\n') : '');
+        const msgEnvHtml = (msgUnicaTxt || badgePdfAnexoHtml)
+            ? `<div style="margin-top:4px; padding:9px 11px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; display:flex; flex-direction:column; gap:6px;">
+                   <div style="font-size:0.74rem; font-weight:800; color:#0369a1;">💬 Mensagem enviada na conversa do cliente na Abil:</div>
+                   ${badgePdfAnexoHtml}
+                   ${msgUnicaTxt ? `<div style="padding:7px 9px; background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; font-size:0.78rem; color:#1e293b; white-space:pre-wrap; overflow-wrap:break-word; line-height:1.4; text-transform:none;">${_escHtmlProp(msgUnicaTxt)}</div>` : ''}
+               </div>`
+            : '';
+        const linhaFaseAbilHtml = j.fase_abil_atualizada
+            ? `<div style="margin-top:3px;"><strong>Fase na Abil:</strong> <span style="color:#0f766e; font-weight:700;">${_escHtmlProp(j.fase_abil_atualizada)}</span></div>`
             : '';
 
         await Swal.fire({
@@ -17919,6 +18032,7 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
                 <div style="text-align:left; font-size:0.84rem; color:#1e293b; display:flex; flex-direction:column; gap:6px;">
                     <div style="padding:10px 12px; background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px;">
                         <div><strong>Oportunidade na Abil:</strong> ${_escHtmlProp(j.opportunity_name || j.opportunity_id || '—')}</div>
+                        ${linhaFaseAbilHtml}
                         <div style="margin-top:3px;"><strong>Nº da Proposta preenchido:</strong> ${_escHtmlProp(j.numero_proposta || '—')}</div>
                         <div style="margin-top:3px;"><strong>Valor atualizado na Abil:</strong> ${_escHtmlProp(valorFmt)}</div>
                     </div>
@@ -18111,24 +18225,29 @@ window._abrirModalConversaOportunidadeAbil = async function(propId, idxOuObjOpor
                     if (!uStr) return '';
                     const ehImg = /\.(png|jpe?g|gif|webp)(\?|$)/i.test(uStr);
                     const ehAudio = /\.(mp3|ogg|wav|m4a|opus)(\?|$)/i.test(uStr);
+                    const ehPdf = /\.pdf(\?|$)/i.test(uStr);
                     if (ehImg) {
-                        return `<a href="${_escHtmlProp(uStr)}" target="_blank" rel="noopener noreferrer" style="display:block; margin-top:6px;"><img src="${_escHtmlProp(uStr)}" alt="Anexo" style="max-width:240px; max-height:180px; border-radius:8px; border:1px solid rgba(0,0,0,0.1);"></a>`;
+                        return `<a href="${_escHtmlProp(uStr)}" target="_blank" rel="noopener noreferrer" style="display:block; margin-bottom:6px;"><img src="${_escHtmlProp(uStr)}" alt="Anexo" style="max-width:240px; max-height:180px; border-radius:8px; border:1px solid rgba(0,0,0,0.1);"></a>`;
                     }
                     if (ehAudio) {
-                        return `<audio controls src="${_escHtmlProp(uStr)}" style="margin-top:6px; max-width:250px; height:34px;"></audio>`;
+                        return `<audio controls src="${_escHtmlProp(uStr)}" style="margin-bottom:6px; max-width:250px; height:34px;"></audio>`;
                     }
-                    return `<a href="${_escHtmlProp(uStr)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; margin-top:6px; padding:4px 9px; background:rgba(15,23,42,0.06); border-radius:6px; font-size:0.75rem; font-weight:700; color:#0284c7; text-decoration:none; text-transform:none;"><i class="ph ph-paperclip"></i> Abrir anexo ${idxAnx + 1}</a>`;
+                    if (ehPdf) {
+                        const nomePdfUrl = decodeURIComponent((uStr.split('?')[0].split('/').pop() || `Documento_${idxAnx + 1}.pdf`));
+                        return `<a href="${_escHtmlProp(uStr)}" target="_blank" rel="noopener noreferrer" style="display:flex; align-items:center; gap:7px; margin-bottom:6px; padding:6px 10px; background:#ffffff; border:1px solid #cbd5e1; border-radius:7px; font-size:0.76rem; font-weight:700; color:#0f172a; text-decoration:none; text-transform:none;"><i class="ph-fill ph-file-pdf" style="color:#dc2626; font-size:1.1rem;"></i> <span>${_escHtmlProp(nomePdfUrl)}</span></a>`;
+                    }
+                    return `<a href="${_escHtmlProp(uStr)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; margin-bottom:6px; padding:5px 9px; background:#ffffff; border:1px solid #cbd5e1; border-radius:6px; font-size:0.75rem; font-weight:700; color:#0284c7; text-decoration:none; text-transform:none;"><i class="ph ph-paperclip"></i> Abrir documento ${idxAnx + 1}</a>`;
                 }).join('');
 
                 return `
                     <div style="display:flex; flex-direction:column; align-items:${ehEnviada ? 'flex-end' : 'flex-start'};">
                         <div style="max-width:82%; background:${ehEnviada ? '#dcfce7' : '#ffffff'}; color:#0f172a; border:1px solid ${ehEnviada ? '#bbf7d0' : '#e2e8f0'}; border-radius:${ehEnviada ? '12px 12px 3px 12px' : '12px 12px 12px 3px'}; padding:9px 12px; box-shadow:0 1px 3px rgba(15,23,42,0.06);">
-                            <div style="font-size:0.69rem; font-weight:800; color:${ehEnviada ? '#15803d' : '#0369a1'}; margin-bottom:3px; display:flex; align-items:center; justify-content:space-between; gap:10px; text-transform:none;">
+                            <div style="font-size:0.69rem; font-weight:800; color:${ehEnviada ? '#15803d' : '#0369a1'}; margin-bottom:4px; display:flex; align-items:center; justify-content:space-between; gap:10px; text-transform:none;">
                                 <span>${ehEnviada ? 'América Rental' : _escHtmlProp(op.contactName || 'Cliente')} · ${_escHtmlProp(m.canal || 'Mensagem')}</span>
                                 ${dtFmt ? `<span style="font-weight:600; color:#64748b;">${_escHtmlProp(dtFmt)}</span>` : ''}
                             </div>
-                            ${m.body ? `<div style="font-size:0.82rem; line-height:1.42; white-space:pre-wrap; overflow-wrap:break-word; text-transform:none;">${_escHtmlProp(m.body)}</div>` : ''}
                             ${anexosHtml}
+                            ${m.body ? `<div style="font-size:0.82rem; line-height:1.42; white-space:pre-wrap; overflow-wrap:break-word; text-transform:none;">${_escHtmlProp(m.body)}</div>` : ''}
                         </div>
                     </div>
                 `;
