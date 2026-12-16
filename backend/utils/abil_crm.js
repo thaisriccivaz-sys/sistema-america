@@ -147,18 +147,6 @@ async function inicializarTabelasAbil(dbOrFn, secondFn) {
     for (const colDef of colsPropostas) {
         await dbRun(`ALTER TABLE propostas ADD COLUMN ${colDef}`).catch(() => {});
     }
-
-    // Cria automaticamente os 2 campos personalizados do Contato e a etiqueta "enviar-proposta" na Abil assim que o servidor iniciar
-    if (!inicializarTabelasAbil._autoSetupContatoDisparado) {
-        inicializarTabelasAbil._autoSetupContatoDisparado = true;
-        setImmediate(() => {
-            garantirCamposETagWorkflowContatoAbil(dbOrFn, secondFn).catch((errAuto) => {
-                if (errAuto && errAuto.codigo !== 'ABIL_SEM_TOKEN') {
-                    console.warn('[ABIL-CRM] Aviso no auto-setup de campos de Contato:', errAuto.message);
-                }
-            });
-        });
-    }
 }
 
 async function obterConfigAbil(dbOrFn, secondFn) {
@@ -1707,90 +1695,25 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, mensagensOu
     return null;
 }
 
-async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoesAnexo = {}, dbOrFn = null) {
-    const modo = String(cfg.modo_disparo || 'tag_workflow').trim();
+async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio) {
+    const modo = String(cfg.modo_disparo || 'mensagem_direta').trim();
     const resultadosDisparo = [];
-    let pdfAnexado = false;
-    let diagnosticoPdf = null;
 
-    const { mensagemTexto, mensagemLink } = montarMensagensEnvioPropostaAbil(prop, contextoEnvio.link_proposta);
+    const { mensagemTexto, mensagemLink } = montarMensagensEnvioPropostaAbil(
+        arguments[2] || {},
+        contextoEnvio.link_proposta
+    );
     const msgCombinada = `${mensagemTexto}\n\n${mensagemLink}`;
-    const nomePdfAnexo = String(opcoesAnexo.pdf_filename || `Proposta_${contextoEnvio.numero_proposta || ''}.pdf`).trim();
 
-    // 1. Faz upload do PDF na Media Library pública da Abil (e mantém R2 / rota pública como fallback)
-    const debugUploadLogs = [];
-    const fallbackUrlExterna = String(opcoesAnexo.pdf_r2_public_url || opcoesAnexo.pdf_public_url || '').trim();
-    let urlMediaAbil = '';
-    if (opcoesAnexo && ((Buffer.isBuffer(opcoesAnexo.pdf_buffer) && opcoesAnexo.pdf_buffer.length > 0) || fallbackUrlExterna)) {
-        urlMediaAbil = await uploadPdfMediaLibraryAbil(cfg, {
-            pdfBuffer: opcoesAnexo.pdf_buffer,
-            fileName: nomePdfAnexo,
-            fallbackPublicUrl: fallbackUrlExterna,
-            debugLogs: debugUploadLogs
-        }).catch(() => '');
-    }
-    const urlPdfFinal = urlMediaAbil || String(opcoesAnexo.pdf_r2_public_url || opcoesAnexo.pdf_public_url || '').trim();
-
-    // 2. Modo recomendado (tag_workflow / tag_e_webhook): grava URL do PDF + Mensagem nos campos do Contato e dispara o Fluxo de Trabalho da Abil via Tag
-    if ((modo === 'tag_workflow' || modo === 'tag_e_webhook') && contextoEnvio.contact_id) {
-        if ((!cfg.contact_field_id_url_pdf || !cfg.contact_field_id_mensagem_proposta) && dbOrFn) {
-            const garantidos = await garantirCamposETagWorkflowContatoAbil(dbOrFn).catch(() => null);
-            if (garantidos) {
-                cfg.contact_field_id_url_pdf = garantidos.contact_field_id_url_pdf || cfg.contact_field_id_url_pdf;
-                cfg.contact_field_key_url_pdf = garantidos.contact_field_key_url_pdf || cfg.contact_field_key_url_pdf;
-                cfg.contact_field_id_mensagem_proposta = garantidos.contact_field_id_mensagem_proposta || cfg.contact_field_id_mensagem_proposta;
-                cfg.contact_field_key_mensagem_proposta = garantidos.contact_field_key_mensagem_proposta || cfg.contact_field_key_mensagem_proposta;
-            }
-        }
-
-        await atualizarCamposPropostaNoContatoAbil(cfg, contextoEnvio.contact_id, {
-            urlPdf: urlPdfFinal,
-            mensagem: msgCombinada
-        });
-
-        // Breve intervalo para garantir que os campos personalizados do contato já estejam indexados antes do gatilho da Tag iniciar o Workflow
-        await new Promise(resolve => setTimeout(resolve, 450));
-
-        const tag = String(cfg.tag_envio_proposta || 'enviar-proposta').trim() || 'enviar-proposta';
-        await requisitarAbilApi(
-            cfg,
-            'DELETE',
-            `/contacts/${encodeURIComponent(contextoEnvio.contact_id)}/tags`,
-            { tags: [tag] }
-        ).catch(() => {});
-
-        await new Promise(resolve => setTimeout(resolve, 250));
-
-        await requisitarAbilApi(
-            cfg,
-            'POST',
-            `/contacts/${encodeURIComponent(contextoEnvio.contact_id)}/tags`,
-            { tags: [tag] }
-        );
-
-        pdfAnexado = Boolean(urlPdfFinal);
-        diagnosticoPdf = {
-            modo_disparo: modo,
-            tag_disparada: tag,
-            pdf_url_gravada_no_contato: urlPdfFinal,
-            contact_field_id_url_pdf: cfg.contact_field_id_url_pdf,
-            contact_field_key_url_pdf: cfg.contact_field_key_url_pdf,
-            contact_field_id_mensagem_proposta: cfg.contact_field_id_mensagem_proposta,
-            contact_field_key_mensagem_proposta: cfg.contact_field_key_mensagem_proposta,
-            upload_logs: debugUploadLogs
-        };
-        resultadosDisparo.push(`Fluxo de Trabalho da Abil acionado via Tag "${tag}" com PDF + mensagem no contato`);
-    } else if (modo === 'mensagem_direta' && contextoEnvio.contact_id) {
-        // Modo alternativo: envio direto pela API de Conversas (sem Workflow)
-        const envConv = await enviarMensagemConversaContatoAbil(cfg, contextoEnvio, [msgCombinada], opcoesAnexo);
+    // 1. Envio direto pela API de Conversas da Abil (Texto + Link da Proposta, sem anexo PDF)
+    if (modo !== 'webhook_workflow' && contextoEnvio.contact_id) {
+        const envConv = await enviarMensagemConversaContatoAbil(cfg, contextoEnvio, [msgCombinada], {});
         if (envConv && envConv.enviado) {
-            pdfAnexado = Boolean(envConv.pdf_anexado);
-            diagnosticoPdf = envConv.diagnostico_pdf || null;
             resultadosDisparo.push(`Mensagem enviada via API de Conversas da Abil (${envConv.canal})`);
         }
     }
 
-    // 3. Inbound Webhook opcional do Workflow da Abil (caso configurado)
+    // 2. Inbound Webhook opcional do Workflow da Abil (caso configurado)
     if ((modo === 'webhook_workflow' || modo === 'tag_e_webhook') && cfg.inbound_webhook_url) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 15000);
@@ -1801,8 +1724,7 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoes
                 body: JSON.stringify(Object.assign({}, contextoEnvio, {
                     mensagem_enviada: msgCombinada,
                     mensagem_texto: mensagemTexto,
-                    mensagem_link: mensagemLink,
-                    pdf_url: urlPdfFinal
+                    mensagem_link: mensagemLink
                 })),
                 signal: controller.signal
             });
@@ -1810,7 +1732,6 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoes
                 const txtH = await rHook.text().catch(() => '');
                 throw new Error(`Webhook do Workflow Abil retornou HTTP ${rHook.status}${txtH ? ': ' + txtH.slice(0, 140) : ''}`);
             }
-            pdfAnexado = Boolean(urlPdfFinal);
             resultadosDisparo.push('Webhook do Workflow da Abil acionado com sucesso');
         } finally {
             clearTimeout(timer);
@@ -1819,8 +1740,8 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoes
 
     return {
         resultadosDisparo,
-        pdfAnexado,
-        diagnosticoPdf,
+        pdfAnexado: false,
+        diagnosticoPdf: null,
         mensagemEnviada: msgCombinada,
         mensagensEnviadas: [msgCombinada]
     };

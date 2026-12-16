@@ -17898,19 +17898,13 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
     const tk = window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || '';
 
     const executarEnvio = async () => {
-        let arqPdf = null;
         if (opportunityIdEscolhido) {
             Swal.fire({
                 title: 'Enviando proposta para o cliente...',
-                html: 'Gerando o PDF da proposta e enviando na conversa da Abil...',
+                html: 'Enviando mensagem e link da proposta na conversa da Abil...',
                 allowOutsideClick: false,
                 didOpen: () => Swal.showLoading()
             });
-            try {
-                arqPdf = await window.gerarPdfPropostaBase64ParaAbil(propId);
-            } catch (ePdf) {
-                console.warn('[ABIL-CRM] Aviso ao gerar PDF no navegador para anexo Abil:', ePdf);
-            }
         }
 
         const res = await fetch(`${API_URL}/propostas/${propId}/enviar-abil`, {
@@ -17920,16 +17914,10 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                opportunity_id: opportunityIdEscolhido || undefined,
-                pdf_base64: arqPdf ? arqPdf.base64 : undefined,
-                pdf_filename: arqPdf ? arqPdf.filename : undefined
+                opportunity_id: opportunityIdEscolhido || undefined
             })
         });
         const j = await res.json().catch(() => ({}));
-        window._ultimoEnvioAbilDebug = j;
-        if (j && j.diagnostico_pdf) {
-            console.log('[ABIL-CRM] Diagnóstico PDF:', j.diagnostico_pdf);
-        }
         if (opportunityIdEscolhido) {
             Swal.close();
         }
@@ -18029,18 +18017,11 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
             ? '<div style="margin-top:8px; color:#0f766e; font-size:0.81rem; font-weight:700;">🚚 Solicitação de Aprovação de Entrega disparada automaticamente!</div>'
             : '';
 
-        const badgePdfAnexoHtml = j.pdf_anexado
-            ? `<div style="display:flex; align-items:center; gap:7px; padding:6px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:0.76rem; font-weight:700; color:#1d4ed8; text-transform:none;">
-                   <i class="ph-fill ph-file-pdf" style="color:#dc2626; font-size:1.05rem;"></i>
-                   <span>${_escHtmlProp(j.pdf_filename || 'Proposta.pdf')} (anexado na mensagem)</span>
-               </div>`
-            : '';
         const msgUnicaTxt = j.mensagem_enviada || (Array.isArray(j.mensagens_enviadas) ? j.mensagens_enviadas.join('\n\n') : '');
-        const msgEnvHtml = (msgUnicaTxt || badgePdfAnexoHtml)
+        const msgEnvHtml = msgUnicaTxt
             ? `<div style="margin-top:4px; padding:9px 11px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; display:flex; flex-direction:column; gap:6px;">
                    <div style="font-size:0.74rem; font-weight:800; color:#0369a1;">💬 Mensagem enviada na conversa do cliente na Abil:</div>
-                   ${badgePdfAnexoHtml}
-                   ${msgUnicaTxt ? `<div style="padding:7px 9px; background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; font-size:0.78rem; color:#1e293b; white-space:pre-wrap; overflow-wrap:break-word; line-height:1.4; text-transform:none;">${_escHtmlProp(msgUnicaTxt)}</div>` : ''}
+                   <div style="padding:7px 9px; background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; font-size:0.78rem; color:#1e293b; white-space:pre-wrap; overflow-wrap:break-word; line-height:1.4; text-transform:none;">${_escHtmlProp(msgUnicaTxt)}</div>
                </div>`
             : '';
         const linhaFaseAbilHtml = j.fase_abil_atualizada
