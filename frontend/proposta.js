@@ -1205,14 +1205,48 @@ let _contatoEditandoId = null;
 let _empresaSelecionadaId = null;
 let _empresaSelecionadaCodigo = null;
 
-// Helper que exibe aviso sem fechar o modal SweetAlert2 que estiver aberto por trás (z-index acima de .swal2-container = 999999)
+// Anexa overlay customizado acima do modal SweetAlert2 ativo (compatível com Popover API / #top-layer do SweetAlert2 v11.15+)
+window._anexarOverlayAcimaSwal = function(overlay, zIndexFallback = '2147483640') {
+    if (!overlay) return;
+    const swalCont = (typeof Swal !== 'undefined' && Swal.isVisible && Swal.isVisible() && typeof Swal.getContainer === 'function')
+        ? Swal.getContainer()
+        : null;
+    overlay.style.position = 'fixed';
+    overlay.style.inset = '0';
+    overlay.style.width = '100vw';
+    overlay.style.height = '100vh';
+    overlay.style.maxWidth = 'none';
+    overlay.style.maxHeight = 'none';
+    overlay.style.margin = '0';
+    overlay.style.border = 'none';
+    overlay.style.boxSizing = 'border-box';
+    if (!overlay.style.padding) overlay.style.padding = '0';
+    overlay.style.zIndex = String(zIndexFallback);
+
+    if (swalCont) {
+        swalCont.appendChild(overlay);
+    } else {
+        document.body.appendChild(overlay);
+    }
+
+    if (typeof overlay.showPopover === 'function') {
+        try {
+            overlay.setAttribute('popover', 'manual');
+            overlay.showPopover();
+        } catch (_) {
+            overlay.removeAttribute('popover');
+        }
+    }
+};
+
+// Helper que exibe aviso sem fechar o modal SweetAlert2 que estiver aberto por trás (acima do #top-layer do SweetAlert2)
 window.mostrarAvisoSemFecharModal = function(titulo, msg, icone = 'warning') {
     if (typeof Swal !== 'undefined' && Swal.isVisible && Swal.isVisible()) {
         const existing = document.getElementById('custom-submodal-alert-overlay');
         if (existing) existing.remove();
         const overlay = document.createElement('div');
         overlay.id = 'custom-submodal-alert-overlay';
-        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.45);z-index:1000200;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;animation:fadeIn 0.15s ease;';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.45);z-index:2147483645;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;animation:fadeIn 0.15s ease;';
         const isError = icone === 'error';
         const isSuccess = icone === 'success';
         const color = isError ? '#dc2626' : (isSuccess ? '#16a34a' : '#f59e0b');
@@ -1228,7 +1262,7 @@ window.mostrarAvisoSemFecharModal = function(titulo, msg, icone = 'warning') {
                 <button type="button" id="btn-close-submodal-alert" style="margin-top:6px;background:#2563eb;color:#fff;border:none;border-radius:6px;padding:9px 28px;font-size:0.9rem;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(37,99,235,0.25);">Ok</button>
             </div>
         `;
-        document.body.appendChild(overlay);
+        window._anexarOverlayAcimaSwal(overlay, '2147483645');
         const btnOk = document.getElementById('btn-close-submodal-alert');
         if (btnOk) {
             btnOk.onclick = () => overlay.remove();
@@ -20762,7 +20796,7 @@ window.abrirModalPesquisaCentralizador = async function(targetInputId = 'cli-cen
             </div>
         </div>
     `;
-    document.body.appendChild(overlay);
+    window._anexarOverlayAcimaSwal(overlay, '2147483630');
 
     const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const tbody = overlay.querySelector('#pesq-cent-tbody');
@@ -38260,7 +38294,7 @@ window._abrirPopupPesquisaNomeLocal = async function(escopo) {
             </div>
         </div>
     `;
-    document.body.appendChild(overlay);
+    window._anexarOverlayAcimaSwal(overlay, '2147483630');
 
     const normStr = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const tbody = overlay.querySelector('#pesq-nome-local-tbody');
@@ -38489,7 +38523,7 @@ window.abrirMapaSelecaoLatLong = async function(escopo = 'page') {
             </div>
         </div>
     `;
-    document.body.appendChild(overlay);
+    window._anexarOverlayAcimaSwal(overlay, '2147483630');
 
     const searchInput = overlay.querySelector('#mapa-latlong-search-input');
     const coordsPreview = overlay.querySelector('#mapa-latlong-coords-preview');
@@ -39189,7 +39223,7 @@ window.abrirModalVincularClienteGrupoInterveniente = async function(escopo = 'ma
             </div>
         </div>
     `;
-    document.body.appendChild(overlay);
+    window._anexarOverlayAcimaSwal(overlay, '2147483635');
 
     const renderRows = (qRaw = '') => {
         const tb = document.getElementById('vinc-grupo-lista-tbody');
@@ -39284,7 +39318,7 @@ window.perguntarTipoVinculoCriacaoCliente = function(centralizadorSugerido = '')
                 </div>
             </div>
         `;
-        document.body.appendChild(overlay);
+        window._anexarOverlayAcimaSwal(overlay, '2147483636');
         overlay.querySelectorAll('button[data-tipo-esc]').forEach(btn => {
             btn.onclick = () => {
                 const val = btn.getAttribute('data-tipo-esc');
@@ -39489,7 +39523,7 @@ window.perguntarVinculoClienteNomeParecido = async function(razaoSocial, nomeFan
                 </div>
             </div>
         `;
-        document.body.appendChild(overlay);
+        window._anexarOverlayAcimaSwal(overlay, '2147483640');
 
         const boxCent = document.getElementById('box-sel-centralizador-parecido');
         const wrapComboCent = document.getElementById('wrap-cent-parecido-combo');
@@ -49680,7 +49714,7 @@ window.abrirModalRelatorioCreditHub = function(resposta) {
         </div>
     `;
 
-    document.body.appendChild(overlay);
+    window._anexarOverlayAcimaSwal(overlay, '2147483642');
     window.renderizarGraficoEvolutivoCreditHub('1y');
     window.filtrarProcessosModalCreditHub();
 };
