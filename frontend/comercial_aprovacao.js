@@ -89,6 +89,7 @@
         aprovacoesValores: [],
         buscaTexto: '',
         filtroUsuario: '',
+        filtroUsuarioUidAplicado: null,
         filtroUsuarioModoAplicado: null,
         filtroUsuarioAlteradoManualmente: false,
         contextoUsuarioServidor: null,
@@ -121,9 +122,21 @@
         return { logistica: true, logisticaSolicitacao: true, logisticaAprovacao: false, valores: true, valoresUsuario: true, valoresGestor: false };
     }
 
+    function obterContextoServidorUsuarioAtivo() {
+        const ctx = state.contextoUsuarioServidor;
+        if (!ctx || typeof ctx !== 'object') return null;
+        const currId = window.currentUser && window.currentUser.id ? Number(window.currentUser.id) : 0;
+        const ctxId = ctx.usuario_id ? Number(ctx.usuario_id) : 0;
+        if (currId > 0 && ctxId > 0 && currId !== ctxId) {
+            return null;
+        }
+        return ctx;
+    }
+
     function obterNomeMeuUsuarioLogadoAprovacao() {
-        if (state.contextoUsuarioServidor && state.contextoUsuarioServidor.nome_colaborador) {
-            return String(state.contextoUsuarioServidor.nome_colaborador).trim();
+        const ctxAtivo = obterContextoServidorUsuarioAtivo();
+        if (ctxAtivo && ctxAtivo.nome_colaborador) {
+            return String(ctxAtivo.nome_colaborador).trim();
         }
         const topNameEl = document.getElementById('user-name-display') || document.querySelector('.user-name');
         if (topNameEl && String(topNameEl.textContent || '').trim()) {
@@ -140,32 +153,71 @@
             return false;
         }
         if (ehUsuarioThaisRicci()) return true;
-        if (state.contextoUsuarioServidor && typeof state.contextoUsuarioServidor.eh_gestor_qualquer_area === 'boolean') {
-            return state.contextoUsuarioServidor.eh_gestor_qualquer_area;
+        if (window.isTopAdmin) return true;
+
+        // 1. Permissões explícitas de aprovação: Aprovação Logística (Aprovação) ou Aprovação de Valores (Gestor)
+        const p = obterPermissoesAbasAprovacao();
+        if (p.logisticaAprovacao || p.valoresGestor) return true;
+        if (window.activeUserPerms && (
+            window.activeUserPerms['comercial-aprovacao-logistica-aprovacao'] ||
+            window.activeUserPerms['comercial-aprovacao-valores-gestor']
+        )) {
+            return true;
         }
+
+        // 2. Contexto validado pelo servidor (Gestor de qualquer departamento, Aprovação Logística (Aprovação) ou Aprovação de Valores (Gestor))
+        const ctxAtivo = obterContextoServidorUsuarioAtivo();
+        if (ctxAtivo && (
+            ctxAtivo.entrar_sem_filtro_usuario === true ||
+            ctxAtivo.eh_gestor_qualquer_area === true ||
+            ctxAtivo.pode_aprovar_valores === true ||
+            ctxAtivo.pode_aprovar_logistica === true
+        )) {
+            return true;
+        }
+
+        // 3. Gestores de departamentos identificados no frontend
         if (typeof window.usuarioEhGestorComercialAtivo === 'function' && window.usuarioEhGestorComercialAtivo()) {
             return true;
         }
         if (Array.isArray(window._myManagedDeptsGlob) && window._myManagedDeptsGlob.length > 0) {
             return true;
         }
-        const p = obterPermissoesAbasAprovacao();
-        if (p.valoresGestor || p.logisticaAprovacao) return true;
+
         const u = window.currentUser || {};
-        if (u.role === 'admin' || u.departamento === 'Diretoria' || normStr(u.grupo_nome || '').includes('gestor') || normStr(u.grupo_nome || '').includes('diretor')) {
+        if (
+            u.role === 'admin' ||
+            u.role === 'Administrador' ||
+            u.role === 'Diretoria' ||
+            u.departamento === 'Diretoria' ||
+            normStr(u.grupo_nome || '').includes('gestor') ||
+            normStr(u.grupo_nome || '').includes('diretor')
+        ) {
             return true;
         }
         return false;
     }
 
     function sincronizarFiltroUsuarioPadraoAprovacao() {
-        const ehGestor = ehUsuarioGestorDeAlgumaAreaAprovacao();
-        const modoAtual = ehGestor ? 'gestor' : 'comum';
-        if (state.filtroUsuarioModoAplicado !== modoAtual) {
+        const u = window.currentUser || {};
+        const uidAtual = String(u.id || u.username || 'anon').trim().toLowerCase();
+        const entrarSemFiltro = ehUsuarioGestorDeAlgumaAreaAprovacao();
+        const modoAtual = `${uidAtual}::${entrarSemFiltro ? 'sem_filtro' : 'comum'}`;
+
+        if (state.filtroUsuarioUidAplicado !== uidAtual) {
+            state.filtroUsuarioUidAplicado = uidAtual;
             state.filtroUsuarioModoAplicado = modoAtual;
             state.filtroUsuarioAlteradoManualmente = false;
-            state.filtroUsuario = ehGestor ? '' : obterNomeMeuUsuarioLogadoAprovacao();
-        } else if (!ehGestor && !state.filtroUsuarioAlteradoManualmente && !state.filtroUsuario) {
+            state.filtroUsuario = entrarSemFiltro ? '' : obterNomeMeuUsuarioLogadoAprovacao();
+            return;
+        }
+
+        if (state.filtroUsuarioModoAplicado !== modoAtual) {
+            state.filtroUsuarioModoAplicado = modoAtual;
+            if (!state.filtroUsuarioAlteradoManualmente) {
+                state.filtroUsuario = entrarSemFiltro ? '' : obterNomeMeuUsuarioLogadoAprovacao();
+            }
+        } else if (!entrarSemFiltro && !state.filtroUsuarioAlteradoManualmente && !state.filtroUsuario) {
             const meuNome = obterNomeMeuUsuarioLogadoAprovacao();
             if (meuNome) state.filtroUsuario = meuNome;
         }

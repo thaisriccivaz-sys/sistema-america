@@ -372,6 +372,23 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
     return Boolean(rowPerm);
   }
 
+  async function usuarioTemPermissaoAprovacaoLogistica(reqUser, ctxComercial = null) {
+    const ctx = ctxComercial || (resolverContextoUsuarioComercial ? await resolverContextoUsuarioComercial(reqUser).catch(() => ({})) : {});
+    if (ctx.simulando_usuario_normal) return false;
+    if (ctx.is_thais) return true;
+    const uid = Number(ctx.usuario_id || reqUser?.id || 0);
+    if (!uid) return false;
+    const rowPerm = await dbGet(
+      `SELECT pg.visualizar
+       FROM usuarios u
+       JOIN permissoes_grupo pg ON pg.grupo_id = u.grupo_permissao_id
+       WHERE u.id = ? AND pg.pagina_id = 'comercial-aprovacao-logistica-aprovacao' AND pg.visualizar = 1
+       LIMIT 1`,
+      [uid]
+    ).catch(() => null);
+    return Boolean(rowPerm);
+  }
+
   function obterQtdDiariasItemServer(it, tipoProposta) {
     const t = normUp(tipoProposta).replace(/^PROPOSTA\s+/, '');
     if (t !== 'EVENTO') return 1;
@@ -1275,7 +1292,10 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
       const ctxReq = resolverContextoUsuarioComercial
         ? await resolverContextoUsuarioComercial(req.user).catch(() => ({}))
         : {};
-      const podeAprovarValores = await usuarioTemPermissaoGestorAprovacaoValores(req.user, ctxReq);
+      const [podeAprovarValores, podeAprovarLogistica] = await Promise.all([
+        usuarioTemPermissaoGestorAprovacaoValores(req.user, ctxReq),
+        usuarioTemPermissaoAprovacaoLogistica(req.user, ctxReq)
+      ]);
 
       const rows = await dbAll(
         `SELECT av.*,
@@ -1381,8 +1401,15 @@ module.exports = function registerAprovacaoValoresRoutes(app, db, authenticateTo
           nome_colaborador: ctxReq.nome_colaborador || '',
           colaborador_id: ctxReq.colaborador_id || null,
           foto_url: ctxReq.foto_url || '',
-          eh_gestor_qualquer_area: Boolean(ctxReq.is_gestor_qualquer_departamento || ctxReq.is_thais || podeAprovarValores),
-          pode_aprovar_valores: Boolean(podeAprovarValores)
+          eh_gestor_qualquer_area: Boolean(ctxReq.is_gestor_qualquer_departamento || ctxReq.is_thais),
+          pode_aprovar_valores: Boolean(podeAprovarValores),
+          pode_aprovar_logistica: Boolean(podeAprovarLogistica),
+          entrar_sem_filtro_usuario: Boolean(
+            ctxReq.is_gestor_qualquer_departamento ||
+            ctxReq.is_thais ||
+            podeAprovarValores ||
+            podeAprovarLogistica
+          )
         }
       });
     } catch (err) {

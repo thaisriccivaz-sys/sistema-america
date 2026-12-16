@@ -2115,21 +2115,22 @@ window.carregarPermissoesOnline = async function () {
             const rDepts = await fetch('/api/departamentos', { headers: { 'Authorization': `Bearer ${window.currentToken || localStorage.getItem('erp_token') || localStorage.getItem('token') || ''}` } });
             const depts = rDepts.ok ? await rDepts.json() : [];
             let isManager = false;
-            // Lê dados do usuário logado — mesmo padrão do SAC
+            // Lê dados do usuário ativo (prioriza window.currentUser para respeitar também o modo "Visualizar como...")
             let cUserId = null, cNome = '', cUsername = '';
-            try {
-                const erpUser = JSON.parse(localStorage.getItem('erp_user'));
-                if (erpUser) {
-                    cUserId = erpUser.id ? String(erpUser.id) : null;
-                    cNome   = (erpUser.nome || '').toLowerCase().trim();
-                    cUsername = (erpUser.username || '').toLowerCase().trim();
-                }
-            } catch(e) {}
-            // Fallback para window.currentUser
-            if (!cUserId && window.currentUser) {
+            if (window.currentUser && (window.currentUser.id || window.currentUser.username)) {
                 cUserId = window.currentUser.id ? String(window.currentUser.id) : null;
                 cNome   = (window.currentUser.nome || '').toLowerCase().trim();
                 cUsername = (window.currentUser.username || '').toLowerCase().trim();
+            }
+            if (!cUserId && !cUsername) {
+                try {
+                    const erpUser = JSON.parse(localStorage.getItem('erp_user'));
+                    if (erpUser) {
+                        cUserId = erpUser.id ? String(erpUser.id) : null;
+                        cNome   = (erpUser.nome || '').toLowerCase().trim();
+                        cUsername = (erpUser.username || '').toLowerCase().trim();
+                    }
+                } catch(e) {}
             }
 
             const cleanStr = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
