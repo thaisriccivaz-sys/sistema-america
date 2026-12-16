@@ -7854,7 +7854,7 @@ function _renderFormPropostaInt() {
                     <button type="button" id="btn-prop-excluir" onclick="${isNovo ? "Swal.fire('Aviso', 'Salve a proposta primeiro para poder excluí-la.', 'warning')" : `excluirProposta(${id})`}" style="background:#dc2626; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(!isNovo && window.podeExcluirPropostaAtual(prop)) ? 'inline-flex' : 'none'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#b91c1c'" onmouseout="this.style.background='#dc2626'" onfocus="this.blur()">
                         <i class="ph ph-trash" style="font-size:1rem;"></i> Excluir
                     </button>
-                    <button type="button" id="btn-prop-baixar-pdf" class="prop-btn-pos-salvo" onclick="window.baixarPdfProposta(${id || 'null'})" style="background:#0f172a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${isNovo ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#1e293b'" onmouseout="this.style.background='#0f172a'" onfocus="this.blur()">
+                    <button type="button" id="btn-prop-baixar-pdf" class="prop-btn-pos-salvo" onclick="window.baixarPdfProposta(${id || 'null'})" style="background:#0f172a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(isNovo || window._modoTelaComercial !== 'contrato') ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#1e293b'" onmouseout="this.style.background='#0f172a'" onfocus="this.blur()">
                         <i class="ph ph-file-pdf" style="font-size:1rem;"></i> Baixar PDF
                     </button>
                     <button type="button" id="btn-prop-enviar-whatsapp" class="prop-btn-pos-salvo" onclick="window.enviarPropostaPorWhatsapp(${id || 'null'})" style="background:#16a34a; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(isNovo || window._modoTelaComercial !== 'contrato') ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#15803d'" onmouseout="this.style.background='#16a34a'" onfocus="this.blur()">
@@ -7865,6 +7865,9 @@ function _renderFormPropostaInt() {
                     </button>
                     <button type="button" id="btn-prop-enviar-abil" class="prop-btn-pos-salvo" onclick="window.enviarPropostaParaClienteAbil(${id || 'null'}, this)" title="${v('abil_opportunity_id') ? `Reenviar proposta atualizada ao cliente via CRM Abil (Oportunidade vinculada: ${_escHtmlProp(v('abil_opportunity_nome') || v('abil_opportunity_id'))})` : 'Envia o link da proposta para o contato na Abil e preenche automaticamente Nº da Proposta e Valor'}" style="background:#0f766e; color:white; border:1px solid #115e59; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; display:${(isNovo || window._modoTelaComercial === 'contrato') ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#115e59'" onmouseout="this.style.background='#0f766e'" onfocus="this.blur()">
                         <i class="ph ph-paper-plane-tilt" style="font-size:1rem;"></i> <span>Enviar Proposta para o Cliente</span>
+                    </button>
+                    <button type="button" id="btn-prop-ver-abil" onclick="window.verConversaPropostaNaAbil(${id || 'null'})" title="Abrir a conversa vinculada a esta proposta na Abil" style="background:#0284c7; color:white; border:1px solid #0369a1; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:700; font-size:0.82rem; display:${(!isNovo && window._modoTelaComercial !== 'contrato' && (v('abil_opportunity_id') || v('abil_enviado_em'))) ? 'inline-flex' : 'none'}; align-items:center; gap:5px; transition:background 0.15s; text-transform:none;" onmouseover="this.style.background='#0369a1'" onmouseout="this.style.background='#0284c7'" onfocus="this.blur()">
+                        <i class="ph ph-chat-circle-text" style="font-size:1rem;"></i> <span>Ver na Abil</span>
                     </button>
                     <button type="button" id="btn-prop-copiar-link" class="prop-btn-pos-salvo" onclick="window.copiarLinkProposta(${id || 'null'})" title="Gera e copia o link seguro da proposta para enviar ao cliente" style="background:#7c3aed; color:white; border:none; padding:0.45rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; font-size:0.82rem; display:${(isNovo || window._modoTelaComercial === 'contrato') ? 'none' : 'inline-flex'}; align-items:center; gap:5px; transition:background 0.15s;" onmouseover="this.style.background='#6d28d9'" onmouseout="this.style.background='#7c3aed'" onfocus="this.blur()">
                         <i class="ph ph-link" style="font-size:1rem;"></i> Copiar Link
@@ -9434,7 +9437,7 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
     }
 
     document.querySelectorAll('#prop-toolbar-form .prop-btn-pos-salvo').forEach(btn => {
-        if (window._modoTelaComercial !== 'contrato' && (btn.id === 'btn-prop-enviar-whatsapp' || btn.id === 'btn-prop-enviar-email')) {
+        if (window._modoTelaComercial !== 'contrato' && (btn.id === 'btn-prop-baixar-pdf' || btn.id === 'btn-prop-enviar-whatsapp' || btn.id === 'btn-prop-enviar-email')) {
             btn.style.display = 'none';
             return;
         }
@@ -9459,6 +9462,26 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
     const btnCfgAbil = document.getElementById('btn-prop-config-abil');
     if (btnCfgAbil) {
         btnCfgAbil.style.display = 'none';
+    }
+
+    const btnVerAbil = document.getElementById('btn-prop-ver-abil');
+    if (btnVerAbil) {
+        const jaEnviadaAbil = Boolean(
+            window._modoTelaComercial !== 'contrato' &&
+            _propostasEditandoId &&
+            !Boolean(window._propFormEditadoNaoSalvo) &&
+            prop &&
+            (String(prop.abil_opportunity_id || '').trim() || String(prop.abil_enviado_em || '').trim())
+        );
+        if (jaEnviadaAbil) {
+            btnVerAbil.setAttribute('onclick', `window.verConversaPropostaNaAbil(${Number(_propostasEditandoId)})`);
+            btnVerAbil.title = prop.abil_opportunity_nome
+                ? `Abrir a conversa vinculada na Abil (Oportunidade: ${prop.abil_opportunity_nome})`
+                : 'Abrir a conversa vinculada a esta proposta na Abil';
+            btnVerAbil.style.display = 'inline-flex';
+        } else {
+            btnVerAbil.style.display = 'none';
+        }
     }
 
     const btnEstornar = document.getElementById('btn-prop-estornar');
@@ -17688,7 +17711,6 @@ window.copiarLinkProposta = async function(id) {
     if (window._modoTelaComercial !== 'contrato' && typeof window.validarCamposObrigatoriosPropostaParaAcao === 'function') {
         if (!window.validarCamposObrigatoriosPropostaParaAcao(p, 'copiar o link da proposta')) return;
     }
-    window._marcarPropostaComoEnviadaAuto(propId, false);
     const btn = document.getElementById('btn-prop-copiar-link');
     const htmlOrig = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ph ph-spinner ph-spin" style="font-size:1rem;"></i> Gerando...'; }
@@ -17698,7 +17720,6 @@ window.copiarLinkProposta = async function(id) {
             Swal.fire('Erro', (resp && resp.error) || 'Não foi possível gerar o link da proposta.', 'error');
             return;
         }
-        window._marcarPropostaComoEnviadaAuto(propId, false);
         if (p && window._modoTelaComercial !== 'contrato') {
             const dispensaLink = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, p);
             if (!dispensaLink && resp.aprov_entrega_status) {
@@ -17839,14 +17860,15 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
         }
 
         if (j && j.precisa_escolher_oportunidade && Array.isArray(j.oportunidades)) {
-            window._abrirSeletorOportunidadesAbil(propId, j.oportunidades, j.contato || {});
+            window._abrirSeletorOportunidadesAbil(propId, j.oportunidades, j.contato || {}, j.oportunidade_vinculada_id || '');
             return;
         }
 
-        window._marcarPropostaComoEnviadaAuto(propId, false);
         if (p) {
+            p.abil_contact_id = j.contact_id || p.abil_contact_id;
             p.abil_opportunity_id = j.opportunity_id || p.abil_opportunity_id;
             p.abil_opportunity_nome = j.opportunity_name || p.abil_opportunity_nome;
+            p.abil_enviado_em = j.abil_enviado_em || p.abil_enviado_em || 'enviado';
             if (window._modoTelaComercial !== 'contrato') {
                 const dispensaAbil = typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(null, p);
                 if (!dispensaAbil && j.aprov_entrega_status) {
@@ -17859,6 +17881,8 @@ window.enviarPropostaParaClienteAbil = async function(id = null, btnEl = null, o
                 }
             }
         }
+        // Só altera a situação para Proposta Enviada após o envio na oportunidade escolhida concluir com sucesso
+        window._marcarPropostaComoEnviadaAuto(propId, false);
         if (typeof window._carregarComercialAprovacoes === 'function') {
             window._carregarComercialAprovacoes(true);
         }
@@ -17935,10 +17959,32 @@ window._formatarDataHoraCurtaAbil = function(isoStr) {
     });
 };
 
-window._abrirModalConversaOportunidadeAbil = async function(propId, idxOport) {
-    const lista = Array.isArray(window._oportunidadesSeletorAbilCache) ? window._oportunidadesSeletorAbilCache : [];
-    const op = lista[Number(idxOport)] || null;
+window.verConversaPropostaNaAbil = function(id = null) {
+    const propId = Number(id || _propostasEditandoId || 0);
+    const p = (_propostasData || []).find(pr => Number(pr.id) === propId) || null;
+    if (!p || (!p.abil_opportunity_id && !p.abil_contact_id)) {
+        Swal.fire('Aviso', 'Esta proposta ainda não foi enviada para uma oportunidade na Abil.', 'info');
+        return;
+    }
+    const opVinculada = {
+        id: String(p.abil_opportunity_id || ''),
+        name: String(p.abil_opportunity_nome || `Proposta Nº ${p.codigo || propId}`),
+        contactId: String(p.abil_contact_id || ''),
+        contactName: String(p.contato_nome || p.cliente_nome || '').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').trim()
+    };
+    window._abrirModalConversaOportunidadeAbil(propId, opVinculada, { somenteVisualizacao: true });
+};
+
+window._abrirModalConversaOportunidadeAbil = async function(propId, idxOuObjOport, opcoesModal = {}) {
+    let op = null;
+    if (idxOuObjOport && typeof idxOuObjOport === 'object') {
+        op = idxOuObjOport;
+    } else {
+        const lista = Array.isArray(window._oportunidadesSeletorAbilCache) ? window._oportunidadesSeletorAbilCache : [];
+        op = lista[Number(idxOuObjOport)] || null;
+    }
     if (!op) return;
+    const somenteVisualizacao = Boolean(opcoesModal && opcoesModal.somenteVisualizacao);
 
     const existente = document.getElementById('modal-conversa-oportunidade-abil-overlay');
     if (existente) existente.remove();
@@ -17958,8 +18004,8 @@ window._abrirModalConversaOportunidadeAbil = async function(propId, idxOport) {
                 <div style="min-width:0; flex:1;">
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <i class="ph-fill ph-chat-circle-text" style="color:#38bdf8; font-size:1.2rem;"></i>
-                        <span style="font-size:0.96rem; font-weight:800; text-transform:none;">${_escHtmlProp(op.name || 'Oportunidade')}</span>
-                        ${funilTxt ? `<span style="background:rgba(56,189,248,0.18); color:#bae6fd; border:1px solid rgba(56,189,248,0.35); padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:700; text-transform:none;">${_escHtmlProp(funilTxt)}</span>` : ''}
+                        <span id="tit-modal-conversa-abil" style="font-size:0.96rem; font-weight:800; text-transform:none;">${_escHtmlProp(op.name || 'Oportunidade')}</span>
+                        <span id="badge-funil-modal-conversa-abil" style="display:${funilTxt ? 'inline-flex' : 'none'}; background:rgba(56,189,248,0.18); color:#bae6fd; border:1px solid rgba(56,189,248,0.35); padding:2px 8px; border-radius:999px; font-size:0.7rem; font-weight:700; text-transform:none;">${_escHtmlProp(funilTxt)}</span>
                     </div>
                     <div style="font-size:0.75rem; color:#94a3b8; margin-top:3px; text-transform:none;">
                         Contato: ${_escHtmlProp(op.contactName || '—')}${op.contactPhone ? ' · ' + _escHtmlProp(op.contactPhone) : ''}${op.contactEmail ? ' · ' + _escHtmlProp(op.contactEmail) : ''}
@@ -17968,7 +18014,7 @@ window._abrirModalConversaOportunidadeAbil = async function(propId, idxOport) {
                 <div style="display:flex; align-items:center; gap:8px;">
                     <a id="lnk-abrir-conversa-abil-ext" href="${_escHtmlProp(op.abilContactUrl || '#')}" target="_blank" rel="noopener noreferrer"
                         style="background:#1e293b; color:#e2e8f0; border:1px solid #334155; padding:6px 11px; border-radius:8px; font-size:0.75rem; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; text-transform:none;">
-                        <i class="ph ph-arrow-square-out"></i> Abrir na Abil
+                        <i class="ph ph-arrow-square-out"></i> Abrir painel da Abil
                     </a>
                     <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove()"
                         style="background:rgba(255,255,255,0.14); color:#ffffff; border:none; width:32px; height:32px; border-radius:8px; cursor:pointer; font-size:1rem; font-weight:800;">✕</button>
@@ -17982,15 +18028,22 @@ window._abrirModalConversaOportunidadeAbil = async function(propId, idxOport) {
                 </div>
             </div>
 
-            <div style="padding:12px 18px; background:#ffffff; border-top:1px solid #e2e8f0; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
-                <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove()"
-                    style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:8px 14px; border-radius:8px; font-size:0.8rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
-                    <i class="ph ph-arrow-left"></i> Voltar para Oportunidades
-                </button>
-                <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove(); Swal.close(); window.enviarPropostaParaClienteAbil(${Number(propId)}, null, '${idSafe}');"
-                    style="background:#0f766e; color:#ffffff; border:none; padding:9px 16px; border-radius:8px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; text-transform:none;">
-                    <i class="ph ph-paper-plane-tilt"></i> Vincular esta Oportunidade e Enviar
-                </button>
+            <div style="padding:12px 18px; background:#ffffff; border-top:1px solid #e2e8f0; display:flex; align-items:center; justify-content:${somenteVisualizacao ? 'flex-end' : 'space-between'}; gap:10px; flex-wrap:wrap;">
+                ${somenteVisualizacao ? `
+                    <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove()"
+                        style="background:#0f172a; color:#ffffff; border:none; padding:8px 18px; border-radius:8px; font-size:0.81rem; font-weight:800; cursor:pointer; text-transform:none;">
+                        Fechar
+                    </button>
+                ` : `
+                    <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove()"
+                        style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:8px 14px; border-radius:8px; font-size:0.8rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                        <i class="ph ph-arrow-left"></i> Voltar para Oportunidades
+                    </button>
+                    <button type="button" onclick="document.getElementById('modal-conversa-oportunidade-abil-overlay')?.remove(); Swal.close(); window.enviarPropostaParaClienteAbil(${Number(propId)}, null, '${idSafe}');"
+                        style="background:#0f766e; color:#ffffff; border:none; padding:9px 16px; border-radius:8px; font-size:0.81rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:6px; text-transform:none;">
+                        <i class="ph ph-paper-plane-tilt"></i> Enviar Proposta
+                    </button>
+                `}
             </div>
         </div>
     `;
@@ -18004,6 +18057,16 @@ window._abrirModalConversaOportunidadeAbil = async function(propId, idxOport) {
         const lnkExt = document.getElementById('lnk-abrir-conversa-abil-ext');
         if (lnkExt && resp && resp.abil_url) {
             lnkExt.href = resp.abil_url;
+        }
+        if (resp && resp.oportunidade) {
+            const titEl = document.getElementById('tit-modal-conversa-abil');
+            if (titEl && resp.oportunidade.name) titEl.textContent = resp.oportunidade.name;
+            const bdgEl = document.getElementById('badge-funil-modal-conversa-abil');
+            const fnDet = [resp.oportunidade.pipelineName, resp.oportunidade.pipelineStageName].filter(Boolean).join(' → ');
+            if (bdgEl && fnDet) {
+                bdgEl.textContent = fnDet;
+                bdgEl.style.display = 'inline-flex';
+            }
         }
 
         const notas = Array.isArray(resp?.notas) ? resp.notas : [];
@@ -18087,7 +18150,7 @@ window._abrirModalConversaOportunidadeAbil = async function(propId, idxOport) {
     }
 };
 
-window._abrirSeletorOportunidadesAbil = function(propId, oportunidades = [], contatoInfo = {}) {
+window._abrirSeletorOportunidadesAbil = function(propId, oportunidades = [], contatoInfo = {}, oportVinculadaId = '') {
     window._oportunidadesSeletorAbilCache = Array.isArray(oportunidades) ? oportunidades : [];
     const qtd = window._oportunidadesSeletorAbilCache.length;
     const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -18106,12 +18169,14 @@ window._abrirSeletorOportunidadesAbil = function(propId, oportunidades = [], con
             const idSafe = String(op.id || '').replace(/'/g, "\\'");
             const funilEtapa = [op.pipelineName, op.pipelineStageName].filter(Boolean).join(' → ');
             const criadaFmt = window._formatarDataHoraCurtaAbil(op.createdAt);
+            const jaVinculada = Boolean(oportVinculadaId && String(op.id) === String(oportVinculadaId));
             return `
-                <div style="padding:11px 13px; background:#ffffff; border:1px solid #cbd5e1; border-radius:9px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                <div style="padding:11px 13px; background:${jaVinculada ? '#f0fdfa' : '#ffffff'}; border:1px solid ${jaVinculada ? '#5eead4' : '#cbd5e1'}; border-radius:9px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
                     <div style="text-align:left; min-width:0; flex:1;">
                         <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
                             <span style="font-size:0.87rem; font-weight:800; color:#0f172a; text-transform:none;">${_escHtmlProp(op.name || 'Oportunidade')}</span>
                             ${funilEtapa ? `<span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:1px 8px; border-radius:999px; font-size:0.7rem; font-weight:700; text-transform:none;">${_escHtmlProp(funilEtapa)}</span>` : ''}
+                            ${jaVinculada ? `<span style="background:#ccfbf1; color:#0f766e; border:1px solid #99f6e4; padding:1px 8px; border-radius:999px; font-size:0.69rem; font-weight:800; text-transform:none;">✓ Vinculada</span>` : ''}
                         </div>
                         <div style="font-size:0.76rem; color:#475569; margin-top:3px; text-transform:none;">
                             Contato: ${_escHtmlProp(op.contactName || contatoInfo.contato_nome || '—')} · Valor atual: <strong>${_escHtmlProp(valFmt)}</strong>
@@ -18125,8 +18190,8 @@ window._abrirSeletorOportunidadesAbil = function(propId, oportunidades = [], con
                             <i class="ph ph-chat-circle-text" style="font-size:0.95rem;"></i> Ver Conversa
                         </button>
                         <button type="button" onclick="Swal.close(); window.enviarPropostaParaClienteAbil(${Number(propId)}, null, '${idSafe}');"
-                            style="background:#0f766e; color:#ffffff; border:none; padding:8px 13px; border-radius:7px; font-size:0.79rem; font-weight:800; cursor:pointer; white-space:nowrap; text-transform:none;">
-                            Vincular e Enviar
+                            style="background:#0f766e; color:#ffffff; border:none; padding:8px 13px; border-radius:7px; font-size:0.79rem; font-weight:800; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; text-transform:none;">
+                            <i class="ph ph-paper-plane-tilt"></i> Enviar Proposta
                         </button>
                     </div>
                 </div>

@@ -58532,6 +58532,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
         success: false,
         precisa_escolher_oportunidade: true,
         oportunidades: resAbil.oportunidades,
+        oportunidade_vinculada_id: resAbil.oportunidade_vinculada_id || '',
         contato: resAbil.contato
       });
     }

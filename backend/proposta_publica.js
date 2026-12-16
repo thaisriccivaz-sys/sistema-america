@@ -180,32 +180,13 @@ module.exports = function registrarPropostaPublica(app, db, authenticateToken, s
                 ).catch(() => {});
             }
             if (!req.body || req.body.registrar_historico !== false) {
-                const faseAtualNorm = String(p.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
-                if (faseAtualNorm !== 'APROVADA' && faseAtualNorm !== 'PRE APROVADA' && faseAtualNorm !== 'PROPOSTA ENVIADA') {
-                    const faseAnt = String(p.fase_negociacao || 'Em Elaboração');
-                    await dbRun("UPDATE propostas SET fase_negociacao = 'Proposta Enviada', atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", [p.id]).catch(() => {});
-                    p.fase_negociacao = 'Proposta Enviada';
-                    const snapEnv = JSON.stringify(Object.assign({}, p, { fase_negociacao: 'Proposta Enviada', assinatura_r2_key: null, aceite_publico_em: null }));
-                    await dbRun(
-                        `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id, snapshot_json)
-                         VALUES (?, 'Proposta', 'Fase de Negociação', ?, 'Proposta Enviada', ?, ?)`,
-                        [nomeColab, faseAnt, p.id, snapEnv]
-                    ).catch(() => {});
-                }
                 await dbRun(
                     `INSERT INTO auditoria (usuario, programa, campo, conteudo_anterior, conteudo_atual, registro_id)
                      VALUES (?, 'Proposta', 'Copiar Link', '—', ?, ?)`,
                     [nomeColab, `Link público copiado (${urlLink})`, p.id]
                 ).catch(() => {});
             }
-            let aprovEntregaAuto = null;
-            const fnAprovLink = global.registrarEnvioPropostaAoClienteAprovacaoEntrega || global.dispararSolicitacaoAprovacaoEntregaAutomatica;
-            if ((!req.body || req.body.registrar_historico !== false) && typeof fnAprovLink === 'function') {
-                aprovEntregaAuto = await fnAprovLink(p.id, req.user, 'Envio do link da proposta para assinatura do cliente').catch(() => null);
-            }
-            if ((!req.body || req.body.registrar_historico !== false) && typeof global.notificarEnvioPropostaAprovacaoValores === 'function') {
-                await global.notificarEnvioPropostaAprovacaoValores(p.id, nomeColab, 'Envio do link da proposta ao cliente').catch(() => null);
-            }
+            const aprovEntregaAuto = null;
             const st = statusLink(p);
             res.set('Cache-Control', 'no-store');
             res.json({

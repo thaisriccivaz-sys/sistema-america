@@ -1170,20 +1170,16 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
     if (idEscolhido) {
         oportAlvo = oportunidadesAbertas.find(o => o.id === idEscolhido) || null;
     }
-    if (!oportAlvo && idJaVinculado) {
-        oportAlvo = oportunidadesAbertas.find(o => o.id === idJaVinculado) || null;
-    }
+
+    // Sempre exige a seleção/confirmação da oportunidade pelo usuário antes de disparar o envio e mudar a situação para Proposta Enviada
     if (!oportAlvo) {
-        if (oportunidadesAbertas.length === 1) {
-            oportAlvo = oportunidadesAbertas[0];
-        } else {
-            return {
-                ok: false,
-                precisa_escolher_oportunidade: true,
-                oportunidades: oportunidadesAbertas,
-                contato: dadosContato
-            };
-        }
+        return {
+            ok: false,
+            precisa_escolher_oportunidade: true,
+            oportunidades: oportunidadesAbertas,
+            oportunidade_vinculada_id: idJaVinculado,
+            contato: dadosContato
+        };
     }
 
     const ehPlural = String(prop.origem_tela || '').trim().toLowerCase() === 'propostas';
