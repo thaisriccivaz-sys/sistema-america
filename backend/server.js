@@ -3037,7 +3037,9 @@ const allowedOrigins = [
   'http://127.0.0.1:5500', // VSCode Live Server
   'https://sistema-america.onrender.com',
   'https://fluxoar.com.br',
-  'https://www.fluxoar.com.br'
+  'https://www.fluxoar.com.br',
+  'https://crm.abilcrm.com',
+  'https://app.gohighlevel.com'
 ];
 
 app.use(cors({
@@ -58650,6 +58652,7 @@ app.post('/api/propostas/:id/enviar-abil', authenticateToken, async (req, res) =
       fase_abil_atualizada: resAbil.fase_abil_atualizada || '',
       pdf_anexado: Boolean(resAbil.pdf_anexado),
       pdf_filename: resAbil.pdf_filename || nomePdfExibicao || '',
+      diagnostico_pdf: resAbil.diagnostico_pdf || null,
       detalhes_disparo: resAbil.detalhes_disparo || [],
       mensagem_enviada: resAbil.mensagem_enviada || '',
       mensagens_enviadas: resAbil.mensagens_enviadas || [],

@@ -1222,48 +1222,87 @@ async function gerarPdfFallbackPropostaPdfLib(prop, linkProposta = '') {
     return Buffer.from(bytes);
 }
 
-async function uploadPdfMediaLibraryAbil(cfg, { pdfBuffer, fileName }) {
-    if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0) return '';
-    if (pdfBuffer.length > 25 * 1024 * 1024) return '';
+async function uploadPdfMediaLibraryAbil(cfg, { pdfBuffer, fileName, fallbackPublicUrl = '', debugLogs = [] }) {
     if (typeof FormData === 'undefined' || typeof Blob === 'undefined') return '';
 
     const token = String((cfg && cfg.api_token) || '').trim();
     if (!token) return '';
 
     const nomeLimpo = String(fileName || 'Proposta.pdf').replace(/[^\w.\-() ]+/g, '_').trim() || 'Proposta.pdf';
-    const versoes = ['2021-07-28', '2021-04-15'];
+    const versoes = ['v3', '2021-07-28', '2021-04-15'];
 
-    for (const ver of versoes) {
-        const form = new FormData();
-        form.append('file', new Blob([pdfBuffer], { type: 'application/pdf' }), nomeLimpo);
-        form.append('name', nomeLimpo);
+    if (Buffer.isBuffer(pdfBuffer) && pdfBuffer.length > 0 && pdfBuffer.length <= 25 * 1024 * 1024) {
+        for (const ver of versoes) {
+            const form = new FormData();
+            form.append('file', new Blob([pdfBuffer], { type: 'application/pdf' }), nomeLimpo);
+            form.append('name', nomeLimpo);
 
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 25000);
-        try {
-            const resp = await fetch(`${ABIL_API_BASE}/medias/upload-file`, {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Version': ver,
-                    'Accept': 'application/json'
-                },
-                body: form,
-                signal: controller.signal
-            });
-            clearTimeout(timer);
-            const rawText = await resp.text().catch(() => '');
-            if (!resp.ok) continue;
-            let json = null;
-            try { json = rawText ? JSON.parse(rawText) : {}; } catch (_) { json = {}; }
-            const urlPublica = String((json && (json.url || (json.data && json.data.url))) || '').trim();
-            if (/^https?:\/\//i.test(urlPublica)) {
-                return urlPublica;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 25000);
+            try {
+                const resp = await fetch(`${ABIL_API_BASE}/medias/upload-file`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${token}`,
+                        'Version': ver,
+                        'Accept': 'application/json'
+                    },
+                    body: form,
+                    signal: controller.signal
+                });
+                clearTimeout(timer);
+                const rawText = await resp.text().catch(() => '');
+                debugLogs.push({ step: `medias_upload_bin_${ver}`, status: resp.status, body: rawText.slice(0, 220) });
+                if (!resp.ok) continue;
+                let json = null;
+                try { json = rawText ? JSON.parse(rawText) : {}; } catch (_) { json = {}; }
+                const urlPublica = String((json && (json.url || (json.data && json.data.url))) || '').trim();
+                if (/^https?:\/\//i.test(urlPublica)) {
+                    return urlPublica;
+                }
+            } catch (errUp) {
+                clearTimeout(timer);
+                debugLogs.push({ step: `medias_upload_bin_${ver}_err`, error: String(errUp.message || errUp) });
             }
-        } catch (_) {
-            clearTimeout(timer);
         }
     }
+
+    if (fallbackPublicUrl && /^https?:\/\//i.test(fallbackPublicUrl)) {
+        for (const ver of ['v3', '2021-07-28']) {
+            const form = new FormData();
+            form.append('hosted', 'true');
+            form.append('fileUrl', fallbackPublicUrl);
+            form.append('name', nomeLimpo);
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 20000);
+            try {
+                const resp = await fetch(`${ABIL_API_BASE}/medias/upload-file`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${token}`,
+                        'Version': ver,
+                        'Accept': 'application/json'
+                    },
+                    body: form,
+                    signal: controller.signal
+                });
+                clearTimeout(timer);
+                const rawText = await resp.text().catch(() => '');
+                debugLogs.push({ step: `medias_upload_hosted_${ver}`, status: resp.status, body: rawText.slice(0, 220) });
+                if (!resp.ok) continue;
+                let json = null;
+                try { json = rawText ? JSON.parse(rawText) : {}; } catch (_) { json = {}; }
+                const urlPublica = String((json && (json.url || (json.data && json.data.url))) || '').trim();
+                if (/^https?:\/\//i.test(urlPublica)) {
+                    return urlPublica;
+                }
+            } catch (errH) {
+                clearTimeout(timer);
+                debugLogs.push({ step: `medias_upload_hosted_${ver}_err`, error: String(errH.message || errH) });
+            }
+        }
+    }
+
     return '';
 }
 
@@ -1314,11 +1353,15 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, mensagensOu
 
     // Prepara URL(s) 100% públicas do PDF para anexar na mensagem (compatível com Meta WhatsApp Cloud API e Abil)
     const urlsAnexoPdfCandidatas = [];
+    const debugUploadLogs = [];
     const nomePdfAnexo = String(opcoesAnexo.pdf_filename || `Proposta_${contextoEnvio.numero_proposta || ''}.pdf`).trim();
-    if (opcoesAnexo && Buffer.isBuffer(opcoesAnexo.pdf_buffer) && opcoesAnexo.pdf_buffer.length > 0) {
+    const fallbackUrlExterna = String(opcoesAnexo.pdf_r2_public_url || opcoesAnexo.pdf_public_url || '').trim();
+    if (opcoesAnexo && ((Buffer.isBuffer(opcoesAnexo.pdf_buffer) && opcoesAnexo.pdf_buffer.length > 0) || fallbackUrlExterna)) {
         const urlMediaAbil = await uploadPdfMediaLibraryAbil(cfg, {
             pdfBuffer: opcoesAnexo.pdf_buffer,
-            fileName: nomePdfAnexo
+            fileName: nomePdfAnexo,
+            fallbackPublicUrl: fallbackUrlExterna,
+            debugLogs: debugUploadLogs
         }).catch(() => '');
         if (urlMediaAbil) {
             urlsAnexoPdfCandidatas.push(urlMediaAbil);
@@ -1336,7 +1379,15 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, mensagensOu
             urlsAnexoPdfCandidatas.push(uPub);
         }
     }
-    console.log(`[ABIL-CRM] Proposta Nº ${contextoEnvio.numero_proposta}: ${urlsAnexoPdfCandidatas.length} URL(s) pública(s) de PDF preparada(s)${urlsAnexoPdfCandidatas[0] ? ' -> ' + urlsAnexoPdfCandidatas[0] : ''}`);
+    const diagnosticoPdf = {
+        pdf_bytes: (opcoesAnexo && Buffer.isBuffer(opcoesAnexo.pdf_buffer)) ? opcoesAnexo.pdf_buffer.length : 0,
+        canal_detectado: detectado || null,
+        conversation_id: conversationIdDetectada,
+        urls_candidatas: urlsAnexoPdfCandidatas,
+        upload_logs: debugUploadLogs,
+        envios_logs: []
+    };
+    console.log(`[ABIL-CRM] Proposta Nº ${contextoEnvio.numero_proposta}: PDF=${diagnosticoPdf.pdf_bytes}B · URLs=${JSON.stringify(urlsAnexoPdfCandidatas)}`);
 
     const dispararUmaMensagem = async (tent, textoMsg, attachmentsArr = null) => {
         const payloadMsg = {
@@ -1371,34 +1422,68 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, mensagensOu
             return { resp: rSemPdf, pdfAnexado: false };
         }
 
-        // 1ª tentativa: enviar o texto da 1ª mensagem + o PDF anexado na mesma mensagem
+        // 1ª tentativa: enviar o texto + o PDF anexado na mesma mensagem
         let ultimoErroAnexo = null;
         for (const urlCand of urlsAnexoPdfCandidatas) {
             try {
                 const rComPdf = await dispararUmaMensagem(tent, textoMsg1, [urlCand]);
+                const msgId = (rComPdf && (rComPdf.messageId || rComPdf.id)) || '';
+                diagnosticoPdf.envios_logs.push({ modo: 'combinado', canal: tent.type, url: urlCand, resp: rComPdf });
+
+                // Verificação pós-envio: checa se a Abil realmente gravou o attachment na mensagem criada
+                if (msgId) {
+                    try {
+                        await new Promise(resolve => setTimeout(resolve, 650));
+                        const rChk = await requisitarComFallbackVersaoAbil(
+                            cfg,
+                            `/conversations/messages/${encodeURIComponent(msgId)}`,
+                            ['2021-04-15', '2021-07-28']
+                        );
+                        const msgObj = (rChk && (rChk.message || rChk)) || null;
+                        diagnosticoPdf.verificacao_mensagem = {
+                            id: msgId,
+                            status: msgObj && msgObj.status,
+                            messageType: msgObj && (msgObj.messageType || msgObj.type),
+                            attachments: msgObj && msgObj.attachments
+                        };
+                        // Se a Abil ignorou o attachments ao enviar junto com texto/link, dispara o PDF sozinho em seguida
+                        if (msgObj && Array.isArray(msgObj.attachments) && msgObj.attachments.length === 0) {
+                            const rPdfSolo = await dispararUmaMensagem(tent, '', [urlCand]).catch(() =>
+                                dispararUmaMensagem(tent, nomePdfAnexo, [urlCand])
+                            );
+                            diagnosticoPdf.envios_logs.push({ modo: 'pdf_solo_pos_strip', canal: tent.type, url: urlCand, resp: rPdfSolo });
+                        }
+                    } catch (errChk) {
+                        diagnosticoPdf.verificacao_erro = String(errChk.message || errChk);
+                    }
+                }
                 return { resp: rComPdf, pdfAnexado: true, urlUsada: urlCand };
             } catch (eComb) {
                 ultimoErroAnexo = eComb;
-                // Se o erro for do canal em si (ex.: provedor inválido / 401 / 403) e não do anexo, testa fallback abaixo
+                diagnosticoPdf.envios_logs.push({ modo: 'combinado_erro', canal: tent.type, url: urlCand, error: String(eComb.message || eComb) });
             }
         }
 
-        // 2ª tentativa (fallback para provedores WhatsApp que exigem texto e documento em chamadas separadas):
-        // envia o texto da 1ª mensagem e imediatamente o PDF em anexo antes da 2ª mensagem do link
+        // 2ª tentativa (fallback para provedores WhatsApp que exigem texto e documento em chamadas separadas)
         const rTexto = await dispararUmaMensagem(tent, textoMsg1, null);
         let pdfFoiSeparado = false;
         for (const urlCand of urlsAnexoPdfCandidatas) {
             try {
                 await new Promise(resolve => setTimeout(resolve, 450));
-                await dispararUmaMensagem(tent, '', [urlCand]);
+                const rSolo = await dispararUmaMensagem(tent, '', [urlCand]);
+                diagnosticoPdf.envios_logs.push({ modo: 'pdf_solo_fallback', canal: tent.type, url: urlCand, resp: rSolo });
                 pdfFoiSeparado = true;
                 break;
-            } catch (_) {
+            } catch (eSolo1) {
+                diagnosticoPdf.envios_logs.push({ modo: 'pdf_solo_fallback_err1', canal: tent.type, url: urlCand, error: String(eSolo1.message || eSolo1) });
                 try {
-                    await dispararUmaMensagem(tent, nomePdfAnexo, [urlCand]);
+                    const rSolo2 = await dispararUmaMensagem(tent, nomePdfAnexo, [urlCand]);
+                    diagnosticoPdf.envios_logs.push({ modo: 'pdf_solo_com_nome', canal: tent.type, url: urlCand, resp: rSolo2 });
                     pdfFoiSeparado = true;
                     break;
-                } catch (_2) {}
+                } catch (eSolo2) {
+                    diagnosticoPdf.envios_logs.push({ modo: 'pdf_solo_fallback_err2', canal: tent.type, url: urlCand, error: String(eSolo2.message || eSolo2) });
+                }
             }
         }
         if (!pdfFoiSeparado && ultimoErroAnexo) {
@@ -1419,6 +1504,7 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, mensagensOu
                     canal: tent.type,
                     quantidade_mensagens: 1,
                     pdf_anexado: res1.pdfAnexado,
+                    diagnostico_pdf: diagnosticoPdf,
                     message_id: (res1.resp && (res1.resp.messageId || res1.resp.id)) || ''
                 };
             }
@@ -1437,11 +1523,13 @@ async function enviarMensagemConversaContatoAbil(cfg, contextoEnvio, mensagensOu
                     idsEnviados.push((rEnv && (rEnv.messageId || rEnv.id)) || '');
                 }
             }
+            console.log('[ABIL-CRM] Diagnóstico envio PDF:', JSON.stringify(diagnosticoPdf));
             return {
                 enviado: true,
                 canal: tent.type,
                 quantidade_mensagens: listaMsgs.length,
                 pdf_anexado: pdfAnexadoFinal,
+                diagnostico_pdf: diagnosticoPdf,
                 message_id: idsEnviados.filter(Boolean).join(',')
             };
         } catch (errEnv) {
@@ -1459,6 +1547,7 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoes
     const modo = String(cfg.modo_disparo || 'mensagem_direta').trim();
     const resultadosDisparo = [];
     let pdfAnexado = false;
+    let diagnosticoPdf = null;
 
     // 1. Envio automático em uma única mensagem direto na conversa da Abil (PDF da proposta em anexo + texto + *Proposta*: link)
     const { mensagemTexto, mensagemLink } = montarMensagensEnvioPropostaAbil(prop, contextoEnvio.link_proposta);
@@ -1467,6 +1556,7 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoes
         const envConv = await enviarMensagemConversaContatoAbil(cfg, contextoEnvio, [msgCombinada], opcoesAnexo);
         if (envConv && envConv.enviado) {
             pdfAnexado = Boolean(envConv.pdf_anexado);
+            diagnosticoPdf = envConv.diagnostico_pdf || null;
             resultadosDisparo.push(
                 pdfAnexado
                     ? `Mensagem única + PDF da proposta enviados na conversa da Abil (${envConv.canal})`
@@ -1525,6 +1615,7 @@ async function dispararAcaoEnvioMensagemCliente(cfg, contextoEnvio, prop, opcoes
     return {
         resultadosDisparo,
         pdfAnexado,
+        diagnosticoPdf,
         mensagemEnviada: msgCombinada,
         mensagensEnviadas: [msgCombinada]
     };
@@ -1747,6 +1838,7 @@ async function enviarPropostaParaClienteAbil(dbOrFn, opcoes = {}) {
         fase_abil_atualizada: (stageEnviada && stageEnviada.stageName) || '',
         pdf_anexado: pdfAnexado,
         pdf_filename: opcoes.pdf_filename || `Proposta_${numeroProposta}.pdf`,
+        diagnostico_pdf: disp.diagnosticoPdf || null,
         detalhes_disparo: detalhesDisparo,
         mensagem_enviada: mensagemEnviada,
         mensagens_enviadas: mensagensEnviadas
