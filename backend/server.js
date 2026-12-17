@@ -55270,7 +55270,56 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
     const isAprovacaoManualAditivo = Boolean(ehAditivoPut && !d.modo_contrato && (reqFaseAfterCheck === 'PROPOSTA ASSINADA' || reqFaseAfterCheck === 'APROVADA') && !['PROPOSTA ASSINADA', 'APROVADA', 'APROVADO - ADITIVO ASSINADO'].includes(oldFaseUpper));
     const tinhaAssinaturaOuPreAp = Boolean(oldRow.assinatura_r2_key || oldRow.aceite_publico_em || oldFaseUpper === 'PRÉ APROVADA');
     const invalidarAssinaturaPorEdicao = Boolean(d.acao_estornar || ((!jaAssinadoAssinafy || contratoFoiEstornadoOld) && !d.modo_contrato && !isAgoraAprovada && tinhaAssinaturaOuPreAp));
-    if ((!jaAssinadoAssinafy || contratoFoiEstornadoOld) && !d.acao_estornar && !d.modo_contrato && !isAgoraAprovada && !ehFluxoAssinafyPut) {
+    const normDataValIsoPut = (v) => {
+      const s = String(v || '').trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+      const mBr = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      if (mBr) return `${mBr[3]}-${mBr[2]}-${mBr[1]}`;
+      return '';
+    };
+    const hojeBrIsoPut = String(agora || '').slice(0, 10);
+    const oldValIsoPut = normDataValIsoPut(oldRow.validade_proposta);
+    const estavaDentroValidadePut = Boolean(oldValIsoPut && hojeBrIsoPut && oldValIsoPut >= hojeBrIsoPut);
+    const oldIniPut = String(oldRow.periodo_inicio || '').trim().slice(0, 10);
+    const newIniPut = String(d.periodo_inicio !== undefined ? (d.periodo_inicio || '') : oldIniPut).trim().slice(0, 10);
+    const mudouPeriodoInicioPut = Boolean(newIniPut && newIniPut !== oldIniPut);
+    const mudouOutroCampoComercialPut = (() => {
+      if (!estavaDentroValidadePut || !mudouPeriodoInicioPut) return true;
+      const normTxt = (v) => String(v ?? '').replace(/^(?:💎|🥇|🥈|🥉|\s)+/u, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+      const cmpCampo = (k) => d[k] !== undefined && normTxt(d[k]) !== normTxt(oldRow[k]);
+      if (cmpCampo('tipo') || cmpCampo('cliente_nome') || cmpCampo('contato_nome') || cmpCampo('endereco_instalacao') || cmpCampo('condicao_pagamento')) {
+        return true;
+      }
+      const cmpNum = (k) => d[k] !== undefined && Math.abs((Number(d[k]) || 0) - (Number(oldRow[k]) || 0)) > 0.01;
+      if (cmpNum('desconto_percent') || cmpNum('desconto_reais') || cmpNum('valor_frete_ida') || cmpNum('valor_frete_volta') || cmpNum('valor_total')) {
+        return true;
+      }
+      const sigItens = (raw) => {
+        try {
+          const arr = Array.isArray(raw) ? raw : JSON.parse(raw || '[]');
+          return (Array.isArray(arr) ? arr : []).map((it) => {
+            if (!it || typeof it !== 'object') return '';
+            return [
+              normTxt(it.codigo),
+              normTxt(it.produto || it.descricao || it.servico || it.nome),
+              Number(it.quantidade ?? it.qtde ?? 0) || 0,
+              Math.round((Number(it.valor ?? it.valor_unitario ?? 0) || 0) * 100),
+              Math.round((Number(it.valor_total ?? it.total ?? 0) || 0) * 100),
+              Math.round((Number(it.desconto_percent ?? 0) || 0) * 100),
+              it.eh_servico ? 1 : 0
+            ].join('|');
+          }).join(';;');
+        } catch (_) {
+          return String(raw || '');
+        }
+      };
+      if (d.itens !== undefined && sigItens(d.itens) !== sigItens(oldRow.itens)) return true;
+      if (d.itens_servicos !== undefined && sigItens(d.itens_servicos) !== sigItens(oldRow.itens_servicos)) return true;
+      return false;
+    })();
+    const preservarFasePorMudancaPeriodoValido = Boolean(estavaDentroValidadePut && mudouPeriodoInicioPut && !mudouOutroCampoComercialPut);
+
+    if ((!jaAssinadoAssinafy || contratoFoiEstornadoOld) && !d.acao_estornar && !d.modo_contrato && !isAgoraAprovada && !ehFluxoAssinafyPut && !preservarFasePorMudancaPeriodoValido) {
       const fReqNorm = String(d.fase_negociacao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
       if (fReqNorm === 'PROPOSTA ENVIADA' || fReqNorm === 'ENVIADA' || fReqNorm === 'PRE APROVADA' || (oldFaseUpper === 'ENVIADO PARA ASSINATURA' && fReqNorm === 'ENVIADO PARA ASSINATURA')) {
         d.fase_negociacao = 'Em Elaboração';
@@ -55937,8 +55986,9 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
           } else if (
             !dispensaAprovLogPut &&
             mudancaReaprov.houveMudanca &&
-            Boolean(oldRow.aprov_entrega_status || oldRow.aprovacao_id || oldRow.numero_aprovacao || eraOuEstaEnviada) &&
-            typeof global.reabrirSolicitacaoAprovacaoEntregaPorAlteracao === 'function'
+            typeof global.reabrirSolicitacaoAprovacaoEntregaPorAlteracao === 'function' &&
+            (Boolean(oldRow.aprov_entrega_status || oldRow.aprovacao_id || oldRow.numero_aprovacao || eraOuEstaEnviada) ||
+              Boolean(await new Promise((resApvCard) => db.get('SELECT id FROM comercial_aprovacoes WHERE proposta_id = ? LIMIT 1', [proposalId], (eApv, rApv) => resApvCard(!eApv && rApv && rApv.id)))))
           ) {
             await global.reabrirSolicitacaoAprovacaoEntregaPorAlteracao(
               proposalId,
@@ -56438,7 +56488,7 @@ async function sincronizarAprovacaoComercialDaProposta(propostaId, opcoes = null
      WHERE id = ?`,
     [
       pid, codProp, tipoProp, cliLimpo, contatoNome,
-      endInst, equipsJson, colunaAlvo, obsProp, respostaSetorTxt || existente.resposta_setor || '',
+      endInst, equipsJson, colunaAlvo, obsProp, stEnt === 'aguardando_aprovador' ? '' : (respostaSetorTxt || existente.resposta_setor || ''),
       autorCriacao, colabAtendId, colabAtendFoto,
       JSON.stringify(histArr), JSON.stringify(comArr), slaEm, slaMs, agoraBr,
       existente.id

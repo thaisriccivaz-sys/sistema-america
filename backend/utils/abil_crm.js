@@ -679,10 +679,16 @@ async function resolverDadosContatoDaProposta(dbOrFn, prop) {
             clienteRow = await dbGet(
                 `SELECT * FROM clientes
                  WHERE (UPPER(TRIM(nome_razao_social)) = UPPER(?) OR UPPER(TRIM(nome_fantasia)) = UPPER(?))
-                 ORDER BY CASE WHEN LOWER(TRIM(COALESCE(origem_cadastro, ''))) = 'propostas' THEN 0 ELSE 1 END, id DESC
+                 ORDER BY CASE WHEN COALESCE(origem_tela_propostas, 0) = 1 THEN 0 ELSE 1 END, id DESC
                  LIMIT 1`,
                 [clienteLimpo, clienteLimpo]
-            );
+            ).catch(() => dbGet(
+                `SELECT * FROM clientes
+                 WHERE (UPPER(TRIM(nome_razao_social)) = UPPER(?) OR UPPER(TRIM(nome_fantasia)) = UPPER(?))
+                 ORDER BY id DESC
+                 LIMIT 1`,
+                [clienteLimpo, clienteLimpo]
+            ));
         } else {
             clienteRow = await dbGet(
                 `SELECT * FROM clientes

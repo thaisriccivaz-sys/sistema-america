@@ -1976,6 +1976,7 @@ window.salvarDadosAtuaisContratoAntesUploadPdf = async function() {
     await apiPut(`/propostas/${_propostasEditandoId}`, payload);
     Object.assign(propExistente, payload);
     window._propFormEditadoNaoSalvo = false;
+    window._propEditouCampoNaoPeriodo = false;
     return true;
 };
 
@@ -2069,6 +2070,7 @@ window.uploadPdfAssinaturaContrato = async function(modo, fileList, btnId = '') 
 
         if (modo === 'fisico_assinado') {
             window._propFormEditadoNaoSalvo = false;
+            window._propEditouCampoNaoPeriodo = false;
             window._propSituacaoContratoAlteradaManualmente = false;
             if (!window._contratoSecoesAbertas) window._contratoSecoesAbertas = {};
             window._contratoSecoesAbertas.anexos = true;
@@ -3097,6 +3099,7 @@ window.enviarContratoParaAssinaturaPeloQuadro = async function() {
         Swal.close();
         if (respAssinafy && respAssinafy.success) {
             window._propFormEditadoNaoSalvo = false;
+            window._propEditouCampoNaoPeriodo = false;
             window._forcarNovoEnvioAssinaturaContrato = false;
             await carregarPropostas();
             await abrirFormProposta(finalId);
@@ -5511,6 +5514,7 @@ window._resetarEstadoMemoriaFormComercial = function(modo) {
     window._propSignatariosContratoDraft = [];
     window._modoAssinaturaContratoDraft = null;
     window._propFormEditadoNaoSalvo = false;
+    window._propEditouCampoNaoPeriodo = false;
     window._propSituacaoContratoAlteradaManualmente = false;
     window._ultimoPeriodoIniFormValor = document.getElementById('prop-periodo-ini')?.value || '';
     window._propFormCarregadoPronto = true;
@@ -5561,6 +5565,7 @@ window.salvarSnapshotEstadoFormComercial = function(modo, tabIdOverride) {
         diasHorarios: JSON.parse(JSON.stringify(window._propDiasEventoHorarios || {})),
         ultimoHorario: window._ultimoHorarioDiaEventoEditado || '',
         formEditadoNaoSalvo: Boolean(window._propFormEditadoNaoSalvo),
+        editouCampoNaoPeriodo: Boolean(window._propEditouCampoNaoPeriodo),
         situacaoContratoAlteradaManualmente: Boolean(window._propSituacaoContratoAlteradaManualmente),
         regiaoIdentificada: _propRegiaoIdentificada || '',
         ultimoClienteAtivo: window._ultimoClienteNomePropostaAtivo || '',
@@ -5616,6 +5621,7 @@ window.restaurarSnapshotEstadoFormComercial = function(modo, tabIdOverride) {
     window._propDiasEventoHorarios = JSON.parse(JSON.stringify(snap.diasHorarios || {}));
     window._ultimoHorarioDiaEventoEditado = snap.ultimoHorario || '';
     window._propFormEditadoNaoSalvo = Boolean(snap.formEditadoNaoSalvo);
+    window._propEditouCampoNaoPeriodo = Boolean(snap.editouCampoNaoPeriodo);
     window._propSituacaoContratoAlteradaManualmente = Boolean(snap.situacaoContratoAlteradaManualmente);
     _propRegiaoIdentificada = snap.regiaoIdentificada || '';
     window._ultimoClienteNomePropostaAtivo = snap.ultimoClienteAtivo || '';
@@ -9052,6 +9058,7 @@ function _renderFormPropostaInt() {
         window.carregarAtendentesComercial();
     }
     window._propFormEditadoNaoSalvo = false;
+    window._propEditouCampoNaoPeriodo = false;
     window._propSituacaoContratoAlteradaManualmente = false;
     window._ultimoPeriodoIniFormValor = document.getElementById('prop-periodo-ini')?.value || '';
     window._propFormCarregadoPronto = true;
@@ -9839,6 +9846,8 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
         btnAprovar.style.display = mostrarAprovar ? 'inline-flex' : 'none';
         if (mostrarAprovar) {
             const bloqueadoPorEdicao = !mostrarAprovarAditivo && Boolean(window._propFormEditadoNaoSalvo);
+            const dispensaBtnAprov = mostrarAprovarAditivo || Boolean(typeof window.tipoPropostaDispensaAprovacaoLogistica === 'function' && window.tipoPropostaDispensaAprovacaoLogistica(tipoFormAtu, prop));
+            const aguardandoAprovDataBtn = !mostrarAprovarAditivo && !dispensaBtnAprov && Number(prop?.aprov_entrega_liberada || 0) !== 1;
             btnAprovar.disabled = bloqueadoPorEdicao;
             if (bloqueadoPorEdicao) {
                 btnAprovar.style.background = '#cbd5e1';
@@ -9846,6 +9855,12 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
                 btnAprovar.style.cursor = 'not-allowed';
                 btnAprovar.style.pointerEvents = 'none';
                 btnAprovar.title = 'Salve as alterações da proposta antes de aprovar';
+            } else if (aguardandoAprovDataBtn) {
+                btnAprovar.style.background = '#64748b';
+                btnAprovar.style.color = '#ffffff';
+                btnAprovar.style.cursor = 'pointer';
+                btnAprovar.style.pointerEvents = 'auto';
+                btnAprovar.title = 'Aguardando aprovação logística da data de entrega para liberar a aprovação';
             } else {
                 btnAprovar.style.background = '#1b358f';
                 btnAprovar.style.color = '#ffffff';
@@ -9864,13 +9879,35 @@ window.atualizarVisibilidadeBotoesPosSalvoProposta = function() {
     }
 };
 
+window.propostaEstavaDentroVigenciaValidade = function(propRef = null) {
+    const p = propRef || (_propostasEditandoId ? (_propostasData || []).find(x => Number(x.id) === Number(_propostasEditandoId)) : null);
+    if (!p) return false;
+    const rawVal = String(p.validade_proposta || '').trim();
+    if (!rawVal) return false;
+    let valIso = '';
+    if (/^\d{4}-\d{2}-\d{2}/.test(rawVal)) {
+        valIso = rawVal.slice(0, 10);
+    } else {
+        const mBr = rawVal.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+        if (mBr) valIso = `${mBr[3]}-${mBr[2]}-${mBr[1]}`;
+    }
+    if (!valIso) return false;
+    const dtHoje = new Date();
+    const hojeIso = dtHoje.getFullYear() + '-' + String(dtHoje.getMonth() + 1).padStart(2, '0') + '-' + String(dtHoje.getDate()).padStart(2, '0');
+    return valIso >= hojeIso;
+};
+
 window.marcarPropostaComoEditada = function(opcoes = {}) {
     if ((window.contratoBloqueadoPorOsAtiva && window.contratoBloqueadoPorOsAtiva()) ||
         (window.contratoJaEstaAssinadoBloqueadoEdicao && window.contratoJaEstaAssinadoBloqueadoEdicao())) {
         window._propFormEditadoNaoSalvo = false;
+        window._propEditouCampoNaoPeriodo = false;
         return;
     }
     window._propFormEditadoNaoSalvo = true;
+    if (!(opcoes && (opcoes.edicaoApenasPeriodo || opcoes.preservarFase))) {
+        window._propEditouCampoNaoPeriodo = true;
+    }
     if (!_propostasEditandoId) {
         if (typeof window.atualizarEstadoBotaoEnviarAssinaturaQuadro === 'function') {
             window.atualizarEstadoBotaoEnviarAssinaturaQuadro();
@@ -9939,6 +9976,16 @@ window._onEdicaoCampoFormProposta = function(event) {
         window.marcarPropostaComoEditada({ preservarFase: true });
         if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
         return;
+    }
+    const ehCampoPeriodoForm = ['prop-periodo-ini', 'prop-periodo-fim', 'prop-dias', 'prop-cobranca-ini', 'prop-cobranca-fim'].includes(t.id)
+        || Boolean(typeof t.closest === 'function' && t.closest('#prop-dias-evento-container'));
+    if (ehCampoPeriodoForm && window._modoTelaComercial !== 'contrato' && _propostasEditandoId && !window._propEditouCampoNaoPeriodo) {
+        const propVig = (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) || null;
+        if (propVig && window.propostaEstavaDentroVigenciaValidade(propVig)) {
+            window.marcarPropostaComoEditada({ preservarFase: true, edicaoApenasPeriodo: true });
+            if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
+            return;
+        }
     }
     window.marcarPropostaComoEditada();
     if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') window.atualizarQuadroResumoPropostaContrato();
@@ -14923,8 +14970,18 @@ window.salvarPropostaNova = async function() {
         }
     }
     if (_propostasEditandoId && window._modoTelaComercial !== 'contrato' && !(window.propostaTipoUsaAssinafy && window.propostaTipoUsaAssinafy(tipo))) {
+        const iniDomSlv = String(document.getElementById('prop-periodo-ini')?.value || '').trim().slice(0, 10);
+        const iniOldSlv = String(propExistAssinafy?.periodo_inicio || '').trim().slice(0, 10);
+        const manterFasePorPeriodoValido = Boolean(
+            !window._propEditouCampoNaoPeriodo &&
+            propExistAssinafy &&
+            typeof window.propostaEstavaDentroVigenciaValidade === 'function' &&
+            window.propostaEstavaDentroVigenciaValidade(propExistAssinafy) &&
+            iniDomSlv &&
+            iniDomSlv !== iniOldSlv
+        );
         const fNormSalvar = String(fase || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
-        if (fNormSalvar === 'PROPOSTA ENVIADA' || fNormSalvar === 'ENVIADA' || fNormSalvar === 'PRE APROVADA') {
+        if (!manterFasePorPeriodoValido && (fNormSalvar === 'PROPOSTA ENVIADA' || fNormSalvar === 'ENVIADA' || fNormSalvar === 'PRE APROVADA')) {
             fase = 'Em Elaboração';
             const selF = document.getElementById('prop-fase');
             if (selF) selF.value = 'Em Elaboração';
@@ -15861,15 +15918,24 @@ window.aprovarPropostaEdicao = async function() {
             : 0;
         const excedeManutAprovada = Boolean(!dispensaAprovLogAprovar && ehObraCheck && manutStProp === 'outra_quantidade' && qtdManutAprvProp > 0 && maxManutAtualProp > qtdManutAprvProp);
 
+        const iniFormAprov = String(document.getElementById('prop-periodo-ini')?.value || '').trim().slice(0, 10);
+        const iniSalvoAprov = String(propCheckAprovEnt?.periodo_inicio || '').trim().slice(0, 10);
+        const periodoNaoSalvoAprov = Boolean(!dispensaAprovLogAprovar && iniFormAprov && iniFormAprov !== iniSalvoAprov);
+        if (periodoNaoSalvoAprov) {
+            Swal.fire('Salve a Nova Data Primeiro', 'O Período Início foi alterado. Clique em Salvar para atualizar o pedido de aprovação logística e aguarde a aprovação da nova data antes de aprovar a proposta.', 'warning');
+            return;
+        }
+
         if (!dispensaAprovLogAprovar && (excedeManutAprovada || Number(propCheckAprovEnt?.aprov_entrega_liberada || 0) !== 1)) {
             const stEnt = String(propCheckAprovEnt?.aprov_entrega_status || '').trim().toLowerCase();
             const resEnt = String(propCheckAprovEnt?.aprov_entrega_resultado || '').trim().toLowerCase();
+            const dtIniBrSwal = /^\d{4}-\d{2}-\d{2}$/.test(iniSalvoAprov) ? iniSalvoAprov.split('-').reverse().join('/') : '';
             let msgBloq = `Para aprovar uma proposta na tela <strong>${nomeTelaCheck}</strong>, envie a proposta ao cliente para disparar automaticamente a <strong>Aprovação de Entrega</strong> e aguarde o retorno.`;
             if (excedeManutAprovada) {
                 const diasTxtSwal = diasManutAprvProp ? ` (dias disponíveis: <strong>${_escHtmlProp(diasManutAprvProp)}</strong>)` : '';
                 msgBloq = `A Logística aprovou no máximo <strong>${qtdManutAprvProp}x de manutenção por semana</strong>${diasTxtSwal}, mas a proposta ainda possui equipamento com <strong>${maxManutAtualProp}x por semana</strong>.<br><br>Altere o produto na proposta para <strong>${qtdManutAprvProp}x</strong> e clique em <strong>Salvar</strong> antes de aprovar (ou solicite nova avaliação).`;
             } else if (stEnt === 'aguardando_aprovador') {
-                msgBloq = 'Esta proposta está <strong>aguardando resposta da Aprovação de Entrega</strong>. Aguarde o retorno antes de aprovar.';
+                msgBloq = `Esta proposta está <strong>aguardando aprovação logística${dtIniBrSwal ? ' para a data ' + _escHtmlProp(dtIniBrSwal) : ''}</strong>. A aprovação da proposta só será liberada quando a nova data for aprovada pela Logística.`;
             } else if ((stEnt === 'aguardando_solicitante' || stEnt === 'aguardando_cliente') && resEnt === 'nao_outra_data') {
                 msgBloq = 'A equipe informou uma <strong>nova data disponível para entrega</strong>. Abra a resposta para aceitar a data sugerida (atualizando a proposta) antes de aprovar.';
             } else if (stEnt === 'aguardando_solicitante' || stEnt === 'aguardando_cliente' || stEnt === 'encerrada_negada') {
@@ -27976,8 +28042,8 @@ window._validarCoordenadaContraCepEBairroAsync = async function(e) {
                     if (elP) elP.value = novaCoordStr;
                 }
                 // Atualiza silenciosamente no banco para corrigir endereços antigos salvos com coordenada de homônimo
-                if (e.id && !String(e.id).startsWith('principal_')) {
-                    apiPut(`/enderecos-entrega/${e.id}`, { ...e, coordenadas: novaCoordStr }).catch(() => {});
+                if (e.id && !String(e.id).startsWith('principal_') && e.cliente_id) {
+                    apiPost(`/clientes/${e.cliente_id}/enderecos`, { ...e, id: e.id, coordenadas: novaCoordStr }).catch(() => {});
                 }
             }
         }
