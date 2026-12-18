@@ -54903,6 +54903,21 @@ function sincronizarContratoDaProposta(propostaId) {
     });
   });
 }
+function tipoPropostaEhObraSemanalOuQuinzenalServer(tipo) {
+  const t = String(tipo || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim().toUpperCase().replace(/^PROPOSTA\s+/, '');
+  return t === 'OBRA SEMANAL' || t === 'OBRA QUINZENAL';
+}
+
+function condicaoEhBoletoDdlMaiorQue7DiasServer(cond) {
+  const c = String(cond || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim().toUpperCase().replace(/\s+/g, ' ');
+  const m = c.match(/^BOLETO\s*-\s*DDL\s*(\d+)\s*DIAS?$/i);
+  return m ? ((parseInt(m[1], 10) || 0) > 7) : false;
+}
+
 app.post('/api/propostas', authenticateToken, (req, res) => {
   const d = req.body;
   if (d && d.cliente_nome !== undefined && d.cliente_nome !== null) {
@@ -54917,6 +54932,11 @@ app.post('/api/propostas', authenticateToken, (req, res) => {
   const ehOrigemPropostasPluralPost = String(d.origem_tela || '').trim().toLowerCase() === 'propostas';
   if (ehOrigemPropostasPluralPost && ['APROVADA', 'APROVADO', 'PROPOSTA ASSINADA'].includes(String(d.fase_negociacao || '').trim().toUpperCase())) {
     return res.status(400).json({ error: 'Para aprovar uma proposta na tela Propostas, salve a proposta primeiro e solicite a Aprovação de Entrega.' });
+  }
+  if (tipoPropostaEhObraSemanalOuQuinzenalServer(d.tipo) && condicaoEhBoletoDdlMaiorQue7DiasServer(d.condicao_pagamento)) {
+    return res.status(400).json({
+      error: 'Para propostas de Obra Semanal ou Obra Quinzenal, a condição padrão é BOLETO - DDL 7 DIAS. Para alterar para outro boleto com mais dias de DDL, salve a proposta com BOLETO - DDL 7 DIAS e preencha a Solicitação de Condição de Pagamento na aba Comentários.'
+    });
   }
   const origemTelaPostFinal = ehOrigemPropostasPluralPost ? 'propostas' : 'proposta';
   const obterCodigosCriacao = (done) => {
@@ -55197,6 +55217,49 @@ app.put('/api/propostas/:id', authenticateToken, (req, res) => {
         d.fase_negociacao = oldRow.fase_negociacao || 'Aprovada';
       } else {
         return res.status(400).json({ error: ehOrigemPropostasPlural ? 'Proposta aprovada não pode ser editada. Para editar ou reprovar a proposta, clique em Estornar primeiro.' : 'Proposta aprovada não pode ser editada. Para editar ou reprovar a proposta, estorne o contrato primeiro.' });
+      }
+    }
+
+    if (
+      !d.modo_contrato &&
+      !d.acao_estornar &&
+      tipoPropostaEhObraSemanalOuQuinzenalServer(d.tipo || oldRow.tipo) &&
+      d.condicao_pagamento !== undefined &&
+      condicaoEhBoletoDdlMaiorQue7DiasServer(d.condicao_pagamento)
+    ) {
+      const normCondSrv = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/\s+/g, ' ');
+      const condReqNorm = normCondSrv(d.condicao_pagamento);
+      const condOldNorm = normCondSrv(oldRow.condicao_pagamento);
+      const mesmoTipoObraCurtaOld = tipoPropostaEhObraSemanalOuQuinzenalServer(oldRow.tipo);
+      let condJaAprovadaSolic = Boolean(mesmoTipoObraCurtaOld && condReqNorm === condOldNorm);
+      if (!condJaAprovadaSolic) {
+        try {
+          const metaAvOld = oldRow.aprov_valores_json ? (typeof oldRow.aprov_valores_json === 'string' ? JSON.parse(oldRow.aprov_valores_json) : oldRow.aprov_valores_json) : null;
+          if (metaAvOld && metaAvOld.condicao_aprovada && normCondSrv(metaAvOld.condicao_aprovada) === condReqNorm) {
+            condJaAprovadaSolic = true;
+          }
+        } catch (_) {}
+      }
+      if (!condJaAprovadaSolic) {
+        const rowApvCond = await new Promise((resAv) => {
+          db.get(
+            `SELECT condicao_aprovada FROM comercial_aprovacoes_valores
+             WHERE proposta_id = ?
+               AND status_interno IN ('aprovado', 'aguardando_comercial_ajuste')
+               AND TRIM(COALESCE(condicao_aprovada, '')) != ''
+             ORDER BY id DESC LIMIT 1`,
+            [proposalId],
+            (eAv, rAv) => resAv(eAv ? null : rAv)
+          );
+        });
+        if (rowApvCond && normCondSrv(rowApvCond.condicao_aprovada) === condReqNorm) {
+          condJaAprovadaSolic = true;
+        }
+      }
+      if (!condJaAprovadaSolic) {
+        return res.status(400).json({
+          error: 'Para propostas de Obra Semanal ou Obra Quinzenal, a condição padrão é BOLETO - DDL 7 DIAS. Para alterar para outro boleto com mais dias de DDL, é obrigatório preencher e aprovar a Solicitação de Condição de Pagamento na aba Comentários.'
+        });
       }
     }
 

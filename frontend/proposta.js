@@ -228,6 +228,7 @@ window.normalizarValorCondicaoPagamentoLista = function(rawVal) {
     if (!s) return '';
     const up = s.toUpperCase().replace(/\s+/g, ' ');
     if (up === 'BOLETO ADIANTADO' || up === 'BOLETO ANTECIPADO') return 'BOLETO ANTECIPADO';
+    if (up === 'BOLETO - DDL 07 DIAS' || up === 'BOLETO - DDL 7 DIAS') return 'BOLETO - DDL 7 DIAS';
     if (up === 'PIX 100% ADIANTADO' || up === 'PIX 100% ANTECIPADO') return 'PIX 100% ANTECIPADO';
     if (up === 'REMESSA SEM COBRANCA' || up === 'REMESSA SEM COBRANÇA') return 'REMESSA SEM COBRANÇA';
     const infoPixFat = window.extrairDadosCondicaoPixFaturado(s);
@@ -956,6 +957,9 @@ window.selecionarFasePropostaCustom = function(valor, disabled, event) {
     }
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
+    }
+    if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+        window.atualizarEstiloCondPagObraSemanalQuinzenal();
     }
     const menu = document.getElementById('prop-fase-custom-menu');
     if (menu) menu.style.display = 'none';
@@ -5721,6 +5725,9 @@ window.restaurarSnapshotEstadoFormComercial = function(modo, tabIdOverride) {
     if (typeof window.atualizarBadgeSituacaoContratoForm === 'function') window.atualizarBadgeSituacaoContratoForm();
     if (typeof window.atualizarBloqueioPorTipoProposta === 'function') window.atualizarBloqueioPorTipoProposta();
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') window.atualizarVisibilidadeBotoesPosSalvoProposta();
+    if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+        window.atualizarEstiloCondPagObraSemanalQuinzenal();
+    }
     const cliVal = (document.getElementById('prop-cliente')?.value || '').trim();
     if (cliVal && typeof window.verificarBloqueioFaturamentoProposta === 'function') {
         window.verificarBloqueioFaturamentoProposta(cliVal);
@@ -7368,7 +7375,8 @@ window.coletarDadosResumoLateralPropostaContrato = function(propOverride = null,
         (condPagDomEl && (
             condPagDomEl.classList.contains('cond-pag-score-baixo') ||
             condPagDomEl.classList.contains('cond-pag-faturamento-bloqueado') ||
-            condPagDomEl.classList.contains('cond-pag-pf-obrigatorio')
+            condPagDomEl.classList.contains('cond-pag-pf-obrigatorio') ||
+            condPagDomEl.classList.contains('cond-pag-obra-curta-ddl7')
         ))
     );
     const nomeEvento = ehEvento ? lerCampo('prop-nome-evento', 'nome_evento', '') : '';
@@ -8419,6 +8427,14 @@ function _renderFormPropostaInt() {
                                         lista.unshift(condVendaFixa);
                                     }
                                     const valAtual = lista.includes(valNorm) ? valNorm : '';
+                                    const ehObraCurtaInit = window._modoTelaComercial !== 'contrato'
+                                        && typeof window.tipoPropostaEhObraSemanalOuQuinzenal === 'function'
+                                        && window.tipoPropostaEhObraSemanalOuQuinzenal(v('tipo'));
+                                    const aplicarVermelhoObraCurtaInit = ehObraCurtaInit && valAtual === 'BOLETO - DDL 7 DIAS';
+                                    const clsObraCurtaInit = aplicarVermelhoObraCurtaInit ? 'cond-pag-obra-curta-ddl7' : '';
+                                    const estiloExtraObraCurtaInit = aplicarVermelhoObraCurtaInit
+                                        ? 'background:#fef2f2 !important;color:#dc2626 !important;border-color:#dc2626 !important;font-weight:700 !important;'
+                                        : '';
                                     const condSalvaLiberada = (prop && prop.id && valAtual) ? String(valAtual).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim() : '';
                                     const mostrarDiasPixFat = valAtual === 'PIX FATURADO';
                                     const infoDtPixForm = typeof window.condicaoPagamentoExigeDatasPixContrato === 'function'
@@ -8429,9 +8445,9 @@ function _renderFormPropostaInt() {
                                     const valDtPix2 = String(v('data_pagamento_pix_2') || '').trim().slice(0, 10);
                                     return `<div style="display:flex; flex-direction:column; gap:6px; width:100%;">
                                         <div style="display:flex; align-items:center; gap:6px; width:100%;">
-                                            <select id="prop-cond-pag" data-valor-anterior="${_escHtmlProp(valAtual)}" data-senha-gestor-liberada="${_escHtmlProp(condSalvaLiberada)}" onfocus="this.setAttribute('data-valor-anterior', this.value || '');" onchange="if(typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') window.sincronizarVisibilidadeDiasPixFaturado(); if(typeof window.onChangeCondicaoPagamentoProposta === 'function') window.onChangeCondicaoPagamentoProposta(this);" style="flex:1;min-width:0;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;">
+                                            <select id="prop-cond-pag" class="${clsObraCurtaInit}" data-valor-anterior="${_escHtmlProp(valAtual)}" data-senha-gestor-liberada="${_escHtmlProp(condSalvaLiberada)}" onfocus="this.setAttribute('data-valor-anterior', this.value || '');" onchange="if(typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') window.sincronizarVisibilidadeDiasPixFaturado(); if(typeof window.onChangeCondicaoPagamentoProposta === 'function') window.onChangeCondicaoPagamentoProposta(this);" style="flex:1;min-width:0;padding:0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.85rem;box-sizing:border-box;background:#fff;${estiloExtraObraCurtaInit}">
                                                 <option value="">-- Selecione --</option>
-                                                ${lista.map(c => `<option value="${_escHtmlProp(c)}" ${valAtual===c?'selected':''}>${_escHtmlProp(c)}</option>`).join('')}
+                                                ${lista.map(c => `<option value="${_escHtmlProp(c)}" ${valAtual===c?'selected':''} ${(ehObraCurtaInit && c === 'BOLETO - DDL 7 DIAS') ? 'style="color:#dc2626;font-weight:700;"' : ''}>${_escHtmlProp(c)}</option>`).join('')}
                                             </select>
                                             <div id="prop-pix-faturado-dias-wrap" style="display:${mostrarDiasPixFat ? 'inline-flex' : 'none'}; align-items:center; gap:4px; flex-shrink:0;" title="Informe a quantidade de dias em que o PIX será faturado">
                                                 <input type="number" id="prop-pix-faturado-dias" min="1" max="365" step="1" value="${_escHtmlProp(infoPixFatInit.dias || '')}" placeholder="Dias" oninput="window.onInputDiasPixFaturadoProposta(this)" style="width:72px; padding:0.52rem 0.4rem; border:1px solid #cbd5e1; border-radius:6px; font-size:0.85rem; font-weight:700; text-align:center; background:#fff; box-sizing:border-box; text-transform:none !important;">
@@ -9065,6 +9081,9 @@ function _renderFormPropostaInt() {
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
     }
+    if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+        window.atualizarEstiloCondPagObraSemanalQuinzenal();
+    }
     if (typeof window.atualizarTituloAbaPropostaAtiva === 'function') {
         window.atualizarTituloAbaPropostaAtiva(prop ? (window._modoTelaComercial === 'contrato' ? prop.contrato : prop.codigo) : null);
     }
@@ -9340,6 +9359,9 @@ window.aplicarBloqueioContratoComOsAtiva = function(propOpcional = null) {
     }
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
+    }
+    if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+        window.atualizarEstiloCondPagObraSemanalQuinzenal();
     }
 };
 
@@ -10131,7 +10153,8 @@ window.clienteTemFaturamentoBloqueado = function(c) {
                 border-color: #dc2626 !important;
             }
             #prop-cond-pag.cond-pag-score-baixo,
-            #prop-cond-pag.cond-pag-pf-obrigatorio {
+            #prop-cond-pag.cond-pag-pf-obrigatorio,
+            #prop-cond-pag.cond-pag-obra-curta-ddl7 {
                 background: #fef2f2 !important;
                 background-color: #fef2f2 !important;
                 color: #dc2626 !important;
@@ -10355,6 +10378,9 @@ window._aplicarEstiloCondPagBloqueado = function(bloqueado) {
                 : '';
             condPagEl.value = condPadrao || '';
         }
+        if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+            window.atualizarEstiloCondPagObraSemanalQuinzenal(condPagEl);
+        }
     }
 };
 
@@ -10480,6 +10506,9 @@ window.verificarBloqueioFaturamentoProposta = async function(nomeOuTermo) {
 window.toggleMotivoReprovacao = function(fase) {
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
+    }
+    if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+        window.atualizarEstiloCondPagObraSemanalQuinzenal();
     }
     const btnEstornar = document.getElementById('btn-prop-estornar');
     if (btnEstornar) {
@@ -15538,6 +15567,18 @@ window.confirmarSalvarProposta = async function(shouldPrint = false) {
                     : (isEditing ? 'Proposta atualizada com sucesso!' : 'Proposta salva com sucesso!'));
             }
             Swal.close();
+            if (window._abrirSolicCondPagAposSalvar && finalId && window._modoTelaComercial !== 'contrato') {
+                const condPendSolic = window._abrirSolicCondPagAposSalvar;
+                window._abrirSolicCondPagAposSalvar = '';
+                if (typeof window.abrirDrawerSolicitarAprovacaoValoresProposta === 'function') {
+                    setTimeout(() => {
+                        window.abrirDrawerSolicitarAprovacaoValoresProposta({
+                            tipo: 'condicao',
+                            condicaoSolicitada: condPendSolic
+                        });
+                    }, 220);
+                }
+            }
             if (shouldPrint && finalId) {
                 imprimirProposta(finalId);
             }
@@ -17662,6 +17703,9 @@ window._marcarPropostaComoEnviadaAuto = function(propId, sincronizarServidor = f
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
     }
+    if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+        window.atualizarEstiloCondPagObraSemanalQuinzenal();
+    }
     if (sincronizarServidor && idAlvo) {
         try {
             apiPost('/propostas/' + idAlvo + '/registrar-acao', { apenas_mudar_fase: true });
@@ -17695,6 +17739,9 @@ window._marcarContratoComoEnviadoAssinaturaAuto = function(propId, sincronizarSe
     }
     if (typeof window.atualizarVisibilidadeBotoesPosSalvoProposta === 'function') {
         window.atualizarVisibilidadeBotoesPosSalvoProposta();
+    }
+    if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+        window.atualizarEstiloCondPagObraSemanalQuinzenal();
     }
     if (sincronizarServidor && idAlvo) {
         try {
@@ -31300,9 +31347,13 @@ window.obterCondicaoPagamentoPadraoPorTipo = function(tipo) {
         return window.CONDICAO_PAGAMENTO_VENDA_FIXA;
     }
     if (
-        t === 'OBRA MENSAL' ||
         t === 'OBRA QUINZENAL' ||
-        t === 'OBRA SEMANAL' ||
+        t === 'OBRA SEMANAL'
+    ) {
+        return 'BOLETO - DDL 7 DIAS';
+    }
+    if (
+        t === 'OBRA MENSAL' ||
         t === 'LIMPA FOSSA' ||
         t === 'LIMPA FOSSA MENSAL'
     ) {
@@ -31322,6 +31373,83 @@ window.obterCondicaoPagamentoPadraoPorTipo = function(tipo) {
         return 'PIX 50% RESERVA + 50% ANTES DA ENTREGA';
     }
     return '';
+};
+
+window.tipoPropostaEhObraSemanalOuQuinzenal = function(tipoOpcional) {
+    const raw = (tipoOpcional !== undefined && tipoOpcional !== null && String(tipoOpcional).trim() !== '')
+        ? tipoOpcional
+        : (document.getElementById('prop-tipo')?.value || '');
+    const tRaw = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/^PROPOSTA\s+/, '');
+    if (tRaw === 'OBRA SEMANAL' || tRaw === 'OBRA QUINZENAL') return true;
+    if (tRaw === 'ADITIVO') return false;
+    const tEfetivo = typeof window.obterTipoEfetivoProposta === 'function'
+        ? String(window.obterTipoEfetivoProposta(raw) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase()
+        : tRaw;
+    return tEfetivo === 'OBRA SEMANAL' || tEfetivo === 'OBRA QUINZENAL';
+};
+
+window.extrairDiasDdlBoletoCondicaoPagamento = function(cond) {
+    const c = String(cond || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase().replace(/\s+/g, ' ');
+    const m = c.match(/^BOLETO\s*-\s*DDL\s*(\d+)\s*DIAS?$/i);
+    return m ? (parseInt(m[1], 10) || 0) : 0;
+};
+
+window.condicaoEhBoletoDdlMaiorQue7Dias = function(cond) {
+    return window.extrairDiasDdlBoletoCondicaoPagamento(cond) > 7;
+};
+
+window.atualizarEstiloCondPagObraSemanalQuinzenal = function(selectElOpcional) {
+    const condPagEl = selectElOpcional || document.getElementById('prop-cond-pag');
+    if (!condPagEl) return;
+    const ehModoProposta = window._modoTelaComercial !== 'contrato';
+    const ehObraCurta = ehModoProposta && window.tipoPropostaEhObraSemanalOuQuinzenal();
+    const temBloqMaior = condPagEl.getAttribute('data-faturamento-bloqueado') === '1'
+        || condPagEl.getAttribute('data-cliente-pf-cpf') === '1'
+        || Boolean(condPagEl.getAttribute('data-score-baixo-credithub'));
+    const optDdl7 = Array.from(condPagEl.options || []).find(o => String(o.value || '').trim().toUpperCase() === 'BOLETO - DDL 7 DIAS');
+
+    if (ehObraCurta && !temBloqMaior) {
+        if (optDdl7) {
+            optDdl7.style.color = '#dc2626';
+            optDdl7.style.fontWeight = '700';
+        }
+        const selecionadoEhDdl7 = String(condPagEl.value || '').trim().toUpperCase() === 'BOLETO - DDL 7 DIAS';
+        if (selecionadoEhDdl7) {
+            condPagEl.classList.add('cond-pag-obra-curta-ddl7');
+            condPagEl.style.setProperty('background', '#fef2f2', 'important');
+            condPagEl.style.setProperty('background-color', '#fef2f2', 'important');
+            condPagEl.style.setProperty('color', '#dc2626', 'important');
+            condPagEl.style.setProperty('border-color', '#dc2626', 'important');
+            condPagEl.style.setProperty('font-weight', '700', 'important');
+            condPagEl.title = 'Obra Semanal / Quinzenal: condição padrão BOLETO - DDL 7 DIAS (boleto com mais dias de DDL exige Solicitação de Condição de Pagamento)';
+        } else {
+            condPagEl.classList.remove('cond-pag-obra-curta-ddl7');
+            condPagEl.style.removeProperty('background');
+            condPagEl.style.removeProperty('background-color');
+            condPagEl.style.removeProperty('color');
+            condPagEl.style.removeProperty('border-color');
+            condPagEl.style.removeProperty('font-weight');
+            if (condPagEl.title && condPagEl.title.startsWith('Obra Semanal / Quinzenal:')) {
+                condPagEl.title = '';
+            }
+        }
+    } else {
+        condPagEl.classList.remove('cond-pag-obra-curta-ddl7');
+        if (optDdl7) {
+            optDdl7.style.removeProperty('color');
+            optDdl7.style.removeProperty('font-weight');
+        }
+        if (!temBloqMaior) {
+            condPagEl.style.removeProperty('background');
+            condPagEl.style.removeProperty('background-color');
+            condPagEl.style.removeProperty('color');
+            condPagEl.style.removeProperty('border-color');
+            condPagEl.style.removeProperty('font-weight');
+            if (condPagEl.title && condPagEl.title.startsWith('Obra Semanal / Quinzenal:')) {
+                condPagEl.title = '';
+            }
+        }
+    }
 };
 
 window.obterDiasContratoPadraoPorTipo = function(tipo) {
@@ -34344,7 +34472,14 @@ window.onChangeTipoPropostaPrecos = async function(novoTipo) {
         const condPadrao = window.obterCondicaoPagamentoPadraoPorTipo(tipoLimpo);
         if (condPagEl && condPadrao) {
             condPagEl.value = condPadrao;
+            condPagEl.setAttribute('data-valor-anterior', condPadrao);
+            if (window.tipoPropostaEhObraSemanalOuQuinzenal && window.tipoPropostaEhObraSemanalOuQuinzenal(tipoLimpo)) {
+                condPagEl.setAttribute('data-senha-gestor-liberada', window._normalizarCondicaoPagamentoComercial ? window._normalizarCondicaoPagamentoComercial(condPadrao) : condPadrao);
+            }
         }
+    }
+    if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+        window.atualizarEstiloCondPagObraSemanalQuinzenal(condPagEl);
     }
     const cliValAtual = (document.getElementById('prop-cliente')?.value || '').trim();
     if (cliValAtual && typeof window.verificarBloqueioFaturamentoProposta === 'function') {
@@ -47183,6 +47318,9 @@ window._aplicarEstiloVermelhoCondPagScore = function(condPagEl, ligar) {
             condPagEl.style.removeProperty('color');
             condPagEl.style.removeProperty('border-color');
             condPagEl.style.removeProperty('font-weight');
+            if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+                window.atualizarEstiloCondPagObraSemanalQuinzenal(condPagEl);
+            }
         }
     }
 };
@@ -47373,6 +47511,9 @@ window._aplicarCondPagPessoaFisicaCpf = function(ativo, cliObj = null) {
                     condPagEl.value = condPadrao;
                     condPagEl.setAttribute('data-valor-anterior', condPadrao);
                 }
+            }
+            if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+                window.atualizarEstiloCondPagObraSemanalQuinzenal(condPagEl);
             }
         }
         if (typeof window.sincronizarVisibilidadeDatasPagamentoPixContrato === 'function') {
@@ -48550,10 +48691,153 @@ window.solicitarSenhaGestorCondicaoPagamentoProposta = async function(condPagEsc
     return Boolean(resSenha && resSenha.isConfirmed);
 };
 
+window.solicitarObrigatoriamenteCondicaoPagamentoObraCurta = async function(condPagEscolhida, tipoLabelOpcional = '') {
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const tipoRaw = tipoLabelOpcional || document.getElementById('prop-tipo')?.value || '';
+    const tipoNorm = String(tipoRaw || 'OBRA SEMANAL / QUINZENAL').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+    const jaSalva = Boolean(_propostasEditandoId);
+    let scoreSt = await window._obterStatusScoreClienteAtualProposta();
+    const scoreBloqueia = scoreSt.cached && scoreSt.notaScore !== 'A' && scoreSt.notaScore !== 'B';
+
+    const montarScoreInfoHtml = (st) => {
+        if (!st.temDocumento) {
+            return `<div style="background:#fff7ed; border:1px solid #fdba74; padding:9px 11px; border-radius:8px; color:#9a3412; font-size:0.79rem; margin-bottom:10px;">
+                <strong>ℹ️ Atenção:</strong> para o Gestor aprovar boleto faturado, o cliente também precisará ter CPF/CNPJ válido e <strong>Score CreditHub Nota A ou B</strong>.
+            </div>`;
+        }
+        if (!st.cached) {
+            return `<div style="background:#fff7ed; border:1px solid #fdba74; padding:9px 11px; border-radius:8px; color:#9a3412; font-size:0.79rem; margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                <span><strong>🛡️ Score CreditHub:</strong> ainda não consultado (exigido <strong>A ou B</strong> na aprovação).</span>
+                <button type="button" id="btn-swal-consultar-score-obracurta"
+                    style="background:#0284c7; color:#ffffff; border:none; border-radius:7px; padding:5px 10px; font-size:0.76rem; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:5px;">
+                    <i class="ph ph-shield-check"></i> Consultar Score
+                </button>
+            </div>`;
+        }
+        const okAB = st.notaScore === 'A' || st.notaScore === 'B';
+        const corNota = (window._credithubCoresPorNota && window._credithubCoresPorNota[st.notaScore]) || (okAB ? '#16a34a' : '#dc2626');
+        if (okAB) {
+            return `<div style="background:#f0fdf4; border:1px solid #86efac; padding:9px 12px; border-radius:8px; color:#14532d; font-size:0.8rem; margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <span><i class="ph ph-shield-check"></i> Score CreditHub elegível para avaliação do Gestor</span>
+                <span style="background:${corNota}; color:#fff; font-weight:900; padding:2px 9px; border-radius:999px; font-size:0.75rem;">Nota ${esc(st.notaScore)}</span>
+            </div>`;
+        }
+        return `<div style="background:#fef2f2; border:1.5px solid #ef4444; padding:10px 12px; border-radius:8px; color:#991b1b; font-size:0.8rem; margin-bottom:10px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">
+                <strong>🚫 Score Insuficiente para Boleto Faturado</strong>
+                <span style="background:${corNota}; color:#fff; font-weight:900; padding:2px 9px; border-radius:999px; font-size:0.75rem;">Nota ${esc(st.notaScore)}</span>
+            </div>
+            <div>Com Nota <strong>${esc(st.notaScore)}</strong> (abaixo de B), não é permitido aprovar condição faturada. Utilize PIX Antecipado ou Boleto Antecipado.</div>
+        </div>`;
+    };
+
+    const resModal = await Swal.fire({
+        icon: scoreBloqueia ? 'error' : 'warning',
+        title: 'Solicitação de Condição de Pagamento Obrigatória',
+        width: '560px',
+        html: `
+            <div style="text-align:left; font-size:0.85rem; color:#334155; line-height:1.5;">
+                <div style="background:#fef2f2; border:1px solid #fca5a5; padding:10px 12px; border-radius:8px; color:#991b1b; margin-bottom:10px;">
+                    Em propostas de <strong>${esc(tipoNorm)}</strong>, a condição padrão é <strong>BOLETO - DDL 7 DIAS</strong>.<br>
+                    Para alterar para outro boleto com mais dias de DDL (<strong>${esc(condPagEscolhida)}</strong>), é <strong>obrigatório preencher a Solicitação de Condição de Pagamento</strong>.
+                </div>
+                <div id="swal-score-obracurta-box">${montarScoreInfoHtml(scoreSt)}</div>
+                <div id="swal-orientacao-obracurta-box" style="display:${scoreBloqueia ? 'none' : 'block'}; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:8px; padding:10px 12px; color:#4c1d95; font-size:0.8rem;">
+                    ${jaSalva
+                        ? `Clique no botão abaixo para abrir a aba <strong>Comentários → Condição de Pagamento</strong> já preenchida com <strong>${esc(condPagEscolhida)}</strong> e enviar a solicitação ao Gestor.`
+                        : `Como esta proposta ainda não foi salva, clique abaixo para <strong>salvar a proposta com BOLETO - DDL 7 DIAS</strong> e abrir automaticamente a <strong>Solicitação de Condição de Pagamento</strong> preenchida com <strong>${esc(condPagEscolhida)}</strong>.`}
+                </div>
+            </div>
+        `,
+        showConfirmButton: !scoreBloqueia,
+        showCancelButton: true,
+        confirmButtonText: jaSalva
+            ? '<i class="ph ph-paper-plane-tilt"></i> Preencher Solicitação de Condição de Pagamento'
+            : '<i class="ph ph-floppy-disk"></i> Salvar e Preencher Solicitação',
+        cancelButtonText: 'Fechar',
+        confirmButtonColor: '#6d28d9',
+        cancelButtonColor: '#64748b',
+        didOpen: () => {
+            const btnSc = document.getElementById('btn-swal-consultar-score-obracurta');
+            if (btnSc) {
+                btnSc.addEventListener('click', async () => {
+                    btnSc.disabled = true;
+                    btnSc.innerHTML = '<i class="ph ph-circle-notch ph-spin"></i> Consultando...';
+                    try {
+                        const resp = await apiPost('/credithub/consultar', { documento: scoreSt.documento, forcarNova: false });
+                        if (!resp || !resp.ok) throw new Error((resp && resp.error) || 'Falha na consulta CreditHub.');
+                        window._credithubStatusCacheFront[scoreSt.documento] = {
+                            cached: true,
+                            documento: scoreSt.documento,
+                            consultadoEm: resp.consultadoEm,
+                            expiraEm: resp.expiraEm,
+                            diasRestantes: resp.diasRestantes,
+                            notaScore: resp.notaScore,
+                            pontosScore: resp.pontosScore
+                        };
+                        scoreSt = await window._obterStatusScoreClienteAtualProposta();
+                        if (typeof window.atualizarEstadoBotaoCreditHubContrato === 'function') {
+                            window.atualizarEstadoBotaoCreditHubContrato();
+                        }
+                        const box = document.getElementById('swal-score-obracurta-box');
+                        if (box) box.innerHTML = montarScoreInfoHtml(scoreSt);
+                        if (scoreSt.cached && scoreSt.notaScore !== 'A' && scoreSt.notaScore !== 'B') {
+                            const orient = document.getElementById('swal-orientacao-obracurta-box');
+                            if (orient) orient.style.display = 'none';
+                            const btnConf = Swal.getConfirmButton();
+                            if (btnConf) btnConf.style.display = 'none';
+                        }
+                    } catch (e) {
+                        Swal.showValidationMessage(e.message || 'Erro ao consultar Score CreditHub.');
+                        btnSc.disabled = false;
+                        btnSc.innerHTML = '<i class="ph ph-shield-check"></i> Consultar Score';
+                    }
+                });
+            }
+        }
+    });
+
+    if (resModal && resModal.isConfirmed) {
+        if (_propostasEditandoId) {
+            if (typeof window.abrirDrawerSolicitarAprovacaoValoresProposta === 'function') {
+                setTimeout(() => {
+                    window.abrirDrawerSolicitarAprovacaoValoresProposta({
+                        tipo: 'condicao',
+                        condicaoSolicitada: condPagEscolhida
+                    });
+                }, 120);
+            }
+        } else {
+            window._abrirSolicCondPagAposSalvar = condPagEscolhida;
+            if (typeof window.salvarPropostaNova === 'function') {
+                setTimeout(() => {
+                    window.salvarPropostaNova(false);
+                }, 120);
+            }
+        }
+    }
+    return false;
+};
+
 window._condicaoExigeLiberacaoGestorNaProposta = function(el, novaCond) {
     if (!el || !novaCond) return { exige: false, contexto: '' };
     const normNova = window._normalizarCondicaoPagamentoComercial(novaCond);
     if (!normNova) return { exige: false, contexto: '' };
+
+    // 0. Obra Semanal ou Obra Quinzenal tentando usar Boleto com mais de 7 dias de DDL -> Solicitação obrigatória
+    if (window.tipoPropostaEhObraSemanalOuQuinzenal && window.tipoPropostaEhObraSemanalOuQuinzenal() &&
+        window.condicaoEhBoletoDdlMaiorQue7Dias && window.condicaoEhBoletoDdlMaiorQue7Dias(novaCond)) {
+        const temRestrPix = el.getAttribute('data-cliente-pf-cpf') === '1'
+            || el.getAttribute('data-faturamento-bloqueado') === '1'
+            || Boolean(el.getAttribute('data-score-baixo-credithub'));
+        const tipoAtuLbl = String(document.getElementById('prop-tipo')?.value || 'OBRA SEMANAL / QUINZENAL').trim().toUpperCase().replace(/^PROPOSTA\s+/i, '');
+        return {
+            exige: true,
+            exigeSolicitacaoObrigatoria: true,
+            contexto: tipoAtuLbl,
+            fallback: temRestrPix ? 'PIX 100% ANTECIPADO' : 'BOLETO - DDL 7 DIAS'
+        };
+    }
 
     // 1. Pessoa Física com CPF: padrão PIX 100% ANTECIPADO; qualquer forma de PIX é livre sem senha, demais condições exigem aprovação/senha
     if (el.getAttribute('data-cliente-pf-cpf') === '1') {
@@ -48600,6 +48884,8 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
             const ehPixAtu = window._ehCondicaoPixAntecipadoProposta(el.value || '');
             if (!ehPixAtu) el.setAttribute('data-liberada-manual-sessao', '1');
             window._aplicarEstiloVermelhoCondPagScore(el, ehPixAtu);
+        } else if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+            window.atualizarEstiloCondPagObraSemanalQuinzenal(el);
         }
     };
     if (window._modoTelaComercial === 'contrato') {
@@ -48639,6 +48925,38 @@ window.onChangeCondicaoPagamentoProposta = async function(selectEl) {
 
     const normNova = window._normalizarCondicaoPagamentoComercial(novaCond);
     const jaLiberada = el.getAttribute('data-senha-gestor-liberada') || '';
+    const propSalvaCondRef = _propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null;
+    const jaSalvaNoBancoComMesmoTipo = Boolean(
+        propSalvaCondRef &&
+        window.tipoPropostaEhObraSemanalOuQuinzenal(propSalvaCondRef.tipo) &&
+        window._normalizarCondicaoPagamentoComercial(propSalvaCondRef.condicao_pagamento) === normNova
+    );
+    if (aval.exigeSolicitacaoObrigatoria) {
+        if (window._condicaoPagamentoJaAprovadaNaPropostaAtual(novaCond) || jaSalvaNoBancoComMesmoTipo) {
+            el.setAttribute('data-senha-gestor-liberada', normNova);
+            el.setAttribute('data-valor-anterior', novaCond);
+            sincronizarEstiloScore();
+            if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+                window.atualizarQuadroResumoPropostaContrato();
+            }
+            return;
+        }
+        const valorAntObr = el.getAttribute('data-valor-anterior') || '';
+        const antObrValida = valorAntObr && (!window.condicaoEhBoletoDdlMaiorQue7Dias(valorAntObr) || window._condicaoPagamentoJaAprovadaNaPropostaAtual(valorAntObr));
+        const fbObr = antObrValida ? valorAntObr : (aval.fallback || 'BOLETO - DDL 7 DIAS');
+        el.value = fbObr;
+        el.setAttribute('data-valor-anterior', fbObr);
+        if (typeof window.sincronizarVisibilidadeDiasPixFaturado === 'function') {
+            window.sincronizarVisibilidadeDiasPixFaturado();
+        }
+        sincronizarEstiloScore();
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
+        await window.solicitarObrigatoriamenteCondicaoPagamentoObraCurta(novaCond, aval.contexto);
+        return;
+    }
+
     if (jaLiberada === normNova || window._condicaoPagamentoJaAprovadaNaPropostaAtual(novaCond)) {
         el.setAttribute('data-senha-gestor-liberada', normNova);
         el.setAttribute('data-valor-anterior', novaCond);
@@ -48724,6 +49042,26 @@ window.validarSenhaGestorCondicaoPagamentoProposta = async function() {
     if (!aval.exige) return true;
 
     const normAtual = window._normalizarCondicaoPagamentoComercial(condAtual);
+    if (aval.exigeSolicitacaoObrigatoria) {
+        const propSalvaValRef = _propostasEditandoId ? (_propostasData || []).find(p => Number(p.id) === Number(_propostasEditandoId)) : null;
+        const jaSalvaValComMesmoTipo = Boolean(
+            propSalvaValRef &&
+            window.tipoPropostaEhObraSemanalOuQuinzenal(propSalvaValRef.tipo) &&
+            window._normalizarCondicaoPagamentoComercial(propSalvaValRef.condicao_pagamento) === normAtual
+        );
+        if (window._condicaoPagamentoJaAprovadaNaPropostaAtual(condAtual) || jaSalvaValComMesmoTipo) return true;
+        const fbObrSave = aval.fallback || 'BOLETO - DDL 7 DIAS';
+        el.value = fbObrSave;
+        el.setAttribute('data-valor-anterior', fbObrSave);
+        if (typeof window.atualizarEstiloCondPagObraSemanalQuinzenal === 'function') {
+            window.atualizarEstiloCondPagObraSemanalQuinzenal(el);
+        }
+        if (typeof window.atualizarQuadroResumoPropostaContrato === 'function') {
+            window.atualizarQuadroResumoPropostaContrato();
+        }
+        await window.solicitarObrigatoriamenteCondicaoPagamentoObraCurta(condAtual, aval.contexto);
+        return false;
+    }
     if (el.getAttribute('data-senha-gestor-liberada') === normAtual || window._condicaoPagamentoJaAprovadaNaPropostaAtual(condAtual)) return true;
 
     if (typeof window.usuarioTemPermissaoGestorAprovacaoValores === 'function' && window.usuarioTemPermissaoGestorAprovacaoValores()) {
