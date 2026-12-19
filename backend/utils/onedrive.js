@@ -11,7 +11,9 @@ const config = {
     }
 };
 
-const cca = new msal.ConfidentialClientApplication(config);
+const cca = (process.env.ONEDRIVE_CLIENT_ID && process.env.ONEDRIVE_CLIENT_SECRET && process.env.ONEDRIVE_TENANT_ID)
+    ? new msal.ConfidentialClientApplication(config)
+    : null;
 const CLIENT_ID = process.env.ONEDRIVE_CLIENT_ID;
 const USER_ID = process.env.ONEDRIVE_USER_EMAIL;
 // O Drive ID correto da pasta "Documentos - America Rental" no SharePoint (Site AmericaRental)
@@ -22,6 +24,9 @@ const ONEDRIVE_FIXED_BASE = "RH/1.Colaboradores/Sistema";
  * Obtém o token de acesso para o Microsoft Graph
  */
 async function getAccessToken() {
+    if (!cca) {
+        throw new Error('OneDrive não configurado nas variáveis de ambiente.');
+    }
     const tokenRequest = {
         scopes: ['https://graph.microsoft.com/.default'],
     };
@@ -73,104 +78,31 @@ async function getGraphClient() {
 
 /**
  * Garante que um caminho completo de pastas exista no OneDrive (Recursivo)
+ * DESATIVADO PERMANENTEMENTE: Nenhuma pasta ou arquivo deve ser criado/salvo no OneDrive (tudo centralizado no Cloudflare R2).
  */
 async function ensurePath(fullPath) {
-    if (!fullPath) return;
-    const parts = fullPath.split('/').filter(p => p !== "");
-    let currentPath = "";
-    
-    for (const part of parts) {
-        currentPath = currentPath ? `${currentPath}/${part}` : part;
-        await ensureFolder(currentPath);
-    }
+    if (!fullPath) return true;
+    console.log(`[OneDrive] Criação de pasta bloqueada (armazenamento centralizado no Cloudflare R2): ${fullPath}`);
+    return true;
 }
 
 /**
  * Cria uma única pasta no OneDrive se não existir
+ * DESATIVADO PERMANENTEMENTE: Nenhuma pasta deve ser criada no OneDrive.
  */
 async function ensureFolder(folderPath) {
-    if (!CLIENT_ID) return;
-
-    try {
-        const client = await getGraphClient();
-        const userId = USER_ID;
-        const driveId = DRIVE_ID;
-        
-        // Determina o prefixo da API (Drive específico ou Root do Usuário)
-        const drivePrefix = driveId ? `/drives/${driveId}/root` : `/users/${userId}/drive/root`;
-        
-        // Codifica cada parte do caminho para evitar erros com caracteres especiais
-        const encodedPath = folderPath.split('/').map(p => encodeURIComponent(p)).join('/');
-        
-        console.log(`[OneDrive Debug] Verificando/Criando: ${folderPath} (URL Encoded: ${encodedPath})`);
-
-        try {
-            await client.api(`${drivePrefix}:/${encodedPath}`).get();
-        } catch (error) {
-            if (error.code === 'itemNotFound') {
-                const parts = folderPath.split('/');
-                const folderName = parts.pop();
-                const parentPath = parts.join('/');
-                const encodedParent = parentPath.split('/').map(p => encodeURIComponent(p)).join('/');
-                
-                const endpoint = parentPath 
-                    ? `${drivePrefix}:/${encodedParent}:/children`
-                    : `${drivePrefix}/children`;
-
-                await client.api(endpoint).post({
-                    name: folderName,
-                    folder: {},
-                    "@microsoft.graph.conflictBehavior": "fail"
-                });
-                console.log(`[OneDrive Success] Pasta criada ok: ${folderPath}`);
-            } else {
-                console.error(`[OneDrive Error] Falha ao verificar ${folderPath}:`, error.message);
-                throw error;
-            }
-        }
-    } catch (error) {
-        if (error.code !== 'nameAlreadyExists') {
-            console.error(`[OneDrive Critical] Erro fatal em ensureFolder (${folderPath}):`, error.message);
-            throw error; // Propaga para o diagnóstico capturar o erro real
-        }
-    }
+    if (!folderPath) return true;
+    console.log(`[OneDrive] ensureFolder bloqueado (armazenamento centralizado no Cloudflare R2): ${folderPath}`);
+    return true;
 }
 
 /**
  * Faz o upload de um arquivo para o OneDrive
- * Converte Buffer Node.js para ArrayBuffer (necessario para Graph SDK v3)
+ * DESATIVADO PERMANENTEMENTE: Nenhum arquivo deve ser salvo no OneDrive (tudo centralizado no Cloudflare R2).
  */
 async function uploadToOneDrive(remotePath, fileName, fileBuffer) {
-    if (!CLIENT_ID) return;
-
-    try {
-        const client = await getGraphClient();
-        const driveId = DRIVE_ID;
-        const drivePrefix = driveId ? `/drives/${driveId}/root` : `/users/${USER_ID}/drive/root`;
-        
-        const encodedPath = remotePath.split('/').map(p => encodeURIComponent(p)).join('/');
-        const encodedFileName = encodeURIComponent(fileName);
-        
-        console.log(`[OneDrive] Uploading "${fileName}" para "${remotePath}" (${fileBuffer.length} bytes)`);
-        
-        // Converter Buffer Node.js para ArrayBuffer (Graph SDK exige)
-        let uploadData = fileBuffer;
-        if (Buffer.isBuffer(fileBuffer)) {
-            uploadData = fileBuffer.buffer.slice(fileBuffer.byteOffset, fileBuffer.byteOffset + fileBuffer.byteLength);
-        }
-
-        const endpoint = `${drivePrefix}:/${encodedPath}/${encodedFileName}:/content`;
-        await client.api(endpoint).header('Content-Type', 'application/octet-stream').put(uploadData);
-            
-        console.log(`[OneDrive] Upload OK -> ${remotePath}/${fileName}`);
-    } catch (error) {
-        console.error(`[OneDrive] ERRO UPLOAD "${fileName}": ${error.statusCode || ''} - ${error.message}`);
-        if (error.body) {
-            const bodyStr = typeof error.body === 'string' ? error.body : JSON.stringify(error.body);
-            console.error('[OneDrive] Body:', bodyStr.substring(0, 500));
-        }
-        throw error;
-    }
+    console.log(`[OneDrive] Upload bloqueado (armazenamento centralizado no Cloudflare R2): ${remotePath}/${fileName}`);
+    return true;
 }
 
 /**

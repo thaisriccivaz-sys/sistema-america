@@ -2517,40 +2517,13 @@ const contratoComissaoHtml = `<div style="font-family: Arial, sans-serif; font-s
 })();
 
 async function syncColaboradorOneDrive(nomeCompleto) {
-    if (!onedrive || !process.env.ONEDRIVE_CLIENT_ID) {
-        console.warn("[OneDrive] Pulando sincronização: OneDrive desabilitado ou nao configurado.");
-        return { sucesso: false, error: "OneDrive nao configurado" };
-    }
-
-    // Calcula o caminho ANTERIOR para retornar na resposta
-    const nomePasta = formatarNome(nomeCompleto);
-    // V21: Usando ID do SharePoint diretamente. O Drive ID já à a pasta 'Documentos - America Rental'.
-    const onedriveBasePath = "RH/1.Colaboradores/Sistema";
-    const onedrivePath = `${onedriveBasePath}/${nomePasta}`;
-    // DISPARAR MODO SINCRONO (O Render ir?? aguardar para nao congelar o processo)
-    console.log(`[OneDrive V24] Modo SharePoint ativo para ${nomeCompleto}. Alvo: ${onedriveBasePath}`);
-
-    let msgRetorno = "Pastas do SharePoint criadas com sucesso!";
-    try {
-        console.log(`[OneDrive API] Sincronizando ${nomeCompleto}...`);
-        await onedrive.ensurePath(onedrivePath);
-        await Promise.all(FOLDERS.map(f => onedrive.ensureFolder(`${onedrivePath}/${f}`)));
-
-        // Força o OneDrive a sincronizar a pasta em todos os computadores rapidamente
-        console.log(`[OneDrive API] Criando arquivo de inicialização para forçar sincronia...`);
-        await onedrive.uploadToOneDrive(onedrivePath, '_Sincronizado.txt', Buffer.from(`Pasta criada e sincronizada via Sistema América.\nColaborador: ${nomeCompleto}\nData: ${new Date().toLocaleString()}`, 'utf-8'));
-
-        console.log(`[OneDrive API] SUCESSO COMPLETO para ${nomeCompleto}`);
-    } catch (e) {
-        console.error(`[OneDrive API Error] ${nomeCompleto}:`, e.message);
-        msgRetorno = "Atenção: A sincronização no OneDrive falhou, mas os dados foram salvos.";
-    }
-
+    // Desativado permanentemente: não criar pastas nem arquivos no OneDrive (tudo centralizado no Cloudflare R2).
     return {
         sucesso: true,
-        message: msgRetorno,
-        caminho: onedrivePath,
-        versao: "V24_AUTO_SYNC"
+        desativado: true,
+        message: "Sincronização com OneDrive desativada — documentos centralizados no Cloudflare R2.",
+        caminho: `Colaboradores/${formatarNome(nomeCompleto || 'COLABORADOR')}`,
+        versao: "R2_ONLY"
     };
 }
 
@@ -3372,11 +3345,8 @@ async function pollAdmissaoAssinaturas() {
                 // Tentar sincronizar com OneDrive diretamente da memória (sem salvar em disco)
                 let onedriveOk = false;
                 // Regra de OneDrive por subtipo de Advertência:
-                //  ocorrência / Verbal -> nao sincroniza no poll (já sincronizou após testemunhas ou nunca)
-                //  Escrita / Suspensão -> sobrescreve após assinatura do colaborador
-                const _tipoSimplesP = (doc.document_type || '').split('###')[1] || '';
-                const _skipOneDriveP = /ocorr|verbal/i.test(_tipoSimplesP);
-                if (onedrive && finalBuffer && !_skipOneDriveP) {
+                // OneDrive desativado permanentemente — documentos assinados são salvos exclusivamente no Cloudflare R2 logo abaixo.
+                if (false && onedrive && finalBuffer) {
                     try {
                         const colabRow = await new Promise((res2, rej2) =>
                             db.get('SELECT nome_completo FROM colaboradores WHERE id = ?', [doc.colaborador_id], (e, r) => e ? rej2(e) : res2(r))
@@ -6923,20 +6893,67 @@ app.get('/api/maintenance/db-info', authenticateToken, (req, res) => {
  * ROTA DE DIAGNº???STICO: Testar Conex??o OneDrive
  */
 
+async function baixarBufferR2OuOneDriveLegado(rawPath) {
+    const p = String(rawPath || '').trim().replace(/^\/+/, '');
+    if (!p) return null;
+    const r2Mod = require('./utils/r2');
+    if (r2Mod && r2Mod.isReady()) {
+        const candidatasR2 = [p];
+        if (/^RH\/1\.Colaboradores\/Sistema\//i.test(p)) {
+            candidatasR2.push(p.replace(/^RH\/1\.Colaboradores\/Sistema\//i, 'Colaboradores/'));
+        }
+        for (const keyR2 of candidatasR2) {
+            try {
+                const { stream, contentType } = await r2Mod.downloadStreamFromR2(keyR2);
+                const buf = await _streamToBufferR2(stream);
+                if (buf && buf.length > 0) {
+                    return { buffer: buf, contentType: contentType || '', source: 'r2', key: keyR2 };
+                }
+            } catch (_) {
+                // Não encontrado nesta key do R2; tenta próxima candidata ou fallback legado
+            }
+        }
+    }
+    if (onedrive && !p.startsWith('Colaboradores/')) {
+        try {
+            const url = await onedrive.getDownloadUrl(p);
+            if (url) {
+                const r = await fetch(url);
+                if (r.ok) {
+                    const buf = Buffer.from(await r.arrayBuffer());
+                    if (buf && buf.length > 0) {
+                        return { buffer: buf, contentType: r.headers.get('content-type') || '', source: 'onedrive_legado', key: p };
+                    }
+                }
+            }
+        } catch (_) {}
+    }
+    return null;
+}
+
+function detectarContentTypeBufferAnexo(buf, hintContentType = '', filePathRef = '') {
+    if (buf && buf.length >= 4) {
+        if (buf.slice(0, 4).toString('latin1') === '%PDF') return 'application/pdf';
+        if (buf[0] === 0xFF && buf[1] === 0xD8) return 'image/jpeg';
+        if (buf[0] === 0x89 && buf[1] === 0x50) return 'image/png';
+        if (buf.slice(0, 4).toString('latin1') === 'RIFF') return 'image/webp';
+    }
+    const lower = String(filePathRef || '').toLowerCase();
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return hintContentType || 'application/octet-stream';
+}
+
 app.get('/api/onedrive/file', authenticateToken, async (req, res) => {
     try {
         const p = req.query.path;
         if (!p) return res.status(400).send('Caminho nao fornecido');
-        const url = await onedrive.getDownloadUrl(p);
-        if (!url) return res.status(404).send('Arquivo nao encontrado');
-        const r = await fetch(url);
-        if (!r.ok) return res.status(502).send('Falha ao baixar: ' + r.status);
-        const buf = Buffer.from(await r.arrayBuffer());
-        let ct = 'application/octet-stream';
-        if (buf.slice(0, 4).toString('latin1') === '%PDF') ct = 'application/pdf';
-        else if (buf[0] === 0xFF && buf[1] === 0xD8) ct = 'image/jpeg';
-        else if (buf[0] === 0x89 && buf[1] === 0x50) ct = 'image/png';
-        else if (buf.slice(0, 4).toString('latin1') === 'RIFF') ct = 'image/webp';
+        const item = await baixarBufferR2OuOneDriveLegado(p);
+        if (!item || !item.buffer) return res.status(404).send('Arquivo nao encontrado');
+        const buf = item.buffer;
+        const ct = detectarContentTypeBufferAnexo(buf, item.contentType, p);
         const ext = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[ct];
         let nome = String(p).split('/').pop().replace(/\.[^.]+$/, '');
         res.setHeader('Content-Type', ct);
@@ -6950,12 +6967,24 @@ app.get('/api/onedrive/file', authenticateToken, async (req, res) => {
 
 app.get('/api/onedrive/thumbnail', authenticateToken, async (req, res) => {
     try {
-        const path = req.query.path;
-        if (!path) return res.status(400).json({ error: 'Caminho nao fornecido' });
+        const pathReq = req.query.path;
+        if (!pathReq) return res.status(400).json({ error: 'Caminho nao fornecido' });
 
-        if (typeof onedrive === 'undefined') return res.status(500).json({ error: 'Módulo onedrive nao inicializado' });
+        const itemR2 = await baixarBufferR2OuOneDriveLegado(pathReq);
+        if (itemR2 && itemR2.buffer) {
+            const ct = detectarContentTypeBufferAnexo(itemR2.buffer, itemR2.contentType, pathReq);
+            if (ct.startsWith('image/')) {
+                res.setHeader('Content-Type', ct);
+                res.setHeader('Cache-Control', 'public, max-age=86400');
+                return res.end(itemR2.buffer);
+            }
+        }
 
-        const base64Str = await onedrive.getFileAsJpeg(path);
+        if (typeof onedrive === 'undefined' || String(pathReq).startsWith('Colaboradores/')) {
+            return res.status(404).json({ error: 'Miniatura nao disponivel para este arquivo' });
+        }
+
+        const base64Str = await onedrive.getFileAsJpeg(pathReq);
         if (!base64Str) throw new Error('Não foi possível gerar a miniatura');
 
         const buffer = Buffer.from(base64Str.split(',')[1], 'base64');
@@ -6969,16 +6998,21 @@ app.get('/api/onedrive/thumbnail', authenticateToken, async (req, res) => {
 
 app.get('/api/onedrive/download', authenticateToken, async (req, res) => {
     try {
-        const path = req.query.path;
-        if (!path) return res.status(400).json({ error: 'Caminho nao fornecido' });
+        const pathReq = req.query.path;
+        if (!pathReq) return res.status(400).json({ error: 'Caminho nao fornecido' });
 
-        if (typeof onedrive === 'undefined') return res.status(500).json({ error: 'Módulo onedrive nao inicializado' });
+        const item = await baixarBufferR2OuOneDriveLegado(pathReq);
+        if (item && item.buffer) {
+            const ct = detectarContentTypeBufferAnexo(item.buffer, item.contentType, pathReq);
+            const ext = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[ct];
+            const nomeBase = String(pathReq).split('/').pop().replace(/\.[^.]+$/, '');
+            res.setHeader('Content-Type', ct);
+            res.setHeader('Content-Disposition', montarContentDisposition('inline', ext ? `${nomeBase}.${ext}` : nomeBase, 'arquivo'));
+            res.setHeader('Cache-Control', 'private, max-age=3600');
+            return res.end(item.buffer);
+        }
 
-        const downloadUrl = await onedrive.getDownloadUrl(path);
-
-        if (!downloadUrl) throw new Error('Nao foi poss??vel gerar a URL de download para este arquivo.');
-
-        res.redirect(downloadUrl);
+        return res.status(404).send('Arquivo nao encontrado no R2 nem no historico legado.');
     } catch (e) {
         res.status(500).send('Erro ao abrir arquivo: ' + e.message);
     }
@@ -8346,25 +8380,8 @@ app.post('/api/upload-foto/:id', authenticateToken, uploadFoto.single('foto'), a
 
         db.run("UPDATE colaboradores SET foto_path = ?, foto_base64 = ? WHERE id = ?", [finalPath, finalBase64, id]);
 
-        // Também registrar na aba "Fotos" do Prontuário Digital
+        // Também registrar na aba "Fotos" do Prontuário Digital (salvo exclusivamente no Cloudflare R2)
         db.run(`INSERT INTO documentos (colaborador_id, tab_name, document_type, file_name, file_path, r2_key) VALUES (?, 'Fotos', 'Foto de Perfil', ?, ?, ?)`, [id, filename, finalPath, r2KeyUploaded]);
-
-        // 4. Upload ass??ncrono para OneDrive
-        if (process.env.ONEDRIVE_CLIENT_ID) {
-            (async () => {
-                try {
-                    const onedriveBase = `RH/1.Colaboradores/Sistema/${safeNome}`;
-                    await onedrive.ensurePath(onedriveBase);
-                    await onedrive.ensureFolder(`${onedriveBase}/01_FICHA_CADASTRAL`);
-                    await onedrive.uploadToOneDrive(`${onedriveBase}/01_FICHA_CADASTRAL`, `Foto_${safeNome}.jpg`, processedBuffer);
-                    await onedrive.ensureFolder(`${onedriveBase}/FOTOS`);
-                    await onedrive.uploadToOneDrive(`${onedriveBase}/FOTOS`, filename, processedBuffer);
-                    console.log(`[OneDrive] Foto sincronizada: ${filename} e Foto_${safeNome}.jpg`);
-                } catch (syncErr) {
-                    console.error('[OneDrive] Erro ao sincronizar foto:', syncErr.message);
-                }
-            })();
-        }
 
         res.json({ sucesso: true, caminho: finalPath });
     } catch (erro) {
@@ -9114,10 +9131,9 @@ app.post('/api/colaboradores/:id/sinistros', authenticateToken, multerUploadMemo
         let dataFormatada = (body.data_hora || '').split(' ')[0].replace(/\D/g, '');
         if (!dataFormatada) dataFormatada = String(new Date().getDate()).padStart(2, '0') + String(new Date().getMonth() + 1).padStart(2, '0') + new Date().getFullYear();
 
-        // Pasta padrao C:\...\THAIS_RICCI\SINISTROS\Datadoocorrido\
+        // Estrutura no Cloudflare R2: Colaboradores/{NOME}/SINISTROS/{Data}/
         const pastaDataStr = (body.data_hora || '').split(' ')[0].replace(/\//g, '-');
-        const pastaRoot = process.env.ONEDRIVE_BASE_PATH || 'RH/1.Colaboradores/Sistema';
-        let targetDir = pastaRoot + '/' + nomeFormatado + '/SINISTROS/' + (pastaDataStr || dataFormatada);
+        let targetDir = 'Colaboradores/' + nomeFormatado + '/SINISTROS/' + (pastaDataStr || dataFormatada);
 
         // Garantir unique numero se ja existir a mesma data - fazemos isso procurando o count
         const qtdNoDia = await new Promise(r => db.get("SELECT count(*) as c FROM sinistros WHERE (colaborador_id=? OR (colaborador_id=0 AND colaborador_outro=?)) AND data_hora LIKE ?", [finalColabId, finalColabOutro || '', (body.data_hora || '').split(' ')[0] + '%'], (e, row) => r(row ? row.c : 0)));
@@ -9129,9 +9145,9 @@ app.post('/api/colaboradores/:id/sinistros', authenticateToken, multerUploadMemo
             desconto, parcelas, valor_parcela, valor_total, tipo_sinistro, boletim_path, processo_iniciado, usuario_abertura, status, observacoes, situacao_sinistro, descricao_ocorrencia)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
-        // Nome padrão do doc: Sinistro_Datadoocorrido_Nome_do_Colaborador.pdf
+        // Nome padrão do doc: BO_Sinistro_Datadoocorrido_Nome_do_Colaborador.pdf
         const pnome = 'BO_Sinistro_' + (pastaDataStr || dataFormatada).replace(/-/g, '') + '_' + nomeFormatado + '.pdf';
-        const docOnedrivePath = targetDir + '/' + pnome;
+        const docOnedrivePath = req.file ? (targetDir + '/' + pnome) : null;
         const usuarioAbertura = req.user ? (req.user.nome || req.user.username) : 'Sistema';
         const statusInserir = body.status || (req.file ? 'pendente' : 'iniciado');
 
@@ -9141,31 +9157,25 @@ app.post('/api/colaboradores/:id/sinistros', authenticateToken, multerUploadMemo
                 if (err) return res.status(500).json({ error: err.message });
                 const sinId = this.lastID;
 
-
-                // Sync OneDrive 
-                if (req.file && typeof onedrive !== 'undefined') {
+                const r2Sin = require('./utils/r2');
+                if (r2Sin && r2Sin.isReady()) {
                     try {
-                        try {
-                            const { censorBOPdfBuffer } = require('./censorPDF.js');
-                            const censored = await censorBOPdfBuffer(req.file.buffer);
-                            if (censored) req.file.buffer = Buffer.from(censored);
-                        } catch (e) {
-                            console.error('[CENSOR] Falha ao censurar BO em memória:', e.message);
+                        if (req.file) {
+                            try {
+                                const { censorBOPdfBuffer } = require('./censorPDF.js');
+                                const censored = await censorBOPdfBuffer(req.file.buffer);
+                                if (censored) req.file.buffer = Buffer.from(censored);
+                            } catch (e) {
+                                console.error('[CENSOR] Falha ao censurar BO em memória:', e.message);
+                            }
+                            const r2KeyBo = `${targetDir}/${pnome}`;
+                            await r2Sin.uploadToR2(r2KeyBo, req.file.buffer, 'application/pdf');
                         }
 
-                        await onedrive.ensurePath(pastaRoot + '/' + nomeFormatado);
-                        await onedrive.ensurePath(pastaRoot + '/' + nomeFormatado + '/SINISTROS');
-                        const finalDir = targetDir.substring(targetDir.lastIndexOf('/SINISTROS/') + 11);
-                        await onedrive.ensurePath(pastaRoot + '/' + nomeFormatado + '/SINISTROS/' + finalDir);
-
-                        await onedrive.uploadToOneDrive(targetDir, pnome, req.file.buffer);
-
-                        // Upload de orçamentos se houver
                         if (body.orcamentos_base64) {
                             const orcs = JSON.parse(body.orcamentos_base64);
                             let paths = [];
                             for (let i = 0; i < orcs.length; i++) {
-                                // Detectar extensao real a partir do data URL (image/jpeg, image/png, etc.)
                                 const dataUrl = orcs[i];
                                 const mimeMatch = dataUrl.match(/^data:([^;]+);/);
                                 const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
@@ -9173,12 +9183,13 @@ app.post('/api/colaboradores/:id/sinistros', authenticateToken, multerUploadMemo
                                 const ext = extMap[mime] || 'jpg';
                                 const orcBuf = Buffer.from(dataUrl.split(',')[1], 'base64');
                                 const orcNome = 'Orcamento_' + (i + 1) + '.' + ext;
-                                await onedrive.uploadToOneDrive(targetDir, orcNome, orcBuf);
-                                paths.push(targetDir + '/' + orcNome);
+                                const r2KeyOrc = `${targetDir}/${orcNome}`;
+                                await r2Sin.uploadToR2(r2KeyOrc, orcBuf, mime);
+                                paths.push(r2KeyOrc);
                             }
                             db.run('UPDATE sinistros SET orcamentos_paths = ? WHERE id = ?', [JSON.stringify(paths), sinId]);
                         }
-                    } catch (e) { console.error('Erro OneDrive:', e); }
+                    } catch (e) { console.error('[SINISTRO R2] Erro upload R2:', e); }
                 }
 
 
@@ -9364,8 +9375,9 @@ app.patch('/api/colaboradores/:id/sinistros/:sinistroId', authenticateToken, mul
             } catch (eMan) { console.error('[SINISTRO MANUT] Erro ao criar/atualizar manutencao:', eMan.message); }
         }
 
-        // Upload do arquivo BO se enviado
-        if (req.file && typeof onedrive !== 'undefined' && sinistro.boletim_path) {
+        // Upload do arquivo BO no Cloudflare R2 se enviado
+        const r2SinPatch = require('./utils/r2');
+        if (req.file && r2SinPatch && r2SinPatch.isReady()) {
             try {
                 try {
                     const { censorBOPdfBuffer } = require('./censorPDF.js');
@@ -9373,20 +9385,26 @@ app.patch('/api/colaboradores/:id/sinistros/:sinistroId', authenticateToken, mul
                     if (censored) req.file.buffer = Buffer.from(censored);
                 } catch (e) { console.error('[CENSOR]', e.message); }
 
-                const targetDir = sinistro.boletim_path.substring(0, sinistro.boletim_path.lastIndexOf('/'));
-                const pnome = sinistro.boletim_path.substring(sinistro.boletim_path.lastIndexOf('/') + 1);
-                await onedrive.uploadToOneDrive(targetDir, pnome, req.file.buffer);
-            } catch(e) { console.error('Erro OneDrive BO (PATCH):', e); }
+                const baseBoOld = sinistro.boletim_path
+                    ? sinistro.boletim_path.replace(/^RH\/1\.Colaboradores\/Sistema\//i, 'Colaboradores/')
+                    : `Colaboradores/Colaborador_${colabId}/SINISTROS/${(sinistro.data_hora || '').split(' ')[0].replace(/\//g, '-') || sinistroId}/BO_Sinistro_${sinistroId}.pdf`;
+                await r2SinPatch.uploadToR2(baseBoOld, req.file.buffer, 'application/pdf');
+                if (sinistro.boletim_path !== baseBoOld) {
+                    await new Promise(r => db.run('UPDATE sinistros SET boletim_path = ? WHERE id = ?', [baseBoOld, sinistroId], () => r()));
+                    sinistro.boletim_path = baseBoOld;
+                }
+            } catch(e) { console.error('[SINISTRO R2] Erro BO (PATCH):', e); }
         }
 
-        // Novos orçamentos (acrescentar à lista existente)
-        if (body.orcamentos_base64) {
+        // Novos orçamentos no Cloudflare R2 (acrescentar à lista existente)
+        if (body.orcamentos_base64 && r2SinPatch && r2SinPatch.isReady()) {
             try {
                 const novosOrcs = JSON.parse(body.orcamentos_base64);
                 const existentes = sinistro.orcamentos_paths ? JSON.parse(sinistro.orcamentos_paths) : [];
-                const targetDir = sinistro.boletim_path
+                const targetDirRaw = sinistro.boletim_path
                     ? sinistro.boletim_path.substring(0, sinistro.boletim_path.lastIndexOf('/'))
-                    : `Sinistros/Colaborador_${colabId}`;
+                    : `Colaboradores/Colaborador_${colabId}/SINISTROS/${sinistroId}`;
+                const targetDir = targetDirRaw.replace(/^RH\/1\.Colaboradores\/Sistema\//i, 'Colaboradores/');
 
                 const caminhos = [...existentes];
                 for (let i = 0; i < novosOrcs.length; i++) {
@@ -9397,15 +9415,16 @@ app.patch('/api/colaboradores/:id/sinistros/:sinistroId', authenticateToken, mul
                     const ext = extMap[mime] || 'jpg';
                     const orcBuf = Buffer.from(dataUrl.split(',')[1], 'base64');
                     const orcNome = 'Orcamento_' + (existentes.length + i + 1) + '.' + ext;
-                    await onedrive.uploadToOneDrive(targetDir, orcNome, orcBuf);
-                    caminhos.push(targetDir + '/' + orcNome);
+                    const r2KeyOrcPatch = `${targetDir}/${orcNome}`;
+                    await r2SinPatch.uploadToR2(r2KeyOrcPatch, orcBuf, mime);
+                    caminhos.push(r2KeyOrcPatch);
                 }
                 await new Promise((resolve, reject) => {
                     db.run('UPDATE sinistros SET orcamentos_paths = ? WHERE id = ?', [JSON.stringify(caminhos), sinistroId], err => {
                         if (err) reject(err); else resolve();
                     });
                 });
-            } catch (e) { console.error('[PATCH sinistro] erro orçamentos:', e); }
+            } catch (e) { console.error('[PATCH sinistro R2] erro orçamentos:', e); }
         }
 
 
@@ -9979,16 +9998,11 @@ app.post('/api/colaboradores/:id/sinistros/:sinistroId/gerar-documento', authent
         try {
             let anxsHtml = '';
             let added = false;
-            const onedrive = require('./utils/onedrive');
-
-            // Helper: baixa arquivo do OneDrive e retorna Buffer
+            // Helper: baixa arquivo do Cloudflare R2 (ou legado OneDrive somente leitura) e retorna Buffer
             const downloadToBuffer = async (filePath) => {
-                const dlUrl = await onedrive.getDownloadUrl(filePath);
-                if (!dlUrl) return null;
-                const res = await fetch(dlUrl);
-                if (!res.ok) return null;
-                const buf = Buffer.from(await res.arrayBuffer());
-                // Limite de 4MB por imagem para evitar OOM no servidor
+                const item = await baixarBufferR2OuOneDriveLegado(filePath);
+                if (!item || !item.buffer) return null;
+                const buf = item.buffer;
                 if (buf.length > 4 * 1024 * 1024) {
                     console.warn('[gerar-doc] Imagem muito grande ignorada:', filePath, Math.round(buf.length/1024) + 'KB');
                     return null;
@@ -10156,8 +10170,7 @@ async function salvarPDFSinistroNoOneDrive(colaboradorId, sinistroId, htmlDoc, n
             .replace(/\s+/g, '_').replace(/[^A-Z0-9_]/g, '');
 
         const pastaDataStr = (sin.data_hora || '').split(' ')[0].replace(/\//g, '-');
-        const pastaRoot = process.env.ONEDRIVE_BASE_PATH || 'RH/1.Colaboradores/Sistema';
-        const targetDir = pastaRoot + '/' + nomeFormatado + '/SINISTROS/' + (pastaDataStr || 'SEM_DATA');
+        const targetDir = 'Colaboradores/' + nomeFormatado + '/SINISTROS/' + (pastaDataStr || 'SEM_DATA');
 
         // === Substituir URL do logo por Base64 para garantir que apareça no PDF ===
         let htmlParaPdf = htmlDoc;
@@ -10177,22 +10190,19 @@ async function salvarPDFSinistroNoOneDrive(colaboradorId, sinistroId, htmlDoc, n
             }
         );
 
-
-        if (typeof onedrive !== 'undefined') {
-            await onedrive.ensurePath(pastaRoot + '/' + nomeFormatado);
-            await onedrive.ensurePath(pastaRoot + '/' + nomeFormatado + '/SINISTROS');
-            await onedrive.ensurePath(targetDir);
-            await onedrive.uploadToOneDrive(targetDir, nomeArquivo, pdfBuffer);
+        const pdfPath = targetDir + '/' + nomeArquivo;
+        const r2SinDoc = require('./utils/r2');
+        if (r2SinDoc && r2SinDoc.isReady()) {
+            await r2SinDoc.uploadToR2(pdfPath, pdfBuffer, 'application/pdf');
         }
 
-        // Atualiza path do documento assinado no banco (campo separado do BO)
-        const pdfPath = targetDir + '/' + nomeArquivo;
+        // Atualiza path (chave R2) do documento assinado no banco (campo separado do BO)
         db.run('UPDATE sinistros SET documento_path = ? WHERE id = ?', [pdfPath, sinistroId]);
 
-        console.log('[Sinistro] PDF salvo em:', pdfPath);
+        console.log('[Sinistro R2] PDF salvo em:', pdfPath);
         return pdfPath;
     } catch (e) {
-        console.error('[Sinistro] Erro ao salvar PDF no OneDrive:', e.message);
+        console.error('[Sinistro R2] Erro ao salvar PDF no R2:', e.message);
         throw e;
     }
 }
@@ -20234,31 +20244,11 @@ app.post('/api/documentos/:id/sync-assinafy', authenticateToken, async (req, res
                     [newStatus, finalPath, docId], err => err ? reject(err) : resolve());
             });
 
-            // AUTOMATIC ONEDRIVE SYNC FOR ASSINADO
-            if (onedrive && fs.existsSync(finalPath)) {
-                try {
-                    const onedriveBasePath = process.env.ONEDRIVE_BASE_PATH || "RH/1.Colaboradores/Sistema";
-                    const safeColab = formatarNome(doc.nome_completo || "DESCONHECIDO");
-                    const safeTab = tabToOneDrivePath(doc.tab_name || 'DOCUMENTOS');
-                    const docYear = doc.year && doc.year !== 'null' && doc.year !== '' ? String(doc.year).replace(/[^0-9]/g, '') : String(new Date().getFullYear());
-                    let targetDir = `${onedriveBasePath}/${safeColab}/${safeTab}/${docYear}`;
-                    // Para Pagamentos/Terapia: adiciona sub-pasta do mês (ex: Abril)
-                    if (doc.month && doc.month !== 'null' && doc.month !== '') {
-                        targetDir += `/${getMesNome(doc.month)}`;
-                    }
-
-                    console.log(`[OneDrive Sync] Sincronizando para: ${targetDir}`);
-                    await onedrive.ensurePath(targetDir);
-
-                    // Reutiliza buffer já com PFX (aplicado acima), sem re-processar
-                    const safeType = formatarPasta(doc.document_type || doc.tab_name || 'Documento').replace(/\s+/g, '_');
-                    const cloudName = `${safeType}_${docYear}_${safeColab}.pdf`;
-
-                    await onedrive.uploadToOneDrive(targetDir, cloudName, localPfxBuffer);
-                    console.log(`[OneDrive] ? Documento assinado sincronizado (com certificado): ${cloudName}`);
-                } catch (e) {
-                    console.error("[OneDrive] Erro de sync assinado:", e.message);
-                }
+            // Salvar PDF assinado exclusivamente no Cloudflare R2 (OneDrive desativado)
+            try {
+                await uploadSignedDocToR2(docId, localPfxBuffer);
+            } catch (e) {
+                console.error("[R2] Erro ao salvar documento assinado via sync-assinafy:", e.message);
             }
         } else {
             // Apenas atualiza o status se mudou
@@ -20385,39 +20375,14 @@ app.post('/api/documentos/:id/force-onedrive-sync', authenticateToken, async (re
             addLog(`Arquivo local OK (${fs.statSync(localPath).size} bytes)`);
         }
 
-        if (!onedrive) return res.json({ log, error: 'Módulo OneDrive nao carregado no servidor.' });
-
-        const onedriveBasePath = process.env.ONEDRIVE_BASE_PATH || 'RH/1.Colaboradores/Sistema';
-        const safeColab = formatarNome(doc.nome_completo || 'DESCONHECIDO');
-        const safeTab = tabToOneDrivePath(doc.tab_name || 'DOCUMENTOS');
-        const docYear = doc.year && doc.year !== 'null' && doc.year !== '' ? String(doc.year).replace(/[^0-9]/g, '') : String(new Date().getFullYear());
-        let targetDir = `${onedriveBasePath}/${safeColab}/${safeTab}`;
-        if (safeTab !== '01_FICHA_CADASTRAL') {
-            targetDir += `/${docYear}`;
-            // Para Pagamentos: sub-pasta com nome do mês em português
-            if (safeTab === 'PAGAMENTOS' && doc.month && doc.month !== 'null' && doc.month !== '') {
-                targetDir += `/${getMesNome(doc.month)}`;
-            }
-        }
-        // Para Atestados, usa o file_name que já foi gerado com o padrão Z01_DD-MM-AA
-        // Para docs assinados, usa o padrão TipoDoc_Ano_NomeColab.pdf
-        const isAtestado = (doc.tab_name === 'Atestados');
-        // Para atestados, strip o sufixo de timestamp do file_name: CID_DD-MM-AA_Nome_YYYYMMDD_HHMMSS.pdf ? CID_DD-MM-AA_Nome.pdf
-        const cloudName = isAtestado
-            ? doc.file_name.replace(/_\d{8}_\d{6}(\.\w+)$/, '$1')
-            : `${formatarPasta(doc.document_type || doc.tab_name || 'Documento').replace(/\s+/g, '_')}_${docYear}_${safeColab}.pdf`;
-
-        addLog(`Caminho OneDrive: ${targetDir}/${cloudName}`);
-        addLog('Chamando ensurePath...');
-        await onedrive.ensurePath(targetDir);
-        addLog('ensurePath OK. Iniciando upload...');
-
         const fBuffer = fs.readFileSync(localPath);
-        addLog(`Buffer: ${fBuffer.length} bytes`);
-        await onedrive.uploadToOneDrive(targetDir, cloudName, fBuffer);
-        addLog(`? Upload concluído com sucesso!`);
+        addLog(`Buffer: ${fBuffer.length} bytes — enviando exclusivamente ao Cloudflare R2 (OneDrive desativado)...`);
+        const r2KeySynced = (doc.assinafy_status === 'Assinado')
+            ? await uploadSignedDocToR2(docId, fBuffer)
+            : await uploadDocToR2(docId, fBuffer);
+        addLog(`Upload R2 concluído com sucesso: ${r2KeySynced || 'N/A'}`);
 
-        res.json({ sucesso: true, log, targetDir, cloudName });
+        res.json({ sucesso: true, log, r2_key: r2KeySynced });
 
     } catch (e) {
         addLog(`ERRO FATAL: ${e.message}`);
@@ -20485,42 +20450,9 @@ app.post('/api/maintenance/reset', authenticateToken, (req, res) => {
 
 
 
-// FORCE SYNC: Reenviar TODOS os CONTRATOS_AVULSOS sem assinatura para o OneDrive
+// FORCE SYNC: Desativado no OneDrive — sincroniza apenas com Cloudflare R2 caso necessário
 app.post('/api/force-sync-contratos-avulsos', authenticateToken, async (req, res) => {
-    if (!onedrive) return res.status(503).json({ error: 'OneDrive nao configurado' });
-
-    db.all("SELECT d.*, c.nome_completo FROM documentos d LEFT JOIN colaboradores c ON d.colaborador_id = c.id WHERE d.tab_name = 'CONTRATOS_AVULSOS' AND (d.assinafy_status IS NULL OR d.assinafy_status = 'Nenhum' OR d.assinafy_status = 'NAO_EXIGE') ORDER BY d.id DESC", [], async (err, rows) => {
-        if (err) return res.status(500).json({ error: err.message });
-
-        let ok = 0, fail = 0;
-        const onedriveBasePath = process.env.ONEDRIVE_BASE_PATH || 'RH/1.Colaboradores/Sistema';
-
-        for (const doc of (rows || [])) {
-            try {
-                const locPath = doc.signed_file_path && require('fs').existsSync(doc.signed_file_path)
-                    ? doc.signed_file_path
-                    : (doc.file_path && require('fs').existsSync(doc.file_path) ? doc.file_path : null);
-                if (!locPath) { console.log(`[SYNC-CA] Doc ${doc.id}: arquivo nao encontrado no disco`); fail++; continue; }
-
-                const colabNome = doc.nome_completo || 'DESCONHECIDO';
-                const safeColab = formatarNome(colabNome);
-                const safeType = formatarPasta(doc.document_type || doc.tab_name);
-                const cloudFileName = doc.file_name;
-                const targetDir = `${onedriveBasePath}/${safeColab}/CONTRATOS`;
-
-                await onedrive.ensurePath(`${onedriveBasePath}/${safeColab}`);
-                await onedrive.ensurePath(targetDir);
-                const buf = require('fs').readFileSync(locPath);
-                await onedrive.uploadToOneDrive(targetDir, cloudFileName, buf);
-                console.log(`[SYNC-CA] OK: ${cloudFileName}`);
-                ok++;
-            } catch (e) {
-                console.error(`[SYNC-CA] Falha doc ${doc.id}:`, e.message);
-                fail++;
-            }
-        }
-        res.json({ ok, fail, total: (rows || []).length });
-    });
+    return res.json({ ok: 0, fail: 0, total: 0, desativado_onedrive: true, message: 'Sincronização com OneDrive desativada — armazenamento centralizado no Cloudflare R2.' });
 });
 // DIAGNºSTICO: Verificar estado de um documento e seus campos
 app.get('/api/debug-outros-contratos/:docId', authenticateToken, async (req, res) => {
@@ -21413,12 +21345,13 @@ app.post('/api/epi-fichas/:id/entregas', authenticateToken, async (req, res) => 
     );
 });
 
-// POST: salvar PDF da ficha EPI no OneDrive
+// POST: salvar PDF da ficha EPI exclusivamente no Cloudflare R2 (rota mantida por compatibilidade com o frontend; OneDrive desativado)
 app.post('/api/epi-fichas/:id/save-onedrive', authenticateToken, async (req, res) => {
     const fichaId = req.params.id;
     const { pdf_base64, colaborador_id } = req.body;
     if (!pdf_base64 || !colaborador_id) return res.status(400).json({ error: 'Dados incompletos.' });
-    if (!process.env.ONEDRIVE_CLIENT_ID) return res.json({ success: false, msg: 'OneDrive nao configurado.' });
+    const r2Epi = require('./utils/r2');
+    if (!r2Epi || !r2Epi.isReady()) return res.json({ success: false, msg: 'Cloudflare R2 nao configurado.' });
     try {
         const colab = await new Promise((resolve, reject) =>
             db.get('SELECT * FROM colaboradores WHERE id=?', [colaborador_id], (e, r) => e ? reject(e) : resolve(r))
@@ -21427,16 +21360,12 @@ app.post('/api/epi-fichas/:id/save-onedrive', authenticateToken, async (req, res
         const safeNome = formatarNome(colab.nome_completo || 'Colaborador');
         const base64Data = pdf_base64.includes('base64,') ? pdf_base64.split('base64,')[1] : pdf_base64;
         const pdfBuffer = Buffer.from(base64Data, 'base64');
-        const onedriveBase = `${process.env.ONEDRIVE_BASE_PATH || 'RH/1.Colaboradores/Sistema'}/${safeNome}`;
-        // Pasta EPI: FichaEPI_N_Nome.pdf (sem sobrepor, nºmero sequencial)
-        const epiFolder = `${onedriveBase}/EPI`;
-        await onedrive.ensurePath(epiFolder);
-        // EPI: um ??nico arquivo por ficha (sobrescreve a cada entrega)
         const epiFileName = `FichaEPI_${fichaId}_${safeNome}.pdf`;
-        await onedrive.uploadToOneDrive(epiFolder, epiFileName, pdfBuffer);
-        res.json({ success: true, arquivo_epi: epiFileName });
+        const r2KeyEpi = `Colaboradores/${safeNome}/EPI/${epiFileName}`;
+        await r2Epi.uploadToR2(r2KeyEpi, pdfBuffer, 'application/pdf');
+        res.json({ success: true, arquivo_epi: epiFileName, r2_key: r2KeyEpi });
     } catch (err) {
-        console.error('[EPI save-onedrive]', err);
+        console.error('[EPI save-r2]', err);
         res.status(500).json({ error: err.message });
     }
 });
@@ -23279,21 +23208,18 @@ app.post('/api/colaboradores/:id/multas', authenticateToken, multaUpload.single(
                     }
                 });
 
-                // Upload da notificacao no OneDrive via Graph API (ass??ncrono)
-                if (req.file && onedrive) {
+                // Upload da notificacao exclusivamente no Cloudflare R2 (OneDrive desativado)
+                const r2MultaNotif = require('./utils/r2');
+                if (req.file && r2MultaNotif && r2MultaNotif.isReady()) {
                     ; (async () => {
                         try {
-                            const onedriveBasePath = process.env.ONEDRIVE_BASE_PATH || 'RH/1.Colaboradores/Sistema';
-                            const targetDir = onedriveBasePath + '/' + nomeFormatado + '/MULTAS/' + pastaNome;
-                            await onedrive.ensurePath(onedriveBasePath + '/' + nomeFormatado);
-                            await onedrive.ensurePath(onedriveBasePath + '/' + nomeFormatado + '/MULTAS');
-                            await onedrive.ensurePath(targetDir);
-                            // Nome fixo da notificacao (nao e sobreposto)
+                            const targetDir = 'Colaboradores/' + nomeFormatado + '/MULTAS/' + pastaNome;
                             const nomeNotif = 'Notificacao_' + codigo + '_' + nomeFormatado + '.pdf';
-                            await onedrive.uploadToOneDrive(targetDir, nomeNotif, req.file.buffer);
-                            db.run('UPDATE multas SET notificacao_path = ? WHERE id = ?', [targetDir + '/' + nomeNotif, multaId]);
-                            console.log('[MULTA-NOTIF] Notificacao salva: ' + targetDir + '/' + nomeNotif);
-                        } catch (e) { console.error('[MULTA-NOTIF] Erro OneDrive:', e.message); }
+                            const r2KeyNotif = targetDir + '/' + nomeNotif;
+                            await r2MultaNotif.uploadToR2(r2KeyNotif, req.file.buffer, 'application/pdf');
+                            db.run('UPDATE multas SET notificacao_path = ? WHERE id = ?', [r2KeyNotif, multaId]);
+                            console.log('[MULTA-NOTIF R2] Notificacao salva: ' + r2KeyNotif);
+                        } catch (e) { console.error('[MULTA-NOTIF R2] Erro R2:', e.message); }
                     })();
                 }
             }
@@ -23514,7 +23440,8 @@ app.post('/api/colaboradores/:id/multas/:multaId/assinar-testemunhas', authentic
                 );
             } catch (errAudit) { console.error('[AUDITORIA] Erro:', errAudit); }
 
-            if (onedrive && documento_html) {
+            const r2MultaTest = require('./utils/r2');
+            if (r2MultaTest && r2MultaTest.isReady() && documento_html) {
                 ; (async () => {
                     try {
                         const colab = await new Promise((resolve, reject) => db.get(
@@ -23524,7 +23451,6 @@ app.post('/api/colaboradores/:id/multas/:multaId/assinar-testemunhas', authentic
                         if (!colab) return;
                         const safeColab = formatarNome(colab.nome_completo || 'DESCONHECIDO');
                         const codigo = (colab.codigo_infracao || 'MULTA').replace(/[^A-Z0-9]/gi, '');
-                        // Montar data no formato DDMMYYYY
                         let dataStr = '';
                         if (colab.data_infracao) {
                             const d = colab.data_infracao.includes('-')
@@ -23533,18 +23459,15 @@ app.post('/api/colaboradores/:id/multas/:multaId/assinar-testemunhas', authentic
                             dataStr = '_' + d;
                         }
                         const pastaNome = codigo + dataStr + '_' + colab.id;
-                        const onedriveBasePath = process.env.ONEDRIVE_BASE_PATH || 'RH/1.Colaboradores/Sistema';
-                        const targetDir = onedriveBasePath + '/' + safeColab + '/MULTAS/' + pastaNome;
-                        await onedrive.ensurePath(onedriveBasePath + '/' + safeColab);
-                        await onedrive.ensurePath(onedriveBasePath + '/' + safeColab + '/MULTAS');
-                        await onedrive.ensurePath(targetDir);
+                        const targetDir = 'Colaboradores/' + safeColab + '/MULTAS/' + pastaNome;
                         const pdf = require('html-pdf-node');
                         const pdfBuffer = await pdf.generatePdf({ content: documento_html }, { format: 'A4', margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' } });
-                        // Nome fixo: Termo_CODIGO_DDMMYYYY.pdf ??? mesmo nome que sera sobreposto pelo condutor
                         const nomeArquivo = 'Termo_' + codigo + (dataStr ? '_' + dataStr.replace(/^_/, '') : '') + '.pdf';
-                        await onedrive.uploadToOneDrive(targetDir, nomeArquivo, pdfBuffer);
-                        console.log('[MULTA-TESTEMUNHAS] PDF salvo: ' + targetDir + '/' + nomeArquivo);
-                    } catch (e) { console.error('[MULTA-TESTEMUNHAS] Erro OneDrive:', e.message); }
+                        const r2KeyTermo = targetDir + '/' + nomeArquivo;
+                        await r2MultaTest.uploadToR2(r2KeyTermo, pdfBuffer, 'application/pdf');
+                        db.run('UPDATE multas SET documento_path = ? WHERE id = ?', [r2KeyTermo, multaId]);
+                        console.log('[MULTA-TESTEMUNHAS R2] PDF salvo: ' + r2KeyTermo);
+                    } catch (e) { console.error('[MULTA-TESTEMUNHAS R2] Erro R2:', e.message); }
                 })();
             }
             res.json({ sucesso: true });
@@ -23575,8 +23498,9 @@ app.post('/api/colaboradores/:id/multas/:multaId/assinar-condutor', authenticate
                 ['Multa Condutor', multaId, `Condutor da Multa ${multaId}`, ip, dispositivo || req.headers['user-agent'], gps_lat || '', gps_lon || '', hashDocumento, 'Assinatura em Tela']
             );
         } catch (errAudit) { console.error('[AUDITORIA] Erro:', errAudit); }
-        // Salvar PDF final no OneDrive (pasta unica por multa)
-        if (onedrive && documento_html) {
+        // Salvar PDF final exclusivamente no Cloudflare R2 (OneDrive desativado)
+        const r2MultaCond = require('./utils/r2');
+        if (r2MultaCond && r2MultaCond.isReady() && documento_html) {
             ; (async () => {
                 try {
                     const colab = await new Promise((resolve, reject) => db.get(
@@ -23594,18 +23518,15 @@ app.post('/api/colaboradores/:id/multas/:multaId/assinar-condutor', authenticate
                         dataStr = '_' + d;
                     }
                     const pastaNome = codigo + dataStr + '_' + colab.id;
-                    const onedriveBasePath = process.env.ONEDRIVE_BASE_PATH || 'RH/1.Colaboradores/Sistema';
-                    const targetDir = onedriveBasePath + '/' + safeColab + '/MULTAS/' + pastaNome;
-                    await onedrive.ensurePath(onedriveBasePath + '/' + safeColab);
-                    await onedrive.ensurePath(onedriveBasePath + '/' + safeColab + '/MULTAS');
-                    await onedrive.ensurePath(targetDir);
+                    const targetDir = 'Colaboradores/' + safeColab + '/MULTAS/' + pastaNome;
                     const pdf = require('html-pdf-node');
                     const pdfBuffer = await pdf.generatePdf({ content: documento_html }, { format: 'A4', margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' } });
-                    // MESMO nome das testemunhas ??? sobrepoe automaticamente
                     const nomeArquivo = 'Termo_' + codigo + (dataStr ? '_' + dataStr.replace(/^_/, '') : '') + '.pdf';
-                    await onedrive.uploadToOneDrive(targetDir, nomeArquivo, pdfBuffer);
-                    console.log('[MULTA-CONDUTOR] PDF final salvo: ' + targetDir + '/' + nomeArquivo);
-                } catch (e) { console.error('[MULTA-CONDUTOR] Erro OneDrive:', e.message); }
+                    const r2KeyTermoFinal = targetDir + '/' + nomeArquivo;
+                    await r2MultaCond.uploadToR2(r2KeyTermoFinal, pdfBuffer, 'application/pdf');
+                    db.run('UPDATE multas SET documento_path = ? WHERE id = ?', [r2KeyTermoFinal, multaId]);
+                    console.log('[MULTA-CONDUTOR R2] PDF final salvo: ' + r2KeyTermoFinal);
+                } catch (e) { console.error('[MULTA-CONDUTOR R2] Erro R2:', e.message); }
             })();
         }
         res.json({ sucesso: true });
